@@ -14,8 +14,10 @@ npm run preview    # preview the production build
 ## Where things are
 
 - `src/main.tsx` — mounts `<App />` with `bootstrap`.
-- `src/App.tsx` — your first component. A component is a class; `@state` marks a
-  signal, and changing a signal re-renders the component.
+- `src/App.tsx` — the app, which puts its modules together.
+- `src/modules/home/Home.tsx` — your first component, in the first module. A component is a class;
+  `@state` marks a signal, and changing a signal re-renders the component. Each feature is a module:
+  a folder in `src/modules/` — see `AGENTS.md`.
 - `vite.config.ts` — Ramonda needs `jsx: "automatic"` and `jsxImportSource: "@ramonda/core"`;
   both are set here.
 

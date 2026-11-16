@@ -112,6 +112,31 @@ describe("first-party versions", () => {
  * The `mcp` add-on: the server a coding agent starts, and the line that tells the agent to use it.
  * Off unless chosen — a project nobody writes with an agent has no use for either.
  */
+/**
+ * Every project starts in modules — `src/modules/<name>/`, the layout `ramonda-check` checks the edges
+ * of. No option: a project that starts flat stays flat, because nothing moves files once there are many
+ * of them, and one layout is what the docs, the template and the reports can all describe.
+ */
+describe("the project starts in modules", () => {
+  test.each([
+    ["spa", [], "src/modules/home/Home.tsx"],
+    ["spa", ["css"], "src/modules/home/Home.tsx"],
+    ["ssr", [], "src/modules/home/HomePage.tsx"],
+    ["ssr", ["css"], "src/modules/home/HomePage.tsx"],
+  ] as const)("%s %j: the first page is a module the app imports", (mode, addons, page) => {
+    const { dir, read } = make(mode, [...addons]);
+    expect(existsSync(join(dir, page))).toBe(true);
+    expect(read("src/App.tsx")).toContain(`from "./${page.slice("src/".length).replace(/\.tsx$/, "")}"`);
+  });
+
+  test("AGENTS.md says where code goes and what the checker holds it to", () => {
+    const agents = make("spa", []).read("AGENTS.md");
+    expect(agents).toContain("## Where code goes");
+    expect(agents).toContain("`src/modules/`");
+    expect(agents).toContain("the module that reads it");
+  });
+});
+
 describe("the mcp add-on", () => {
   test("installs the server, tells a client how to start it, and tells the agent to check before showing code", () => {
     const { pkg, read } = make("spa", ["mcp"]);
@@ -754,10 +779,16 @@ describe("the css add-on", () => {
     expect(existsSync(join(dir, "css-system", "tokens.css"))).toBe(true);
     expect(existsSync(join(dir, "css-system", "index.ts"))).toBe(true);
 
-    const app = read("src/App.tsx");
-    expect(app).toContain("@@(");
+    // The first page is a module; its blocks are written there (SSR's shared ones in `modules/ui`).
+    const page = read(mode === "spa" ? "src/modules/home/Home.tsx" : "src/modules/ui/styles.ts");
+    expect(page).toContain("@@(");
     // Every element's class is a block; a class written as a string has no rule anywhere now.
-    expect(app).not.toMatch(/className="/);
+    for (const file of [
+      "src/App.tsx",
+      mode === "spa" ? "src/modules/home/Home.tsx" : "src/modules/home/HomePage.tsx",
+    ]) {
+      expect(read(file)).not.toMatch(/className="/);
+    }
   });
 
   test.each(["spa", "ssr"] as const)("%s: the type check reads blocks, which `tsc` cannot", (mode) => {
