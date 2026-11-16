@@ -221,6 +221,53 @@ export const GRAPH_REPORTS = [
       `rule is the fault.\n`,
   }),
 
+  /**
+   * Module boundaries — `DESIGN-module-boundaries.md`. On only where `src/modules/` exists. A file
+   * names its relation by where it sits: a module's root is public, a subfolder private, and the rest of
+   * `src/` is the app.
+   */
+  report("privateFileImports", {
+    id: "private-file-of-another-module",
+    heading: (n) => `${n} import(s) of a file another module keeps private`,
+    lines: (found) => [
+      `    imports a file in a subfolder of module \`${found.module}\` — only its own files may reach it.`,
+    ],
+    advice:
+      `A module's root files are what it offers; its subfolders are its own. Import one of its root\n` +
+      `files instead — or, if this one is needed outside, move it to the module's root, which makes it\n` +
+      `public on purpose.\n`,
+  }),
+
+  report("modulesImportingTheApp", {
+    id: "module-imports-the-app",
+    heading: (n) => `${n} import(s) of the app from inside a module`,
+    lines: (found) => [
+      `    module \`${found.module}\` imports a file of the app — the app imports modules, not the reverse.`,
+    ],
+    advice:
+      `Move what the module needs into a module: this one, or one of its own that both can import. Links\n` +
+      `need nothing of the app — \`Link\` and \`Navigator\` come from \`@ramonda/router\`, typed by the\n` +
+      `routes the app registers.\n`,
+  }),
+
+  report("moduleCycles", {
+    id: "modules-in-a-cycle",
+    heading: (n) => `${n} cycle(s) between modules`,
+    lines: (found) => [`    ${found.cycle.join(" → ")}`],
+    advice:
+      `One of these imports has to go. Often it is a context: declare it in the module that READS the\n` +
+      `value, and let the module that provides it import it from there — or, when several modules read it,\n` +
+      `in a module of its own. A type counts: two packages that need each other's types cannot be built\n` +
+      `one after the other, so a shared model is a module both import.\n`,
+  }),
+
+  report("looseModuleFiles", {
+    id: "file-in-no-module",
+    heading: (n) => `${n} file(s) directly in src/modules, in no module`,
+    lines: () => [`    put it in a module's folder — \`src/modules/<name>/\`.`],
+    advice: `Everything under \`src/modules/\` belongs to a module: its folder is what makes it one.\n`,
+  }),
+
   report("issues", {
     id: "missing-provider",
     heading: (n) => `${n} consumer(s) with no provider above them`,

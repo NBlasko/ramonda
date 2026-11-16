@@ -31,6 +31,8 @@ export interface ModuleMap {
   placeOf(file: string): Place;
   /** Every import between this project's own files, resolved the way TypeScript resolves it. */
   edges: ImportEdge[];
+  /** This project's own files — a file that imports nothing is still somewhere. */
+  files: string[];
 }
 
 /**
@@ -61,7 +63,8 @@ export function moduleMap(program: ts.Program): ModuleMap {
   };
 
   const edges: ImportEdge[] = [];
-  if (!enabled) return { enabled, placeOf, edges };
+  const files: string[] = [];
+  if (!enabled) return { enabled, placeOf, edges, files };
 
   const cache = ts.createModuleResolutionCache(root, (name) => name, options);
   const ours = (file: string) =>
@@ -72,6 +75,7 @@ export function moduleMap(program: ts.Program): ModuleMap {
 
   for (const source of program.getSourceFiles()) {
     if (source.isDeclarationFile || !ours(source.fileName)) continue;
+    files.push(source.fileName);
     const add = (specifier: ts.Node, spelling: ImportEdge["spelling"]) => {
       if (!ts.isStringLiteralLike(specifier)) return;
       const resolved = ts.resolveModuleName(specifier.text, source.fileName, options, ts.sys, cache).resolvedModule;
@@ -99,5 +103,159 @@ export function moduleMap(program: ts.Program): ModuleMap {
     });
   }
   edges.sort((a, b) => (a.from === b.from ? a.line - b.line : a.from < b.from ? -1 : 1));
-  return { enabled, placeOf, edges };
+  return { enabled, placeOf, edges, files };
+}
+
+/** An import of a file in another module's subfolder. */
+export interface PrivateFileImport {
+  /** The module whose private file it is. */
+  module: string;
+  to: string;
+  file: string;
+  line: number;
+  column: number;
+}
+
+/** A module importing a file of the app. */
+export interface ModuleImportingTheApp {
+  module: string;
+  to: string;
+  file: string;
+  line: number;
+  column: number;
+}
+
+/** Modules that import each other, named in full — the first name again at the end. */
+export interface ModuleCycle {
+  cycle: string[];
+  /** Where the cycle's first import is written: the first module's import of the second. */
+  file: string;
+  line: number;
+  column: number;
+}
+
+/** A file directly in `src/modules/`, in no module's folder. */
+export interface LooseModuleFile {
+  file: string;
+  line: number;
+  column: number;
+}
+
+export interface ModuleBoundaries {
+  privateFileImports: PrivateFileImport[];
+  modulesImportingTheApp: ModuleImportingTheApp[];
+  moduleCycles: ModuleCycle[];
+  looseModuleFiles: LooseModuleFile[];
+}
+
+/**
+ * The four reports of `DESIGN-module-boundaries.md`, from the map. `judged` says which files are
+ * judged at all — the analyzer's own sources, so a test may import whatever it needs to render.
+ */
+export function moduleBoundaries(map: ModuleMap, judged: (file: string) => boolean): ModuleBoundaries {
+  const found: ModuleBoundaries = {
+    privateFileImports: [],
+    modulesImportingTheApp: [],
+    moduleCycles: [],
+    looseModuleFiles: [],
+  };
+  if (!map.enabled) return found;
+
+  /** module → module → the first import that makes the edge, for the cycle's location. */
+  const between = new Map<string, Map<string, ImportEdge>>();
+  const seenLoose = new Set<string>();
+  for (const edge of map.edges) {
+    if (!judged(edge.from)) continue;
+    const from = map.placeOf(edge.from);
+    const to = map.placeOf(edge.to);
+    const at = { file: edge.from, line: edge.line, column: edge.column };
+    if (to.kind === "module" && !to.public && !(from.kind === "module" && from.name === to.name)) {
+      found.privateFileImports.push({ module: to.name, to: edge.to, ...at });
+    }
+    if (from.kind === "module" && to.kind === "app") {
+      found.modulesImportingTheApp.push({ module: from.name, to: edge.to, ...at });
+    }
+    if (from.kind === "module" && to.kind === "module" && from.name !== to.name) {
+      const out = between.get(from.name) ?? new Map<string, ImportEdge>();
+      if (!out.has(to.name)) out.set(to.name, edge);
+      between.set(from.name, out);
+    }
+  }
+  for (const file of map.files) {
+    if (judged(file) && map.placeOf(file).kind === "loose") seenLoose.add(file);
+  }
+  found.looseModuleFiles = [...seenLoose].sort().map((file) => ({ file, line: 1, column: 1 }));
+
+  for (const members of stronglyConnected(between)) {
+    const cycle = cycleThrough(members, between);
+    const first = between.get(cycle[0])?.get(cycle[1]);
+    if (first === undefined) continue;
+    found.moduleCycles.push({ cycle, file: first.from, line: first.line, column: first.column });
+  }
+  found.moduleCycles.sort((a, b) => (a.cycle.join() < b.cycle.join() ? -1 : 1));
+  return found;
+}
+
+/** The groups of modules that reach each other — Tarjan's, each group of more than one. */
+function stronglyConnected(between: Map<string, Map<string, ImportEdge>>): string[][] {
+  let counter = 0;
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const groups: string[][] = [];
+  const nodes = [...new Set([...between.keys(), ...[...between.values()].flatMap((out) => [...out.keys()])])].sort();
+  const visit = (node: string): void => {
+    index.set(node, counter);
+    low.set(node, counter);
+    counter++;
+    stack.push(node);
+    onStack.add(node);
+    for (const next of [...(between.get(node)?.keys() ?? [])].sort()) {
+      if (!index.has(next)) {
+        visit(next);
+        low.set(node, Math.min(low.get(node) ?? 0, low.get(next) ?? 0));
+      } else if (onStack.has(next)) {
+        low.set(node, Math.min(low.get(node) ?? 0, index.get(next) ?? 0));
+      }
+    }
+    if (low.get(node) === index.get(node)) {
+      const group: string[] = [];
+      let member: string | undefined;
+      do {
+        member = stack.pop();
+        if (member === undefined) break;
+        onStack.delete(member);
+        group.push(member);
+      } while (member !== node);
+      if (group.length > 1) groups.push(group.sort());
+    }
+  };
+  for (const node of nodes) if (!index.has(node)) visit(node);
+  return groups;
+}
+
+/** One concrete cycle through a group, from its first name back to it — the path a reader can follow. */
+function cycleThrough(members: string[], between: Map<string, Map<string, ImportEdge>>): string[] {
+  const inGroup = new Set(members);
+  const start = members[0];
+  const path = [start];
+  const seen = new Set([start]);
+  const walk = (node: string): boolean => {
+    for (const next of [...(between.get(node)?.keys() ?? [])].sort()) {
+      if (!inGroup.has(next)) continue;
+      if (next === start) {
+        path.push(start);
+        return true;
+      }
+      if (seen.has(next)) continue;
+      seen.add(next);
+      path.push(next);
+      if (walk(next)) return true;
+      path.pop();
+    }
+    return false;
+  };
+  walk(start);
+  return path;
 }
