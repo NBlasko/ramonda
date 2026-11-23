@@ -8,7 +8,7 @@ import { ownerRuntime } from "../core/renderEnv";
 import { queueAfterCommit } from "../core/commit";
 import { GLOBAL_RUNTIME, HOOK_RUNTIME } from "../core/runtime";
 import { computePhase } from "../debug/renderPhase";
-import { checkCachedProps } from "../debug/propsStability";
+import { diagnose } from "../debug/diagnostics";
 import { isStrictRender } from "../debug/renderStability";
 import { displayName } from "../helpers/utils";
 
@@ -70,8 +70,10 @@ class KeySignal extends State<boolean> {
  *
  * A write to anything the callback read marks the value stale and asks for the owner's update, as a
  * write of the owner's own `@state` does. The callback is read again at the start of that update —
- * where another hook's props are rebuilt, before the owner's rows — and once more after the owner's
- * `@watchProp`s, for a write one of them made; the two keys move there.
+ * where another hook's props are rebuilt, before the owner's rows — once more after the owner's
+ * `@watchProp`s, for a write one of them made, and once the commit is over, for a write made after
+ * the renders (`@mounted`, an effect) or one whose update was not taken; the two keys move at the
+ * first of these.
  * Nothing is read inside the write itself, so a handler that writes several fields one after another
  * is never asked for a value halfway through, and every `@compute` and `@memoized` on the way has
  * heard the write by the time it is read.
@@ -129,14 +131,29 @@ export class Active extends Hook<ActiveProps> {
   }
 
   /** On the owner's update walk: bring the keys up to date before the owner's rows run. */
-  [PROPS_WALK](): void {
+  /**
+   * On the owner's update: bring the keys up to date before the owner's rows run. `last` is the call
+   * after the owner's `@watchProp`s, when every `Active` of the owner has settled — the one place a
+   * value read afresh can be held against the one the keys are set for.
+   */
+  [PROPS_WALK](last: boolean): void {
     if (this.gone || this.sources === undefined) return;
     if (this.stale) this.settle();
-    else if (__DEV__ && isStrictRender()) {
+    else if (__DEV__ && last && isStrictRender()) {
       // RMD027, as for any hook's props: nothing it reads moved, so a different answer now means the
       // callback reads something no signal backs, and the keys hold a value the app has moved past.
-      const owner = this[GLOBAL_RUNTIME].owner;
-      checkCachedProps(`${displayName(owner)} → Active`, { value: this.current }, { value: this.read(undefined) });
+      // Compared as `is` compares — an equal object is a different key.
+      const fresh = this.read(undefined);
+      if (fresh !== this.current && !(fresh !== fresh && this.current !== this.current)) {
+        const owner = `${displayName(this[GLOBAL_RUNTIME].owner)} → Active`;
+        diagnose(
+          "RMD027",
+          `${owner}:value`,
+          `\`${owner}\` has a props callback whose \`value\` came out different when nothing it reads had changed.\n` +
+            "The keys are set for the value the callback gave when one of the signals it reads last moved, so the rows are showing a value the app has already moved past. Something feeding `value` is not reactive, so nothing told the hook it changed.",
+          { cached: this.current, fresh },
+        );
+      }
     }
   }
 
@@ -177,6 +194,14 @@ export class Active extends Hook<ActiveProps> {
    * the rows, and the next write finds the value settled and asks again.
    */
   private written(): void {
+    // An effect that wrote what the value is made of does not run again for the keys that write moves,
+    // as it does not for a signal it wrote itself.
+    const effect = reactivityScope.currentEffect;
+    if (effect !== null) {
+      for (const signal of effect.deps) {
+        if (signal instanceof KeySignal && this.keys.get(signal.key) === signal) effect.mutated.add(signal);
+      }
+    }
     if (this.stale || this.gone) return;
     this.stale = true;
     queueAfterCommit(this.late);

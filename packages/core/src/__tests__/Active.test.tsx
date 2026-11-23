@@ -1118,4 +1118,112 @@ describe("Active", () => {
       configureDev({ strictRender: false });
     }
   });
+
+  test("an effect that writes the value from its own answer runs as often as it would with `===`", () => {
+    let runs = 0;
+    class Owner extends Component {
+      @state selected = 1;
+      active = this.use(Active, () => ({ value: this.selected }));
+      @effectLike()
+      toggle(): void {
+        runs++;
+        this.selected = this.active.is(1) ? 2 : 1;
+      }
+      row(row: Row) {
+        return (
+          <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul>{list(rowsOf(3), this.row)}</ul>;
+      }
+    }
+    let container!: HTMLElement;
+    const codes = reportsDuring(() => {
+      container = mount(<Owner />);
+      flushSync();
+    });
+    // With `this.selected === 1 ? 2 : 1` the effect runs once: it does not depend on what it wrote.
+    expect(runs).toBe(1);
+    expect(codes).toEqual([]);
+    expect(marked(container)).toEqual(["row 2"]);
+  });
+
+  describe("RMD027 under strict render", () => {
+    test("is silent for an Active over another Active declared after it", () => {
+      configureDev({ strictRender: true });
+      try {
+        let table!: Table;
+        class Table extends Component {
+          @state rows = rowsOf(3);
+          @state selected = 1;
+          b = this.use(Active, (self: Table) => ({ value: self.a.is(3) ? 3 : 0 }));
+          a = this.use(Active, () => ({ value: this.selected }));
+          constructor(...args: ConstructorParameters<typeof Component>) {
+            super(...args);
+            table = this;
+          }
+          row(row: Row) {
+            const a = this.a.is(row.id) ? "a" : "";
+            const b = this.b.is(row.id) ? "b" : "";
+            return (
+              <li key={row.id} className={`${a}${b}` === "ab" ? "on" : ""}>
+                {row.label}
+              </li>
+            );
+          }
+          render() {
+            return <ul>{list(this.rows, this.row)}</ul>;
+          }
+        }
+        const container = mount(<Table />);
+        const codes = reportsDuring(() => {
+          table.selected = 3;
+          flushSync();
+        });
+        expect(codes).toEqual([]);
+        expect(marked(container)).toEqual(["row 3"]);
+      } finally {
+        configureDev({ strictRender: false });
+      }
+    });
+
+    test("reports a plain field moved to an equal object, which `is` tells apart", () => {
+      configureDev({ strictRender: true });
+      try {
+        const first = { id: 1 };
+        let table!: Table;
+        class Table extends Component {
+          @state rows = rowsOf(2);
+          plain: object = first;
+          active = this.use(Active, () => ({ value: this.plain }));
+          constructor(...args: ConstructorParameters<typeof Component>) {
+            super(...args);
+            table = this;
+          }
+          row(row: Row) {
+            return (
+              <li key={row.id} className={this.active.is(first) ? "on" : ""}>
+                {row.label}
+              </li>
+            );
+          }
+          render() {
+            return <ul>{list(this.rows, this.row)}</ul>;
+          }
+        }
+        mount(<Table />);
+        const codes = reportsDuring(() => {
+          table.plain = { id: 1 };
+          table.rows = rowsOf(2).map((row) => ({ ...row, label: `${row.label}!` }));
+          flushSync();
+        });
+        expect(codes).toContain("RMD027");
+      } finally {
+        configureDev({ strictRender: false });
+      }
+    });
+  });
 });

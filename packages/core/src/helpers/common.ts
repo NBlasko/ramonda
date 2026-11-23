@@ -506,14 +506,14 @@ export function useCommon<T extends BaseHook<unknown>, P>(
   if (ownsItsProps) {
     // The hook brings its props up to date itself, at the place in the walk another hook's are rebuilt,
     // and again once the component's `@watchProp`s have run — see `OWNED_PROPS_WALKS`.
-    const own = hookInstance as unknown as { [PROPS_WALK](): void };
-    const walk = () => own[PROPS_WALK]();
-    (that[INTERNAL_HOOKS] as (() => void)[]).push(walk);
+    const own = hookInstance as unknown as { [PROPS_WALK](last: boolean): void };
+    (that[INTERNAL_HOOKS] as (() => void)[]).push(() => own[PROPS_WALK](false));
+    const last = () => own[PROPS_WALK](true);
     const component = runtime.owner as { [OWNED_PROPS_WALKS]?: (() => void)[] };
     const walks = component[OWNED_PROPS_WALKS];
     if (walks === undefined) {
-      Object.defineProperty(component, OWNED_PROPS_WALKS, { value: [walk], enumerable: false, writable: true });
-    } else walks.push(walk);
+      Object.defineProperty(component, OWNED_PROPS_WALKS, { value: [last], enumerable: false, writable: true });
+    } else walks.push(last);
   } else if (__DEV__ || canMove || hasChildren) (that[INTERNAL_HOOKS] as (() => void)[]).push(updateFn);
 
   // The cache holds a listener on every signal its callback read, and those signals outlive the
