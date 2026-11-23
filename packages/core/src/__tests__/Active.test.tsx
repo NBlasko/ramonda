@@ -21,6 +21,8 @@ import { getDOM, servedMarkup } from "../test/setup";
 import { resetDiagnostics } from "../debug/diagnostics";
 import { trackerContainer } from "../reactivity/tracker";
 import { HOOK_RUNTIME } from "../core/runtime";
+import { effectLike } from "../test/effectLike";
+import { configureDev } from "../config";
 
 const afterTheWork = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -925,5 +927,195 @@ describe("Active", () => {
     }
     expect(holds()).toEqual([]);
     expect(inside.sources).toBeUndefined();
+  });
+
+  /** Codes of the development reports made while `run` runs. */
+  function reportsDuring(run: () => void): string[] {
+    resetDiagnostics();
+    const codes: string[] = [];
+    const listen = (event: Event) => {
+      const code = ((event as CustomEvent).detail as { message: string }).message.match(/^\[(RMD\d+)\]/)?.[1];
+      if (code) codes.push(code);
+    };
+    window.addEventListener("ramonda:dev-log", listen);
+    try {
+      run();
+    } finally {
+      window.removeEventListener("ramonda:dev-log", listen);
+    }
+    return codes;
+  }
+
+  /**
+   * A stale value brought up to date inside someone else's reader — an effect, a `@compute` — moves
+   * the keys as the framework, not as that reader: the reader goes on following its answer, and is not
+   * reported for writing.
+   */
+  describe("a stale value read inside another reader", () => {
+    test("an effect that asks first after a write keeps following its answer", () => {
+      const seen: boolean[] = [];
+      let owner!: Owner;
+      class Owner extends Component {
+        @state selected = 1;
+        active = this.use(Active, () => ({ value: this.selected }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          owner = this;
+        }
+        @mounted own(): void {
+          this.selected = 3;
+        }
+        @effectLike()
+        follow(): void {
+          seen.push(this.active.is(3));
+        }
+        row(row: Row) {
+          return (
+            <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return <ul>{list(rowsOf(3), this.row)}</ul>;
+        }
+      }
+      mount(<Owner />);
+      owner.selected = 2;
+      flushSync();
+      owner.selected = 3;
+      flushSync();
+      expect(seen.at(-1)).toBe(true);
+      expect(seen).toContain(false);
+    });
+
+    test("a @compute read for the first time after the write moves the keys without a report", () => {
+      let table!: Table;
+      class Table extends Component {
+        @state selected = 1;
+        active = this.use(Active, () => ({ value: this.selected }));
+        @compute get threeOn(): boolean {
+          return this.active.is(3);
+        }
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          table = this;
+        }
+        row(row: Row) {
+          return (
+            <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return <ul>{list(rowsOf(3), this.row)}</ul>;
+        }
+      }
+      const container = mount(<Table />);
+      const codes = reportsDuring(() => {
+        table.selected = 3;
+        expect(table.threeOn).toBe(true);
+        flushSync();
+      });
+      expect(codes).toEqual([]);
+      expect(marked(container)).toEqual(["row 3"]);
+    });
+  });
+
+  /**
+   * A write the scheduler drops — the owner still being hydrated — reaches the rows once the commit is
+   * over, and every later write reaches them too.
+   */
+  test("a write made while the owner is being hydrated, and every write after it", async () => {
+    const store = { page: undefined as unknown as Page };
+    class Child extends Component {
+      @created({ env: "client" }) init(): void {
+        store.page.selected = 3;
+      }
+      render() {
+        return <i />;
+      }
+    }
+    class Table extends Component {
+      active = this.use(Active, () => ({ value: store.page.selected }));
+      row(row: Row) {
+        return (
+          <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return (
+          <div>
+            <ul>{list(rowsOf(4), this.row)}</ul>
+            <Child />
+          </div>
+        );
+      }
+    }
+    class Page extends Component {
+      @state selected = 1;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        store.page = this;
+      }
+      render() {
+        return <Table />;
+      }
+    }
+    const html = await renderToString(<Page />);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    containers.push(container);
+    container.innerHTML = html;
+    hydrateRoot(<Page />, container);
+    flushSync();
+    await afterTheWork();
+    flushSync();
+    expect(marked(container)).toEqual(["row 3"]);
+    store.page.selected = 2;
+    flushSync();
+    expect(marked(container)).toEqual(["row 2"]);
+    store.page.selected = 4;
+    flushSync();
+    expect(marked(container)).toEqual(["row 4"]);
+  });
+
+  test("a value no signal backs is reported in development, as a hook's props are", () => {
+    let table!: Table;
+    class Table extends Component {
+      @state rows = rowsOf(3);
+      current = 1;
+      active = this.use(Active, () => ({ value: this.current }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        table = this;
+      }
+      row(row: Row) {
+        return (
+          <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    // The check calls the callback a second time, which development does only under strict render.
+    configureDev({ strictRender: true });
+    try {
+      mount(<Table />);
+      const codes = reportsDuring(() => {
+        table.current = 2;
+        table.rows = rowsOf(3).map((row) => ({ ...row, label: `${row.label}!` }));
+        flushSync();
+      });
+      expect(codes).toContain("RMD027");
+    } finally {
+      configureDev({ strictRender: false });
+    }
   });
 });

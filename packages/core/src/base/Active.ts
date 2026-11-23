@@ -6,7 +6,11 @@ import { attach, detach, OWNS_ITS_PROPS, PROPS_SOURCE, PROPS_WALK } from "../hel
 import { createId } from "../helpers/createId";
 import { ownerRuntime } from "../core/renderEnv";
 import { queueAfterCommit } from "../core/commit";
-import { HOOK_RUNTIME } from "../core/runtime";
+import { GLOBAL_RUNTIME, HOOK_RUNTIME } from "../core/runtime";
+import { computePhase } from "../debug/renderPhase";
+import { checkCachedProps } from "../debug/propsStability";
+import { isStrictRender } from "../debug/renderStability";
+import { displayName } from "../helpers/utils";
 
 /** What `Active` is given: the one value the rows compare their keys with. */
 export interface ActiveProps {
@@ -72,11 +76,12 @@ class KeySignal extends State<boolean> {
  * is never asked for a value halfway through, and every `@compute` and `@memoized` on the way has
  * heard the write by the time it is read.
  *
- * Every `is` sees the value as it is now. One that something records, asked while the value is stale,
+ * Every `is` sees the value as its sources say now. One that something records, asked while it is stale,
  * reads the callback and moves the keys first; one that nothing records — an event handler, a server
  * render — reads the callback and compares, and keeps nothing. A `@compute` that has already asked
  * answers from its cache until the keys move, at the owner's update — the same moment a hook's props
- * take a write.
+ * take a write. A callback that reads something no signal backs is reported in development (RMD027),
+ * as a hook's props callback is: nothing tells the hook such a value moved.
  *
  * Writing `selected` renders its component, as any write of a component's `@state` does. A row
  * callback written as a method keeps its rows through that render; an inline one is a new function
@@ -125,7 +130,14 @@ export class Active extends Hook<ActiveProps> {
 
   /** On the owner's update walk: bring the keys up to date before the owner's rows run. */
   [PROPS_WALK](): void {
-    if (this.stale && !this.gone) this.settle();
+    if (this.gone || this.sources === undefined) return;
+    if (this.stale) this.settle();
+    else if (__DEV__ && isStrictRender()) {
+      // RMD027, as for any hook's props: nothing it reads moved, so a different answer now means the
+      // callback reads something no signal backs, and the keys hold a value the app has moved past.
+      const owner = this[GLOBAL_RUNTIME].owner;
+      checkCachedProps(`${displayName(owner)} → Active`, { value: this.current }, { value: this.read(undefined) });
+    }
   }
 
   /** Reads the callback with nothing recording the read but `into`, when given. */
@@ -157,11 +169,23 @@ export class Active extends Hook<ActiveProps> {
     this[HOOK_RUNTIME].rawProps = { value };
   }
 
-  /** A source was written: the value is stale until the owner's update, or the next `is`, reads it. */
+  /**
+   * A source was written: the value is stale until the owner's update, or the next `is`, reads it.
+   *
+   * Once the commit is over the value is brought up to date whatever happened to the update — the
+   * scheduler drops one asked for while the owner is still being hydrated — so a write always reaches
+   * the rows, and the next write finds the value settled and asks again.
+   */
   private written(): void {
     if (this.stale || this.gone) return;
     this.stale = true;
+    queueAfterCommit(this.late);
     ownerRuntime(this).reBuild();
+  }
+
+  /** Once the commit is over: a value still stale is read now. */
+  private late(): void {
+    if (this.stale && !this.gone && this.sources !== undefined) this.settle();
   }
 
   /** Reads the callback again and moves the two keys whose answer changed. */
@@ -170,8 +194,19 @@ export class Active extends Hook<ActiveProps> {
     this.listen();
     const next = this.current;
     if (next === before) return;
-    this.keys.get(before)?.set(false);
-    this.keys.get(next)?.set(true);
+    // Moving a key is the framework deriving an answer, not the reader writing state: an effect or a
+    // `@compute` that asked a stale `is` did not write these, and goes on following them.
+    const effect = reactivityScope.currentEffect;
+    const computing = __DEV__ ? computePhase.label : undefined;
+    reactivityScope.currentEffect = null;
+    if (__DEV__) computePhase.label = undefined;
+    try {
+      this.keys.get(before)?.set(false);
+      this.keys.get(next)?.set(true);
+    } finally {
+      reactivityScope.currentEffect = effect;
+      if (__DEV__) computePhase.label = computing;
+    }
   }
 
   /** A key nothing listens to: dropped once the commit is over, unless a reader has attached by then. */
