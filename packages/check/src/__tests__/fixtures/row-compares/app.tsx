@@ -29,7 +29,7 @@ export class Selected extends Component {
   }
 }
 
-/** Reversed, and every equality: `!==`, `==`, `!=`. */
+/** Reversed, and `!==`. A loose `==` / `!=` is left alone: `is` answers `===`, and would change it. */
 export class EveryEquality extends Component {
   @state rows: Row[] = [];
   @state editing = 0;
@@ -213,6 +213,35 @@ export class FromABase extends TableBase {
 }
 
 // ---------------------------------------------------------------- not reported
+
+/** An inner binding that shadows the row's name is not the row. */
+export class ShadowedName extends Component {
+  @state rows: Row[] = [];
+  @state others: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    let picked = "";
+    for (const row of this.others) if (this.selected === row.id) picked = row.label;
+    return <li data-picked={picked}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** An attribute named like the parameter is a name of a prop, not the row. */
+declare function Cell(props: { row: number }): unknown;
+export class AttributeNamedRow extends Component {
+  @state rows: Row[] = [];
+  @state picked: unknown = undefined;
+  row(row: Row) {
+    const cell = <Cell row={1} />;
+    return <li data-same={cell === this.picked}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
 
 /** The fix. */
 export class WithActive extends Component {

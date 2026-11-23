@@ -66,6 +66,14 @@ export const IS_LIST = Symbol("isList");
 /** The prop names a hook declared with `@StableProps`, held on the class. */
 export const STABLE_PROPS = Symbol("stableProps");
 /**
+ * On a hook class: the hook reads its props callback itself, when and as often as it needs it, and
+ * nothing else runs it. `use()` then builds no props for it and leaves it off its owner's walk, and
+ * hands the callback over under `PROPS_SOURCE`. Internal — `Active` is the one hook that does this.
+ */
+export const OWNS_ITS_PROPS = Symbol("ownsItsProps");
+/** Where `use()` puts the props callback of a hook that `OWNS_ITS_PROPS`. */
+export const PROPS_SOURCE = Symbol("propsSource");
+/**
  * Marks a children array the framework built rather than the app.
  *
  * In DEV, `normalizeChildren` puts it on every array it builds, so a nested array WITHOUT it came

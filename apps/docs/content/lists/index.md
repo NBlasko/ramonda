@@ -186,16 +186,20 @@ class Board extends Component {
 `this.active.is(task.id)` answers what `this.selected === task.id` answers. Each row reads a signal of its
 own key, so a move of `selected` from one task to another runs two rows: the one it left and the one it
 reached. Written as `this.selected === task.id`, every row reads `selected`, and every row runs again. In
-js-framework-benchmark's table of 1,000 rows, a click that selects a row takes 9.1 ms of script with
-`Active` and 20.9 ms with the comparison written out.
+js-framework-benchmark's table of 1,000 rows, a click that selects a row takes 9.3 ms of script with
+`Active` and 21.5 ms with the comparison written out.
 
 `value` is whatever the callback returns: a `@state`, a `@compute`, a prop, a hook's state such as the
 router's path, or a field of an object (`this.selected?.id`). One `Active` holds one value, so a row that
-shows a selected task and an open one uses two. A read that nothing records — an event handler, a server
-render — compares, and keeps nothing.
+shows a selected task and an open one uses two. The answer moves in the write itself, so a handler that
+writes `selected` and then asks `is` gets the new one; a read that nothing records — an event handler, a
+server render — compares with the value as it is now, and keeps nothing.
 
-`Active` hands its new value over by running the component's `render()` once. A row written as a method
-keeps its rows through that render, which is why the row above is a method.
+Writing `selected` renders `Board`, as any write of its `@state` does. A row written as a method keeps its
+rows through that render — which is why the row above is a method — while an inline callback is a new
+function on every render and builds every row again. A row that is a component takes the answer as a prop,
+`<TaskRow on={this.active.is(task.id)} />`, rather than the hook itself: a child's `render()` asking `is`
+is not run again when the answer changes.
 
 **`ramonda-check` reports the comparison written out in a row**, as `row-compares-a-shared-value`:
 
@@ -216,9 +220,9 @@ class Board extends Component {
 }
 ```
 
-It reads `===`, `!==`, `==`, `!=` and a `switch`, with the row on one side and the component on the
-other, and follows the row into a method of the same class it is handed to. An order (`star <=
-this.rating`) or a set (`this.chosen.has(task.id)`) is a different question, and it reads neither.
+It reads `===`, `!==` and a `switch`, with the row on one side and the component on the other, and follows
+the row into a method of the same class it is handed to. A loose `==` (`"3" == 3`), an order (`star <=
+this.rating`) and a set (`this.chosen.has(task.id)`) are different questions, and it reads none of them.
 
 ## It's a function, not a `<List>` tag
 

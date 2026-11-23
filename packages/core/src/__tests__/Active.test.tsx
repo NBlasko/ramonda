@@ -1,7 +1,23 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { Active, Component, bootstrap, compute, list, state, unmount } from "../index";
+import {
+  Active,
+  Component,
+  Hook,
+  bootstrap,
+  compute,
+  created,
+  list,
+  mounted,
+  state,
+  unmount,
+  watchProp,
+} from "../index";
 import { flushSync } from "../testing";
 import { renderToString } from "../hydration/ssr";
+import { hydrateRoot } from "../hydration/hydrate";
+import { getDOM, servedMarkup } from "../test/setup";
+
+const afterTheWork = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 interface Row {
   id: number;
@@ -187,7 +203,7 @@ describe("Active", () => {
    * The table holds the keys rows read now. A read nothing records makes none, and a list that is
    * cleared or torn down leaves none behind.
    */
-  test("keeps a key while a row reads it, and none after", () => {
+  test("keeps a key while a row reads it, and none after", async () => {
     let table!: Table;
     class Table extends Component {
       @state rows = rowsOf(10);
@@ -219,10 +235,12 @@ describe("Active", () => {
 
     table.rows = table.rows.slice(0, 4);
     flushSync();
+    await afterTheWork();
     expect([...keys().keys()].sort()).toEqual([1, 2, 3, 4]);
 
     table.rows = [];
     flushSync();
+    await afterTheWork();
     expect(keys().size).toBe(0);
 
     // A row that comes back reads the value as it is now.
@@ -233,6 +251,7 @@ describe("Active", () => {
     expect(keys().size).toBe(8);
 
     unmount(container);
+    await afterTheWork();
     expect(keys().size).toBe(0);
   });
 
@@ -260,5 +279,316 @@ describe("Active", () => {
     const html = await renderToString(<Table />);
     expect(html).toMatch(/<li class="on"[^>]*>row 2<\/li>/);
     expect((table.active as unknown as { keys: Map<unknown, unknown> }).keys.size).toBe(0);
+  });
+
+  /**
+   * The value is read from its source at the moment it is asked for. A write is answered in the
+   * write itself — before the owner renders, before any `@watchProp`, hook or row runs.
+   */
+  describe("answers with the value as it is now", () => {
+    test("a handler that writes the value and then asks", () => {
+      let table!: Table;
+      class Table extends Component {
+        @state rows = rowsOf(5);
+        @state selected = 1;
+        active = this.use(Active, () => ({ value: this.selected }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          table = this;
+        }
+        pick(id: number): boolean {
+          this.selected = id;
+          return this.active.is(id);
+        }
+        row(row: Row) {
+          return (
+            <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return <ul>{list(this.rows, this.row)}</ul>;
+        }
+      }
+      const container = mount(<Table />);
+      expect(table.pick(3)).toBe(true);
+      expect(table.active.is(1)).toBe(false);
+      flushSync();
+      expect(marked(container)).toEqual(["row 3"]);
+    });
+
+    test("before anything rendered, and from a handler before any row asked", () => {
+      let table!: Table;
+      class Table extends Component {
+        @state selected = 1;
+        active = this.use(Active, () => ({ value: this.selected }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          table = this;
+        }
+        render() {
+          return <p />;
+        }
+      }
+      mount(<Table />);
+      table.selected = 4;
+      expect(table.active.is(4)).toBe(true);
+      expect(table.active.is(1)).toBe(false);
+    });
+
+    test("the owner's own @watchProp, which runs before any hook of it", () => {
+      const seen: boolean[] = [];
+      let parent!: Parent;
+      class Owner extends Component<{ sel: number }> {
+        active = this.use(Active, (self: Owner) => ({ value: self.props.sel }));
+        @watchProp((props: { sel: number }) => props.sel)
+        moved(): void {
+          seen.push(this.active.is(this.props.sel));
+        }
+        render() {
+          return <p>{this.props.sel}</p>;
+        }
+      }
+      class Parent extends Component {
+        @state sel = 1;
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          parent = this;
+        }
+        render() {
+          return <Owner sel={this.sel} />;
+        }
+      }
+      mount(<Parent />);
+      parent.sel = 2;
+      flushSync();
+      parent.sel = 3;
+      flushSync();
+      expect(seen).toEqual([true, true]);
+    });
+
+    test("another hook's props", () => {
+      let page!: Page;
+      class Shows extends Hook<{ on: boolean }> {
+        get on(): boolean {
+          return this.props.on;
+        }
+      }
+      class Page extends Component {
+        @state selected = 1;
+        active = this.use(Active, () => ({ value: this.selected }));
+        shows = this.use(Shows, () => ({ on: this.active.is(3) }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          page = this;
+        }
+        render() {
+          return <p>{this.shows.on ? "three" : "not"}</p>;
+        }
+      }
+      const container = mount(<Page />);
+      expect(container.textContent).toBe("not");
+      page.selected = 3;
+      flushSync();
+      expect(container.textContent).toBe("three");
+    });
+
+    test("a server render after a @created write", async () => {
+      class Table extends Component {
+        @state rows = rowsOf(4);
+        @state selected = 1;
+        active = this.use(Active, () => ({ value: this.selected }));
+        @created init(): void {
+          this.selected = 3;
+        }
+        row(row: Row) {
+          return (
+            <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return <ul>{list(this.rows, this.row)}</ul>;
+        }
+      }
+      const html = await renderToString(<Table />);
+      expect(html).toMatch(/<li class="on"[^>]*>row 3<\/li>/);
+      expect(html.match(/class="on"/g)).toHaveLength(1);
+    });
+
+    test("after hydration, with the value the server sent", async () => {
+      let table!: Table;
+      class Table extends Component {
+        @state rows = rowsOf(4);
+        @state selected = 1;
+        active = this.use(Active, () => ({ value: this.selected }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          table = this;
+        }
+        row(row: Row) {
+          return (
+            <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return <ul>{list(this.rows, this.row)}</ul>;
+        }
+      }
+      const server = await getDOM<Table>(<Table />);
+      server.instance.selected = 3;
+      flushSync();
+      await server.settle();
+      const html = servedMarkup(server.container);
+      server.unmount();
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      containers.push(container);
+      container.innerHTML = html;
+      hydrateRoot(<Table />, container);
+      flushSync();
+      await afterTheWork();
+      expect(table.selected).toBe(3);
+      expect(table.active.is(3)).toBe(true);
+      expect(marked(container)).toEqual(["row 3"]);
+
+      table.selected = 2;
+      flushSync();
+      expect(marked(container)).toEqual(["row 2"]);
+    });
+  });
+
+  /**
+   * A key a reader took and has not attached yet survives a moment with nobody listening, and a key a
+   * reader took and never attached to leaves.
+   */
+  describe("the keys it keeps", () => {
+    test("a @compute that lets a key go while a row is taking it", async () => {
+      let table!: Table;
+      class Table extends Component {
+        @state rows = [1, 3].map((id) => ({ id, label: `row ${id}` }));
+        @state selected = 1;
+        @state tick = 0;
+        active = this.use(Active, () => ({ value: this.selected }));
+        @compute get twoOn(): boolean {
+          return this.tick % 2 === 0 ? this.active.is(2) : false;
+        }
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          table = this;
+        }
+        row(row: Row) {
+          const on = this.active.is(row.id) ? "on" : "";
+          const mark = row.id === 2 && this.twoOn ? "!" : "";
+          return (
+            <li key={row.id} className={on}>
+              {row.label}
+              {mark}
+            </li>
+          );
+        }
+        // Only the compute listens to key 2 until row 2 arrives: the render never reads it.
+        @mounted look(): void {
+          void this.twoOn;
+        }
+        render() {
+          return <ul>{list(this.rows, this.row)}</ul>;
+        }
+      }
+      const container = mount(<Table />);
+      // Row 2 takes key 2, then reads the compute, which runs again and lets key 2 go before the row
+      // has attached to it.
+      table.tick++;
+      table.rows = [1, 2, 3].map((id) => ({ id, label: `row ${id}` }));
+      flushSync();
+      await afterTheWork();
+      table.selected = 2;
+      flushSync();
+      expect(marked(container)).toEqual(["row 2"]);
+    });
+
+    test("a row that throws after asking leaves no key behind", async () => {
+      let table!: Table;
+      class Table extends Component {
+        @state rows = rowsOf(2);
+        @state selected = 1;
+        @state broken = false;
+        active = this.use(Active, () => ({ value: this.selected }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          table = this;
+        }
+        row(row: Row) {
+          // A key only the broken row reads: nothing else ever listens to it.
+          const on = this.active.is(this.broken ? row.id + 500 : row.id);
+          if (this.broken) throw new Error("the row broke");
+          return (
+            <li key={row.id} className={on ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return <ul>{list(this.rows, this.row)}</ul>;
+        }
+      }
+      mount(<Table />);
+      const keys = () => (table.active as unknown as { keys: Map<unknown, unknown> }).keys;
+      table.broken = true;
+      table.rows = [{ id: 1, label: "row 1" }];
+      expect(() => flushSync()).toThrow(/the row broke/);
+      table.broken = false;
+      table.rows = [];
+      flushSync();
+      await afterTheWork();
+      expect(keys().size).toBe(0);
+    });
+  });
+
+  test("stops listening when its owner is gone, to a source that outlives it", () => {
+    let page!: Page;
+    let reads = 0;
+    class Child extends Component {
+      active = this.use(Active, () => {
+        reads++;
+        return { value: page.selected };
+      });
+      row(row: Row) {
+        return (
+          <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul>{list(rowsOf(3), this.row)}</ul>;
+      }
+    }
+    class Page extends Component {
+      @state selected = 1;
+      @state shown = true;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        page = this;
+      }
+      render() {
+        return <div>{this.shown ? <Child /> : null}</div>;
+      }
+    }
+    mount(<Page />);
+    page.selected = 2;
+    flushSync();
+    const before = reads;
+    expect(before).toBeGreaterThan(0);
+    page.shown = false;
+    flushSync();
+    page.selected = 3;
+    flushSync();
+    expect(reads).toBe(before);
   });
 });

@@ -20,11 +20,11 @@ import { hasDecorator, heritage } from "./render-reach";
  * Every row reads `selected`, so every row runs again when it changes — a thousand rows for a click
  * that changes the answer of two. `Active` gives each row a signal of its own key instead, and a move
  * from `a` to `b` runs the rows of `a` and `b`. Measured in js-framework-benchmark (select, a row as a
- * method, Ryzen 5 2500U, Chrome 152): 20.9 → 9.1 ms of script.
+ * method, Ryzen 5 2500U, Chrome 152): 21.5 → 9.3 ms of script.
  *
  * ## What it reads
  *
- * An equality — `===`, `!==`, `==`, `!=`, and a `switch` with its `case`s — with the row on one side
+ * A strict equality — `===`, `!==`, and a `switch` with its `case`s — with the row on one side
  * and the component on the other:
  *
  * - **the row**: an expression naming the callback's parameter, or a local made from it
@@ -42,8 +42,8 @@ import { hasDecorator, heritage } from "./render-reach";
  * - **Both sides from the row** (`row.done === true`): nothing shared to move.
  * - **A plain field or `@persist`**: no read of it is recorded, so a change runs nothing either way —
  *   `row-reads-a-plain-field` speaks for that.
- * - **`<`, `>`, `.has()`, `.includes()`**: `Active` answers equality, and a rule with no right answer
- *   is not a rule.
+ * - **`==`, `!=`, `<`, `>`, `.has()`, `.includes()`**: `Active` answers `===`, and a rule with no
+ *   right answer is not a rule.
  * - **A function written inside the row** — a handler runs on a click, not on a render.
  */
 export interface RowComparesASharedValueIssue {
@@ -66,16 +66,13 @@ export interface RowComparesASharedValueIssue {
   column: number;
 }
 
+/**
+ * Strict equality only. `is` answers `===`, so `==` and `!=` have no one right answer here: `"3" == 3`
+ * and `null == undefined` would change meaning under the advice.
+ */
 const EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.EqualsEqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
-  ts.SyntaxKind.EqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
-]);
-
-const NEGATED: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
 ]);
 
 /** Parentheses, `!`, `as` and `satisfies` around an expression, which change nothing it is compared by. */
@@ -112,27 +109,30 @@ function thisRoot(node: ts.Expression): string | undefined {
   }
 }
 
-/** Whether an expression names one of the row's bindings anywhere in it. */
-function namesTheRow(node: ts.Node, row: ReadonlySet<string>): boolean {
+type SymbolOf = (node: ts.Node) => ts.Symbol | undefined;
+
+/**
+ * Whether an expression names one of the row's bindings anywhere in it — by the binding a name
+ * resolves to, so an inner `row` that shadows the parameter is not the row.
+ */
+function namesTheRow(node: ts.Node, row: ReadonlySet<ts.Symbol>, symbolOf: SymbolOf): boolean {
   if (ts.isIdentifier(node)) {
-    const parent = node.parent;
-    // `x.id`'s `id` and `{ id: … }`'s `id` are names of properties, not bindings.
-    if (parent !== undefined && ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
-    if (parent !== undefined && ts.isPropertyAssignment(parent) && parent.name === node) return false;
-    return row.has(node.text);
+    const symbol = symbolOf(node);
+    return symbol !== undefined && row.has(symbol);
   }
   if (ts.isFunctionLike(node)) return false;
-  return ts.forEachChild(node, (child) => namesTheRow(child, row) || undefined) === true;
+  return ts.forEachChild(node, (child) => namesTheRow(child, row, symbolOf) || undefined) === true;
 }
 
-/** Every name a binding pattern binds: `row`, or `id` and `label` in `{ id, label }`. */
-function boundNames(name: ts.BindingName, into: Set<string>): void {
+/** Every binding a name binds: `row`, or `id` and `label` in `{ id, label }`. */
+function boundNames(name: ts.BindingName, into: Set<ts.Symbol>, symbolOf: SymbolOf): void {
   if (ts.isIdentifier(name)) {
-    into.add(name.text);
+    const symbol = symbolOf(name);
+    if (symbol !== undefined) into.add(symbol);
     return;
   }
   for (const element of name.elements) {
-    if (ts.isBindingElement(element)) boundNames(element.name, into);
+    if (ts.isBindingElement(element)) boundNames(element.name, into, symbolOf);
   }
 }
 
@@ -187,9 +187,9 @@ export const rowComparesASharedValue = {
       "signals of `a` and `b`, and those two rows run.\n\n" +
       "`value` is whatever the callback returns: a `@state`, a `@compute`, a prop, a hook's state,\n" +
       "`this.selected?.id`. One `Active` holds one value; two values are two hooks.\n\n" +
-      "The row is a METHOD — `list(this.rows, this.row)`. `Active` hands its new value over by running\n" +
-      "the owner's `render()` once, and a method keeps the list's rows; an inline callback is a new\n" +
-      "function on every render, so every row is built again.\n",
+      "The row is a METHOD — `list(this.rows, this.row)`. Writing the value renders the component, as\n" +
+      "any write of its `@state` does; a method keeps the list's rows through that render, and an\n" +
+      "inline callback is a new function on every render, so every row is built again.\n",
   },
 
   read(file, context) {
@@ -230,9 +230,11 @@ export const rowComparesASharedValue = {
       };
 
       /** `this.<chain>` whose first member moves, and in which the row takes no part. */
-      const shared = (node: ts.Expression, row: ReadonlySet<string>): boolean => {
+      const symbolOf: SymbolOf = (node) => context.resolveLocal(node);
+
+      const shared = (node: ts.Expression, row: ReadonlySet<ts.Symbol>): boolean => {
         const root = thisRoot(node);
-        return root !== undefined && moves(root) && !namesTheRow(node, row);
+        return root !== undefined && moves(root) && !namesTheRow(node, row, symbolOf);
       };
 
       const component = cls.name?.text ?? "(anonymous)";
@@ -248,9 +250,9 @@ export const rowComparesASharedValue = {
         through: string,
         seen: Set<string>,
       ): void => {
-        const row = new Set<string>();
+        const row = new Set<ts.Symbol>();
         params.forEach((param, at) => {
-          if (rowAt.has(at)) boundNames(param.name, row);
+          if (rowAt.has(at)) boundNames(param.name, row, symbolOf);
         });
         if (row.size === 0) return;
 
@@ -270,8 +272,8 @@ export const rowComparesASharedValue = {
         };
 
         const compare = (left: ts.Expression, right: ts.Expression, negated: boolean, at: ts.Node): void => {
-          if (shared(left, row) && namesTheRow(right, row)) report(left, right, negated, at);
-          else if (shared(right, row) && namesTheRow(left, row)) report(right, left, negated, at);
+          if (shared(left, row) && namesTheRow(right, row, symbolOf)) report(left, right, negated, at);
+          else if (shared(right, row) && namesTheRow(left, row, symbolOf)) report(right, left, negated, at);
         };
 
         (function look(node: ts.Node): void {
@@ -279,12 +281,21 @@ export const rowComparesASharedValue = {
           if (node !== body && ts.isFunctionLike(node)) return;
 
           // A local made from the row is the row: `const id = row.id`.
-          if (ts.isVariableDeclaration(node) && node.initializer !== undefined && namesTheRow(node.initializer, row)) {
-            boundNames(node.name, row);
+          if (
+            ts.isVariableDeclaration(node) &&
+            node.initializer !== undefined &&
+            namesTheRow(node.initializer, row, symbolOf)
+          ) {
+            boundNames(node.name, row, symbolOf);
           }
 
           if (ts.isBinaryExpression(node) && EQUALITY.has(node.operatorToken.kind)) {
-            compare(node.left, node.right, NEGATED.has(node.operatorToken.kind), node);
+            compare(
+              node.left,
+              node.right,
+              node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken,
+              node,
+            );
           }
 
           if (ts.isSwitchStatement(node)) {
@@ -305,7 +316,7 @@ export const rowComparesASharedValue = {
             if (signature?.body !== undefined) {
               const at = new Set<number>();
               node.arguments.forEach((argument, index) => {
-                if (namesTheRow(argument, row)) at.add(index);
+                if (namesTheRow(argument, row, symbolOf)) at.add(index);
               });
               const visit = `${name}:${[...at].join(",")}`;
               if (at.size > 0 && !seen.has(visit)) {

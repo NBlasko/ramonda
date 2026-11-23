@@ -26,8 +26,6 @@ describe("a row compares a shared value", () => {
       "Selected.row: this.selected == row.id",
       "EveryEquality.row: this.editing == row.id",
       "EveryEquality.row: this.editing != row.id",
-      "EveryEquality.row: this.editing == row.id",
-      "EveryEquality.row: this.editing != row.id",
       "ThroughAField.row: this.picked?.id == row.id",
       "ThroughAField.row: this.focused.id == row.id",
       "AProp.row: this.props.current == row.id",
