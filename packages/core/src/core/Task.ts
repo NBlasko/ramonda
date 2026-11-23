@@ -5,7 +5,7 @@ import { errorHandler } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
 import { runWatchProps } from "../helpers/watchProps";
-import { OWNED_PROPS_WALKS } from "../helpers/constants";
+import { OWNED_PROPS_WALKS, PROPS_CHECK, PROPS_WALK, type OwnsItsProps } from "../helpers/constants";
 import { notifyComponentUpdate } from "../debug/devtoolsBridge";
 import {
   flushPostCommit,
@@ -143,6 +143,21 @@ function insertTaskInQueue(component: BaseComponent<unknown>) {
   return oldLength;
 }
 
+/**
+ * The hooks of one component that read their own props, brought up to date until none moves anything —
+ * one over another settles once the one below has, whatever order they were declared in — and then
+ * checked, in development. A chain of them declared top first settles one link per pass, so as many
+ * passes as there are hooks, and one to see that nothing moved, are enough.
+ */
+function settleOwnedProps(owned: OwnsItsProps[]): void {
+  for (let pass = 0; pass <= owned.length; pass++) {
+    let moved = false;
+    for (const hook of owned) if (hook[PROPS_WALK]()) moved = true;
+    if (!moved) break;
+  }
+  if (__DEV__) for (const hook of owned) hook[PROPS_CHECK]();
+}
+
 function updateBuild(component: BaseComponent<unknown>) {
   if (component[INTERNAL_HOOKS]) {
     for (const update of component[INTERNAL_HOOKS]) {
@@ -155,8 +170,8 @@ function updateBuild(component: BaseComponent<unknown>) {
   // render below.
   runWatchProps(component);
   // A hook that reads its own props answers a write a `@watchProp` just made — see `OWNED_PROPS_WALKS`.
-  const owned = (component as { [OWNED_PROPS_WALKS]?: (() => void)[] })[OWNED_PROPS_WALKS];
-  if (owned !== undefined) for (const walk of owned) walk();
+  const owned = (component as { [OWNED_PROPS_WALKS]?: OwnsItsProps[] })[OWNED_PROPS_WALKS];
+  if (owned !== undefined) settleOwnedProps(owned);
   componentRuntime.inBuildQueue = false;
 
   // Renders and reconciles its own block. The render lives in there rather than here because a

@@ -1190,6 +1190,53 @@ describe("Active", () => {
       }
     });
 
+    test("is silent for a chain of Actives a @watchProp moves, declared top first", () => {
+      configureDev({ strictRender: true });
+      try {
+        let parent!: { sel: number };
+        class Table extends Component<{ sel: number }> {
+          @state rows = rowsOf(3);
+          @state selected = 1;
+          c = this.use(Active, (self: Table) => ({ value: self.b.is(3) ? 3 : 0 }));
+          b = this.use(Active, (self: Table) => ({ value: self.a.is(3) ? 3 : 0 }));
+          a = this.use(Active, () => ({ value: this.selected }));
+          @watchProp((props: { sel: number }) => props.sel)
+          follow(): void {
+            this.selected = this.props.sel;
+          }
+          row(row: Row) {
+            return (
+              <li key={row.id} className={this.c.is(row.id) ? "on" : ""}>
+                {row.label}
+              </li>
+            );
+          }
+          render() {
+            return <ul>{list(this.rows, this.row)}</ul>;
+          }
+        }
+        class Parent extends Component {
+          @state sel = 1;
+          constructor(...args: ConstructorParameters<typeof Component>) {
+            super(...args);
+            parent = this;
+          }
+          render() {
+            return <Table sel={this.sel} />;
+          }
+        }
+        const container = mount(<Parent />);
+        const codes = reportsDuring(() => {
+          parent.sel = 3;
+          flushSync();
+        });
+        expect(codes).toEqual([]);
+        expect(marked(container)).toEqual(["row 3"]);
+      } finally {
+        configureDev({ strictRender: false });
+      }
+    });
+
     test("reports a plain field moved to an equal object, which `is` tells apart", () => {
       configureDev({ strictRender: true });
       try {
@@ -1224,6 +1271,152 @@ describe("Active", () => {
       } finally {
         configureDev({ strictRender: false });
       }
+    });
+  });
+
+  /**
+   * An effect and its own writes, held against the same effect written with `===`: it does not run
+   * again for what its own write moved, and it goes on following every other source of the value.
+   */
+  describe("an effect that writes what the value is made of", () => {
+    test("goes on following the sources it did not write", () => {
+      const seen: boolean[] = [];
+      let owner!: Owner;
+      class Owner extends Component {
+        @state base = 1;
+        @state offset = 2;
+        active = this.use(Active, () => ({ value: this.base + this.offset }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          owner = this;
+        }
+        @effectLike()
+        follow(): void {
+          seen.push(this.active.is(1));
+          if (this.offset > 0) this.offset = 0;
+        }
+        row(row: Row) {
+          return <li key={row.id}>{this.active.is(row.id) ? "on" : ""}</li>;
+        }
+        render() {
+          return <ul>{list(rowsOf(3), this.row)}</ul>;
+        }
+      }
+      mount(<Owner />);
+      owner.base = 2;
+      flushSync();
+      owner.base = 1;
+      flushSync();
+      // With `this.base + this.offset === 1`: [false, false, true].
+      expect(seen.at(-1)).toBe(true);
+    });
+
+    test("over another Active, does not run again for what its write moved", () => {
+      let runs = 0;
+      class Owner extends Component {
+        @state selected = 1;
+        a = this.use(Active, () => ({ value: this.selected }));
+        b = this.use(Active, (self: Owner) => ({ value: self.a.is(1) ? 1 : 0 }));
+        @effectLike()
+        toggle(): void {
+          runs++;
+          this.selected = this.b.is(1) ? 2 : 1;
+        }
+        row(row: Row) {
+          return <li key={row.id}>{this.a.is(row.id) && this.b.is(0) ? "on" : ""}</li>;
+        }
+        render() {
+          return <ul>{list(rowsOf(3), this.row)}</ul>;
+        }
+      }
+      const codes = reportsDuring(() => {
+        mount(<Owner />);
+        flushSync();
+      });
+      expect(runs).toBe(1);
+      expect(codes).toEqual([]);
+    });
+
+    test("that writes and then asks does not depend on the answer, and leaves a later write alone", () => {
+      let runs = 0;
+      let owner!: Owner;
+      class Owner extends Component {
+        @state selected = 0;
+        active = this.use(Active, () => ({ value: this.selected }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          owner = this;
+        }
+        @effectLike()
+        pick(): void {
+          runs++;
+          this.selected = 2;
+          void this.active.is(2);
+        }
+        row(row: Row) {
+          return <li key={row.id}>{this.active.is(row.id) ? "on" : ""}</li>;
+        }
+        render() {
+          return <ul>{list(rowsOf(3), this.row)}</ul>;
+        }
+      }
+      mount(<Owner />);
+      owner.selected = 3;
+      flushSync();
+      // With `this.selected = 2; this.selected === 2`: one run, and the handler's 3 stays.
+      expect(runs).toBe(1);
+      expect(owner.selected).toBe(3);
+    });
+
+    /**
+     * The same effect, and a write of the other source by someone else before the keys move — a
+     * parent's `@mounted`, then a parent's effect, both after the child's effect in the same commit. The
+     * move is not the effect's alone, so it runs again, as it would with `===`.
+     */
+    test.each(["@mounted", "an effect"])("runs again when %s also wrote a source before the keys moved", (by) => {
+      const seen: boolean[] = [];
+      const holder = { owner: undefined as unknown as Owner };
+      class Owner extends Component {
+        @state base = 3;
+        @state offset = 2;
+        active = this.use(Active, () => ({ value: this.base + this.offset }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          holder.owner = this;
+        }
+        @effectLike()
+        follow(): void {
+          seen.push(this.active.is(1));
+          if (this.offset > 0) this.offset = 0;
+        }
+        row(row: Row) {
+          return <li key={row.id}>{this.active.is(row.id) ? "on" : ""}</li>;
+        }
+        render() {
+          return <ul>{list(rowsOf(3), this.row)}</ul>;
+        }
+      }
+      class ByMount extends Component {
+        @mounted ready(): void {
+          holder.owner.base = 1;
+        }
+        render() {
+          return <Owner />;
+        }
+      }
+      class ByEffect extends Component {
+        @effectLike()
+        write(): void {
+          holder.owner.base = 1;
+        }
+        render() {
+          return <Owner />;
+        }
+      }
+      mount(by === "@mounted" ? <ByMount /> : <ByEffect />);
+      flushSync();
+      // With `this.base + this.offset === 1`: [false, true] — the effect depends on `base`.
+      expect(seen).toEqual([false, true]);
     });
   });
 });

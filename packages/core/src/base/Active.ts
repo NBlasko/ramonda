@@ -1,16 +1,22 @@
 import { Hook } from "./Hook";
-import { destroyed } from "./decorators";
 import { State } from "../reactivity/State";
 import { reactivityScope, trackerContainer } from "../reactivity/tracker";
-import { attach, detach, OWNS_ITS_PROPS, PROPS_SOURCE, PROPS_WALK } from "../helpers/constants";
+import type { Effect } from "../reactivity/effect";
+import { attach, detach, PROPS_CHECK, PROPS_SOURCE, PROPS_WALK } from "../helpers/constants";
 import { createId } from "../helpers/createId";
 import { ownerRuntime } from "../core/renderEnv";
 import { queueAfterCommit } from "../core/commit";
-import { GLOBAL_RUNTIME, HOOK_RUNTIME } from "../core/runtime";
+import { GLOBAL_RUNTIME, HOOK_RUNTIME, addTo } from "../core/runtime";
 import { computePhase } from "../debug/renderPhase";
 import { diagnose } from "../debug/diagnostics";
 import { isStrictRender } from "../debug/renderStability";
 import { displayName } from "../helpers/utils";
+
+/**
+ * While an `Active` moves its keys for a move one effect's write caused: that effect. An `Active` over
+ * this one, written by the move, takes it as its writer — see `written`.
+ */
+let settlingFor: Effect | undefined;
 
 /** What `Active` is given: the one value the rows compare their keys with. */
 export interface ActiveProps {
@@ -94,8 +100,7 @@ class KeySignal extends State<boolean> {
  * a child takes the answer as a prop (`on={this.active.is(row.id)}`), not the hook.
  */
 export class Active extends Hook<ActiveProps> {
-  /** See `OWNS_ITS_PROPS`: `use()` hands this hook its callback and builds no props for it. */
-  static readonly [OWNS_ITS_PROPS] = true;
+  /** See `PROPS_SOURCE`: `use()` hands this hook its callback and builds no props for it. */
   declare readonly [PROPS_SOURCE]: () => ActiveProps;
 
   private readonly keys = new Map<unknown, KeySignal>();
@@ -110,6 +115,10 @@ export class Active extends Hook<ActiveProps> {
   private readonly listener = { id: createId(), onChange: () => this.written() };
   /** Keys nothing listened to, looked at again once the commit is over — see `KeySignal`. */
   private quiet: Set<KeySignal> | undefined = undefined;
+  /** The effects that wrote a source since the value was last read — see `written`. */
+  private writers: Set<Effect> | undefined = undefined;
+  /** Whether something other than an effect wrote a source since the value was last read. */
+  private othersWrote = false;
 
   /** Whether the value is `key`, read so that only a change of this answer runs the reader again. */
   is(key: unknown): boolean {
@@ -127,33 +136,51 @@ export class Active extends Hook<ActiveProps> {
       // A reader that never attaches — one that throws before it is done — leaves it unheard.
       this.unheard(signal);
     }
+    // An effect that has already written what the value is made of, in this run, does not depend on
+    // the answer that write gives — as it does not depend on a signal it wrote itself.
+    const effect = reactivityScope.currentEffect;
+    if (effect !== null && effect.mutated.size > 0) {
+      for (const source of this.sources ?? []) {
+        if (effect.mutated.has(source)) {
+          effect.mutated.add(signal);
+          break;
+        }
+      }
+    }
     return signal.get();
   }
 
-  /** On the owner's update walk: bring the keys up to date before the owner's rows run. */
   /**
-   * On the owner's update: bring the keys up to date before the owner's rows run. `last` is the call
-   * after the owner's `@watchProp`s, when every `Active` of the owner has settled — the one place a
-   * value read afresh can be held against the one the keys are set for.
+   * On the owner's update: bring the keys up to date before the owner's rows run. Called on the walk
+   * where another hook's props are rebuilt, and after the owner's `@watchProp`s until none is stale.
+   * Returns whether it moved anything, which may have made an `Active` over this one stale.
    */
-  [PROPS_WALK](last: boolean): void {
-    if (this.gone || this.sources === undefined) return;
-    if (this.stale) this.settle();
-    else if (__DEV__ && last && isStrictRender()) {
-      // RMD027, as for any hook's props: nothing it reads moved, so a different answer now means the
-      // callback reads something no signal backs, and the keys hold a value the app has moved past.
-      // Compared as `is` compares — an equal object is a different key.
+  [PROPS_WALK](): boolean {
+    if (this.gone || this.sources === undefined || !this.stale) return false;
+    this.settle();
+    return true;
+  }
+
+  /**
+   * RMD027, as for any hook's props, once every `Active` of the owner has settled: nothing the callback
+   * reads moved, so a different answer now means it reads something no signal backs, and the keys hold
+   * a value the app has moved past. Compared as `is` compares — an equal object is a different key.
+   */
+  [PROPS_CHECK](): void {
+    // The whole body inside `if (__DEV__)`, not an early return: esbuild keeps what follows a return as
+    // reachable, and `diagnose` with every diagnostic's text would ship in production — see `buildProps`.
+    if (__DEV__) {
+      if (this.gone || this.sources === undefined || !isStrictRender()) return;
       const fresh = this.read(undefined);
-      if (fresh !== this.current && !(fresh !== fresh && this.current !== this.current)) {
-        const owner = `${displayName(this[GLOBAL_RUNTIME].owner)} → Active`;
-        diagnose(
-          "RMD027",
-          `${owner}:value`,
-          `\`${owner}\` has a props callback whose \`value\` came out different when nothing it reads had changed.\n` +
-            "The keys are set for the value the callback gave when one of the signals it reads last moved, so the rows are showing a value the app has already moved past. Something feeding `value` is not reactive, so nothing told the hook it changed.",
-          { cached: this.current, fresh },
-        );
-      }
+      if (fresh === this.current || (fresh !== fresh && this.current !== this.current)) return;
+      const owner = `${displayName(this[GLOBAL_RUNTIME].owner)} → Active`;
+      diagnose(
+        "RMD027",
+        `${owner}:value`,
+        `\`${owner}\` has a props callback whose \`value\` came out different when nothing it reads had changed.\n` +
+          "The keys are set for the value the callback gave when one of the signals it reads last moved, so the rows are showing a value the app has already moved past. Something feeding `value` is not reactive, so nothing told the hook it changed.",
+        { cached: this.current, fresh },
+      );
     }
   }
 
@@ -194,14 +221,12 @@ export class Active extends Hook<ActiveProps> {
    * the rows, and the next write finds the value settled and asks again.
    */
   private written(): void {
-    // An effect that wrote what the value is made of does not run again for the keys that write moves,
-    // as it does not for a signal it wrote itself.
-    const effect = reactivityScope.currentEffect;
-    if (effect !== null) {
-      for (const signal of effect.deps) {
-        if (signal instanceof KeySignal && this.keys.get(signal.key) === signal) effect.mutated.add(signal);
-      }
-    }
+    // Who made the write: an effect, an effect an `Active` below this one heard, or anything else.
+    const by = reactivityScope.currentEffect ?? null;
+    const inherited = settlingFor;
+    if (by !== null) (this.writers ??= new Set()).add(by);
+    else if (inherited !== undefined) (this.writers ??= new Set()).add(inherited);
+    else this.othersWrote = true;
     if (this.stale || this.gone) return;
     this.stale = true;
     queueAfterCommit(this.late);
@@ -215,6 +240,12 @@ export class Active extends Hook<ActiveProps> {
 
   /** Reads the callback again and moves the two keys whose answer changed. */
   private settle(): void {
+    // The one effect this move answers, when one effect's write is the whole of it.
+    const writers = this.writers;
+    const sole = !this.othersWrote && writers?.size === 1 ? writers.values().next().value : undefined;
+    this.writers = undefined;
+    this.othersWrote = false;
+
     const before = this.current;
     this.listen();
     const next = this.current;
@@ -223,14 +254,21 @@ export class Active extends Hook<ActiveProps> {
     // `@compute` that asked a stale `is` did not write these, and goes on following them.
     const effect = reactivityScope.currentEffect;
     const computing = __DEV__ ? computePhase.label : undefined;
+    const outer = settlingFor;
+    // An effect does not run again for what its own write moved, as it does not for a signal it wrote
+    // — here, and in any `Active` over this one that the move reaches.
+    const waiting = sole?.shouldRebuild;
     reactivityScope.currentEffect = null;
+    settlingFor = sole;
     if (__DEV__) computePhase.label = undefined;
     try {
       this.keys.get(before)?.set(false);
       this.keys.get(next)?.set(true);
     } finally {
       reactivityScope.currentEffect = effect;
+      settlingFor = outer;
       if (__DEV__) computePhase.label = computing;
+      if (sole !== undefined && waiting === false) sole.shouldRebuild = sole.alwaysRebuild;
     }
   }
 
@@ -252,8 +290,14 @@ export class Active extends Hook<ActiveProps> {
     }
   }
 
-  @destroyed
-  protected stop(): void {
+  constructor(...args: ConstructorParameters<typeof Hook<ActiveProps>>) {
+    super(...args);
+    // Torn down with its owner's reactive state, as a hook's props cache is. Registered here rather than
+    // with `@destroyed`, so a bundle that never uses `Active` leaves the class out.
+    addTo(this[GLOBAL_RUNTIME], "clearReactives", this.stop);
+  }
+
+  private stop(): void {
     this.gone = true;
     if (this.sources !== undefined) for (const signal of this.sources) signal[detach](this.listener.id);
     this.sources = undefined;
