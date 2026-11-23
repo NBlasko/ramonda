@@ -110,6 +110,7 @@ import { oneProviderPerComponent } from "./one-provider-per-component";
 import { lensPathThroughAGap } from "./lens-path-through-a-gap";
 import { unexposedEnvRead } from "./unexposed-env-read";
 import { rowReadsAPlainField } from "./row-reads-a-plain-field";
+import { rowComparesASharedValue } from "./row-compares-a-shared-value";
 import { serverEnvInSharedCode } from "./server-env-in-shared-code";
 
 export type {
@@ -290,6 +291,10 @@ export { unexposedEnvRead, type UnexposedEnvReadIssue } from "./unexposed-env-re
 export { computeTakesNoArguments, type ComputeTakesNoArgumentsIssue } from "./compute-takes-no-arguments";
 export { markupHelperInRender, type MarkupHelperInRenderIssue } from "./markup-helper-in-render";
 export { rowReadsAPlainField, type RowReadsAPlainFieldIssue } from "./row-reads-a-plain-field";
+export {
+  rowComparesASharedValue,
+  type RowComparesASharedValueIssue,
+} from "./row-compares-a-shared-value";
 export { serverEnvInSharedCode, type ServerEnvInSharedCodeIssue } from "./server-env-in-shared-code";
 export { clientOnlyBecause, isServerOnly } from "./lifecycle-env";
 export { contextHalfOf, type ContextHalf } from "./context-pair";
@@ -352,6 +357,7 @@ export const MODULE_RULES = [
   resetTheModelDoesNotHear,
   unexposedEnvRead,
   rowReadsAPlainField,
+  rowComparesASharedValue,
   devGuardAsAnExpression,
   lensPathThroughAGap,
 ] as const;

@@ -52,6 +52,7 @@ package not added at the start is installed like any other, later.
 | [`@StableProps(...names)`](/reference/decorators/StableProps) | Declares which props are values, so a caller writes the plain literal. On a hook and on a component alike. [Writing a hook](/hooks/writing#when-a-value-in-the-bag-should-keep-its-identity) · [A prop that is a value](/concepts/props#a-prop-that-is-a-value) |
 | `Head` | Per-page `<title>` and `<meta>`. [Head and metadata](/ssr/head) |
 | `Timeout` / `Interval` | A scheduled call the app starts and the framework clears: `this.use(Timeout, () => ({ run }))`, then `start(ms)` and `stop()`. One instance is one timer; `start` returns whether it started, and teardown clears it. [Timers](/concepts/timers#a-timer-that-starts-when-you-say-timeout-and-interval) |
+| `Active` | Which row is the active one: `this.use(Active, () => ({ value: this.selected }))`, then `this.active.is(row.id)` in the row. A change runs the rows whose answer changed. [The active row](/lists#the-active-row) |
 | `Listener` | A DOM listener the app arms and the framework removes: `this.use(Listener, () => ({ on: "document", type: "keydown", run }))`, then `listen()` and `stop()`. The target is named — `"window"`, `"document"` or a function — so a server render has nothing to evaluate. One instance is one listener, and teardown removes it. |
 | `EventOn<T, E>` | The type to annotate a handler with when it reads a field off its OWN element: `onChange(e: EventOn<HTMLInputElement>)`, passed as `onchange={this.onChange}`. `currentTarget` is the element the listener is attached to; `target` is deliberately left as `EventTarget \| null`, because for anything that bubbles it is a descendant. |
 | `Portal` | Renders a subtree into a DOM target elsewhere — e.g. `document.head`. [Portal](/composition/portal) |
@@ -161,7 +162,7 @@ All 41, grouped by what they belong to. The server and per-request ones are expl
 
 **Hooks and options** — `HookMeta` · `HeadOptions` · `MetaTag` · `LinkTag` · `PortalProps` · `PortalTarget` · `Each` · `ItemRender` · `ItemComponent` · `Identity` ·
 `AsyncLoadProps` · `AsyncLoadFailure` · `Lazy` · `ContextOptions` · `ErrorBoundaryFallbackProps` · `SelectProps` · `TextAreaProps` ·
-`ListenerProps` · `ScheduledProps`
+`ListenerProps` · `ScheduledProps` · `ActiveProps`
 
 **Refs and subscriptions** — `RefCallback` · `RefTarget` · `SubscriptionOwner` · `Disconnect`
 
@@ -506,12 +507,12 @@ Every rule publishes its own issue shape, named for the rule: `AccessKeyIssue`,
 `PositiveTabIndexIssue`, `PresentationRoleOnFocusableIssue`, `PropsWrittenByTheReceiverIssue`,
 `RefBuiltWhereItCannotBeKeptIssue`, `ReferenceToAnIdThatIsNotThereIssue`, `RegionWithNoNameIssue`,
 `ResetTheModelDoesNotHearIssue`, `RoleMissingRequiredAriaIssue`, `RoleTakesNoNameIssue`,
-`RoleThatFightsTheTagIssue`, `RowReadsAPlainFieldIssue`, `RowWithoutAKeyIssue`,
-`ServerEnvInSharedCodeIssue`, `StateMutatedInPlaceIssue`, `StateWrittenWhileRenderingIssue`,
-`TableWithNoHeadersIssue`, `TagNeedsItsParentIssue`, `UnexposedEnvReadIssue`,
-`UnguardedAsyncLifecycleIssue`, `UnkeyableMemoizedArgumentIssue`, `UnknownAriaAttributeIssue`,
-`UnknownHookOptionIssue`, `UnknownRoleIssue`, `UnnamedFrameIssue`, `UnnamedImageIssue`,
-`UnserializableStateIssue`, `UnsplittableImportIssue`, `UnwatchedFieldIssue`,
+`RoleThatFightsTheTagIssue`, `RowComparesASharedValueIssue`, `RowReadsAPlainFieldIssue`,
+`RowWithoutAKeyIssue`, `ServerEnvInSharedCodeIssue`, `StateMutatedInPlaceIssue`,
+`StateWrittenWhileRenderingIssue`, `TableWithNoHeadersIssue`, `TagNeedsItsParentIssue`,
+`UnexposedEnvReadIssue`, `UnguardedAsyncLifecycleIssue`, `UnkeyableMemoizedArgumentIssue`,
+`UnknownAriaAttributeIssue`, `UnknownHookOptionIssue`, `UnknownRoleIssue`, `UnnamedFrameIssue`,
+`UnnamedImageIssue`, `UnserializableStateIssue`, `UnsplittableImportIssue`, `UnwatchedFieldIssue`,
 `WatchOfAPropThatIsNotThereIssue`.
 
 [issues:end]: #

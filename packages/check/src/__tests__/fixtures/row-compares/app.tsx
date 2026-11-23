@@ -1,0 +1,323 @@
+import { Component, compute, createContext, list, persist, state } from "@ramonda/core";
+
+interface Row {
+  id: number;
+  label: string;
+  done: boolean;
+}
+
+declare class Navigator {
+  path: string;
+}
+
+/** Core's `Active`, as far as this fixture needs it. */
+declare class Active {
+  is(key: unknown): boolean;
+}
+
+// ---------------------------------------------------------------- reported
+
+/** The shape itself. */
+export class Selected extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Reversed, and every equality: `!==`, `==`, `!=`. */
+export class EveryEquality extends Component {
+  @state rows: Row[] = [];
+  @state editing = 0;
+  row(row: Row) {
+    return (
+      <li
+        data-a={row.id === this.editing}
+        data-b={this.editing !== row.id}
+        data-c={this.editing == row.id}
+        data-d={row.id != this.editing}
+      >
+        {row.label}
+      </li>
+    );
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A field of an object: `this.picked?.id`, and `this.picked.id`. */
+export class ThroughAField extends Component {
+  @state rows: Row[] = [];
+  @state picked: Row | undefined = undefined;
+  @state focused: Row = { id: 0, label: "", done: false };
+  row(row: Row) {
+    return (
+      <li data-a={this.picked?.id === row.id} data-b={this.focused.id === row.id}>
+        {row.label}
+      </li>
+    );
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A prop of the component. */
+export class AProp extends Component<{ current: number }> {
+  @state rows: Row[] = [];
+  row(row: Row) {
+    return <li className={this.props.current === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A `@compute` and a getter. */
+export class ComputeAndGetter extends Component {
+  @state rows: Row[] = [];
+  @state picked: Row | undefined = undefined;
+  @compute get pickedId() {
+    return this.picked?.id;
+  }
+  get firstId() {
+    return this.rows[0]?.id;
+  }
+  row(row: Row) {
+    return (
+      <li data-a={this.pickedId === row.id} data-b={this.firstId === row.id}>
+        {row.label}
+      </li>
+    );
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A hook's state: the active link of a menu. */
+export class AHook extends Component {
+  @state rows: Row[] = [];
+  route = this.use(Navigator) as Navigator;
+  row(row: Row) {
+    return <li className={this.route.path === row.label ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A local made from the row, and a destructured parameter. */
+export class ThroughALocal extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row({ id, label }: Row) {
+    const key = id;
+    return <li className={this.selected === key ? "on" : ""}>{label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A method of the class that the row is handed to. */
+export class ThroughAMethod extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  isSelected(id: number) {
+    return this.selected === id;
+  }
+  row(row: Row) {
+    return <li className={this.isSelected(row.id) ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A `switch` over the row, with the component's value in a `case`. */
+export class InASwitch extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    switch (row.id) {
+      case this.selected:
+        return <li className="on">{row.label}</li>;
+      default:
+        return <li>{row.label}</li>;
+    }
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** An inline callback: reported, and told to become a method. */
+export class Inline extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  render() {
+    return (
+      <ul>
+        {list(this.rows, (row: Row) => (
+          <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>
+        ))}
+      </ul>
+    );
+  }
+}
+
+/** Two lists built by one row: one comparison, one report. */
+export class TwoListsOneRow extends Component {
+  @state rows: Row[] = [];
+  @state done: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return (
+      <div>
+        <ul>{list(this.rows, this.row)}</ul>
+        <ul>{list(this.done, this.row)}</ul>
+      </div>
+    );
+  }
+}
+
+/** A class-field arrow as the row, and a row inherited from a base. */
+export class ArrowRow extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row = (row: Row) => <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+class TableBase extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+}
+export class FromABase extends TableBase {
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+// ---------------------------------------------------------------- not reported
+
+/** The fix. */
+export class WithActive extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  active = this.use(Active, () => ({ value: this.selected })) as Active;
+  row(row: Row) {
+    return <li className={this.active.is(row.id) ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** The row takes no part: one answer for every row. */
+export class RowTakesNoPart extends Component {
+  @state rows: Row[] = [];
+  @state mode = "view";
+  row(row: Row) {
+    return <li className={this.mode === "edit" ? "editing" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Both sides from the row. */
+export class BothFromTheRow extends Component {
+  @state rows: Row[] = [];
+  row(row: Row) {
+    return <li className={row.done === true ? "done" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A plain field and `@persist`: nothing records the read, so a change runs nothing either way. */
+export class NothingRecorded extends Component {
+  @state rows: Row[] = [];
+  limit = 3;
+  @persist seen = 0;
+  row(row: Row) {
+    return (
+      <li data-a={this.limit === row.id} data-b={this.seen === row.id}>
+        {row.label}
+      </li>
+    );
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Order, a set, a call: `Active` answers equality only. */
+export class NotEquality extends Component {
+  @state rows: Row[] = [];
+  @state rating = 0;
+  @state chosen: number[] = [];
+  row(row: Row) {
+    return (
+      <li data-a={row.id <= this.rating} data-b={this.chosen.includes(row.id)}>
+        {row.label}
+      </li>
+    );
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** In `render()`, outside a row: it runs once. */
+export class OutsideARow extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  render() {
+    return <p>{this.selected === this.rows[0]?.id ? "first" : "other"}</p>;
+  }
+}
+
+/** A handler written inside the row runs on a click, not on a render. */
+export class InAHandler extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  pick(row: Row) {
+    return () => {
+      if (this.selected === row.id) this.selected = 0;
+    };
+  }
+  row(row: Row) {
+    return <li onclick={() => (this.selected === row.id ? undefined : this.pick(row))}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Another core function is not a row builder. */
+export class OtherCoreCall extends Component {
+  @state selected = 0;
+  pair = createContext({ n: 0 }, this.row);
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>rows</ul>;
+  }
+}

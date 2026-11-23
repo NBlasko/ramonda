@@ -1,4 +1,4 @@
-import { Component, list, state } from "@ramonda/core";
+import { Active, Component, list, state } from "@ramonda/core";
 import type { RamondaNode, VNode } from "@ramonda/core";
 import { Router, RouteOutlet } from "@ramonda/router";
 import { Navigator, Link } from "@ramonda/router";
@@ -13,6 +13,7 @@ interface SidebarProps {
 
 class Sidebar extends Component<SidebarProps> {
   route = this.use(Navigator);
+  private active = this.use(Active, () => ({ value: this.route.pathname }));
 
   /**
    * On mobile the sidebar is a drawer over the page, so a followed link has to
@@ -31,7 +32,7 @@ class Sidebar extends Component<SidebarProps> {
   renderPage(page: (typeof pages)[number]): VNode {
     return (
       <li>
-        <Link href={page.path} className={this.route.pathname === page.path ? "link active" : "link"}>
+        <Link href={page.path} className={this.active.is(page.path) ? "link active" : "link"}>
           {page.title}
         </Link>
       </li>

@@ -160,6 +160,66 @@ were bypassed. **If what you want is an array of values rather than a rendered l
 that is `.map()`** — and `.map()` is a perfectly good way to render one too, as long
 as you give the rows a key.
 
+## The active row
+
+A row that compares its key with one value of the component — the selected row, the open panel, the page a
+menu is showing — reads that value through `Active`:
+
+```tsx
+import { Active, Component, list, state } from "@ramonda/core";
+
+class Board extends Component {
+  @state tasks: Task[] = [];
+  @state selected = "";
+  private active = this.use(Active, () => ({ value: this.selected }));
+
+  row(task: Task) {
+    return <li className={this.active.is(task.id) ? "selected" : ""}>{task.title}</li>;
+  }
+
+  render() {
+    return <ul>{list(this.tasks, this.row)}</ul>;
+  }
+}
+```
+
+`this.active.is(task.id)` answers what `this.selected === task.id` answers. Each row reads a signal of its
+own key, so a move of `selected` from one task to another runs two rows: the one it left and the one it
+reached. Written as `this.selected === task.id`, every row reads `selected`, and every row runs again. In
+js-framework-benchmark's table of 1,000 rows, a click that selects a row takes 9.1 ms of script with
+`Active` and 20.9 ms with the comparison written out.
+
+`value` is whatever the callback returns: a `@state`, a `@compute`, a prop, a hook's state such as the
+router's path, or a field of an object (`this.selected?.id`). One `Active` holds one value, so a row that
+shows a selected task and an open one uses two. A read that nothing records — an event handler, a server
+render — compares, and keeps nothing.
+
+`Active` hands its new value over by running the component's `render()` once. A row written as a method
+keeps its rows through that render, which is why the row above is a method.
+
+**`ramonda-check` reports the comparison written out in a row**, as `row-compares-a-shared-value`:
+
+```tsx expect-report:row-compares-a-shared-value
+import { Component, list, state } from "@ramonda/core";
+
+class Board extends Component {
+  @state tasks: Task[] = [];
+  @state selected = "";
+
+  row(task: Task) {
+    return <li className={this.selected === task.id ? "selected" : ""}>{task.title}</li>;
+  }
+
+  render() {
+    return <ul>{list(this.tasks, this.row)}</ul>;
+  }
+}
+```
+
+It reads `===`, `!==`, `==`, `!=` and a `switch`, with the row on one side and the component on the
+other, and follows the row into a method of the same class it is handed to. An order (`star <=
+this.rating`) or a set (`this.chosen.has(task.id)`) is a different question, and it reads neither.
+
 ## It's a function, not a `<List>` tag
 
 A list is not a component: it has no state, no lifecycle, and nothing of its own to be. So `list()`

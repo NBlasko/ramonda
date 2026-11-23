@@ -128,6 +128,11 @@ export class State<T> {
     }
   }
 
+  /** Whether anything listens to this signal now. */
+  get heard(): boolean {
+    return this._listener !== undefined || (this._listeners !== undefined && this._listeners.size > 0);
+  }
+
   get(): T {
     // Records this read against the effect or the tracker that is running, if
     // either is — see trackDependency, which a @compute calls too so that a
