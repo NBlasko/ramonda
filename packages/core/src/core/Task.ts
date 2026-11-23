@@ -5,6 +5,7 @@ import { errorHandler } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
 import { runWatchProps } from "../helpers/watchProps";
+import { OWNED_PROPS_WALKS } from "../helpers/constants";
 import { notifyComponentUpdate } from "../debug/devtoolsBridge";
 import {
   flushPostCommit,
@@ -153,6 +154,9 @@ function updateBuild(component: BaseComponent<unknown>) {
   // callback from scheduling a second pass, and lets its new value land in the
   // render below.
   runWatchProps(component);
+  // A hook that reads its own props answers a write a `@watchProp` just made — see `OWNED_PROPS_WALKS`.
+  const owned = (component as { [OWNED_PROPS_WALKS]?: (() => void)[] })[OWNED_PROPS_WALKS];
+  if (owned !== undefined) for (const walk of owned) walk();
   componentRuntime.inBuildQueue = false;
 
   // Renders and reconciles its own block. The render lives in there rather than here because a

@@ -20,7 +20,7 @@ import { hasDecorator, heritage } from "./render-reach";
  * Every row reads `selected`, so every row runs again when it changes — a thousand rows for a click
  * that changes the answer of two. `Active` gives each row a signal of its own key instead, and a move
  * from `a` to `b` runs the rows of `a` and `b`. Measured in js-framework-benchmark (select, a row as a
- * method, Ryzen 5 2500U, Chrome 152): 21.5 → 9.3 ms of script.
+ * method, Ryzen 5 2500U, Chrome 152): 21.3 → 9.6 ms of script.
  *
  * ## What it reads
  *
@@ -31,7 +31,8 @@ import { hasDecorator, heritage } from "./render-reach";
  *   (`const id = row.id`);
  * - **the component**: a chain off `this` with no call in it — `this.selected`, `this.selected?.id`,
  *   `this.props.current` — whose first member is something a change of can run the row: `@state`,
- *   `@compute`, a getter, `props`, or a hook (`this.route.path`, a hook's own state).
+ *   `@compute`, `props`, a hook (`this.route.path`, a hook's own state), or a getter that reads one of
+ *   them.
  *
  * The row is followed into a method of the same class it is handed to: `this.isSelected(row.id)`
  * whose body compares its parameter is the same comparison.
@@ -205,12 +206,31 @@ export const rowComparesASharedValue = {
         }
       }
 
-      /** Whether a change of `this.<name>` can run a row that read it. */
-      const moves = (name: string): boolean => {
+      /**
+       * Whether a change of `this.<name>` can run a row that read it. A getter can when it reads a member
+       * that can — a getter over a plain field or a constant has nothing to change.
+       */
+      const moves = (name: string, seen: Set<string> = new Set()): boolean => {
         if (name === "props") return true;
+        if (seen.has(name)) return false;
+        seen.add(name);
         const member = members.get(name);
         if (member === undefined) return false;
-        if (ts.isGetAccessorDeclaration(member)) return true;
+        if (ts.isGetAccessorDeclaration(member)) {
+          if (hasDecorator(member, "compute", context.resolve)) return true;
+          let found = false;
+          (function look(node: ts.Node): void {
+            if (found) return;
+            const root =
+              ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? thisRoot(node) : undefined;
+            if (root !== undefined && moves(root, seen)) {
+              found = true;
+              return;
+            }
+            ts.forEachChild(node, look);
+          })(member.body ?? member);
+          return found;
+        }
         if (hasDecorator(member, "state", context.resolve) || hasDecorator(member, "compute", context.resolve)) {
           return true;
         }

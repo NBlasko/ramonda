@@ -67,12 +67,21 @@ export const IS_LIST = Symbol("isList");
 export const STABLE_PROPS = Symbol("stableProps");
 /**
  * On a hook class: the hook reads its props callback itself, when and as often as it needs it, and
- * nothing else runs it. `use()` then builds no props for it and leaves it off its owner's walk, and
- * hands the callback over under `PROPS_SOURCE`. Internal — `Active` is the one hook that does this.
+ * nothing else runs it. `use()` then builds no props for it, hands the callback over under
+ * `PROPS_SOURCE`, and calls `PROPS_WALK` on the owner's update walk where it would have rebuilt them.
+ * Internal — `Active` is the one hook that does this.
  */
 export const OWNS_ITS_PROPS = Symbol("ownsItsProps");
 /** Where `use()` puts the props callback of a hook that `OWNS_ITS_PROPS`. */
 export const PROPS_SOURCE = Symbol("propsSource");
+/** What the owner's update walk calls on a hook that `OWNS_ITS_PROPS`, where another hook's props are rebuilt. */
+export const PROPS_WALK = Symbol("propsWalk");
+/**
+ * On a component: the `PROPS_WALK` of every hook in it that `OWNS_ITS_PROPS`, called again after its
+ * `@watchProp`s and before its render — a write a `@watchProp` makes is answered in the render it lands
+ * in. Absent on a component that has no such hook.
+ */
+export const OWNED_PROPS_WALKS = Symbol("ownedPropsWalks");
 /**
  * Marks a children array the framework built rather than the app.
  *

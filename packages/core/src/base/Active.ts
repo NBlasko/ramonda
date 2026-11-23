@@ -1,10 +1,12 @@
 import { Hook } from "./Hook";
 import { destroyed } from "./decorators";
 import { State } from "../reactivity/State";
-import { computeScope, reactivityScope, trackerContainer } from "../reactivity/tracker";
-import { attach, detach, OWNS_ITS_PROPS, PROPS_SOURCE } from "../helpers/constants";
+import { reactivityScope, trackerContainer } from "../reactivity/tracker";
+import { attach, detach, OWNS_ITS_PROPS, PROPS_SOURCE, PROPS_WALK } from "../helpers/constants";
 import { createId } from "../helpers/createId";
 import { ownerRuntime } from "../core/renderEnv";
+import { queueAfterCommit } from "../core/commit";
+import { HOOK_RUNTIME } from "../core/runtime";
 
 /** What `Active` is given: the one value the rows compare their keys with. */
 export interface ActiveProps {
@@ -14,8 +16,8 @@ export interface ActiveProps {
 /**
  * The signal one key is read through: `true` while the value is that key.
  *
- * When nothing listens to it any more it is handed to its `Active` to look at again once the current
- * work is over — a reader that took it and has not attached yet attaches before then.
+ * When nothing listens to it any more it is looked at again once the commit is over — a reader
+ * that took it and has not attached yet has attached by then.
  */
 class KeySignal extends State<boolean> {
   constructor(
@@ -60,12 +62,21 @@ class KeySignal extends State<boolean> {
  * state, a field of an object (`this.selected?.id`) — and the comparison is `===`, so `is(NaN)` is
  * `false`.
  *
- * ## The hook reads the callback itself
+ * ## When the answer moves
  *
- * It listens to the signals the callback reads, and the moment one of them is written it reads the
- * callback again and moves the two keys — in the write itself, before anything else runs. So a
- * handler that writes `selected` and then asks `is` gets the new answer, and so does every
- * `@watchProp`, hook and row after it.
+ * A write to anything the callback read marks the value stale and asks for the owner's update, as a
+ * write of the owner's own `@state` does. The callback is read again at the start of that update —
+ * where another hook's props are rebuilt, before the owner's rows — and once more after the owner's
+ * `@watchProp`s, for a write one of them made; the two keys move there.
+ * Nothing is read inside the write itself, so a handler that writes several fields one after another
+ * is never asked for a value halfway through, and every `@compute` and `@memoized` on the way has
+ * heard the write by the time it is read.
+ *
+ * Every `is` sees the value as it is now. One that something records, asked while the value is stale,
+ * reads the callback and moves the keys first; one that nothing records — an event handler, a server
+ * render — reads the callback and compares, and keeps nothing. A `@compute` that has already asked
+ * answers from its cache until the keys move, at the owner's update — the same moment a hook's props
+ * take a write.
  *
  * Writing `selected` renders its component, as any write of a component's `@state` does. A row
  * callback written as a method keeps its rows through that render; an inline one is a new function
@@ -74,9 +85,6 @@ class KeySignal extends State<boolean> {
  * `is` is read where something records it: a row, a `@compute`, an effect, another hook's props.
  * A child component asking `is` in its own `render()` is not run again when the answer changes, so
  * a child takes the answer as a prop (`on={this.active.is(row.id)}`), not the hook.
- *
- * A read nothing records — an event handler, a server render — compares with the value as it is
- * now, and keeps nothing.
  */
 export class Active extends Hook<ActiveProps> {
   /** See `OWNS_ITS_PROPS`: `use()` hands this hook its callback and builds no props for it. */
@@ -84,22 +92,27 @@ export class Active extends Hook<ActiveProps> {
   declare readonly [PROPS_SOURCE]: () => ActiveProps;
 
   private readonly keys = new Map<unknown, KeySignal>();
-  /** The value the keys are set for, while `sources` is listened to. */
+  /** The value the keys are set for. */
   private current: unknown = undefined;
-  /** The signals the callback read last time — listened to from the first tracked `is` on. */
+  /** The signals the callback read last time, listened to from the first recorded `is` on. */
   private sources: Set<State<unknown>> | undefined = undefined;
-  private readonly listener = { id: createId(), onChange: () => this.moved() };
-  /** Keys nothing listened to, looked at again after the current work — see `KeySignal`. */
+  /** Whether one of `sources` was written since the callback was last read. */
+  private stale = false;
+  /** Set when the owner is torn down: from then on `is` only compares. */
+  private gone = false;
+  private readonly listener = { id: createId(), onChange: () => this.written() };
+  /** Keys nothing listened to, looked at again once the commit is over — see `KeySignal`. */
   private quiet: Set<KeySignal> | undefined = undefined;
 
   /** Whether the value is `key`, read so that only a change of this answer runs the reader again. */
   is(key: unknown): boolean {
     // NaN equals nothing, itself included.
     if (key !== key) return false;
-    const tracked = trackerContainer.current !== null || reactivityScope.currentEffect !== null;
-    if (!tracked || ownerRuntime(this).env === "server") return this.value() === key;
+    const recorded = trackerContainer.current !== null || reactivityScope.currentEffect !== null;
+    if (!recorded || this.gone || ownerRuntime(this).env === "server") return this.read(undefined) === key;
 
     if (this.sources === undefined) this.listen();
+    else if (this.stale) this.settle();
     let signal = this.keys.get(key);
     if (signal === undefined) {
       signal = new KeySignal(this.current === key, key, this.unheard);
@@ -110,30 +123,22 @@ export class Active extends Hook<ActiveProps> {
     return signal.get();
   }
 
-  /** The value now: the one the keys are set for, or the callback read afresh. */
-  private value(): unknown {
-    return this.sources !== undefined ? this.current : this.read(undefined);
+  /** On the owner's update walk: bring the keys up to date before the owner's rows run. */
+  [PROPS_WALK](): void {
+    if (this.stale && !this.gone) this.settle();
   }
 
-  /**
-   * Reads the callback with nothing recording the read but `into`, when given.
-   *
-   * Listening, it is read from inside a write's notification, where a `@compute` on the way may not
-   * have heard the write yet — so every compute is read as it is now (`computeScope`).
-   */
+  /** Reads the callback with nothing recording the read but `into`, when given. */
   private read(into: Set<State<unknown>> | undefined): unknown {
     const tracker = trackerContainer.current;
     const effect = reactivityScope.currentEffect;
-    const fresh = computeScope.fresh;
     trackerContainer.current = into === undefined ? null : { addDep: (signal) => into.add(signal) };
     reactivityScope.currentEffect = null;
-    computeScope.fresh = into !== undefined;
     try {
       return this[PROPS_SOURCE]().value;
     } finally {
       trackerContainer.current = tracker;
       reactivityScope.currentEffect = effect;
-      computeScope.fresh = fresh;
     }
   }
 
@@ -147,10 +152,20 @@ export class Active extends Hook<ActiveProps> {
     for (const signal of sources) signal[attach](this.listener);
     this.sources = sources;
     this.current = value;
+    this.stale = false;
+    // What devtools shows as this hook's props.
+    this[HOOK_RUNTIME].rawProps = { value };
   }
 
-  /** A signal the callback read was written: read it again, and move the two keys. */
-  private moved(): void {
+  /** A source was written: the value is stale until the owner's update, or the next `is`, reads it. */
+  private written(): void {
+    if (this.stale || this.gone) return;
+    this.stale = true;
+    ownerRuntime(this).reBuild();
+  }
+
+  /** Reads the callback again and moves the two keys whose answer changed. */
+  private settle(): void {
     const before = this.current;
     this.listen();
     const next = this.current;
@@ -159,11 +174,11 @@ export class Active extends Hook<ActiveProps> {
     this.keys.get(next)?.set(true);
   }
 
-  /** A key nothing listens to: dropped after the current work, unless a reader has attached by then. */
+  /** A key nothing listens to: dropped once the commit is over, unless a reader has attached by then. */
   private unheard(signal: KeySignal): void {
     if (this.quiet === undefined) {
       this.quiet = new Set();
-      queueMicrotask(() => this.sweep());
+      queueAfterCommit(this.sweep);
     }
     this.quiet.add(signal);
   }
@@ -179,6 +194,7 @@ export class Active extends Hook<ActiveProps> {
 
   @destroyed
   protected stop(): void {
+    this.gone = true;
     if (this.sources !== undefined) for (const signal of this.sources) signal[detach](this.listener.id);
     this.sources = undefined;
   }

@@ -186,14 +186,15 @@ class Board extends Component {
 `this.active.is(task.id)` answers what `this.selected === task.id` answers. Each row reads a signal of its
 own key, so a move of `selected` from one task to another runs two rows: the one it left and the one it
 reached. Written as `this.selected === task.id`, every row reads `selected`, and every row runs again. In
-js-framework-benchmark's table of 1,000 rows, a click that selects a row takes 9.3 ms of script with
-`Active` and 21.5 ms with the comparison written out.
+js-framework-benchmark's table of 1,000 rows, a click that selects a row takes 9.6 ms of script with
+`Active` and 21.3 ms with the comparison written out (a Ryzen 5 2500U laptop, Chrome 152).
 
 `value` is whatever the callback returns: a `@state`, a `@compute`, a prop, a hook's state such as the
 router's path, or a field of an object (`this.selected?.id`). One `Active` holds one value, so a row that
-shows a selected task and an open one uses two. The answer moves in the write itself, so a handler that
-writes `selected` and then asks `is` gets the new one; a read that nothing records — an event handler, a
-server render — compares with the value as it is now, and keeps nothing.
+shows a selected task and an open one uses two. A write of `selected` asks for `Board`'s update, as any
+write of its `@state` does, and the two rows' answers move there, before its rows run — so a handler
+that writes several fields is never asked for a value halfway through. `is` asked from the handler itself
+reads the value as it is now, and so does a server render; neither keeps anything.
 
 Writing `selected` renders `Board`, as any write of its `@state` does. A row written as a method keeps its
 rows through that render — which is why the row above is a method — while an inline callback is a new

@@ -155,7 +155,7 @@ anyway under a server DOM shim.
 
 ### Types
 
-All 41, grouped by what they belong to. The server and per-request ones are explained under
+All 42, grouped by what they belong to. The server and per-request ones are explained under
 [Server rendering](#server-rendering); the rest are the shape of whatever they are named for.
 
 **Markup** — `VNode` · `RamondaNode` · `ComponentChild` · `ComponentClassKind` · `EventOn`

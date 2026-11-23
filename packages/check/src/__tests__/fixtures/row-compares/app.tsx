@@ -296,6 +296,32 @@ export class NothingRecorded extends Component {
   }
 }
 
+/** A getter over a plain field, over `@persist`, or over nothing: no change of it can run a row. */
+export class GettersThatCannotMove extends Component {
+  @state rows: Row[] = [];
+  plain = 1;
+  @persist kept = 2;
+  get chosen() {
+    return this.plain;
+  }
+  get remembered() {
+    return this.kept;
+  }
+  get mine() {
+    return "me";
+  }
+  row(row: Row) {
+    return (
+      <li data-a={this.chosen === row.id} data-b={this.remembered === row.id} data-c={row.label === this.mine}>
+        {row.label}
+      </li>
+    );
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
 /** Order, a set, a call: `Active` answers equality only. */
 export class NotEquality extends Component {
   @state rows: Row[] = [];

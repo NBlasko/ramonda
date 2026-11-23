@@ -6,7 +6,9 @@ import {
   bootstrap,
   compute,
   created,
+  destroyed,
   list,
+  memoized,
   mounted,
   state,
   unmount,
@@ -16,6 +18,9 @@ import { flushSync } from "../testing";
 import { renderToString } from "../hydration/ssr";
 import { hydrateRoot } from "../hydration/hydrate";
 import { getDOM, servedMarkup } from "../test/setup";
+import { resetDiagnostics } from "../debug/diagnostics";
+import { trackerContainer } from "../reactivity/tracker";
+import { HOOK_RUNTIME } from "../core/runtime";
 
 const afterTheWork = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -89,6 +94,10 @@ describe("Active", () => {
     flushSync();
     expect(marked(container)).toEqual(["row 7"]);
     expect(ran.sort((a, b) => a - b)).toEqual([5, 7]);
+    // Devtools shows a hook's props from here.
+    expect((table.active as unknown as { [HOOK_RUNTIME]: { rawProps: unknown } })[HOOK_RUNTIME].rawProps).toEqual({
+      value: 7,
+    });
   });
 
   /**
@@ -590,5 +599,331 @@ describe("Active", () => {
     page.selected = 3;
     flushSync();
     expect(reads).toBe(before);
+  });
+
+  /**
+   * A write marks the value stale and nothing more: the callback is read once the writes are done, so
+   * it is never asked halfway through a handler, and every compute and memo on the way has heard them.
+   */
+  describe("reads the callback once the writes are done", () => {
+    test("a handler that writes two fields the callback reads together", () => {
+      let table!: Table;
+      class Table extends Component {
+        @state items = rowsOf(3);
+        @state index = 2;
+        active = this.use(Active, () => ({ value: this.items[this.index].id }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          table = this;
+        }
+        reset(): void {
+          this.items = [{ id: 9, label: "row 9" }];
+          this.index = 0;
+        }
+        row(row: Row) {
+          return (
+            <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return <ul>{list(this.items, this.row)}</ul>;
+        }
+      }
+      const container = mount(<Table />);
+      expect(marked(container)).toEqual(["row 3"]);
+      table.reset();
+      flushSync();
+      expect(marked(container)).toEqual(["row 9"]);
+    });
+
+    test("a @compute on the way runs once per change, as it would without Active", () => {
+      let table!: Table;
+      let sorts = 0;
+      class Table extends Component {
+        @state rows = rowsOf(5);
+        @state cursor = 0;
+        @compute get visible(): Row[] {
+          sorts++;
+          return [...this.rows].sort((a, b) => b.id - a.id);
+        }
+        @compute get cursorId(): number | undefined {
+          return this.visible[this.cursor]?.id;
+        }
+        active = this.use(Active, () => ({ value: this.cursorId }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          table = this;
+        }
+        row(row: Row) {
+          return (
+            <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return <ul>{list(this.visible, this.row)}</ul>;
+        }
+      }
+      const container = mount(<Table />);
+      expect(marked(container)).toEqual(["row 5"]);
+      const sorted = sorts;
+      for (const cursor of [1, 2, 3, 4, 0]) {
+        table.cursor = cursor;
+        flushSync();
+      }
+      expect(marked(container)).toEqual(["row 5"]);
+      expect(sorts).toBe(sorted);
+    });
+
+    test("a @memoized on the way", () => {
+      let table!: Table;
+      class Table extends Component {
+        @state rows = [
+          { id: 1, label: "a" },
+          { id: 2, label: "b" },
+          { id: 3, label: "c" },
+        ];
+        @state wanted = "a";
+        active = this.use(Active, () => ({ value: this.idOf(this.wanted) }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          table = this;
+        }
+        @memoized idOf(label: string): number | undefined {
+          return this.rows.find((row) => row.label === label)?.id;
+        }
+        row(row: Row) {
+          return (
+            <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+              {String(row.id)}
+            </li>
+          );
+        }
+        render() {
+          return <ul>{list(this.rows, this.row)}</ul>;
+        }
+      }
+      const container = mount(<Table />);
+      expect(marked(container)).toEqual(["1"]);
+      table.rows = table.rows.map((row) => ({ ...row, label: row.id === 2 ? "a" : row.id === 1 ? "x" : row.label }));
+      flushSync();
+      expect(marked(container)).toEqual(["2"]);
+      table.rows = table.rows.map((row) => ({ ...row, label: row.id === 3 ? "a" : row.id === 2 ? "y" : row.label }));
+      flushSync();
+      expect(marked(container)).toEqual(["3"]);
+      expect(table.active.is(3)).toBe(true);
+    });
+
+    test("a handler asking about a value no signal backs reads it as it is now", () => {
+      let table!: Table;
+      class Table extends Component {
+        plain = 1;
+        get chosen(): number {
+          return this.plain;
+        }
+        active = this.use(Active, () => ({ value: this.chosen }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          table = this;
+        }
+        row(row: Row) {
+          return <li key={row.id}>{this.active.is(row.id) ? "on" : ""}</li>;
+        }
+        render() {
+          return <ul>{list(rowsOf(2), this.row)}</ul>;
+        }
+      }
+      mount(<Table />);
+      table.plain = 2;
+      expect(table.active.is(2)).toBe(true);
+      expect(table.active.is(1)).toBe(false);
+    });
+
+    test("once its owner is gone it only compares, and listens to nothing again", () => {
+      let page!: Page;
+      let reads = 0;
+      class Child extends Component {
+        active = this.use(Active, () => {
+          reads++;
+          return { value: page.selected };
+        });
+        @compute get first(): boolean {
+          return this.active.is(1);
+        }
+        @destroyed bye(): void {
+          void this.first;
+        }
+        row(row: Row) {
+          return <li key={row.id}>{this.active.is(row.id) ? "on" : ""}</li>;
+        }
+        render() {
+          return <ul>{list(rowsOf(2), this.row)}</ul>;
+        }
+      }
+      class Page extends Component {
+        @state selected = 1;
+        @state shown = true;
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          page = this;
+        }
+        render() {
+          return <div>{this.shown ? <Child /> : null}</div>;
+        }
+      }
+      const container = mount(<Page />);
+      // The value is the parent's: a write of it brings the child's rows up to date.
+      page.selected = 2;
+      flushSync();
+      expect(Array.from(container.querySelectorAll("li"), (li) => li.textContent)).toEqual(["", "on"]);
+      page.shown = false;
+      flushSync();
+      const before = reads;
+      page.selected = 2;
+      flushSync();
+      page.selected = 3;
+      flushSync();
+      expect(reads).toBe(before);
+    });
+  });
+
+  /**
+   * A value that goes stale after the owner's walk — a `@watchProp` writing it — is brought up to date
+   * by the first read that needs it, inside the render. Moving the keys there is the framework, not
+   * the app, writing during a render.
+   */
+  test("a value written by the owner's @watchProp is read in the same render, and nothing is reported", () => {
+    resetDiagnostics();
+    const codes: string[] = [];
+    const listen = (event: Event) => {
+      const code = ((event as CustomEvent).detail as { message: string }).message.match(/^\[(RMD\d+)\]/)?.[1];
+      if (code) codes.push(code);
+    };
+    window.addEventListener("ramonda:dev-log", listen);
+    let parent!: { sel: number };
+    try {
+      class Owner extends Component<{ sel: number }> {
+        @state selected = 1;
+        active = this.use(Active, () => ({ value: this.selected }));
+        @watchProp((props: { sel: number }) => props.sel)
+        follow(): void {
+          this.selected = this.props.sel;
+        }
+        @compute get firstOn(): boolean {
+          return this.active.is(1);
+        }
+        render() {
+          return <p>{this.firstOn ? "first" : "other"}</p>;
+        }
+      }
+      class Parent extends Component {
+        @state sel = 1;
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          parent = this;
+        }
+        render() {
+          return <Owner sel={this.sel} />;
+        }
+      }
+      const container = mount(<Parent />);
+      expect(container.textContent).toBe("first");
+      parent.sel = 2;
+      flushSync();
+      expect(container.textContent).toBe("other");
+      parent.sel = 1;
+      flushSync();
+      expect(container.textContent).toBe("first");
+    } finally {
+      window.removeEventListener("ramonda:dev-log", listen);
+    }
+    expect(codes).toEqual([]);
+  });
+
+  test("a @compute read for the first time right after the write asks the value as it is now", () => {
+    let table!: Table;
+    class Table extends Component {
+      @state selected = 1;
+      active = this.use(Active, () => ({ value: this.selected }));
+      @compute get threeOn(): boolean {
+        return this.active.is(3);
+      }
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        table = this;
+      }
+      row(row: Row) {
+        return <li key={row.id}>{this.active.is(row.id) ? "on" : ""}</li>;
+      }
+      render() {
+        return <ul>{list(rowsOf(3), this.row)}</ul>;
+      }
+    }
+    mount(<Table />);
+    table.selected = 3;
+    expect(table.threeOn).toBe(true);
+  });
+
+  /**
+   * Once its owner is torn down nothing it listened to holds it — a source that outlives the owner, a
+   * parent's field here, would otherwise keep the hook and its owner alive — and a recorded read after
+   * that point, from the owner's own `@destroyed`, listens to nothing again.
+   */
+  test("lets go of every source when its owner is gone, and takes none again", () => {
+    let page!: Page;
+    let child!: Child;
+    class Child extends Component {
+      active = this.use(Active, () => ({ value: page.selected }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        child = this;
+      }
+      row(row: Row) {
+        return <li key={row.id}>{this.active.is(row.id) ? "on" : ""}</li>;
+      }
+      render() {
+        return <ul>{list(rowsOf(2), this.row)}</ul>;
+      }
+    }
+    class Page extends Component {
+      @state selected = 1;
+      @state shown = true;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        page = this;
+      }
+      render() {
+        return <div>{this.shown ? <Child /> : null}</div>;
+      }
+    }
+    type Inside = {
+      sources: Set<{ _listenerId?: unknown; _listeners?: Map<unknown, unknown> }> | undefined;
+      listener: { id: number };
+    };
+    mount(<Page />);
+    const inside = child.active as unknown as Inside;
+    const sources = [...(inside.sources ?? [])];
+    const id = inside.listener.id;
+    const holds = () => sources.filter((signal) => signal._listenerId === id || signal._listeners?.has(id) === true);
+    expect(sources.length).toBeGreaterThan(0);
+    expect(holds()).toHaveLength(sources.length);
+
+    page.shown = false;
+    flushSync();
+    expect(holds()).toEqual([]);
+
+    // A read something records, after the owner is gone.
+    const tracker = trackerContainer.current;
+    trackerContainer.current = { addDep: () => {} };
+    try {
+      expect(child.active.is(1)).toBe(true);
+    } finally {
+      trackerContainer.current = tracker;
+    }
+    expect(holds()).toEqual([]);
+    expect(inside.sources).toBeUndefined();
   });
 });

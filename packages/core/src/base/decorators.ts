@@ -5,7 +5,7 @@ import { createId } from "../helpers/createId";
 import { className, displayName } from "../helpers/utils";
 import type { Effect } from "../reactivity/effect";
 import { State } from "../reactivity/State";
-import { computeScope, trackerContainer, trackDependency } from "../reactivity/tracker";
+import { trackerContainer, trackDependency } from "../reactivity/tracker";
 import type { LifecycleEnv } from "../types/vdom";
 import { type Runtime, type ComponentRuntime, GLOBAL_RUNTIME, COMPONENT_RUNTIME, addTo } from "../core/runtime";
 import { diagnose } from "../debug/diagnostics";
@@ -1717,7 +1717,7 @@ export function compute<T, R>(
         if (cache.isDirty) counters.misses++;
         else counters.hits++;
       }
-      if (cache.isDirty || computeScope.fresh) {
+      if (cache.isDirty) {
         // Synchronously detach from the old State dependencies.
         for (const dep of cache.deps) {
           dep[detach](internalId);
