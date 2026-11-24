@@ -20,7 +20,7 @@ import { hasDecorator, heritage } from "./render-reach";
  * Every row reads `selected`, so every row runs again when it changes — a thousand rows for a click
  * that changes the answer of two. `Active` answers instead: a row asking `this.selection.is(row.id)`
  * listens to its own key alone, and a move from `a` to `b` builds again the rows that asked about `a`
- * and `b` Measured in js-framework-benchmark (select, a row as a method, Ryzen 5 2500U,
+ * and `b`. Measured in js-framework-benchmark (select, a row as a method, Ryzen 5 2500U,
  * Chrome 152): 21.4 → 9.0 ms of script.
  *
  * ## What it reads
@@ -61,7 +61,7 @@ export interface RowComparesASharedValueIssue {
   value: string;
   /** The row's side, as written: `row.id`. */
   key: string;
-  /** Whether the comparison is a negation, so the advice says `!this.selection.is(…)`. */
+  /** Whether the comparison is a negation, so the advice says `!this.<name>.is(…)`. */
   negated: boolean;
   file: string;
   line: number;
@@ -159,13 +159,14 @@ export const rowComparesASharedValue = {
       "a `list()` row compares its key with one value of the component, so every row runs again when that value changes — `Active` runs the two whose answer changed",
     heading: (found) => `${found.length} row(s) comparing their key with one value of the component:`,
     lines: (issue) => {
-      const is = `${issue.negated ? "!" : ""}this.selection.is(${issue.key})`;
+      const is = `${issue.negated ? "!" : ""}this.<name>.is(${issue.key})`;
       const where = issue.through === issue.callback ? issue.callback : `${issue.callback} → ${issue.through}`;
       const lines = [
         `  ${issue.file}:${issue.line}:${issue.column}`,
         `    <${issue.component}>.${where} compares \`${issue.value}\` with \`${issue.key}\`: every row reads`,
         `    \`${issue.value}\`, so every row runs again when it changes.`,
-        `    Write \`private selection = this.use(Active, () => ({ value: ${issue.value} }))\` and \`${is}\`.`,
+        `    Write \`private <name> = this.use(Active, () => ({ value: ${issue.value} }))\` and \`${is}\`,`,
+        "    with a name of your own for each value the rows compare.",
       ];
       if (issue.kind === "inline") {
         lines.push(

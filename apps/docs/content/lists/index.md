@@ -201,7 +201,7 @@ fields. `value` is whatever the callback returns: a `@state`, a `@compute`, a pr
   when the answer changes, so the answer goes down as a prop.
 
 Nothing is written for it. `Active` reads its value once in the component's update, after its `@watchProp`s
-and before its render, and marks the two keys' rows there — they are built in that same render. Outside a list
+and before its render, and marks the two keys' rows there; they are built in the render that follows. Outside a list
 row — in `render()`, a handler, an effect, a `@compute` — `is` is exactly the comparison, and follows the
 value as the comparison would.
 

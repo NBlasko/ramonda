@@ -107,11 +107,12 @@ export class Active extends Hook<ActiveProps> {
   /** Whether the value is `key`. */
   is(key: unknown): boolean {
     const row = buildingRow.current;
-    if (row === undefined || trackerContainer.current !== row || ownerRuntime(this).env === "server") {
-      // Not a list row being built: exactly `value === key`, read where the caller reads it.
+    if (row === undefined || trackerContainer.current !== row || this.gone || ownerRuntime(this).env === "server") {
+      // Not a list row being built, or its owner is gone: exactly `value === key`, read where the caller reads it.
       return this[PROPS_SOURCE]().value === key;
     }
-    if (this.sources === undefined) this.listen();
+    const listened = this.sources === undefined;
+    if (listened) this.listen();
     let rows = this.keys.get(key);
     if (rows === undefined) {
       rows = new KeyRows(key, this.unheard);
@@ -120,7 +121,23 @@ export class Active extends Hook<ActiveProps> {
       this.unheard(rows);
     }
     row.addDep(rows as unknown as State<unknown>);
-    return this.current === key;
+    // Answered for the value as it is now, not as the owner's last update left it: a row of a list in another
+    // component can be built before its owner's update, and the update that follows marks it again if needed.
+    return (listened ? this.current : this.readNow()) === key;
+  }
+
+  /** The value now, with nothing recording the read. */
+  private readNow(): unknown {
+    const tracker = trackerContainer.current;
+    const effect = reactivityScope.currentEffect;
+    trackerContainer.current = null;
+    reactivityScope.currentEffect = null;
+    try {
+      return this[PROPS_SOURCE]().value;
+    } finally {
+      trackerContainer.current = tracker;
+      reactivityScope.currentEffect = effect;
+    }
   }
 
   /** In the owner's update, before its render: read the value, and mark the rows whose answer moved. */
@@ -129,7 +146,8 @@ export class Active extends Hook<ActiveProps> {
     const before = this.current;
     this.listen();
     const next = this.current;
-    if (next === before) return;
+    // NaN stays NaN: no answer moved, since `is` answers `===`.
+    if (next === before || (next !== next && before !== before)) return;
     this.keys.get(before)?.notify();
     this.keys.get(next)?.notify();
   }

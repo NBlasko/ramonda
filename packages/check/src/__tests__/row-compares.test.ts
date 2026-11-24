@@ -47,7 +47,7 @@ describe("a row compares a shared value", () => {
     const negated = found.find((issue) => issue.component === "EveryEquality" && issue.negated);
     const inline = found.find((issue) => issue.kind === "inline");
     expect(negated && rowComparesASharedValue.report.lines(negated).join("\n")).toContain(
-      "`private selection = this.use(Active, () => ({ value: this.editing }))` and `!this.selection.is(row.id)`",
+      "`private <name> = this.use(Active, () => ({ value: this.editing }))` and `!this.<name>.is(row.id)`",
     );
     expect(inline && rowComparesASharedValue.report.lines(inline).join("\n")).toContain("make the row a method");
   });

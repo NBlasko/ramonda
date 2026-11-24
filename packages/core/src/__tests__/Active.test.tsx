@@ -293,8 +293,8 @@ describe("Active", () => {
   });
 
   /**
-   * The value is read from its source at the moment it is asked for. A write is answered in the
-   * write itself — before the owner renders, before any `@watchProp`, hook or row runs.
+   * Outside a list row `is` is the comparison itself, read from the source at the moment it is asked for:
+   * a handler, a `@watchProp`, another hook's props or a server render sees the value as it is now.
    */
   describe("answers with the value as it is now", () => {
     test("a handler that writes the value and then asks", () => {
@@ -604,8 +604,8 @@ describe("Active", () => {
   });
 
   /**
-   * A write marks the value stale and nothing more: the callback is read once the writes are done, so
-   * it is never asked halfway through a handler, and every compute and memo on the way has heard them.
+   * A write only asks for the owner's update; the value is read there, once the writes are done, so it is
+   * never asked halfway through a handler, and every compute and memo on the way has heard them.
    */
   describe("reads the callback once the writes are done", () => {
     test("a handler that writes two fields the callback reads together", () => {
@@ -793,9 +793,8 @@ describe("Active", () => {
   });
 
   /**
-   * A value that goes stale after the owner's walk — a `@watchProp` writing it — is brought up to date
-   * by the first read that needs it, inside the render. Moving the keys there is the framework, not
-   * the app, writing during a render.
+   * A `@watchProp` writing the value: the owner's update reads it after the `@watchProp`s, so the rows
+   * show it in the render the write lands in, and nothing is reported.
    */
   test("a value written by the owner's @watchProp is read in the same render, and nothing is reported", () => {
     resetDiagnostics();
@@ -947,9 +946,8 @@ describe("Active", () => {
   }
 
   /**
-   * A stale value brought up to date inside someone else's reader — an effect, a `@compute` — moves
-   * the keys as the framework, not as that reader: the reader goes on following its answer, and is not
-   * reported for writing.
+   * An effect or a `@compute` asking `is` gets the comparison itself, so it follows the value as it would
+   * following `===`, and nothing is reported.
    */
   describe("a stale value read inside another reader", () => {
     test("an effect that asks first after a write keeps following its answer", () => {
@@ -1348,5 +1346,186 @@ describe("Active", () => {
         configureDev({ strictRender: false });
       }
     });
+  });
+
+  /** A value callback that throws once: the owner renders again on the next write, as with `===` in the row. */
+  test("a value callback that throws leaves the owner able to render again", () => {
+    let table!: Table;
+    class Table extends Component {
+      @state rows = rowsOf(3);
+      @state index = 0;
+      @state note = "a";
+      selection = this.use(Active, () => ({ value: this.rows[this.index].id }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        table = this;
+      }
+      row(row: Row) {
+        return (
+          <li key={row.id} className={this.selection.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return (
+          <div>
+            <p>{this.note}</p>
+            <ul>{list(this.rows, this.row)}</ul>
+          </div>
+        );
+      }
+    }
+    const container = mount(<Table />);
+    expect(marked(container)).toEqual(["row 1"]);
+    table.index = 9;
+    expect(() => flushSync()).toThrow();
+    table.index = 1;
+    table.note = "b";
+    flushSync();
+    expect(container.querySelector("p")?.textContent).toBe("b");
+    expect(marked(container)).toEqual(["row 2"]);
+  });
+
+  /**
+   * An Active handed to rows of another component, whose owner is then torn down: the rows still get the
+   * comparison, and the gone owner's hook listens to nothing again.
+   */
+  test("rows asking an Active whose owner is gone compare, and the hook listens to nothing", () => {
+    let page!: Page;
+    const held: { selection: Active | undefined } = { selection: undefined };
+    class Picker extends Component {
+      selection = this.use(Active, () => ({ value: page.selected }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.selection = this.selection;
+      }
+      render() {
+        return <i />;
+      }
+    }
+    class Page extends Component {
+      @state rows = rowsOf(2);
+      @state selected = 1;
+      @state shown = true;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        page = this;
+      }
+      row(row: Row) {
+        return (
+          <li key={row.id} className={held.selection?.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return (
+          <div>
+            {this.shown ? <Picker /> : null}
+            <ul>{list(this.rows, this.row)}</ul>
+          </div>
+        );
+      }
+    }
+    const container = mount(<Page />);
+    page.shown = false;
+    flushSync();
+    page.rows = rowsOf(3);
+    flushSync();
+    expect(marked(container)).toEqual(["row 1"]);
+    expect((held.selection as unknown as { sources: unknown }).sources).toBeUndefined();
+  });
+
+  /**
+   * Rows of a list in one component asking an Active of a component built later in the same update: a row
+   * built before that owner's update answers for the value as it is now, so its strict second build agrees.
+   */
+  test("a row built before its Active's owner updates answers for the value now", () => {
+    configureDev({ strictRender: true });
+    try {
+      let host!: Host;
+      const held: { selection: Active | undefined } = { selection: undefined };
+      class Deep extends Component {
+        selection = this.use(Active, () => ({ value: host.selected }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          held.selection = this.selection;
+        }
+        render() {
+          return <i />;
+        }
+      }
+      class Host extends Component {
+        @state rows = rowsOf(3);
+        @state selected = 1;
+        @state tick = 0;
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          host = this;
+        }
+        row(row: Row) {
+          return (
+            <li key={row.id} className={held.selection?.is(row.id) ? "on" : ""} data-tick={this.tick}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return (
+            <div>
+              <ul>{list(this.rows, this.row)}</ul>
+              <Deep />
+            </div>
+          );
+        }
+      }
+      let container!: HTMLElement;
+      container = mount(<Host />);
+      // The rows are built once more, now that Deep exists, and ask its Active.
+      host.tick = 1;
+      flushSync();
+      expect(marked(container)).toEqual(["row 1"]);
+      const codes = reportsDuring(() => {
+        host.selected = 2;
+        host.tick = 2;
+        flushSync();
+      });
+      expect(codes).toEqual([]);
+      expect(marked(container)).toEqual(["row 2"]);
+    } finally {
+      configureDev({ strictRender: false });
+    }
+  });
+
+  test("a value that stays NaN builds no row again", () => {
+    let table!: Table;
+    let ran: number[] = [];
+    class Table extends Component {
+      @state rows = [...rowsOf(2), { id: Number.NaN, label: "nan" }];
+      @state value = Number.NaN;
+      @state other = 0;
+      selection = this.use(Active, () => ({ value: this.value }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        table = this;
+      }
+      row(row: Row) {
+        ran.push(row.id);
+        return (
+          <li key={String(row.id)} className={this.selection.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul data-other={this.other}>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    mount(<Table />);
+    ran = [];
+    table.other = 1;
+    flushSync();
+    expect(ran).toEqual([]);
   });
 });
