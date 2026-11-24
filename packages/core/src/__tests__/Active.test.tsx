@@ -1438,10 +1438,11 @@ describe("Active", () => {
   });
 
   /**
-   * Rows of a list in one component asking an Active of a component built later in the same update: a row
-   * built before that owner's update answers for the value as it is now, so its strict second build agrees.
+   * Rows of a list in one component asking an Active of a component that updates later in the same drain:
+   * a row built before that update answers as its strict second build does, nothing is reported, and the
+   * update marks it again, so the rows end right.
    */
-  test("a row built before its Active's owner updates answers for the value now", () => {
+  test("a row built before its Active's owner updates is reported for nothing and ends right", () => {
     configureDev({ strictRender: true });
     try {
       let host!: Host;
@@ -1527,5 +1528,149 @@ describe("Active", () => {
     table.other = 1;
     flushSync();
     expect(ran).toEqual([]);
+  });
+
+  /**
+   * A list in one component asking an Active of a component that updates after it, the value moving twice
+   * before that update — set by a handler, then reset or clamped by the owner's `@watchProp`. The rows end
+   * as `===` would have them.
+   */
+  test.each([
+    ["reset", 1, ["row 1"]],
+    ["clamped", 2, ["row 2"]],
+  ] as const)(
+    "rows of another component, the value moved twice before its owner updates (%s)",
+    (_, bound, expected) => {
+      let host!: Host;
+      let deep!: Deep;
+      const held: { selection: Active | undefined } = { selection: undefined };
+      class Deep extends Component<{ page: number }> {
+        @state selected = 1;
+        selection = this.use(Active, () => ({ value: this.selected }));
+        constructor(...args: ConstructorParameters<typeof Component<{ page: number }>>) {
+          super(...args);
+          held.selection = this.selection;
+          deep = this;
+        }
+        @watchProp((props: { page: number }) => props.page)
+        turned(): void {
+          if (this.selected > bound) this.selected = bound;
+        }
+        render() {
+          return <i />;
+        }
+      }
+      class Host extends Component {
+        @state rows = rowsOf(3);
+        @state page = 0;
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          host = this;
+        }
+        row(row: Row) {
+          return (
+            <li key={row.id} className={held.selection?.is(row.id) ? "on" : ""} data-page={this.page}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return (
+            <div>
+              <ul>{list(this.rows, this.row)}</ul>
+              <Deep page={this.page} />
+            </div>
+          );
+        }
+      }
+      const container = mount(<Host />);
+      host.page = 1;
+      flushSync();
+      expect(marked(container)).toEqual(["row 1"]);
+      deep.selected = 3;
+      host.page = 2;
+      flushSync();
+      expect(marked(container)).toEqual(expected);
+    },
+  );
+
+  /**
+   * Rows of another component that asked an Active before its owner went: from then on they follow the
+   * value by comparing, as `===` would — whether the owner was removed or rebuilt under a new key.
+   */
+  test.each(["removed", "rebuilt"])("rows of another component follow the value once its owner is %s", (how) => {
+    let page!: Page;
+    const held: { selection: Active | undefined } = { selection: undefined };
+    class Picker extends Component {
+      selection = this.use(Active, () => ({ value: page.selected }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.selection = this.selection;
+      }
+      render() {
+        return <i />;
+      }
+    }
+    class Page extends Component {
+      @state rows = rowsOf(3);
+      @state selected = 1;
+      @state shown = true;
+      @state generation = 0;
+      @state tick = 0;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        page = this;
+      }
+      row(row: Row) {
+        return (
+          <li key={row.id} className={held.selection?.is(row.id) ? "on" : ""} data-tick={this.tick}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return (
+          <div>
+            {this.shown ? <Picker key={this.generation} /> : null}
+            <ul>{list(this.rows, this.row)}</ul>
+          </div>
+        );
+      }
+    }
+    const container = mount(<Page />);
+    page.tick = 1;
+    flushSync();
+    expect(marked(container)).toEqual(["row 1"]);
+    if (how === "removed") page.shown = false;
+    else page.generation = 1;
+    flushSync();
+    page.selected = 2;
+    flushSync();
+    expect(marked(container)).toEqual(["row 2"]);
+  });
+
+  test("creating a thousand rows reads the value once, not once a row", () => {
+    let reads = 0;
+    class Table extends Component {
+      @state rows = rowsOf(1000);
+      @state selected = 5;
+      selection = this.use(Active, () => {
+        reads++;
+        return { value: this.selected };
+      });
+      row(row: Row) {
+        return (
+          <li key={row.id} className={this.selection.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    const container = mount(<Table />);
+    expect(marked(container)).toEqual(["row 5"]);
+    expect(reads).toBe(1);
   });
 });

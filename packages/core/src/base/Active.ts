@@ -107,12 +107,20 @@ export class Active extends Hook<ActiveProps> {
   /** Whether the value is `key`. */
   is(key: unknown): boolean {
     const row = buildingRow.current;
-    if (row === undefined || trackerContainer.current !== row || this.gone || ownerRuntime(this).env === "server") {
+    const tracker = trackerContainer.current;
+    if (
+      row === undefined ||
+      (tracker !== row && tracker !== null) ||
+      this.gone ||
+      ownerRuntime(this).env === "server"
+    ) {
       // Not a list row being built, or its owner is gone: exactly `value === key`, read where the caller reads it.
       return this[PROPS_SOURCE]().value === key;
     }
-    const listened = this.sources === undefined;
-    if (listened) this.listen();
+    // The row built a second time with nothing recording it — development's strict check of a row: the same
+    // answer as the first build, and nothing to register.
+    if (tracker === null) return this.current === key;
+    if (this.sources === undefined) this.listen();
     let rows = this.keys.get(key);
     if (rows === undefined) {
       rows = new KeyRows(key, this.unheard);
@@ -121,23 +129,9 @@ export class Active extends Hook<ActiveProps> {
       this.unheard(rows);
     }
     row.addDep(rows as unknown as State<unknown>);
-    // Answered for the value as it is now, not as the owner's last update left it: a row of a list in another
-    // component can be built before its owner's update, and the update that follows marks it again if needed.
-    return (listened ? this.current : this.readNow()) === key;
-  }
-
-  /** The value now, with nothing recording the read. */
-  private readNow(): unknown {
-    const tracker = trackerContainer.current;
-    const effect = reactivityScope.currentEffect;
-    trackerContainer.current = null;
-    reactivityScope.currentEffect = null;
-    try {
-      return this[PROPS_SOURCE]().value;
-    } finally {
-      trackerContainer.current = tracker;
-      reactivityScope.currentEffect = effect;
-    }
+    // Answered for the value the owner's update last read. A row built before that update — a list in another
+    // component — is marked again there if the value has moved, and built again in the same drain.
+    return this.current === key;
   }
 
   /** In the owner's update, before its render: read the value, and mark the rows whose answer moved. */
@@ -203,5 +197,8 @@ export class Active extends Hook<ActiveProps> {
     this.gone = true;
     if (this.sources !== undefined) for (const signal of this.sources) signal[detach](this.listener.id);
     this.sources = undefined;
+    // Rows of another component that asked this hook would wait on keys nothing moves any more: they are built
+    // again, and from then on compare where they read.
+    for (const rows of Array.from(this.keys.values())) rows.notify();
   }
 }

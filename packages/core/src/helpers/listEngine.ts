@@ -152,9 +152,9 @@ export const enclosingRow: { current: RowScope | undefined } = { current: undefi
 export const enclosingHost: { current: ListHost | undefined } = { current: undefined };
 
 /**
- * The row whose callback is running right now — set only while the callback itself runs, under its own
- * tracker, and `undefined` everywhere else (a `@compute` or an effect the callback calls has a tracker of
- * its own). What a row asks while it is built can be answered for that row alone: see `Active`.
+ * The row whose callback is running right now, `undefined` outside every row callback. A `@compute` the
+ * callback calls runs under a tracker of its own while this still names the row, so a reader that wants to
+ * answer for the row alone checks that the current tracker IS this row: see `Active`.
  */
 export const buildingRow: { current: RowScope | undefined } = { current: undefined };
 
