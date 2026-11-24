@@ -137,7 +137,7 @@ describe("a list in a production build", () => {
   test("the descriptor carries none of the development guard", () => {
     const descriptor = list([1], () => null as never) as unknown as object;
 
-    expect(Object.getOwnPropertyNames(descriptor)).toEqual(["owner", "each", "builder"]);
+    expect(Object.getOwnPropertyNames(descriptor)).toEqual(["owner", "each", "builder", "matching", "matchKey"]);
     expect(Symbol.iterator in descriptor).toBe(false);
     expect((descriptor as { length?: unknown }).length).toBeUndefined();
     // The brand is not part of the guard: it is how the diff recognises a list at all.

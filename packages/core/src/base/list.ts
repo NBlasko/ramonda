@@ -14,17 +14,47 @@ export type Each<T> = readonly T[] | null | undefined;
 /**
  * Builds the vnode for one item.
  *
- * **One parameter, and there is no second.** A position used to be offered here,
- * and it was a trap in two directions: a row that shows its index has to be
- * rebuilt whenever it moves, which costs a mapper call per moved row; and an
- * index is the one thing that must never become a row's identity, because it
- * follows the POSITION rather than the row. Nothing here hands one out, so
- * neither mistake is available.
+ * Takes the item, and whether the row's `key` is the list's `matchKey` — see `ListOptions`. A row
+ * that does not ask for the second need not declare it.
  *
- * Give the vnode a `key` when the rows are replaced by fresh objects — see
- * `list`.
+ * **There is no position.** One used to be offered here, and it was a trap in two directions: a row
+ * that shows its index has to be rebuilt whenever it moves, which costs a mapper call per moved row;
+ * and an index is the one thing that must never become a row's identity, because it follows the
+ * POSITION rather than the row. Nothing here hands one out, so neither mistake is available.
+ *
+ * Give the vnode a `key` when the rows are replaced by fresh objects — see `list`.
  */
-export type ItemRender<T> = (item: T) => VNode;
+export type ItemRender<T> = (item: T, matched: boolean) => VNode;
+
+/**
+ * What a list may be told besides its items and its row.
+ *
+ * ## `matchKey`
+ *
+ * The key, or the keys, of the rows that match — the selected row, the open one, the chosen ones. Each
+ * row is handed `true` when its own `key` is `matchKey` (or among them), `false` otherwise, as the
+ * second argument of the row method:
+ *
+ * ```tsx
+ * row(task: Task, selected: boolean) {
+ *   return <li key={task.id} className={selected ? "selected" : ""}>{task.title}</li>;
+ * }
+ *
+ * render() {
+ *   return <ul>{list(this.tasks, this.row, { matchKey: this.selected })}</ul>;
+ * }
+ * ```
+ *
+ * A row asking `this.selected === task.id` itself reads `selected`, so every row runs again when it
+ * moves. Here the list compares, in the render that hands it the new value, and runs again only the
+ * rows whose answer changed — the one that was selected and the one that is now. An array of keys
+ * works the same way, for rows chosen several at a time: the rows that entered or left it run again.
+ *
+ * The comparison is `===` against the row's own `key`; a row without one never matches.
+ */
+export interface ListOptions {
+  readonly matchKey?: unknown;
+}
 
 /**
  * A list, as a plain function call in an expression slot.
@@ -131,7 +161,7 @@ export type ItemRender<T> = (item: T) => VNode;
  * and a caller's list arriving through `{this.props.children}` both claimed slot
  * 0 of the same element and fought over one region. See `regionOwner`.
  */
-export function list<T>(each: Each<T>, render: ItemRender<T>): ListNode {
+export function list<T>(each: Each<T>, render: ItemRender<T>, options?: ListOptions): ListNode {
   // `owner: undefined` is the signal that this is a descriptor rather than a
   // built list — `normalizeChildren` stamps the position, and the diff builds
   // the items.
@@ -140,6 +170,8 @@ export function list<T>(each: Each<T>, render: ItemRender<T>): ListNode {
     owner: undefined,
     each,
     builder: render,
+    matching: options !== undefined && "matchKey" in options,
+    matchKey: options?.matchKey,
   };
 
   if (__DEV__) guardAgainstArrayUse(descriptor);

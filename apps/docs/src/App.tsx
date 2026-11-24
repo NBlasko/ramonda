@@ -1,4 +1,4 @@
-import { Active, Component, list, state } from "@ramonda/core";
+import { Component, list, state } from "@ramonda/core";
 import type { RamondaNode, VNode } from "@ramonda/core";
 import { Router, RouteOutlet } from "@ramonda/router";
 import { Navigator, Link } from "@ramonda/router";
@@ -13,7 +13,6 @@ interface SidebarProps {
 
 class Sidebar extends Component<SidebarProps> {
   route = this.use(Navigator);
-  private active = this.use(Active, () => ({ value: this.route.pathname }));
 
   /**
    * On mobile the sidebar is a drawer over the page, so a followed link has to
@@ -29,10 +28,10 @@ class Sidebar extends Component<SidebarProps> {
     this.props.onNavigate?.();
   }
 
-  renderPage(page: (typeof pages)[number]): VNode {
+  renderPage(page: (typeof pages)[number], current: boolean): VNode {
     return (
-      <li>
-        <Link href={page.path} className={this.active.is(page.path) ? "link active" : "link"}>
+      <li key={page.path}>
+        <Link href={page.path} className={current ? "link active" : "link"}>
           {page.title}
         </Link>
       </li>
@@ -64,14 +63,14 @@ class Sidebar extends Component<SidebarProps> {
     if (!section) {
       return (
         <div className="sidebar-group">
-          <ul>{list(items, this.renderPage)}</ul>
+          <ul>{list(items, this.renderPage, { matchKey: this.route.pathname })}</ul>
         </div>
       );
     }
     return (
       <details className="sidebar-group" open={this.holdsTheReader(items)}>
         <summary>{section}</summary>
-        <ul>{list(items, this.renderPage)}</ul>
+        <ul>{list(items, this.renderPage, { matchKey: this.route.pathname })}</ul>
       </details>
     );
   }

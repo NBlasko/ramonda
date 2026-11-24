@@ -1,4 +1,4 @@
-import { Active, Component, list, memoized, mounted, state, Timeout } from "@ramonda/core";
+import { Component, list, memoized, mounted, state, Timeout } from "@ramonda/core";
 import { type Card, ExitCard } from "../demos/ExitCard";
 import { ViewTransition } from "../demos/ViewTransition";
 
@@ -31,7 +31,6 @@ const make = (): Card => ({ id: next, label: `card ${next++}` });
 export class ExitPage extends Component {
   @state cards: Card[] = [make(), make(), make(), make()];
   @state leaving: number | null = null;
-  private active = this.use(Active, () => ({ value: this.leaving }));
   @state readout = "nothing tried yet";
   @state log: string[] = [];
 
@@ -208,12 +207,12 @@ export class ExitPage extends Component {
     return () => this.removeWithUpdated(id);
   }
 
-  renderCard(card: Card) {
+  renderCard(card: Card, leaving: boolean) {
     return (
       <ExitCard
-        key={String(card.id)}
+        key={card.id}
         card={card}
-        leaving={this.active.is(card.id)}
+        leaving={leaving}
         onRemove={this.removeNowFor(card.id)}
         onRemoveAfterClass={this.removeAfterClassFor(card.id)}
         onRemoveInTransition={this.removeInTransitionFor(card.id)}
@@ -241,7 +240,7 @@ export class ExitPage extends Component {
           </button>
         </p>
 
-        <ul className="exit-list">{list(this.cards, this.renderCard)}</ul>
+        <ul className="exit-list">{list(this.cards, this.renderCard, { matchKey: this.leaving })}</ul>
 
         <p className="exit-readout">{this.readout}</p>
 

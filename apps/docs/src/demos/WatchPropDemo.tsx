@@ -1,4 +1,4 @@
-import { Active, Component, list, state, watchProp, memoized } from "@ramonda/core";
+import { Component, list, state, watchProp, memoized } from "@ramonda/core";
 
 /** Module scope, so `each` is the SAME array every render — a fresh literal would be a new value
  *  each time and cost the list the identity it mints from its items. */
@@ -41,12 +41,11 @@ class Profile extends Component<{ userId: string }> {
 
 export class WatchPropDemo extends Component {
   @state userId = "ada";
-  private active = this.use(Active, () => ({ value: this.userId }));
 
   // Cached by its argument, so the buttons keep their handlers across renders.
-  renderChoice(id: string) {
+  renderChoice(id: string, chosen: boolean) {
     return (
-      <button type="button" disabled={this.active.is(id)} onclick={this.select(id)}>
+      <button key={id} type="button" disabled={chosen} onclick={this.select(id)}>
         {id}
       </button>
     );
@@ -63,7 +62,7 @@ export class WatchPropDemo extends Component {
     return (
       <div>
         <div>
-          <p className="demo-row">{list(USERS, this.renderChoice)}</p>
+          <p className="demo-row">{list(USERS, this.renderChoice, { matchKey: this.userId })}</p>
           <Profile userId={this.userId} />
         </div>
       </div>

@@ -10,11 +10,6 @@ declare class Navigator {
   path: string;
 }
 
-/** Core's `Active`, as far as this fixture needs it. */
-declare class Active {
-  is(key: unknown): boolean;
-}
-
 // ---------------------------------------------------------------- reported
 
 /** The shape itself. */
@@ -244,15 +239,18 @@ export class AttributeNamedRow extends Component {
 }
 
 /** The fix. */
-export class WithActive extends Component {
+export class WithMatchKey extends Component {
   @state rows: Row[] = [];
   @state selected = 0;
-  active = this.use(Active, () => ({ value: this.selected })) as Active;
-  row(row: Row) {
-    return <li className={this.active.is(row.id) ? "on" : ""}>{row.label}</li>;
+  row(row: Row, selected: boolean) {
+    return (
+      <li key={row.id} className={selected ? "on" : ""}>
+        {row.label}
+      </li>
+    );
   }
   render() {
-    return <ul>{list(this.rows, this.row)}</ul>;
+    return <ul>{list(this.rows, this.row, { matchKey: this.selected })}</ul>;
   }
 }
 
@@ -322,7 +320,7 @@ export class GettersThatCannotMove extends Component {
   }
 }
 
-/** Order, a set, a call: `Active` answers equality only. */
+/** Order, a set, a call: `matchKey` answers equality only. */
 export class NotEquality extends Component {
   @state rows: Row[] = [];
   @state rating = 0;

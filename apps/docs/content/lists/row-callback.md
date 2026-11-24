@@ -7,8 +7,8 @@ order: 41
 
 # The row callback
 
-`list()`'s second argument turns one item into one element. It takes the item, and
-nothing else:
+`list()`'s second argument turns one item into one element. It takes the item, and — when the list is
+given a `matchKey` — whether the row's key is it ([the selected row](/lists#the-selected-row)):
 
 ```tsx
 list(this.tags, (tag) => <span className="chip">{tag.label}</span>);
@@ -51,7 +51,7 @@ leaving nothing to say which row is which.
 
 ## There is no index
 
-The callback is handed the item alone. That is deliberate, and it closes two doors at
+The callback is handed no position. That is deliberate, and it closes two doors at
 once.
 
 A row that shows its position has to be rebuilt whenever it moves, so a single insert

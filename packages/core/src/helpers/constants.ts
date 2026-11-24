@@ -66,35 +66,6 @@ export const IS_LIST = Symbol("isList");
 /** The prop names a hook declared with `@StableProps`, held on the class. */
 export const STABLE_PROPS = Symbol("stableProps");
 /**
- * On a hook class whose prototype has a `PROPS_WALK` method: the hook reads its props callback itself,
- * when and as often as it needs it, and nothing else runs it. `use()` then builds no props for it, hands
- * the callback over under `PROPS_SOURCE`, and calls `PROPS_WALK` on the owner's update where it would have
- * rebuilt them. Internal — `Active` is the one hook that does this. A method rather than a static flag,
- * so a bundle that never uses the hook leaves its class out.
- */
-/** Where `use()` puts the props callback of a hook that reads its own props — see `PROPS_WALK`. */
-export const PROPS_SOURCE = Symbol("propsSource");
-/**
- * What the owner's update calls on a hook that reads its own props, where another hook's props are rebuilt;
- * it returns whether it moved anything.
- */
-export const PROPS_WALK = Symbol("propsWalk");
-/** What the owner's update calls, in development, on such a hook once all of them have settled. */
-export const PROPS_CHECK = Symbol("propsCheck");
-/**
- * On a component: every hook in it that reads its own props. After the component's `@watchProp`s and before
- * its render, their `PROPS_WALK` is called until none moves anything — a write a `@watchProp` makes is
- * answered in the render it lands in — and then their `PROPS_CHECK`. Absent on a component that has
- * no such hook.
- */
-export const OWNED_PROPS_WALKS = Symbol("ownedPropsWalks");
-
-/** A hook that reads its own props, as its owner's update calls it. */
-export interface OwnsItsProps {
-  [PROPS_WALK](): boolean;
-  [PROPS_CHECK](): void;
-}
-/**
  * Marks a children array the framework built rather than the app.
  *
  * In DEV, `normalizeChildren` puts it on every array it builds, so a nested array WITHOUT it came

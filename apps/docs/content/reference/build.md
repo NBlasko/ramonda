@@ -59,9 +59,9 @@ attribute or between tags. A render then compares those values with the ones it 
 everything that cannot change alone.
 
 ```tsx
-row(row: Row) {
+row(row: Row, selected: boolean) {
   return (
-    <tr className={this.active.is(row.id) ? "danger" : ""}>
+    <tr key={row.id} className={selected ? "danger" : ""}>
       <td className="col-md-1">{row.id}</td>
       <td className="col-md-4">{row.label}</td>
     </tr>

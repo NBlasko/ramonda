@@ -8,15 +8,7 @@ import {
   isConstructed,
 } from "../core/runtime";
 import { className, displayName } from "./utils";
-import {
-  OWNED_PROPS_WALKS,
-  PROPS_SOURCE,
-  PROPS_WALK,
-  STABLE_PROPS,
-  attach,
-  detach,
-  type OwnsItsProps,
-} from "./constants";
+import { STABLE_PROPS, attach, detach } from "./constants";
 import { valueEqual } from "./valueEqual";
 import { settleMarkup } from "./settleMarkup";
 import { checkPropsStability, checkCachedProps, reportObjectPropsBag } from "../debug/propsStability";
@@ -298,13 +290,9 @@ export function useCommon<T extends BaseHook<unknown>, P>(
   // non-configurable symbol on the class, so it cannot change afterwards.
   const declaredStable = (hook as unknown as { [STABLE_PROPS]?: readonly string[] })[STABLE_PROPS];
 
-  // A hook that reads its props callback itself is handed the callback and nothing else — see
-  // a `PROPS_WALK` method — see `PROPS_SOURCE`. Nothing below runs the callback for it.
-  const ownsItsProps = typeof (hook.prototype as Partial<OwnsItsProps> | undefined)?.[PROPS_WALK] === "function";
-
   // A hook taking no props at all pays for none of the machinery below: there is no callback to
   // re-run, so there is nothing to cache and no signal to track.
-  const isFactory = hookProps !== undefined && !ownsItsProps;
+  const isFactory = hookProps !== undefined;
 
   const cacheId = isFactory ? createId() : 0;
   const cache: PropsCache | undefined = isFactory
@@ -386,14 +374,9 @@ export function useCommon<T extends BaseHook<unknown>, P>(
     return cache.bag;
   };
 
-  const initialProps = ownsItsProps ? undefined : readProps(undefined);
+  const initialProps = readProps(undefined);
 
   const hookInstance = new hook(runtime, initialProps);
-  if (ownsItsProps) {
-    // Called with the owner, as `buildProps` calls it: `(self: Owner) => …` reads the owner from there.
-    const read = hookProps as (owner: unknown) => unknown;
-    (hookInstance as unknown as { [PROPS_SOURCE]: () => unknown })[PROPS_SOURCE] = () => read(that);
-  }
   finishConstruction(hookInstance);
   const hookRuntime = hookInstance[HOOK_RUNTIME];
 
@@ -511,19 +494,7 @@ export function useCommon<T extends BaseHook<unknown>, P>(
    */
   const canMove = cache !== undefined && cache.deps.size > 0;
   const hasChildren = (hookInstance[INTERNAL_HOOKS]?.length ?? 0) > 0;
-  if (ownsItsProps) {
-    // The hook brings its props up to date itself, at the place in the walk another hook's are rebuilt,
-    // and again once the component's `@watchProp`s have run — see `OWNED_PROPS_WALKS`.
-    const own = hookInstance as unknown as OwnsItsProps;
-    (that[INTERNAL_HOOKS] as (() => void)[]).push(() => {
-      own[PROPS_WALK]();
-    });
-    const component = runtime.owner as { [OWNED_PROPS_WALKS]?: OwnsItsProps[] };
-    const owned = component[OWNED_PROPS_WALKS];
-    if (owned === undefined) {
-      Object.defineProperty(component, OWNED_PROPS_WALKS, { value: [own], enumerable: false, writable: true });
-    } else owned.push(own);
-  } else if (__DEV__ || canMove || hasChildren) (that[INTERNAL_HOOKS] as (() => void)[]).push(updateFn);
+  if (__DEV__ || canMove || hasChildren) (that[INTERNAL_HOOKS] as (() => void)[]).push(updateFn);
 
   // The cache holds a listener on every signal its callback read, and those signals outlive the
   // hook — an owner's `@state` belongs to the owner, and a context signal belongs to the

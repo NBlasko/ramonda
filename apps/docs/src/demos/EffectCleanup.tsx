@@ -1,4 +1,4 @@
-import { Active, Component, createSubscriptionDecorator, list, memoized, state } from "@ramonda/core";
+import { Component, createSubscriptionDecorator, list, memoized, state } from "@ramonda/core";
 
 /** Module scope, so `each` is the SAME array every render — a fresh literal would be a new
  *  value each time and cost the list its identity. */
@@ -27,7 +27,6 @@ const onChannel = createSubscriptionDecorator("onChannel", (owner: ChannelFeed, 
 
 export class EffectCleanup extends Component {
   @state channel = "news";
-  private active = this.use(Active, () => ({ value: this.channel }));
   @state log: string[] = [];
 
   @onChannel()
@@ -51,9 +50,9 @@ export class EffectCleanup extends Component {
     };
   }
 
-  renderChannel(name: string) {
+  renderChannel(name: string, current: boolean) {
     return (
-      <button type="button" disabled={this.active.is(name)} onclick={this.switchTo(name)}>
+      <button key={name} type="button" disabled={current} onclick={this.switchTo(name)}>
         {name}
       </button>
     );
@@ -67,7 +66,7 @@ export class EffectCleanup extends Component {
     return (
       <div>
         <div>
-          <p className="demo-row">{list(CHANNELS, this.renderChannel)}</p>
+          <p className="demo-row">{list(CHANNELS, this.renderChannel, { matchKey: this.channel })}</p>
           <ul className="demo-log">{list(this.log, this.renderLine)}</ul>
         </div>
       </div>
