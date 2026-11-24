@@ -1673,4 +1673,89 @@ describe("Active", () => {
     expect(marked(container)).toEqual(["row 5"]);
     expect(reads).toBe(1);
   });
+
+  /** A `@compute` a row reads, asking `is` itself: it gets the comparison and follows the value. */
+  test("a @compute asking is inside a row follows the value", () => {
+    let table!: Table;
+    class Table extends Component {
+      @state rows = rowsOf(3);
+      @state selected = 1;
+      selection = this.use(Active, () => ({ value: this.selected }));
+      @compute get firstOn(): boolean {
+        return this.selection.is(1);
+      }
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        table = this;
+      }
+      row(row: Row) {
+        return (
+          <li key={row.id} className={this.selection.is(row.id) ? "on" : ""} data-first={String(this.firstOn)}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    const container = mount(<Table />);
+    const first = () => Array.from(container.querySelectorAll("li"), (li) => li.getAttribute("data-first"));
+    expect(first()).toEqual(["true", "true", "true"]);
+    table.selected = 3;
+    flushSync();
+    expect(first()).toEqual(["false", "false", "false"]);
+    expect(marked(container)).toEqual(["row 3"]);
+  });
+
+  /** A value that reads one source or another: the source it stopped reading no longer reaches the owner. */
+  test("a value that stops reading a source lets go of it", () => {
+    let table!: Table;
+    let store!: Store;
+    let renders = 0;
+    class Store extends Component {
+      @state a = 1;
+      @state b = 2;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        store = this;
+      }
+      render() {
+        return <i />;
+      }
+    }
+    class Table extends Component {
+      @state rows = rowsOf(3);
+      @state useA = true;
+      selection = this.use(Active, () => ({ value: this.useA ? store.a : store.b }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        table = this;
+      }
+      row(row: Row) {
+        return (
+          <li key={row.id} className={this.selection.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        renders++;
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    mount(<Store />);
+    const container = mount(<Table />);
+    expect(marked(container)).toEqual(["row 1"]);
+    table.useA = false;
+    flushSync();
+    expect(marked(container)).toEqual(["row 2"]);
+    const rendered = renders;
+    store.a = 3;
+    flushSync();
+    expect(renders).toBe(rendered);
+    store.b = 3;
+    flushSync();
+    expect(marked(container)).toEqual(["row 3"]);
+  });
 });

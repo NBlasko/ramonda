@@ -205,6 +205,9 @@ and before its render, and marks the two keys' rows there; they are built in the
 row — in `render()`, a handler, an effect, a `@compute` — `is` is exactly the comparison, and follows the
 value as the comparison would.
 
+A write of the value therefore renders the component that holds the `Active`, whether or not its `render()`
+reads the value. Hold it in the component whose `list()` builds the rows: that one renders on a select anyway.
+
 **`ramonda-check` reports the comparison written out in a row**, as `row-compares-a-shared-value`:
 
 ```tsx expect-report:row-compares-a-shared-value

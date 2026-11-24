@@ -1,6 +1,6 @@
 import { Hook } from "./Hook";
 import type { State } from "../reactivity/State";
-import { reactivityScope, trackerContainer } from "../reactivity/tracker";
+import { trackerContainer } from "../reactivity/tracker";
 import { attach, detach, PROPS_SOURCE, PROPS_WALK } from "../helpers/constants";
 import { createId } from "../helpers/createId";
 import { ownerRuntime } from "../core/renderEnv";
@@ -75,7 +75,10 @@ class KeyRows {
  *
  * Nothing is written for it. The value is read once in its owner's update — after the owner's
  * `@watchProp`s, before the render — and the two keys' rows are marked there, as a component is handed
- * new props; they are built in that same render.
+ * new props; they are built in the render that follows.
+ *
+ * So a write of the value renders the owner, whether or not its `render()` reads it: hold the hook in the
+ * component whose `list()` builds the rows, which renders on that write anyway.
  *
  * ## Anywhere else
  *
@@ -150,15 +153,12 @@ export class Active extends Hook<ActiveProps> {
   private listen(): void {
     const sources = new Set<State<unknown>>();
     const tracker = trackerContainer.current;
-    const effect = reactivityScope.currentEffect;
     trackerContainer.current = { addDep: (signal) => sources.add(signal) };
-    reactivityScope.currentEffect = null;
     let value: unknown;
     try {
       value = this[PROPS_SOURCE]().value;
     } finally {
       trackerContainer.current = tracker;
-      reactivityScope.currentEffect = effect;
     }
     if (this.sources !== undefined) {
       for (const signal of this.sources) if (!sources.has(signal)) signal[detach](this.listener.id);
@@ -172,7 +172,7 @@ export class Active extends Hook<ActiveProps> {
 
   /** A source was written: the owner's update reads the value again — see `PROPS_WALK`. */
   private written(): void {
-    if (!this.gone) ownerRuntime(this).reBuild();
+    ownerRuntime(this).reBuild();
   }
 
   /** Keys nothing listens to: dropped once the commit is over, unless a row has attached by then. */

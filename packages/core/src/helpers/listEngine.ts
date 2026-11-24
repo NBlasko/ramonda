@@ -154,7 +154,8 @@ export const enclosingHost: { current: ListHost | undefined } = { current: undef
 /**
  * The row whose callback is running right now, `undefined` outside every row callback. A `@compute` the
  * callback calls runs under a tracker of its own while this still names the row, so a reader that wants to
- * answer for the row alone checks that the current tracker IS this row: see `Active`.
+ * answer for the row alone checks that the current tracker IS this row — or is none at all, which is
+ * development's strict second build of the row: see `Active`.
  */
 export const buildingRow: { current: RowScope | undefined } = { current: undefined };
 
