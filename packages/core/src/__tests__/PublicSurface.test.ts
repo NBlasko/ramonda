@@ -52,6 +52,8 @@ const EXPECTED = [
   // The scheduled calls an app STARTS, where `@interval`/`@timeout` are the ones a mount starts.
   "Timeout",
   "Interval",
+  // Which row is the active one: a row asking `is(key)` is built again only when its answer changes.
+  "Active",
   "Listener",
   "Portal",
   // A portal target outside the app's root: the token, and the attribute a
@@ -136,6 +138,7 @@ const FORBIDDEN = [
  * resolving each alias through `getAliasedSymbol`, gives the real list.
  */
 const EXPECTED_TYPES = [
+  "ActiveProps",
   "AsyncLoadFailure",
   "AsyncLoadProps",
   "ComponentChild",
@@ -154,7 +157,6 @@ const EXPECTED_TYPES = [
   "Lazy",
   "LifecycleOptions",
   "LinkTag",
-  "ListOptions",
   "ListenerProps",
   "MetaTag",
   "PortalProps",

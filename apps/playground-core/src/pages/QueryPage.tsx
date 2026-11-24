@@ -1,4 +1,4 @@
-import { Component, list, memoized, state } from "@ramonda/core";
+import { Active, Component, list, memoized, state } from "@ramonda/core";
 import { Link } from "@ramonda/router";
 import { Mutation, Query, QueryClientAccess, type FetchContext, type QueryEntry } from "@ramonda/query";
 
@@ -246,6 +246,7 @@ export class QueryPage extends Component {
   private queries = this.use(QueryClientAccess);
 
   @state id = "ada";
+  private selection = this.use(Active, () => ({ value: this.id }));
   @state second = false;
   @state pollMs = 0;
   /**
@@ -258,9 +259,9 @@ export class QueryPage extends Component {
    */
   @state logCleared = 0;
 
-  renderPerson(id: string, chosen: boolean) {
+  renderPerson(id: string) {
     return (
-      <button key={id} disabled={chosen} onclick={this.select(id)}>
+      <button disabled={this.selection.is(id)} onclick={this.select(id)}>
         {id}
       </button>
     );
@@ -326,7 +327,7 @@ export class QueryPage extends Component {
         <section className="slotcase">
           <div className="row">
             <h3>1 · cache, dedup, and a key that moves</h3>
-            {list(PEOPLE_IDS, this.renderPerson, { matchKey: this.id })}
+            {list(PEOPLE_IDS, this.renderPerson)}
             <button onclick={this.toggleSecond}>{this.second ? "one observer" : "two observers"}</button>
           </div>
           <p className="muted small">

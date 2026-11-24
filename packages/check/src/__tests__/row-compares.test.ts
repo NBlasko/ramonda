@@ -9,10 +9,10 @@ const run = () => analyzeProject(join(here, "fixtures", "row-compares", "tsconfi
 
 /**
  * A row comparing its key with one value of the component — every row reads the value, so every row
- * runs again when it moves. `{ matchKey }` on the list runs the two whose answer changed.
+ * runs again when it moves. `Active` runs the two whose answer changed.
  *
  * Half of the fixture is the SILENCES: a comparison the row takes no part in, one with nothing shared,
- * a value no read of is recorded, an order or a set (which `matchKey` does not answer), a handler.
+ * a value no read of is recorded, an order or a set (which `Active` does not answer), a handler.
  */
 describe("a row compares a shared value", () => {
   test("reports every shape, each with the two sides as written", () => {
@@ -47,7 +47,7 @@ describe("a row compares a shared value", () => {
     const negated = found.find((issue) => issue.component === "EveryEquality" && issue.negated);
     const inline = found.find((issue) => issue.kind === "inline");
     expect(negated && rowComparesASharedValue.report.lines(negated).join("\n")).toContain(
-      "Key the row by `row.id`, pass `{ matchKey: this.editing }` to `list()`, and read `!matched`",
+      "`private selection = this.use(Active, () => ({ value: this.editing }))` and `!this.selection.is(row.id)`",
     );
     expect(inline && rowComparesASharedValue.report.lines(inline).join("\n")).toContain("make the row a method");
   });

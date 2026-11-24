@@ -39,20 +39,14 @@ const NO_DEPS: Set<State<unknown>> = new Set();
  * must not add dependencies that would invalidate rows nothing read, and must not land in an enclosing
  * `@compute` either.
  */
-function checkRow<T>(
-  host: ListHost,
-  item: T,
-  render: ItemRender<T>,
-  matched: boolean,
-  first: VNode | null | undefined,
-): void {
+function checkRow<T>(host: ListHost, item: T, render: ItemRender<T>, first: VNode | null | undefined): void {
   if (!isStrictRender() || first === null || first === undefined) return;
 
   const previous = trackerContainer.current;
   trackerContainer.current = null;
   let second: VNode | null | undefined;
   try {
-    second = render(item, matched);
+    second = render(item);
   } finally {
     trackerContainer.current = previous;
   }
@@ -131,10 +125,6 @@ interface ItemScope<T> {
   engine: ListEngine<unknown>;
   /** The id the row is keyed by in this engine — what `scopes` holds it under. */
   key?: string;
-  /** The `key` the row's element carried last run, its own — what `matchKey` is compared with. */
-  ownKey: unknown;
-  /** Whether the row was last built as matching the list's `matchKey`. */
-  matched: boolean;
   addDep(state: State<unknown>): void;
 }
 
@@ -160,6 +150,13 @@ export const enclosingRow: { current: RowScope | undefined } = { current: undefi
  * report to the component.
  */
 export const enclosingHost: { current: ListHost | undefined } = { current: undefined };
+
+/**
+ * The row whose callback is running right now — set only while the callback itself runs, under its own
+ * tracker, and `undefined` everywhere else (a `@compute` or an effect the callback calls has a tracker of
+ * its own). What a row asks while it is built can be answered for that row alone: see `Active`.
+ */
+export const buildingRow: { current: RowScope | undefined } = { current: undefined };
 
 /**
  * Runs `run` with `row` and `host` as the list context, and puts what was there back after — however
@@ -333,12 +330,6 @@ export class ListEngine<T> {
   /** Whether last pass's rows carried keys of their own. See `keyed`. */
   private wasKeyed = false;
 
-  /** Whether the list was given a `matchKey` last pass, and which — see `ListOptions`. */
-  private matching = false;
-  private matchKey: unknown = undefined;
-  /** The keys, when `matchKey` is an array. */
-  private matchSet: Set<unknown> | undefined = undefined;
-
   build(descriptor: ListDescriptor<T>, host: ListHost, owner: unknown): ListNode {
     const each = descriptor.each;
     const render = descriptor.builder;
@@ -364,10 +355,6 @@ export class ListEngine<T> {
     const builderChanged = render !== this.lastBuilder;
     this.lastBuilder = render;
 
-    // A new `matchKey` changes the answer of the rows it reaches and of no other: the whole list is not
-    // skipped, and below, a row is built again only when its answer moved. See `ListOptions`.
-    const matchChanged = this.takeMatch(descriptor);
-
     // Whole-list skip. The array is replaced on every change (mutating it in
     // place is reported as RMD005), so the SAME reference plus no invalidated
     // scope — its own rows', or those of a list inside one (see `markRowsAbove`) —
@@ -380,7 +367,7 @@ export class ListEngine<T> {
     // `builderChanged` belongs HERE as much as on the per-row check, and forgetting it here is the
     // subtle half: this returns the cached node without calling the callback at all, so a fresh
     // closure would never run and the stale capture would survive every render.
-    if (each === this.lastEach && !this.anyDirty && !builderChanged && !matchChanged && this.lastNode !== undefined) {
+    if (each === this.lastEach && !this.anyDirty && !builderChanged && this.lastNode !== undefined) {
       return this.lastNode;
     }
 
@@ -512,13 +499,7 @@ export class ListEngine<T> {
       // and the callback is one that cannot have captured anything new: reuse last
       // render's vnode untouched. `clean` tells the diff it may skip the subtree
       // entirely.
-      if (
-        existing &&
-        existing.item === item &&
-        !existing.dirty &&
-        !builderChanged &&
-        (!matchChanged || existing.matched === this.matches(existing.ownKey))
-      ) {
+      if (existing && existing.item === item && !existing.dirty && !builderChanged) {
         // Still nothing: nothing the callback read has moved since it produced none.
         if (existing.empty) {
           nextByIndex[i] = existing;
@@ -538,19 +519,7 @@ export class ListEngine<T> {
         continue;
       }
 
-      // Built with the answer its key gave last time — the key is the element's, so a row is first built
-      // before it is known — and built once more in the rare pass where the key it came out with answers
-      // differently: a new row whose key is `matchKey`, or a row whose key changed.
-      let matched = existing !== undefined && this.matches(existing.ownKey);
-      let vnode = this.buildItem(item, i, existing, render, host, matched);
-      if (this.matching && vnode !== null && vnode !== undefined && typeof vnode === "object") {
-        const own = (vnode as { attributes?: { key?: unknown } }).attributes?.key;
-        if (this.matches(own) !== matched) {
-          matched = !matched;
-          vnode = this.buildItem(item, i, this.lastScope, render, host, matched);
-        }
-      }
-      this.lastScope!.matched = matched;
+      const vnode = this.buildItem(item, i, existing, render, host);
 
       // Guards production too: skipping a null keeps the list intact instead of
       // crashing on `.attributes` below.
@@ -592,7 +561,6 @@ export class ListEngine<T> {
       // With no key the minted id goes on instead, so a list that declares
       // nothing behaves exactly as it did.
       rows++;
-      this.lastScope!.ownKey = vnode.attributes.key;
       if (vnode.attributes.key == null) {
         vnode.attributes.key = key;
       } else {
@@ -713,8 +681,6 @@ export class ListEngine<T> {
       dirty: false,
       empty: false,
       dirtyBelow: false,
-      ownKey: undefined,
-      matched: false,
       engine: this as ListEngine<unknown>,
       addDep(state: State<unknown>) {
         this.deps.add(state);
@@ -743,7 +709,6 @@ export class ListEngine<T> {
     existing: ItemScope<T> | undefined,
     render: ItemRender<T>,
     host: ListHost,
-    matched: boolean,
   ): VNode | null | undefined {
     const scope = existing ?? this.newScope(item, index);
     scope.host = host;
@@ -760,19 +725,22 @@ export class ListEngine<T> {
     scope.spare = previous === NO_DEPS ? undefined : previous;
 
     const previousTracker = trackerContainer.current;
+    const previousRow = buildingRow.current;
     trackerContainer.current = scope;
+    buildingRow.current = scope as RowScope;
     scope.building = true;
 
     let vnode: VNode | null | undefined;
     let done = false;
     try {
-      vnode = render(item, matched);
-      if (__DEV__) checkRow(host, item, render, matched, vnode);
+      vnode = render(item);
+      if (__DEV__) checkRow(host, item, render, vnode);
       done = true;
     } finally {
       // Restored rather than nulled: a list may be built from inside a @compute,
       // and that tracker still has reads to collect after this returns.
       trackerContainer.current = previousTracker;
+      buildingRow.current = previousRow;
       scope.building = false;
       if (done) {
         // Subscribe what is read for the first time, and release what was not read again: a branch
@@ -794,23 +762,6 @@ export class ListEngine<T> {
     this.lastScope = scope;
 
     return vnode;
-  }
-
-  /** Takes this pass's `matchKey`, and says whether it differs from last pass's. */
-  private takeMatch(descriptor: ListDescriptor<T>): boolean {
-    const matching = descriptor.matching === true;
-    const next = descriptor.matchKey;
-    if (matching === this.matching && (!matching || sameKeys(this.matchKey, next))) return false;
-    this.matching = matching;
-    this.matchKey = next;
-    this.matchSet = matching && Array.isArray(next) ? new Set(next) : undefined;
-    return true;
-  }
-
-  /** Whether a row's own key is this pass's `matchKey`, or among them. A row without a key never is. */
-  private matches(own: unknown): boolean {
-    if (!this.matching || own === undefined || own === null) return false;
-    return this.matchSet !== undefined ? this.matchSet.has(own) : own === this.matchKey;
   }
 
   private wrap(owner: unknown, vnodes: VNode[], clean: boolean[] = [], rows: RowScope[] = []): ListNode {
@@ -866,25 +817,10 @@ export class ListEngine<T> {
   }
 }
 
-/** What `list()` puts on the descriptor: the items, the one way to build one, and its `matchKey`. */
+/** What `list()` puts on the descriptor: the items, and the one way to build one. */
 export interface ListDescriptor<T> {
   readonly each: Each<T>;
   readonly builder: ItemRender<T>;
-  /** Whether `matchKey` was given at all — `undefined` is a value it may be given. */
-  readonly matching?: boolean;
-  readonly matchKey?: unknown;
-}
-
-/**
- * Whether two `matchKey`s say the same: the same value, or two arrays holding the same keys. An array is
- * often built in the render that hands it over, so a new one with the same keys is no change.
- */
-function sameKeys(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-  const keys = new Set<unknown>(a);
-  for (const key of b) if (!keys.has(key)) return false;
-  return true;
 }
 
 /** A descriptor `list()` produced, before its items have been built. */

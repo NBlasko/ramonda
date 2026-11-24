@@ -162,87 +162,48 @@ as you give the rows a key.
 
 ## The selected row
 
-A row that compares its key with one value of the component — the selected row, the open panel, the page a
-menu is showing — gets the answer from the list:
+A row that compares itself with one value of the component — the selected row, the open panel, the page a
+menu is showing — asks `Active`:
 
 ```tsx
-import { Component, list, state } from "@ramonda/core";
+import { Active, Component, list, state } from "@ramonda/core";
 
 class Board extends Component {
   @state tasks: Task[] = [];
-  @state selected = "";
+  @state selectedId = "";
+  private selection = this.use(Active, () => ({ value: this.selectedId }));
 
-  row(task: Task, selected: boolean) {
-    return (
-      <li key={task.id} className={selected ? "selected" : ""}>
-        {task.title}
-      </li>
-    );
+  renderRow(task: Task) {
+    return <li className={this.selection.is(task.id) ? "selected" : ""}>{task.title}</li>;
   }
 
   render() {
-    return <ul>{list(this.tasks, this.row, { matchKey: this.selected })}</ul>;
+    return <ul>{list(this.tasks, this.renderRow)}</ul>;
   }
 }
 ```
 
-The row's second parameter is whether its `key` is `matchKey`. The list compares in the render that hands
-it a new `matchKey`, and runs again only the rows whose answer changed: the one that was selected and the
-one that is now. Written as `this.selected === task.id` inside the row, every row reads `selected`, and
-every row runs again. In js-framework-benchmark's table of 1,000 rows, a click that selects a row takes
-9.2 ms of script with `matchKey` and 22.5 ms with the comparison written out (a Ryzen 5
-2500U laptop, Chrome 152).
+`this.selection.is(task.id)` answers what `this.selectedId === task.id` answers. A row asking it while it is
+built listens to its own key alone, so a move of `selectedId` from one task to another builds again two rows:
+the one that was selected and the one that is now. Written as `this.selectedId === task.id`, every row reads
+`selectedId`, and every row is built again. In js-framework-benchmark's table of 1,000 rows, a click that
+selects a row takes 9.0 ms of script with `Active` and 21.4 ms with the comparison written
+out (a Ryzen 5 2500U laptop, Chrome 152).
 
-`matchKey` is any expression: a `@state`, a `@compute`, a prop, the router's path, `this.selected?.id`. It
-is compared with `===` against the row's own `key`, and a row without a key never matches.
+The key is whatever the row asks with: `task.id`, the task itself when there is no id, a key made of several
+fields. `value` is whatever the callback returns: a `@state`, a `@compute`, a prop, the router's path,
+`this.selected?.id`.
 
-- **A condition the same for every row** goes into the value: `{ matchKey: this.editing ? this.selected :
-  undefined }`.
-- **A condition that depends on the row** stays in the row, which reads its own item anyway:
-  `selected && !task.locked`.
-- **Several rows at once** take an array of keys: `@state chosen: string[] = []`, then `{ matchKey:
-  this.chosen }`. The rows that entered the array or left it run again, and a new array holding the same
-  keys is no change.
-- **A row that is a component** takes the answer as a prop: `<TaskRow key={task.id} item={task}
-  selected={selected} />`.
+- **Several values** are several `Active`s: one for the selected row, one for the row being edited.
+- **A condition that depends on the row** stays in the row: `this.selection.is(task.id) && !task.locked`.
+- **A row that is a component** takes the answer as a prop: `<TaskRow item={task}
+  selected={this.selection.is(task.id)} />`. A child asking `is` in its own `render()` is not built again
+  when the answer changes, so the answer goes down as a prop.
 
-In a grid, the selected cell lives in the selected row, so only that row reads it:
-
-```tsx
-import { Component, list, state } from "@ramonda/core";
-
-class Sheet extends Component {
-  @state lines: RowData[] = [];
-  @state selectedRow = "";
-  @state selectedCell = "";
-
-  cell(cell: { id: string; value: string }, focused: boolean) {
-    return (
-      <td key={cell.id} className={focused ? "focus" : ""}>
-        {cell.value}
-      </td>
-    );
-  }
-
-  line(line: RowData, selected: boolean) {
-    return (
-      <tr key={line.id} className={selected ? "selected" : ""}>
-        {list(line.cells, this.cell, { matchKey: selected ? this.selectedCell : undefined })}
-      </tr>
-    );
-  }
-
-  render() {
-    return (
-      <table>
-        <tbody>{list(this.lines, this.line, { matchKey: this.selectedRow })}</tbody>
-      </table>
-    );
-  }
-}
-```
-
-A move of the cell runs the selected row and two of its cells; a move of the row runs two rows.
+Nothing is written for it. `Active` reads its value once in the component's update, after its `@watchProp`s
+and before its render, and marks the two keys' rows there — they are built in that same render. Outside a list
+row — in `render()`, a handler, an effect, a `@compute` — `is` is exactly the comparison, and follows the
+value as the comparison would.
 
 **`ramonda-check` reports the comparison written out in a row**, as `row-compares-a-shared-value`:
 

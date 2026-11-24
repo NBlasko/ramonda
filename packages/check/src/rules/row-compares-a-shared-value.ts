@@ -18,10 +18,10 @@ import { hasDecorator, heritage } from "./render-reach";
  * ```
  *
  * Every row reads `selected`, so every row runs again when it changes — a thousand rows for a click
- * that changes the answer of two. `list(this.rows, this.row, { matchKey: this.selected })` compares
- * instead, in the render that hands it the new value, and hands each row the answer as its second
- * parameter: a move from `a` to `b` runs the rows keyed `a` and `b`. Measured in js-framework-benchmark
- * (select, a row as a method, Ryzen 5 2500U, Chrome 152): 22.5 → 9.2 ms of script.
+ * that changes the answer of two. `Active` answers instead: a row asking `this.selection.is(row.id)`
+ * listens to its own key alone, and a move from `a` to `b` builds again the rows that asked about `a`
+ * and `b` Measured in js-framework-benchmark (select, a row as a method, Ryzen 5 2500U,
+ * Chrome 152): 21.4 → 9.0 ms of script.
  *
  * ## What it reads
  *
@@ -44,8 +44,8 @@ import { hasDecorator, heritage } from "./render-reach";
  * - **Both sides from the row** (`row.done === true`): nothing shared to move.
  * - **A plain field or `@persist`**: no read of it is recorded, so a change runs nothing either way —
  *   `row-reads-a-plain-field` speaks for that.
- * - **`==`, `!=`, `<`, `>`, `.has()`, `.includes()`**: `matchKey` answers `===` against a key, and a
- *   rule with no right answer is not a rule.
+ * - **`==`, `!=`, `<`, `>`, `.has()`, `.includes()`**: `Active` answers `===`, and a rule with no right
+ *   answer is not a rule.
  * - **A function written inside the row** — a handler runs on a click, not on a render.
  */
 export interface RowComparesASharedValueIssue {
@@ -61,7 +61,7 @@ export interface RowComparesASharedValueIssue {
   value: string;
   /** The row's side, as written: `row.id`. */
   key: string;
-  /** Whether the comparison is a negation, so the advice reads the answer as `!matched`. */
+  /** Whether the comparison is a negation, so the advice says `!this.selection.is(…)`. */
   negated: boolean;
   file: string;
   line: number;
@@ -156,17 +156,16 @@ export const rowComparesASharedValue = {
   report: {
     severity: "error",
     reportedWhen:
-      "a `list()` row compares its key with one value of the component, so every row runs again when that value changes — `{ matchKey }` runs the two whose answer changed",
+      "a `list()` row compares its key with one value of the component, so every row runs again when that value changes — `Active` runs the two whose answer changed",
     heading: (found) => `${found.length} row(s) comparing their key with one value of the component:`,
     lines: (issue) => {
-      const answer = issue.negated ? "!matched" : "matched";
+      const is = `${issue.negated ? "!" : ""}this.selection.is(${issue.key})`;
       const where = issue.through === issue.callback ? issue.callback : `${issue.callback} → ${issue.through}`;
       const lines = [
         `  ${issue.file}:${issue.line}:${issue.column}`,
         `    <${issue.component}>.${where} compares \`${issue.value}\` with \`${issue.key}\`: every row reads`,
         `    \`${issue.value}\`, so every row runs again when it changes.`,
-        `    Key the row by \`${issue.key}\`, pass \`{ matchKey: ${issue.value} }\` to \`list()\`, and read \`${answer}\``,
-        "    from the row's second parameter.",
+        `    Write \`private selection = this.use(Active, () => ({ value: ${issue.value} }))\` and \`${is}\`.`,
       ];
       if (issue.kind === "inline") {
         lines.push(
@@ -180,20 +179,18 @@ export const rowComparesASharedValue = {
       "A row runs again when something it READ changes. A row comparing `this.selected === row.id`\n" +
       "reads `selected`, so a click that moves the selection runs every row — and only two of them\n" +
       "answer differently.\n\n" +
-      "Hand the value to the list, and let the list compare:\n\n" +
-      "    row(row: Row, selected: boolean) {\n" +
-      '      return <tr key={row.id} className={selected ? "danger" : ""}>…</tr>;\n' +
+      "`Active` holds the value, and a row asks about its own key:\n\n" +
+      "    @state selected = 0;\n" +
+      "    private selection = this.use(Active, () => ({ value: this.selected }));\n\n" +
+      "    renderRow(item: Row) {\n" +
+      '      return <tr className={this.selection.is(item.id) ? "danger" : ""}>…</tr>;\n' +
       "    }\n\n" +
-      "    render() {\n" +
-      "      return <tbody>{list(this.rows, this.row, { matchKey: this.selected })}</tbody>;\n" +
-      "    }\n\n" +
-      "The second parameter is whether the row's `key` is `matchKey`. The list compares in the render\n" +
-      "that hands it the new value and runs again only the rows whose answer changed — the one that\n" +
-      "was selected and the one that is now. An array of keys works the same, for several at a time.\n\n" +
-      "`matchKey` is compared with the row's KEY, so the side of the comparison that came from the row\n" +
-      "is what the row is keyed by. The other side is any expression: a `@state`, a `@compute`, a prop,\n" +
-      "a hook's state, `this.selected?.id`. A condition the same for every row goes into the value:\n" +
-      "`{ matchKey: this.editing ? this.selected : undefined }`.\n\n" +
+      "`this.selection.is(item.id)` is `this.selected === item.id`. A row asking it while it is built\n" +
+      "listens to that key alone, so a move from `a` to `b` builds again the rows that asked about `a`\n" +
+      "and `b`. Anywhere else — `render()`, a handler, an effect — it is exactly the comparison.\n\n" +
+      "The key is whatever the row asks with: `item.id`, the item itself, a key made of several fields.\n" +
+      "`value` is whatever the callback returns: a `@state`, a `@compute`, a prop, a hook's state,\n" +
+      "`this.selected?.id`. Two values are two `Active`s.\n\n" +
       "The row is a METHOD — `list(this.rows, this.row)`. Writing the value renders the component, as\n" +
       "any write of its `@state` does; a method keeps the list's rows through that render, and an\n" +
       "inline callback is a new function on every render, so every row is built again.\n",

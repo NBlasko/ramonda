@@ -58,11 +58,7 @@ export declare const TextArea: (props: {
 /** The server's entries. A tree starts here as much as it does at `bootstrap`. */
 export declare function renderToString(vnode: unknown): Promise<string>;
 export declare function renderPage(vnode: unknown): Promise<{ body: string }>;
-export declare function list<T>(
-  each: T[],
-  render: (item: T, matched: boolean) => unknown,
-  options?: { matchKey?: unknown },
-): unknown;
+export declare function list<T>(each: T[], render: (item: T) => unknown): unknown;
 
 export declare function catchError(value: unknown, context: unknown): void;
 export declare function StableProps(...keys: string[]): (ctor: unknown) => void;
