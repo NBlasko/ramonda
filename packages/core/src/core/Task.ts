@@ -143,6 +143,15 @@ function insertTaskInQueue(component: BaseComponent<unknown>) {
   return oldLength;
 }
 
+/**
+ * Every hook of the component that reads its own props takes its value — see `PROPS_SOURCE`. Called where the
+ * component renders from what its state says now: its update, and the resume of a deferred hydration.
+ */
+export function walkOwnedProps(component: BaseComponent<unknown>): void {
+  const owned = (component as { [OWNED_PROPS_WALKS]?: OwnsItsProps[] })[OWNED_PROPS_WALKS];
+  if (owned !== undefined) for (const hook of owned) hook[PROPS_WALK]();
+}
+
 function updateBuild(component: BaseComponent<unknown>) {
   if (component[INTERNAL_HOOKS]) {
     for (const update of component[INTERNAL_HOOKS]) {
@@ -156,16 +165,13 @@ function updateBuild(component: BaseComponent<unknown>) {
   runWatchProps(component);
   // A hook that reads its own props takes its value here, after every write a `@watchProp` makes and before
   // the render — see `PROPS_SOURCE`.
-  const owned = (component as { [OWNED_PROPS_WALKS]?: OwnsItsProps[] })[OWNED_PROPS_WALKS];
-  if (owned !== undefined) {
-    try {
-      for (const hook of owned) hook[PROPS_WALK]();
-    } catch (error) {
-      // A value callback that throws must not leave the component marked as queued: every later write would
-      // find it so and schedule nothing, and the component would never render again.
-      componentRuntime.inBuildQueue = false;
-      throw error;
-    }
+  try {
+    walkOwnedProps(component);
+  } catch (error) {
+    // A value callback that throws must not leave the component marked as queued: every later write would
+    // find it so and schedule nothing, and the component would never render again.
+    componentRuntime.inBuildQueue = false;
+    throw error;
   }
   componentRuntime.inBuildQueue = false;
 

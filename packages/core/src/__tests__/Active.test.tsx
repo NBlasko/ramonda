@@ -6,6 +6,7 @@ import {
   bootstrap,
   compute,
   created,
+  deferHydration,
   destroyed,
   list,
   memoized,
@@ -1080,6 +1081,84 @@ describe("Active", () => {
     store.page.selected = 4;
     flushSync();
     expect(marked(container)).toEqual(["row 4"]);
+  });
+
+  /**
+   * An owner whose hydration is deferred, asked first by the rows of a component already hydrated: what the
+   * deferral writes is the value its own rows, and the other component's, show once it resumes.
+   */
+  test("a deferred owner resumes with the value its deferral wrote", async () => {
+    const held = { owner: undefined as unknown as Owner };
+    let release!: () => void;
+    let gate = Promise.resolve();
+    class Owner extends Component {
+      @state selected = 1;
+      active = this.use(Active, () => ({ value: this.selected }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.owner = this;
+      }
+      @deferHydration wait() {
+        return gate.then(this.choose);
+      }
+      choose(): void {
+        this.selected = 3;
+      }
+      row(row: Row) {
+        return (
+          <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul id="own">{list(rowsOf(4), this.row)}</ul>;
+      }
+    }
+    class Other extends Component {
+      row(row: Row) {
+        return (
+          <li key={row.id} className={held.owner.active.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul id="other">{list(rowsOf(4), this.row)}</ul>;
+      }
+    }
+    class Page extends Component {
+      render() {
+        return (
+          <div>
+            <Owner />
+            <Other />
+          </div>
+        );
+      }
+    }
+    const html = await renderToString(<Page />);
+    gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    containers.push(container);
+    container.innerHTML = html;
+    hydrateRoot(<Page />, container);
+    flushSync();
+    await afterTheWork();
+    const own = container.querySelector("#own") as HTMLElement;
+    const other = container.querySelector("#other") as HTMLElement;
+    expect(marked(other)).toEqual(["row 1"]);
+    release();
+    await afterTheWork();
+    flushSync();
+    await afterTheWork();
+    flushSync();
+    expect(held.owner.selected).toBe(3);
+    expect(marked(own)).toEqual(["row 3"]);
+    expect(marked(other)).toEqual(["row 3"]);
   });
 
   test("an effect that writes the value from its own answer runs as often as it would with `===`", () => {

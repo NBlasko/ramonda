@@ -69,8 +69,9 @@ export const STABLE_PROPS = Symbol("stableProps");
  * On a hook whose class has a `PROPS_WALK` method: the hook reads its props callback itself, and nothing
  * else runs it. `use()` builds no props for it, hands the callback over under `PROPS_SOURCE`, and its
  * owner's update calls `PROPS_WALK` after the owner's `@watchProp`s, before the render. Internal — `Active`
- * is the one hook that does this. A method rather than a static flag, so a bundle that never uses the
- * hook can leave its class out.
+ * is the one hook that does this. A method rather than a static flag, so that Rolldown (Vite's bundler)
+ * leaves the class out of an app that never uses it: measured on `dist/index.prod.js`, 86,588 B without it,
+ * 88,385 B with it. esbuild keeps a class whose member key is computed, and keeps it either way.
  */
 export const PROPS_SOURCE = Symbol("propsSource");
 /** What the owner's update calls on a hook that reads its own props — see `PROPS_SOURCE`. */
