@@ -185,15 +185,19 @@ export class Active extends Hook<ActiveProps> {
     try {
       this.listen();
     } catch {
-      // Read where the rows read it until it can be read here again — see `unreadable`. Every row that asked
-      // is built again and compares.
-      if (!this.unreadable) {
-        this.unreadable = true;
-        for (const rows of Array.from(this.keys.values())) rows.notify();
-      }
+      // Read where the rows read it until it can be read here again — see `unreadable`. Every row that asked is
+      // built again, on every such update, as rows comparing with `===` are on every write.
+      this.unreadable = true;
+      this.notifyAll();
       return;
     }
-    this.unreadable = false;
+    if (this.unreadable) {
+      // Readable again: every row that asked is built again and answers for the value as it is now — a row that
+      // threw while it was unreadable included.
+      this.unreadable = false;
+      this.notifyAll();
+      return;
+    }
     const next = this.current;
     // NaN stays NaN: no answer moved, since `is` answers `===`.
     if (next === before || (next !== next && before !== before)) return;
@@ -209,6 +213,18 @@ export class Active extends Hook<ActiveProps> {
     let value: unknown;
     try {
       value = this[PROPS_SOURCE]().value;
+    } catch (error) {
+      // In the owner's update, what it read before it threw is listened to as well, beside what it read last
+      // time: a write there is what makes it readable again. A first ask that throws throws in its row, and
+      // listens to nothing.
+      const listened = this.sources;
+      if (listened !== undefined) {
+        for (const signal of sources) {
+          signal[attach](this.listener);
+          listened.add(signal);
+        }
+      }
+      throw error;
     } finally {
       trackerContainer.current = tracker;
     }
@@ -219,6 +235,10 @@ export class Active extends Hook<ActiveProps> {
     this.sources = sources;
     this.current = value;
     this.shownProps.value = value;
+  }
+
+  private notifyAll(): void {
+    for (const rows of Array.from(this.keys.values())) rows.notify();
   }
 
   /** A source was written: the owner's update reads the value again — see `PROPS_WALK`. */
@@ -250,6 +270,6 @@ export class Active extends Hook<ActiveProps> {
     this.sources = undefined;
     // Rows of another component that asked this hook would wait on keys nothing moves any more: they are built
     // again, and from then on compare where they read.
-    for (const rows of Array.from(this.keys.values())) rows.notify();
+    this.notifyAll();
   }
 }

@@ -1974,6 +1974,155 @@ describe("Active", () => {
     function failingRead(): number {
       throw new Error("unreadable");
     }
+
+    function rowsTable(asks: boolean) {
+      const held = { table: undefined as unknown as Table, errors: 0 };
+      class Table extends Component {
+        @state rows = rowsOf(3);
+        @state index = 0;
+        active = this.use(Active, () => ({ value: this.rows[this.index].id }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          held.table = this;
+        }
+        @catchError caught(): boolean {
+          held.errors++;
+          return true;
+        }
+        row(row: Row) {
+          const on = asks ? this.active.is(row.id) : this.rows[this.index].id === row.id;
+          return (
+            <li key={row.id} className={on ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return <ul>{list(this.rows, this.row)}</ul>;
+        }
+      }
+      return { held, Table };
+    }
+
+    test.each([
+      ["asks", true],
+      ["compares", false],
+    ])("every write that leaves it unreadable throws in a row, and the move after is shown (%s)", (_, asks) => {
+      const { held, Table } = rowsTable(asks);
+      const container = mount(<Table />);
+      const errors: number[] = [];
+      for (const index of [9, 8, 7]) {
+        held.table.index = index;
+        flushSync();
+        errors.push(held.errors);
+      }
+      expect(errors).toEqual([1, 2, 3]);
+      held.table.index = 1;
+      flushSync();
+      expect(marked(container)).toEqual(["row 2"]);
+      held.table.index = 2;
+      flushSync();
+      expect(marked(container)).toEqual(["row 3"]);
+    });
+
+    test.each([
+      ["asks", true],
+      ["compares", false],
+    ])("readable again on a key no row has, the row that threw is not left marked (%s)", (_, asks) => {
+      const held = { table: undefined as unknown as Table };
+      class Table extends Component {
+        @state pick: { id: number } | undefined = { id: 1 };
+        active = this.use(Active, () => ({ value: (this.pick as { id: number }).id }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          held.table = this;
+        }
+        @catchError caught(): boolean {
+          return true;
+        }
+        row(row: Row) {
+          const on = asks ? this.active.is(row.id) : (this.pick as { id: number }).id === row.id;
+          return (
+            <li key={row.id} className={on ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return <ul>{list(THREE, this.row)}</ul>;
+        }
+      }
+      const THREE = rowsOf(3);
+      const container = mount(<Table />);
+      expect(marked(container)).toEqual(["row 1"]);
+      held.table.pick = undefined;
+      flushSync();
+      held.table.pick = { id: 99 };
+      flushSync();
+      expect(marked(container)).toEqual([]);
+    });
+  });
+
+  /**
+   * A value whose read failed on a branch it had not read before: a write on that branch reaches the owner, which
+   * reads it again, and from then on a move builds two rows.
+   */
+  test("unreadable on a new branch, a write there makes it readable again", () => {
+    const held = { page: undefined as unknown as Page, picker: undefined as unknown as Picker, built: [] as number[] };
+    class Picker extends Component {
+      sel = this.use(Active, () => ({ value: held.page.useB ? (held.page.b as { id: number }).id : held.page.a }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.picker = this;
+      }
+      render() {
+        return <i />;
+      }
+    }
+    class Page extends Component {
+      @state a = 1;
+      @state useB = false;
+      @state b: { id: number } | null = null;
+      @state ready = true;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.page = this;
+      }
+      row(row: Row) {
+        held.built.push(row.id);
+        return (
+          <li key={row.id} className={this.ready && held.picker.sel.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return (
+          <div>
+            <Picker />
+            <ul>{list(TWENTY, this.row)}</ul>
+          </div>
+        );
+      }
+    }
+    const TWENTY = rowsOf(20);
+    const container = mount(<Page />);
+    expect(marked(container)).toEqual(["row 1"]);
+    held.page.ready = false;
+    held.page.useB = true;
+    flushSync();
+    held.page.b = { id: 2 };
+    flushSync();
+    held.page.ready = true;
+    flushSync();
+    expect(marked(container)).toEqual(["row 2"]);
+    held.page.b = { id: 5 };
+    flushSync();
+    held.built = [];
+    held.page.b = { id: 9 };
+    flushSync();
+    expect(marked(container)).toEqual(["row 9"]);
+    expect([...new Set(held.built)].sort((x, y) => x - y)).toEqual([5, 9]);
   });
 
   /** A value callback that throws once: the owner renders again on the next write, as with `===` in the row. */
