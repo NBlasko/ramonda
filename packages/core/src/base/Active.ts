@@ -103,28 +103,33 @@ export class Active extends Hook<ActiveProps> {
   private readonly listener = { id: createId(), onChange: () => this.written() };
   /** Keys nothing listened to, looked at again once the commit is over. */
   private quiet: Set<KeyRows> | undefined = undefined;
+  /** What devtools shows as this hook's props: the value as this hook last read it. */
+  private readonly shownProps: { value: unknown } = { value: undefined };
 
   constructor(...args: ConstructorParameters<typeof Hook<ActiveProps>>) {
     super(...args);
     // Torn down with its owner's reactive state, as a hook's props cache is.
     addTo(this[GLOBAL_RUNTIME], "clearReactives", this.stop);
-    // What devtools shows as this hook's props: the value as it is now, read with nothing recording the read —
-    // a row may never have asked, and outside a row nothing keeps a value of its own.
-    this[HOOK_RUNTIME].rawProps = Object.defineProperty({}, "value", { get: this.shown, enumerable: true });
+    this[HOOK_RUNTIME].rawProps = this.shownProps;
   }
 
   /** Whether the value is `key`. */
   is(key: unknown): boolean {
     const row = buildingRow.current;
     const tracker = trackerContainer.current;
+    const owner = ownerRuntime(this);
     if (
       row === undefined ||
       (tracker !== row && tracker !== null) ||
       this.gone ||
-      ownerRuntime(this).env === "server"
+      owner.env === "server" ||
+      owner.hydrationPending
     ) {
-      // Not a list row being built, or its owner is gone: exactly `value === key`, read where the caller reads it.
-      return this[PROPS_SOURCE]().value === key;
+      // Not a list row being built, its owner is gone, or its owner waits in `@deferHydration` and takes no
+      // update until it resumes: exactly `value === key`, read where the caller reads it.
+      const value = this[PROPS_SOURCE]().value;
+      this.shownProps.value = value;
+      return value === key;
     }
     // The row built a second time with nothing recording it — development's strict check of a row: the same
     // answer as the first build, and nothing to register.
@@ -172,26 +177,20 @@ export class Active extends Hook<ActiveProps> {
     for (const signal of sources) signal[attach](this.listener);
     this.sources = sources;
     this.current = value;
+    this.shownProps.value = value;
   }
 
   /** A source was written: the owner's update reads the value again — see `PROPS_WALK`. */
   private written(): void {
     const owner = ownerRuntime(this);
-    // An owner waiting in `@deferHydration` takes no update until it resumes, and rows of a component already
-    // hydrated would keep the old answer that long: the value is read now. The owner has no rows of its own yet.
-    if (owner.hydrationPending) this[PROPS_WALK]();
-    else owner.reBuild();
-  }
-
-  /** The value as it is now, for devtools: read with nothing recording the read. */
-  private shown(): unknown {
-    const tracker = trackerContainer.current;
-    trackerContainer.current = null;
-    try {
-      return this[PROPS_SOURCE]().value;
-    } finally {
-      trackerContainer.current = tracker;
+    if (!owner.hydrationPending) {
+      owner.reBuild();
+      return;
     }
+    // The owner waits in `@deferHydration`: the scheduler drops its update until it resumes. Every row that
+    // asked — rows of a component already hydrated; the owner has none yet — is built again and, while the
+    // owner waits, compares where it reads, as `===` would.
+    for (const rows of Array.from(this.keys.values())) rows.notify();
   }
 
   /** Keys nothing listens to: dropped once the commit is over, unless a row has attached by then. */

@@ -24,6 +24,7 @@ import { trackerContainer } from "../reactivity/tracker";
 import { HOOK_RUNTIME } from "../core/runtime";
 import { effectLike } from "../test/effectLike";
 import { configureDev } from "../config";
+import { scanComponentTree } from "../debug/inspector";
 
 const afterTheWork = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -133,6 +134,30 @@ describe("Active", () => {
     }
     expect(shown).toEqual({ value: 2 });
     expect(read).toEqual([]);
+  });
+
+  test("devtools runs no app code to show the value", () => {
+    interface Item {
+      id: number;
+    }
+    class Table extends Component {
+      @state items: Item[] = [];
+      @state selected: Item | null = null;
+      // Readable only once something is selected, which only a row can do.
+      active = this.use(Active, () => ({ value: (this.selected as Item).id }));
+      row(item: Item) {
+        return (
+          <li key={item.id} className={this.active.is(item.id) ? "on" : ""}>
+            {item.id}
+          </li>
+        );
+      }
+      render() {
+        return <ul>{list(this.items, this.row)}</ul>;
+      }
+    }
+    const container = mount(<Table />);
+    expect(() => scanComponentTree(container)).not.toThrow();
   });
 
   /**
@@ -1278,6 +1303,121 @@ describe("Active", () => {
     flushSync();
     expect(marked(compares)).toEqual(["row 4"]);
     expect(marked(asks)).toEqual(["row 4"]);
+  });
+
+  /**
+   * While the owner waits in `@deferHydration`, a write reads nothing: a handler that passes through a state the
+   * value cannot be read in finishes, and an effect that writes depends on no more than it read itself.
+   */
+  describe("a write while the owner waits in its deferral reads nothing", () => {
+    interface Item {
+      id: number;
+    }
+    const held = { owner: undefined as unknown as Owner, other: undefined as unknown as Other, effectRuns: 0 };
+    let gate = Promise.resolve();
+    class Owner extends Component {
+      @state items: Item[] = [{ id: 1 }, { id: 2 }, { id: 3 }];
+      @state index = 2;
+      @state extra = 0;
+      active = this.use(Active, () => ({ value: this.items[this.index].id + this.extra }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.owner = this;
+      }
+      @deferHydration wait() {
+        return gate;
+      }
+      replace(): void {
+        this.items = [{ id: 7 }];
+        this.index = 0;
+      }
+      render() {
+        return <p>owner</p>;
+      }
+    }
+    class Other extends Component {
+      @state moved = false;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.other = this;
+      }
+      @effectLike()
+      move(): void {
+        if (!this.moved) return;
+        held.effectRuns++;
+        held.owner.index = 1;
+      }
+      asks(id: number) {
+        return (
+          <li key={id} className={held.owner.active.is(id) ? "on" : ""}>
+            {id}
+          </li>
+        );
+      }
+      compares(id: number) {
+        const owner = held.owner;
+        return (
+          <li key={id} className={owner.items[owner.index].id + owner.extra === id ? "on" : ""}>
+            {id}
+          </li>
+        );
+      }
+      render() {
+        return (
+          <div>
+            <ul id="asks">{list(IDS, this.asks)}</ul>
+            <ul id="compares">{list(IDS, this.compares)}</ul>
+          </div>
+        );
+      }
+    }
+    const IDS = [1, 2, 3, 7];
+    class Page extends Component {
+      render() {
+        return (
+          <div>
+            <Owner />
+            <Other />
+          </div>
+        );
+      }
+    }
+    async function hydrateWaiting(): Promise<HTMLElement> {
+      const html = await renderToString(<Page />);
+      gate = new Promise<void>(() => {});
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      containers.push(container);
+      container.innerHTML = html;
+      hydrateRoot(<Page />, container);
+      flushSync();
+      await afterTheWork();
+      return container;
+    }
+
+    test("a handler whose first write leaves the value unreadable", async () => {
+      const container = await hydrateWaiting();
+      expect(() => held.owner.replace()).not.toThrow();
+      flushSync();
+      expect(held.owner.index).toBe(0);
+      expect(marked(container.querySelector("#compares") as HTMLElement)).toEqual(["7"]);
+      expect(marked(container.querySelector("#asks") as HTMLElement)).toEqual(["7"]);
+    });
+
+    test("an effect that writes the value", async () => {
+      const container = await hydrateWaiting();
+      held.effectRuns = 0;
+      // Start the effect: it writes `index` once.
+      held.other.moved = true;
+      flushSync();
+      expect(held.effectRuns).toBe(1);
+      // `extra` is read by the value, never by the effect.
+      held.owner.extra = 1;
+      flushSync();
+      expect(held.effectRuns).toBe(1);
+      expect(marked(container.querySelector("#asks") as HTMLElement)).toEqual(["3"]);
+      expect(marked(container.querySelector("#compares") as HTMLElement)).toEqual(["3"]);
+    });
   });
 
   test("an effect that writes the value from its own answer runs as often as it would with `===`", () => {
