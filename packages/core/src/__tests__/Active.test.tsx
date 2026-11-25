@@ -166,6 +166,43 @@ describe("Active", () => {
     expect(marked(container)).toEqual(["row 2"]);
   });
 
+  test("a key that can hold more than the value's type names the wider type", () => {
+    interface Tab {
+      id: string;
+      label: string;
+    }
+    let shelf!: Shelf;
+    class Shelf extends Component {
+      @state mode: "list" | "grid" = "list";
+      tabs: Tab[] = [
+        { id: "list", label: "List" },
+        { id: "grid", label: "Grid" },
+        { id: "map", label: "Map" },
+      ];
+      // `tab.id` is a string, which `"list" | "grid"` is not: the type is named, as `===` would allow.
+      shown = this.use(Active<string>, () => ({ value: this.mode }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        shelf = this;
+      }
+      tab(tab: Tab) {
+        return (
+          <li key={tab.id} className={this.shown.is(tab.id) ? "on" : ""}>
+            {tab.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul>{list(this.tabs, this.tab)}</ul>;
+      }
+    }
+    const container = mount(<Shelf />);
+    expect(marked(container)).toEqual(["List"]);
+    shelf.mode = "grid";
+    flushSync();
+    expect(marked(container)).toEqual(["Grid"]);
+  });
+
   test("a class that extends Active throws when it is used (RMD065)", () => {
     class Selection extends Active {
       get chosen(): unknown {

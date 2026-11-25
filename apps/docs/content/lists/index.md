@@ -192,7 +192,9 @@ out (a Ryzen 5 2500U laptop, Chrome 152).
 
 The key is whatever the row asks with: `task.id`, the task itself when there is no id, a key made of several
 fields. Its type is the value's, taken from the callback: with `selectedId` a string, `is(task.done)` is a
-compile error, as `this.selectedId === task.done` is. `value` is whatever the callback returns: a `@state`, a `@compute`, a prop, the router's path,
+compile error, as `this.selectedId === task.done` is. A key that can hold more than the value's type — a tab's
+`string` id against a `"list" | "grid"` mode — names the wider type:
+`this.use(Active<string>, () => ({ value: this.mode }))`. `value` is whatever the callback returns: a `@state`, a `@compute`, a prop, the router's path,
 `this.selected?.id`.
 
 - **Several values** are several `Active`s: one for the selected row, one for the row being edited.
