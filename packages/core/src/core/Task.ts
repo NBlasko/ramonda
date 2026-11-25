@@ -143,11 +143,8 @@ function insertTaskInQueue(component: BaseComponent<unknown>) {
   return oldLength;
 }
 
-/**
- * Every hook of the component that reads its own props takes its value — see `PROPS_SOURCE`. Called where the
- * component renders from what its state says now: its update, and the resume of a deferred hydration.
- */
-export function walkOwnedProps(component: BaseComponent<unknown>): void {
+/** Every hook of the component that reads its own props takes its value — see `PROPS_SOURCE`. */
+function walkOwnedProps(component: BaseComponent<unknown>): void {
   const owned = (component as { [OWNED_PROPS_WALKS]?: OwnsItsProps[] })[OWNED_PROPS_WALKS];
   if (owned !== undefined) for (const hook of owned) hook[PROPS_WALK]();
 }

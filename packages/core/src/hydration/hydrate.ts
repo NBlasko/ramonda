@@ -35,7 +35,7 @@ import {
 } from "../helpers/listEngine";
 import { restoreComponentTree } from "./restore";
 import { queuePostCommit, flushPostCommit } from "../core/commit";
-import { addTaskToQueue, walkOwnedProps } from "../core/Task";
+import { addTaskToQueue } from "../core/Task";
 import { diagnose } from "../debug/diagnostics";
 import { reportFault } from "../debug/fault";
 import { isThenable } from "../core/serverWork";
@@ -991,9 +991,6 @@ function resumeHydration(component: BaseComponent): void {
   if (component[INTERNAL_HOOKS]) {
     for (const update of component[INTERNAL_HOOKS]) update();
   }
-  // The same for a hook that reads its own props: a write during the deferral asked for an update the scheduler
-  // dropped, and an `Active` that rows of another component asked first would answer the pre-deferral value.
-  walkOwnedProps(component);
 
   /**
    * The walk starts on the first node the server wrote inside this block.

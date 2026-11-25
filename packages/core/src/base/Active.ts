@@ -18,7 +18,8 @@ export interface ActiveProps {
 /**
  * Whether the owner takes no update yet, so that no walk would read a moved value: it is being hydrated — the
  * scheduler drops its updates until its whole subtree is — or it waits in `@deferHydration`. Rows compare where
- * they read while it does.
+ * they read while it does. It is so from the owner's construction until it is first rendered, so no row has
+ * registered a key by then, nothing listens to the value, and the first row that asks after reads it afresh.
  */
 function waits(owner: ComponentRuntime): boolean {
   return owner.isInitialized !== true || owner.hydrationPending === true;
@@ -203,14 +204,7 @@ export class Active extends Hook<ActiveProps> {
 
   /** A source was written: the owner's update reads the value again — see `PROPS_WALK`. */
   private written(): void {
-    const owner = ownerRuntime(this);
-    if (!waits(owner)) {
-      owner.reBuild();
-      return;
-    }
-    // The owner takes no update yet: every row that asked is built again and, while the owner waits, compares
-    // where it reads, as `===` would.
-    for (const rows of Array.from(this.keys.values())) rows.notify();
+    ownerRuntime(this).reBuild();
   }
 
   /** Keys nothing listens to: dropped once the commit is over, unless a row has attached by then. */
