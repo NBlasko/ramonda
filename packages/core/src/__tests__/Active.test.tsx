@@ -138,6 +138,34 @@ describe("Active", () => {
     expect(read).toEqual([]);
   });
 
+  /**
+   * The key's type is the value's, as `===` between them is checked: a row asking with a key of another type is
+   * a compile error rather than a row that is never selected. `check-types` runs over this file.
+   */
+  test("a row asks with a key of the value's type", () => {
+    class Table extends Component {
+      @state rows = rowsOf(3);
+      @state selectedId = 2;
+      @state chosen: Row | undefined = undefined;
+      byId = this.use(Active, () => ({ value: this.selectedId }));
+      byRow = this.use(Active, () => ({ value: this.chosen }));
+      row(row: Row) {
+        // @ts-expect-error a label is a string, and the value a number: never equal
+        const never = this.byId.is(row.label);
+        return (
+          <li key={row.id} className={this.byId.is(row.id) && !this.byRow.is(row) && !never ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    const container = mount(<Table />);
+    expect(marked(container)).toEqual(["row 2"]);
+  });
+
   test("a class that extends Active throws when it is used (RMD065)", () => {
     class Selection extends Active {
       get chosen(): unknown {

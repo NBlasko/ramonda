@@ -10,9 +10,9 @@ import { diagnose } from "../debug/diagnostics";
 import { className } from "../helpers/utils";
 import { buildingRow } from "../helpers/listEngine";
 
-/** What `Active` is given: the one value rows ask about. */
-export interface ActiveProps {
-  value: unknown;
+/** What `Active` is given: the one value rows ask about. Its type is the type of every key a row asks with. */
+export interface ActiveProps<T = unknown> {
+  value: T;
 }
 
 /**
@@ -78,7 +78,8 @@ class KeyRows {
  * ```
  *
  * `is(key)` answers `value === key`. The key is whatever the row asks with — `item.id`, the item itself,
- * a key made of several fields.
+ * a key made of several fields — and its type is the value's: `Active<T>` takes `T` from the callback, so a
+ * key that could never equal the value is a compile error, as `===` between them is.
  *
  * ## In a list row
  *
@@ -105,9 +106,9 @@ class KeyRows {
  *
  * Used as it is: a class that extends it throws, in every build (RMD065).
  */
-export class Active extends Hook<ActiveProps> {
+export class Active<T = unknown> extends Hook<ActiveProps<T>> {
   /** See `PROPS_SOURCE`: `use()` hands this hook its callback and builds no props for it. */
-  declare readonly [PROPS_SOURCE]: () => ActiveProps;
+  declare readonly [PROPS_SOURCE]: () => ActiveProps<T>;
 
   private readonly keys = new Map<unknown, KeyRows>();
   /** The value the rows were last answered for. */
@@ -133,7 +134,7 @@ export class Active extends Hook<ActiveProps> {
   /** What devtools shows as this hook's props: the value as this hook last read it. */
   private readonly shownProps: { value: unknown } = { value: undefined };
 
-  constructor(...args: ConstructorParameters<typeof Hook<ActiveProps>>) {
+  constructor(...args: ConstructorParameters<typeof Hook<ActiveProps<T>>>) {
     super(...args);
     // Used as it is (RMD065): it reads its value itself and builds no props, so `this.props` in a subclass would
     // hold its first value and nothing after.
@@ -149,7 +150,7 @@ export class Active extends Hook<ActiveProps> {
   }
 
   /** Whether the value is `key`. */
-  is(key: unknown): boolean {
+  is(key: T): boolean {
     const row = buildingRow.current;
     const tracker = trackerContainer.current;
     const owner = ownerRuntime(this);

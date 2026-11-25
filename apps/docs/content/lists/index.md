@@ -191,7 +191,8 @@ selects a row takes 9.0 ms of script with `Active` and 21.4 ms with the comparis
 out (a Ryzen 5 2500U laptop, Chrome 152).
 
 The key is whatever the row asks with: `task.id`, the task itself when there is no id, a key made of several
-fields. `value` is whatever the callback returns: a `@state`, a `@compute`, a prop, the router's path,
+fields. Its type is the value's, taken from the callback: with `selectedId` a string, `is(task.done)` is a
+compile error, as `this.selectedId === task.done` is. `value` is whatever the callback returns: a `@state`, a `@compute`, a prop, the router's path,
 `this.selected?.id`.
 
 - **Several values** are several `Active`s: one for the selected row, one for the row being edited.
