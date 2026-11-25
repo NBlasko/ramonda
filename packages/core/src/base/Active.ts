@@ -115,6 +115,12 @@ export class Active extends Hook<ActiveProps> {
   private sources: Set<State<unknown>> | undefined = undefined;
   /** Set when the owner is torn down: nothing it listened to reaches it again. */
   private gone = false;
+  /**
+   * Set while the value cannot be read in the owner's update — it threw there. Rows then read it where they
+   * are built, as `===` does: a render that builds no row reads nothing, and a row that is built throws in
+   * itself. Cleared by the first read that succeeds.
+   */
+  private unreadable = false;
   private readonly listener = { id: createId(), onChange: () => this.written() };
   /** Keys nothing listened to, looked at again once the commit is over. */
   private quiet: Set<KeyRows> | undefined = undefined;
@@ -145,6 +151,7 @@ export class Active extends Hook<ActiveProps> {
       row === undefined ||
       (tracker !== row && tracker !== null) ||
       this.gone ||
+      this.unreadable ||
       owner.env === "server" ||
       waits(owner)
     ) {
@@ -175,7 +182,18 @@ export class Active extends Hook<ActiveProps> {
   [PROPS_WALK](): void {
     if (this.gone || this.sources === undefined) return;
     const before = this.current;
-    this.listen();
+    try {
+      this.listen();
+    } catch {
+      // Read where the rows read it until it can be read here again — see `unreadable`. Every row that asked
+      // is built again and compares.
+      if (!this.unreadable) {
+        this.unreadable = true;
+        for (const rows of Array.from(this.keys.values())) rows.notify();
+      }
+      return;
+    }
+    this.unreadable = false;
     const next = this.current;
     // NaN stays NaN: no answer moved, since `is` answers `===`.
     if (next === before || (next !== next && before !== before)) return;

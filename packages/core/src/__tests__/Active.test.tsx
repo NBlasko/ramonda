@@ -4,6 +4,7 @@ import {
   Component,
   Hook,
   bootstrap,
+  catchError,
   compute,
   created,
   deferHydration,
@@ -1897,6 +1898,82 @@ describe("Active", () => {
         configureDev({ strictRender: false });
       }
     });
+  });
+
+  /**
+   * A value that cannot be read while the render builds no row reads nothing, as `===` in the row reads nothing:
+   * the render that guards it is shown, and the rows come back when the value can be read again.
+   */
+  describe("a value that cannot be read is read where the rows read it", () => {
+    interface Doc {
+      rows: Row[];
+      pick: number;
+    }
+    function tableOf(asks: boolean) {
+      const held = { table: undefined as unknown as Table };
+      class Table extends Component {
+        @state doc: Doc | undefined = { rows: rowsOf(3), pick: 2 };
+        @state hasError = false;
+        active = this.use(Active, () => ({ value: (this.doc as Doc).pick }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          held.table = this;
+        }
+        @catchError failed(): boolean {
+          if (this.hasError) return false;
+          this.hasError = true;
+          return true;
+        }
+        row(row: Row) {
+          const on = asks ? this.active.is(row.id) : (this.doc as Doc).pick === row.id;
+          return (
+            <li key={row.id} className={on ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          if (this.hasError) return <p>own fallback</p>;
+          if (this.doc === undefined) return <p>no document</p>;
+          return <ul>{list(this.doc.rows, this.row)}</ul>;
+        }
+      }
+      return { held, Table };
+    }
+
+    test.each([
+      ["asks", true],
+      ["compares", false],
+    ])("a render that guards the value (%s)", (_, asks) => {
+      const { held, Table } = tableOf(asks);
+      const container = mount(<Table />);
+      expect(marked(container)).toEqual(["row 2"]);
+      held.table.doc = undefined;
+      flushSync();
+      expect(container.textContent).toBe("no document");
+      held.table.doc = { rows: rowsOf(3), pick: 3 };
+      flushSync();
+      expect(marked(container)).toEqual(["row 3"]);
+      held.table.doc = { rows: rowsOf(3), pick: 1 };
+      flushSync();
+      expect(marked(container)).toEqual(["row 1"]);
+    });
+
+    test.each([
+      ["asks", true],
+      ["compares", false],
+    ])("a row that reads it throws, and the owner's own fallback is shown (%s)", (_, asks) => {
+      const { held, Table } = tableOf(asks);
+      const container = mount(<Table />);
+      // The rows stay, the value goes: every row that is built reads it and throws.
+      held.table.doc = Object.defineProperty({ rows: rowsOf(3) }, "pick", { get: failingRead }) as Doc;
+      flushSync();
+      expect(container.textContent).toBe("own fallback");
+    });
+
+    function failingRead(): number {
+      throw new Error("unreadable");
+    }
   });
 
   /** A value callback that throws once: the owner renders again on the next write, as with `===` in the row. */

@@ -165,14 +165,7 @@ function updateBuild(component: BaseComponent<unknown>) {
   runWatchProps(component);
   // A hook that reads its own props takes its value here, after every write a `@watchProp` makes and before
   // the render — see `PROPS_SOURCE`.
-  try {
-    walkOwnedProps(component);
-  } catch (error) {
-    // A value callback that throws must not leave the component marked as queued: every later write would
-    // find it so and schedule nothing, and the component would never render again.
-    componentRuntime.inBuildQueue = false;
-    throw error;
-  }
+  walkOwnedProps(component);
   componentRuntime.inBuildQueue = false;
 
   // Renders and reconciles its own block. The render lives in there rather than here because a

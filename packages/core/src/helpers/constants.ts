@@ -79,7 +79,10 @@ export const PROPS_WALK = Symbol("propsWalk");
 /** On a component: every hook in it that reads its own props. Absent on a component that has none. */
 export const OWNED_PROPS_WALKS = Symbol("ownedPropsWalks");
 
-/** A hook that reads its own props, as its owner's update calls it. */
+/**
+ * A hook that reads its own props, as its owner's update calls it. The walk does not throw: a value that cannot
+ * be read is left to whoever reads it in the render, as it would be without the hook.
+ */
 export interface OwnsItsProps {
   [PROPS_WALK](): void;
 }
