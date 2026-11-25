@@ -80,6 +80,9 @@ class KeyRows {
  * So a write of the value renders the owner, whether or not its `render()` reads it: hold the hook in the
  * component whose `list()` builds the rows, which renders on that write anyway.
  *
+ * The callback reads state, as every hook's props callback does: a write to a plain field reaches no row,
+ * since nothing marks the owner. `@ramonda/check` reports it (`cached-read-of-a-plain-field`).
+ *
  * ## Anywhere else
  *
  * In `render()`, a handler, an effect, a `@compute`, another hook's props, a server render: `is(key)` is
