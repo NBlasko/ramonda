@@ -121,6 +121,8 @@ export class Active extends Hook<ActiveProps> {
    * itself. Cleared by the first read that succeeds.
    */
   private unreadable = false;
+  /** Set when a source of the value is written, cleared by the owner's next walk. */
+  private wrote = false;
   private readonly listener = { id: createId(), onChange: () => this.written() };
   /** Keys nothing listened to, looked at again once the commit is over. */
   private quiet: Set<KeyRows> | undefined = undefined;
@@ -182,20 +184,22 @@ export class Active extends Hook<ActiveProps> {
   [PROPS_WALK](): void {
     if (this.gone || this.sources === undefined) return;
     const before = this.current;
+    const wrote = this.wrote;
+    this.wrote = false;
     try {
       this.listen();
     } catch {
       // Read where the rows read it until it can be read here again — see `unreadable`. Every row that asked is
-      // built again, on every such update, as rows comparing with `===` are on every write.
+      // built again when a source was written, as a row comparing with `===` is, and only then.
       this.unreadable = true;
-      this.notifyAll();
+      if (wrote) this.notifyAll();
       return;
     }
     if (this.unreadable) {
       // Readable again: every row that asked is built again and answers for the value as it is now — a row that
       // threw while it was unreadable included.
       this.unreadable = false;
-      this.notifyAll();
+      if (wrote) this.notifyAll();
       return;
     }
     const next = this.current;
@@ -243,6 +247,7 @@ export class Active extends Hook<ActiveProps> {
 
   /** A source was written: the owner's update reads the value again — see `PROPS_WALK`. */
   private written(): void {
+    this.wrote = true;
     ownerRuntime(this).reBuild();
   }
 

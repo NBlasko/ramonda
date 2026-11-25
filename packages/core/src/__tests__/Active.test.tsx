@@ -2025,6 +2025,64 @@ describe("Active", () => {
       expect(marked(container)).toEqual(["row 3"]);
     });
 
+    function countingTable(asks: boolean) {
+      const held = { table: undefined as unknown as Table, caught: 0, built: 0 };
+      class Table extends Component {
+        @state pick: { id: number } = { id: 1 };
+        @state failures = 0;
+        @state other = 0;
+        active = this.use(Active, () => ({ value: this.pick.id }));
+        constructor(...args: ConstructorParameters<typeof Component>) {
+          super(...args);
+          held.table = this;
+        }
+        @catchError caught(): boolean {
+          held.caught++;
+          if (held.caught > 100) return false;
+          this.failures++;
+          return true;
+        }
+        row(row: Row) {
+          held.built++;
+          const on = asks ? this.active.is(row.id) : this.pick.id === row.id;
+          return (
+            <li key={row.id} className={on ? "on" : ""}>
+              {row.label}
+            </li>
+          );
+        }
+        render() {
+          return (
+            <div>
+              <b>
+                {this.failures}/{this.other}
+              </b>
+              <ul>{list(FOUR, this.row)}</ul>
+            </div>
+          );
+        }
+      }
+      const FOUR = rowsOf(4);
+      return { held, Table };
+    }
+
+    test.each([
+      ["asks", true],
+      ["compares", false],
+    ])("an unreadable value and an owner that renders for its own reasons settle after one error (%s)", (_, asks) => {
+      const { held, Table } = countingTable(asks);
+      mount(<Table />);
+      held.caught = 0;
+      held.built = 0;
+      held.table.pick = Object.defineProperty({}, "id", { get: failingRead }) as { id: number };
+      flushSync();
+      // The boundary's own write renders the owner again; no source of the value moved, so no row is built.
+      expect([held.caught, held.built]).toEqual([1, 1]);
+      held.table.other = 1;
+      flushSync();
+      expect([held.caught, held.built]).toEqual([1, 1]);
+    });
+
     test.each([
       ["asks", true],
       ["compares", false],
