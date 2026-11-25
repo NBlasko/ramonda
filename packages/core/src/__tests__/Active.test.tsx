@@ -136,6 +136,25 @@ describe("Active", () => {
     expect(read).toEqual([]);
   });
 
+  test("a class that extends Active throws when it is used (RMD065)", () => {
+    class Selection extends Active {
+      get chosen(): unknown {
+        return this.props.value;
+      }
+    }
+    class Table extends Component {
+      @state selected = 1;
+      selection = this.use(Selection, () => ({ value: this.selected }));
+      render() {
+        return <p>{String(this.selection.chosen)}</p>;
+      }
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    containers.push(container);
+    expect(() => bootstrap(<Table />, container)).toThrow(/^\[RMD065\] Selection extends Active/);
+  });
+
   test("devtools runs no app code to show the value", () => {
     interface Item {
       id: number;

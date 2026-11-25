@@ -6,6 +6,8 @@ import { createId } from "../helpers/createId";
 import { ownerRuntime } from "../core/renderEnv";
 import { queueAfterCommit } from "../core/commit";
 import { GLOBAL_RUNTIME, HOOK_RUNTIME, addTo } from "../core/runtime";
+import { diagnose } from "../debug/diagnostics";
+import { className } from "../helpers/utils";
 import { buildingRow } from "../helpers/listEngine";
 
 /** What `Active` is given: the one value rows ask about. */
@@ -88,6 +90,8 @@ class KeyRows {
  * In `render()`, a handler, an effect, a `@compute`, another hook's props, a server render: `is(key)` is
  * exactly `value === key`, read where the caller reads it — the caller follows the value as it would
  * following `this.selectedId === key`.
+ *
+ * Used as it is: a class that extends it throws, in every build (RMD065).
  */
 export class Active extends Hook<ActiveProps> {
   /** See `PROPS_SOURCE`: `use()` hands this hook its callback and builds no props for it. */
@@ -108,6 +112,14 @@ export class Active extends Hook<ActiveProps> {
 
   constructor(...args: ConstructorParameters<typeof Hook<ActiveProps>>) {
     super(...args);
+    // Used as it is (RMD065): it reads its value itself and builds no props, so `this.props` in a subclass would
+    // hold its first value and nothing after.
+    if (new.target !== Active) {
+      if (__DEV__) diagnose("RMD065", className(new.target));
+      throw new Error(
+        `[RMD065] ${className(new.target)} extends Active. Active is used as it is: \`private selection = this.use(Active, () => ({ value: … }))\`, then \`this.selection.is(key)\` in a row; what a subclass would add belongs in the owner, as a @compute or a method.`,
+      );
+    }
     // Torn down with its owner's reactive state, as a hook's props cache is.
     addTo(this[GLOBAL_RUNTIME], "clearReactives", this.stop);
     this[HOOK_RUNTIME].rawProps = this.shownProps;

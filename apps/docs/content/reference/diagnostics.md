@@ -2046,3 +2046,61 @@ class Toast extends Component {
 `ramonda-check` reports every shape but a field before anything runs — including a `use()` behind a
 condition or in a loop inside a field or the constructor, which runs while the owner is built and so
 cannot be refused at run time — as [`hook-used-outside-a-field`](/reference/check).
+
+## RMD065 — A class extends Active
+
+```tsx
+import { Active } from "@ramonda/core";
+
+class Selection extends Active {   // ✗ throws when it is used
+  get chosen() {
+    return this.props.value;
+  }
+}
+```
+
+`Active` reads its value itself, in its owner's update, and builds no props for it — so `this.props`
+in a subclass holds the value of its first read and nothing after. It throws, in every build.
+
+Use `Active` as it is, and put what the subclass would add in the owner — a `@compute` for a value
+derived from the selection, a method for what a row asks:
+
+```tsx
+import { Active, Component, compute, list, state } from "@ramonda/core";
+
+interface Row {
+  id: number;
+  label: string;
+}
+
+class Table extends Component {
+  @state rows: Row[] = [];
+  @state selectedId = 0;
+  private selection = this.use(Active, () => ({ value: this.selectedId }));
+
+  @compute get chosen(): Row | undefined {
+    return this.rows.find(this.isSelected);
+  }
+
+  isSelected(row: Row): boolean {
+    return row.id === this.selectedId;
+  }
+
+  renderRow(row: Row) {
+    return (
+      <tr key={row.id} className={this.selection.is(row.id) ? "danger" : ""}>
+        <td>{row.label}</td>
+      </tr>
+    );
+  }
+
+  render() {
+    return (
+      <table>
+        <caption>{this.chosen?.label ?? "nothing chosen"}</caption>
+        <tbody>{list(this.rows, this.renderRow)}</tbody>
+      </table>
+    );
+  }
+}
+```

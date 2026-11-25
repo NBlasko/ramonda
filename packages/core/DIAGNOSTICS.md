@@ -91,6 +91,7 @@ so a component that misuses the same property on every render reports once.
 | `RMD061` | warning | A ref was built while a value was being derived |
 | `RMD062` | warning | A field read its model while a commit ran |
 | `RMD063` | error | A hook used after its owner was constructed |
+| `RMD065` | error | A class extends Active |
 
 ### RMD052 — A component among JSX children, where an element was meant
 
@@ -320,6 +321,19 @@ end of its own construction (`finishConstruction` in `core/runtime.ts`).
 The runtime cannot see a condition INSIDE the constructor; `@ramonda/check` refuses every shape but a
 field initializer, `name = this.use(…)`, as `hook-used-outside-a-field`. A hook that should do nothing at
 times is still made, and given options that make it idle.
+
+### RMD065 — A class extends Active
+
+```tsx
+private selection = this.use(Active, () => ({ value: this.selectedId })); // ✓ Active as it is
+
+class Selection extends Active {} // ✗ throws when it is used
+```
+
+**It THROWS**, in every build. `Active` reads its value itself, in its owner's update, and builds no
+props for it, so `this.props` in a subclass holds the value of its first read and nothing after. What
+a subclass would add belongs in the owner: a `@compute` for a value derived from the selection, a
+method for what a row asks.
 
 ### RMD057 — A context consumed above the provider on the same component
 
