@@ -35,7 +35,7 @@ import {
 } from "../helpers/listEngine";
 import { restoreComponentTree } from "./restore";
 import { queuePostCommit, flushPostCommit } from "../core/commit";
-import { addTaskToQueue } from "../core/Task";
+import { addTaskToQueue, walkOwnedProps } from "../core/Task";
 import { diagnose } from "../debug/diagnostics";
 import { reportFault } from "../debug/fault";
 import { isThenable } from "../core/serverWork";
@@ -542,6 +542,9 @@ function hydrateComponentRegion(
 
     closeBlock(open as unknown as Comment, walk, component);
     componentRuntime.isInitialized = true;
+    // Its updates were dropped until now, so a write made while its subtree hydrated — a child's `@created` —
+    // reached no update: a hook that reads its own props takes its value here, as an update would.
+    walkOwnedProps(component);
 
     // Deferred like the client build path, so @mounted means one thing everywhere.
     // `env !== "server"`, matching the build path — NOT `=== "client"`, which

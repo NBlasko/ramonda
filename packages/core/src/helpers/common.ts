@@ -507,10 +507,14 @@ export function useCommon<T extends BaseHook<unknown>, P>(
    * props has no callback at all. What the hook sees is the same either way. And it is final: the
    * hook's own hooks were all made in its constructor, which has returned, so it gains none later.
    *
-   * Production only. A development build walks every hook, because RMD027 is asked on that walk:
-   * it calls the callback again to catch a value no signal backs — `{ items: this.items }` over a
-   * plain field — and that callback is exactly the one that reads no signal. What could change
-   * such a value is `@ramonda/check`'s to refuse (`cached-read-of-a-plain-field`).
+   * A hook that reads its own props — `Active`, see `PROPS_SOURCE` — is off the walk in every build: its
+   * owner's update reads its callback afresh each time, so there is no cached bag to go stale.
+   *
+   * Production only for every other hook. A development build walks them all, because RMD027 is
+   * asked on that walk: it calls the callback again to catch a value no signal backs —
+   * `{ items: this.items }` over a plain field — and that callback is exactly the one that reads no
+   * signal. What could change such a value is `@ramonda/check`'s to refuse
+   * (`cached-read-of-a-plain-field`).
    *
    * In `use()` order, which is the order the walk keeps: a hook's props can read a hook used before
    * it, so the one used first is updated first.

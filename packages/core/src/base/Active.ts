@@ -16,13 +16,13 @@ export interface ActiveProps {
 }
 
 /**
- * Whether the owner takes no update yet, so that no walk would read a moved value: it is being hydrated — the
- * scheduler drops its updates until its whole subtree is — or it waits in `@deferHydration`. Rows compare where
- * they read while it does. It is so from the owner's construction until it is first rendered, so no row has
- * registered a key by then, nothing listens to the value, and the first row that asks after reads it afresh.
+ * Whether the owner waits in `@deferHydration`: it takes no update, and renders nothing, until the deferral ends,
+ * so no walk would read a write made meanwhile. Rows compare where they read while it waits. It waits from its
+ * construction, so no row has registered a key by then, and the first row that asks after the resume reads the
+ * value afresh.
  */
 function waits(owner: ComponentRuntime): boolean {
-  return owner.isInitialized !== true || owner.hydrationPending === true;
+  return owner.hydrationPending === true;
 }
 
 /**
@@ -85,9 +85,9 @@ class KeyRows {
  * A row asking `is(5)` while it is built listens to key 5 alone, not to the value. When the value moves
  * from 3 to 5, the rows that asked about 3 and about 5 are built again, and no other.
  *
- * Nothing is written for it. The value is read once in its owner's update — after the owner's
- * `@watchProp`s, before the render — and the two keys' rows are marked there, as a component is handed
- * new props; they are built in the render that follows.
+ * The value is read once in its owner's update — after the owner's `@watchProp`s, before the render — and
+ * at the end of the owner's hydration; the two keys' rows are marked there, as a component is handed new
+ * props, and they are built in the render that follows.
  *
  * So a write of the value renders the owner, whether or not its `render()` reads it: hold the hook in the
  * component whose `list()` builds the rows, which renders on that write anyway.
@@ -97,9 +97,10 @@ class KeyRows {
  *
  * ## Anywhere else
  *
- * In `render()`, a handler, an effect, a `@compute`, another hook's props, a server render: `is(key)` is
- * exactly `value === key`, read where the caller reads it — the caller follows the value as it would
- * following `this.selectedId === key`.
+ * In `render()`, a handler, an effect, a `@compute`, another hook's props, a server render, and in a row
+ * while the owner waits in `@deferHydration`: `is(key)` is exactly `value === key`, read where the caller reads
+ * it — the caller follows the value as it follows `this.selectedId === key`. A row that asked while the owner
+ * waited is built again on the first move after, as with `===`; from then on it listens to its key.
  *
  * Used as it is: a class that extends it throws, in every build (RMD065).
  */

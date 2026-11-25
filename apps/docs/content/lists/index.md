@@ -200,10 +200,11 @@ fields. `value` is whatever the callback returns: a `@state`, a `@compute`, a pr
   selected={this.selection.is(task.id)} />`. A child asking `is` in its own `render()` is not built again
   when the answer changes, so the answer goes down as a prop.
 
-Nothing is written for it. `Active` reads its value once in the component's update, after its `@watchProp`s
-and before its render, and marks the two keys' rows there; they are built in the render that follows. Outside a list
-row — in `render()`, a handler, an effect, a `@compute` — `is` is exactly the comparison, and follows the
-value as the comparison would.
+`Active` reads its value once in the component's update, after its `@watchProp`s and before its render, and
+marks the two keys' rows there; they are built in the render that follows. Outside a list row — in `render()`,
+a handler, an effect, a `@compute` — `is` is exactly the comparison, and follows the value as the comparison
+would. So is a row built while the component waits in `@deferHydration`: the first move after the wait builds
+those rows again, as the comparison would, and from then on each listens to its own key.
 
 A write of the value therefore renders the component that holds the `Active`, whether or not its `render()`
 reads the value. Hold it in the component whose `list()` builds the rows: that one renders on a select anyway.

@@ -1023,8 +1023,8 @@ describe("Active", () => {
   }
 
   /**
-   * An effect or a `@compute` asking `is` gets the comparison itself, so it follows the value as it would
-   * following `===`, and nothing is reported.
+   * An effect or a `@compute` asking `is` gets the comparison itself, so it follows the value as it follows
+   * `===`, and nothing is reported.
    */
   describe("a stale value read inside another reader", () => {
     test("an effect that asks first after a write keeps following its answer", () => {
@@ -1099,8 +1099,9 @@ describe("Active", () => {
   });
 
   /**
-   * A write made while the owner is still being hydrated asks for an update the scheduler drops; the rows
-   * show it at the owner's next update, as rows comparing with `===` do. Every write after it reaches them.
+   * A write made while the owner is still being hydrated asks for an update the scheduler drops; the value is
+   * read once its hydration ends, so the rows show it then, and so do its rows comparing with `===`, built again
+   * in that render. Every write after it reaches them.
    */
   test("a write made while the owner is being hydrated, and every write after it", async () => {
     const store = { page: undefined as unknown as Page };
@@ -1121,10 +1122,18 @@ describe("Active", () => {
           </li>
         );
       }
+      compares(row: Row) {
+        return (
+          <li key={row.id} className={store.page.selected === row.id ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
       render() {
         return (
           <div>
             <ul>{list(rowsOf(4), this.row)}</ul>
+            <ol>{list(rowsOf(4), this.compares)}</ol>
             <Child />
           </div>
         );
@@ -1149,14 +1158,56 @@ describe("Active", () => {
     flushSync();
     await afterTheWork();
     flushSync();
-    // The same as `store.page.selected === row.id` in the row: the hydration-time write is not shown yet.
-    expect(marked(container)).toEqual(["row 1"]);
+    const asks = container.querySelector("ul") as HTMLElement;
+    const compares = container.querySelector("ol") as HTMLElement;
+    expect(marked(asks)).toEqual(["row 3"]);
+    expect(marked(compares)).toEqual(["row 3"]);
     store.page.selected = 2;
     flushSync();
-    expect(marked(container)).toEqual(["row 2"]);
+    expect(marked(asks)).toEqual(["row 2"]);
+    expect(marked(compares)).toEqual(["row 2"]);
     store.page.selected = 4;
     flushSync();
-    expect(marked(container)).toEqual(["row 4"]);
+    expect(marked(asks)).toEqual(["row 4"]);
+    expect(marked(compares)).toEqual(["row 4"]);
+  });
+
+  test("on a hydrated page the first move builds the row it left and the row it reached, and no other", async () => {
+    const held = { table: undefined as unknown as Table, built: [] as number[] };
+    const TWENTY = rowsOf(20);
+    class Table extends Component {
+      @state selected = 1;
+      active = this.use(Active, () => ({ value: this.selected }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.table = this;
+      }
+      row(row: Row) {
+        held.built.push(row.id);
+        return (
+          <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul>{list(TWENTY, this.row)}</ul>;
+      }
+    }
+    const html = await renderToString(<Table />);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    containers.push(container);
+    container.innerHTML = html;
+    hydrateRoot(<Table />, container);
+    flushSync();
+    await afterTheWork();
+    flushSync();
+    held.built = [];
+    held.table.selected = 5;
+    flushSync();
+    expect(marked(container)).toEqual(["row 5"]);
+    expect([...new Set(held.built)].sort((a, b) => a - b)).toEqual([1, 5]);
   });
 
   /**
@@ -1232,8 +1283,8 @@ describe("Active", () => {
   });
 
   /**
-   * An owner whose hydration is deferred, asked first by the rows of a component already hydrated: what the
-   * deferral writes is the value its own rows, and the other component's, show once it resumes.
+   * An owner whose hydration is deferred, asked by the rows of a component already hydrated: what the deferral
+   * writes is the value its own rows show once it resumes, and the other component's rows show it too.
    */
   test("a deferred owner resumes with the value its deferral wrote", async () => {
     const held = { owner: undefined as unknown as Owner };
