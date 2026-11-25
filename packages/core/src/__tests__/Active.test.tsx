@@ -7,6 +7,7 @@ import {
   compute,
   created,
   deferHydration,
+  ErrorBoundary,
   destroyed,
   list,
   memoized,
@@ -1208,6 +1209,76 @@ describe("Active", () => {
     flushSync();
     expect(marked(container)).toEqual(["row 5"]);
     expect([...new Set(held.built)].sort((a, b) => a - b)).toEqual([1, 5]);
+  });
+
+  /**
+   * A value that cannot be read once the owner's hydration ends — a child cleared what it reads — fails as it
+   * fails in an update: the boundary above shows its fallback in the owner's place, and what follows is
+   * hydrated once.
+   */
+  test("a value that throws when the owner's hydration ends reaches the boundary above", async () => {
+    const held = { table: undefined as unknown as Table };
+    class Clears extends Component {
+      @created({ env: "client" }) init(): void {
+        held.table.pick = undefined;
+      }
+      render() {
+        return <i />;
+      }
+    }
+    class Table extends Component {
+      @state pick: { id: number } | undefined = { id: 1 };
+      active = this.use(Active, () => ({ value: (this.pick as { id: number }).id }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.table = this;
+      }
+      row(row: Row) {
+        return (
+          <li key={row.id} className={this.active.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return (
+          <div>
+            <ul>{list(TWO, this.row)}</ul>
+            <Clears />
+          </div>
+        );
+      }
+    }
+    class Page extends Component {
+      failed() {
+        return <p>fallback</p>;
+      }
+      render() {
+        return (
+          <section>
+            <ErrorBoundary fallback={this.failed}>
+              <Table />
+            </ErrorBoundary>
+            <footer>after</footer>
+          </section>
+        );
+      }
+    }
+    const TWO = rowsOf(2);
+    const html = await renderToString(<Page />);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    containers.push(container);
+    container.innerHTML = html;
+    hydrateRoot(<Page />, container);
+    flushSync();
+    await afterTheWork();
+    flushSync();
+    const section = container.querySelector("section") as HTMLElement;
+    expect(Array.from(section.children, (child) => child.outerHTML)).toEqual([
+      "<p>fallback</p>",
+      "<footer>after</footer>",
+    ]);
   });
 
   /**

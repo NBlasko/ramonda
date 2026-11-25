@@ -543,8 +543,14 @@ function hydrateComponentRegion(
     closeBlock(open as unknown as Comment, walk, component);
     componentRuntime.isInitialized = true;
     // Its updates were dropped until now, so a write made while its subtree hydrated — a child's `@created` —
-    // reached no update: a hook that reads its own props takes its value here, as an update would.
-    walkOwnedProps(component);
+    // reached no update: a hook that reads its own props takes its value here, as an update would. Its block is
+    // closed by now, so a value that cannot be read is left to the component's update, which reads it again and
+    // fails where an update's error is handled — the boundary above shows its fallback in this one's place.
+    try {
+      walkOwnedProps(component);
+    } catch {
+      addTaskToQueue(component);
+    }
 
     // Deferred like the client build path, so @mounted means one thing everywhere.
     // `env !== "server"`, matching the build path — NOT `=== "client"`, which
