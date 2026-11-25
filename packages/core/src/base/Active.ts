@@ -97,10 +97,11 @@ class KeyRows {
  *
  * ## Anywhere else
  *
- * In `render()`, a handler, an effect, a `@compute`, another hook's props, a server render, and in a row
- * while the owner waits in `@deferHydration`: `is(key)` is exactly `value === key`, read where the caller reads
- * it — the caller follows the value as it follows `this.selectedId === key`. A row that asked while the owner
- * waited is built again on the first move after, as with `===`; from then on it listens to its key.
+ * In `render()`, a handler, an effect, a `@compute`, another hook's props, a server render — and in a row while
+ * the owner waits in `@deferHydration`, while the value throws when the owner's update reads it, or once the
+ * owner is gone: `is(key)` is exactly `value === key`, read where the caller reads it — the caller follows the
+ * value as it follows `this.selectedId === key`. A row that compared while the owner waited, or while the value
+ * threw, is built again on the first move after, as with `===`; from then on it listens to its key.
  *
  * Used as it is: a class that extends it throws, in every build (RMD065).
  */
@@ -111,14 +112,17 @@ export class Active extends Hook<ActiveProps> {
   private readonly keys = new Map<unknown, KeyRows>();
   /** The value the rows were last answered for. */
   private current: unknown = undefined;
-  /** The signals the callback read last time, listened to from the first row that asks. */
+  /**
+   * The signals the callback read last time — with, after a read that threw, what it read before the throw —
+   * listened to from the first row that asks.
+   */
   private sources: Set<State<unknown>> | undefined = undefined;
   /** Set when the owner is torn down: nothing it listened to reaches it again. */
   private gone = false;
   /**
    * Set while the value cannot be read in the owner's update — it threw there. Rows then read it where they
    * are built, as `===` does: a render that builds no row reads nothing, and a row that is built throws in
-   * itself. Cleared by the first read that succeeds.
+   * itself. Cleared by the owner's first walk whose read succeeds.
    */
   private unreadable = false;
   /** Set when a source of the value is written, cleared by the owner's next walk. */
@@ -157,8 +161,8 @@ export class Active extends Hook<ActiveProps> {
       owner.env === "server" ||
       waits(owner)
     ) {
-      // Not a list row being built, its owner is gone, or its owner takes no update yet: exactly `value === key`,
-      // read where the caller reads it.
+      // Not a list row being built, its owner is gone, the value threw in the owner's update, or its owner waits
+      // in `@deferHydration`: exactly `value === key`, read where the caller reads it.
       const value = this[PROPS_SOURCE]().value;
       this.shownProps.value = value;
       return value === key;
@@ -180,7 +184,10 @@ export class Active extends Hook<ActiveProps> {
     return this.current === key;
   }
 
-  /** In the owner's update, before its render: read the value, and mark the rows whose answer moved. */
+  /**
+   * In the owner's update, before its render, and at the end of its hydration: read the value, and mark the
+   * rows whose answer moved.
+   */
   [PROPS_WALK](): void {
     if (this.gone || this.sources === undefined) return;
     const before = this.current;
@@ -196,8 +203,8 @@ export class Active extends Hook<ActiveProps> {
       return;
     }
     if (this.unreadable) {
-      // Readable again: every row that asked is built again and answers for the value as it is now — a row that
-      // threw while it was unreadable included.
+      // Readable again, after a source was written: every row still listening to its key is built again and
+      // answers for the value as it is now, as a row comparing with `===` is on that write.
       this.unreadable = false;
       if (wrote) this.notifyAll();
       return;
@@ -219,8 +226,8 @@ export class Active extends Hook<ActiveProps> {
       value = this[PROPS_SOURCE]().value;
     } catch (error) {
       // In the owner's update, what it read before it threw is listened to as well, beside what it read last
-      // time: a write there is what makes it readable again. A first ask that throws throws in its row, and
-      // listens to nothing.
+      // time, so a write there reaches the owner's update as it would reach a row comparing with `===`. A first
+      // ask that throws throws in its row, and listens to nothing.
       const listened = this.sources;
       if (listened !== undefined) {
         for (const signal of sources) {
