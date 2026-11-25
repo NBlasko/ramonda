@@ -1160,6 +1160,78 @@ describe("Active", () => {
   });
 
   /**
+   * While the owner is still being hydrated its updates are dropped, so no walk would read a write made then: a
+   * row of a child already hydrated compares where it reads, as `===` does, and shows the write.
+   */
+  test("a write while the owner is being hydrated reaches the rows of a child already hydrated", async () => {
+    const held = { table: undefined as unknown as Table };
+    class Rows extends Component {
+      asks(row: Row) {
+        return (
+          <li key={row.id} className={held.table.active.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      compares(row: Row) {
+        return (
+          <li key={row.id} className={held.table.selected === row.id ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return (
+          <div>
+            <ul id="asks">{list(FOUR, this.asks)}</ul>
+            <ul id="compares">{list(FOUR, this.compares)}</ul>
+          </div>
+        );
+      }
+    }
+    class Writes extends Component {
+      @created({ env: "client" }) init(): void {
+        held.table.selected = 3;
+      }
+      render() {
+        return <i />;
+      }
+    }
+    class Table extends Component {
+      @state selected = 1;
+      active = this.use(Active, () => ({ value: this.selected }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.table = this;
+      }
+      render() {
+        return (
+          <div>
+            <Rows />
+            <Writes />
+          </div>
+        );
+      }
+    }
+    const FOUR = rowsOf(4);
+    const html = await renderToString(<Table />);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    containers.push(container);
+    container.innerHTML = html;
+    hydrateRoot(<Table />, container);
+    flushSync();
+    await afterTheWork();
+    flushSync();
+    expect(marked(container.querySelector("#compares") as HTMLElement)).toEqual(["row 3"]);
+    expect(marked(container.querySelector("#asks") as HTMLElement)).toEqual(["row 3"]);
+    held.table.selected = 2;
+    flushSync();
+    expect(marked(container.querySelector("#compares") as HTMLElement)).toEqual(["row 2"]);
+    expect(marked(container.querySelector("#asks") as HTMLElement)).toEqual(["row 2"]);
+  });
+
+  /**
    * An owner whose hydration is deferred, asked first by the rows of a component already hydrated: what the
    * deferral writes is the value its own rows, and the other component's, show once it resumes.
    */

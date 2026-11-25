@@ -5,7 +5,7 @@ import { attach, detach, PROPS_SOURCE, PROPS_WALK } from "../helpers/constants";
 import { createId } from "../helpers/createId";
 import { ownerRuntime } from "../core/renderEnv";
 import { queueAfterCommit } from "../core/commit";
-import { GLOBAL_RUNTIME, HOOK_RUNTIME, addTo } from "../core/runtime";
+import { GLOBAL_RUNTIME, HOOK_RUNTIME, addTo, type ComponentRuntime } from "../core/runtime";
 import { diagnose } from "../debug/diagnostics";
 import { className } from "../helpers/utils";
 import { buildingRow } from "../helpers/listEngine";
@@ -13,6 +13,15 @@ import { buildingRow } from "../helpers/listEngine";
 /** What `Active` is given: the one value rows ask about. */
 export interface ActiveProps {
   value: unknown;
+}
+
+/**
+ * Whether the owner takes no update yet, so that no walk would read a moved value: it is being hydrated — the
+ * scheduler drops its updates until its whole subtree is — or it waits in `@deferHydration`. Rows compare where
+ * they read while it does.
+ */
+function waits(owner: ComponentRuntime): boolean {
+  return owner.isInitialized !== true || owner.hydrationPending === true;
 }
 
 /**
@@ -135,10 +144,10 @@ export class Active extends Hook<ActiveProps> {
       (tracker !== row && tracker !== null) ||
       this.gone ||
       owner.env === "server" ||
-      owner.hydrationPending
+      waits(owner)
     ) {
-      // Not a list row being built, its owner is gone, or its owner waits in `@deferHydration` and takes no
-      // update until it resumes: exactly `value === key`, read where the caller reads it.
+      // Not a list row being built, its owner is gone, or its owner takes no update yet: exactly `value === key`,
+      // read where the caller reads it.
       const value = this[PROPS_SOURCE]().value;
       this.shownProps.value = value;
       return value === key;
@@ -195,13 +204,12 @@ export class Active extends Hook<ActiveProps> {
   /** A source was written: the owner's update reads the value again — see `PROPS_WALK`. */
   private written(): void {
     const owner = ownerRuntime(this);
-    if (!owner.hydrationPending) {
+    if (!waits(owner)) {
       owner.reBuild();
       return;
     }
-    // The owner waits in `@deferHydration`: the scheduler drops its update until it resumes. Every row that
-    // asked — rows of a component already hydrated; the owner has none yet — is built again and, while the
-    // owner waits, compares where it reads, as `===` would.
+    // The owner takes no update yet: every row that asked is built again and, while the owner waits, compares
+    // where it reads, as `===` would.
     for (const rows of Array.from(this.keys.values())) rows.notify();
   }
 
