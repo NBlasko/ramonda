@@ -103,6 +103,38 @@ describe("Active", () => {
     });
   });
 
+  test("devtools shows the value of an Active no row has asked, and reading it records nothing", () => {
+    let table!: Table;
+    class Table extends Component {
+      @state selected = 1;
+      active = this.use(Active, () => ({ value: this.selected }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        table = this;
+      }
+      render() {
+        return <p>{this.active.is(1) ? "one" : "other"}</p>;
+      }
+    }
+    mount(<Table />);
+    table.selected = 2;
+    flushSync();
+    const runtime = (table.active as unknown as { [HOOK_RUNTIME]: { rawProps: Record<string, unknown> } })[
+      HOOK_RUNTIME
+    ];
+    const read: unknown[] = [];
+    const outer = trackerContainer.current;
+    trackerContainer.current = { addDep: (signal) => read.push(signal) };
+    let shown: Record<string, unknown>;
+    try {
+      shown = { ...runtime.rawProps };
+    } finally {
+      trackerContainer.current = outer;
+    }
+    expect(shown).toEqual({ value: 2 });
+    expect(read).toEqual([]);
+  });
+
   /**
    * Every answer is the one `===` gives, through a sequence that moves the value onto a key no row
    * has, off it again, onto NaN, and back.
@@ -1159,6 +1191,93 @@ describe("Active", () => {
     expect(held.owner.selected).toBe(3);
     expect(marked(own)).toEqual(["row 3"]);
     expect(marked(other)).toEqual(["row 3"]);
+  });
+
+  /**
+   * A write while the owner still waits in `@deferHydration`: rows of a component already hydrated show it
+   * at once, as a row comparing with `===` does — not when the deferral ends.
+   */
+  test("a write while the owner waits in its deferral reaches the rows of a hydrated component", async () => {
+    const held = { owner: undefined as unknown as Owner };
+    let release!: () => void;
+    let gate = Promise.resolve();
+    class Owner extends Component {
+      @state selected = 1;
+      active = this.use(Active, () => ({ value: this.selected }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.owner = this;
+      }
+      @deferHydration wait() {
+        return gate;
+      }
+      render() {
+        return <p>owner</p>;
+      }
+    }
+    class Other extends Component {
+      asks(row: Row) {
+        return (
+          <li key={row.id} className={held.owner.active.is(row.id) ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      compares(row: Row) {
+        return (
+          <li key={row.id} className={held.owner.selected === row.id ? "on" : ""}>
+            {row.label}
+          </li>
+        );
+      }
+      render() {
+        return (
+          <div>
+            <ul id="asks">{list(rowsOf(4), this.asks)}</ul>
+            <ul id="compares">{list(rowsOf(4), this.compares)}</ul>
+          </div>
+        );
+      }
+    }
+    class Page extends Component {
+      render() {
+        return (
+          <div>
+            <Owner />
+            <Other />
+          </div>
+        );
+      }
+    }
+    const html = await renderToString(<Page />);
+    gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    containers.push(container);
+    container.innerHTML = html;
+    hydrateRoot(<Page />, container);
+    flushSync();
+    await afterTheWork();
+    const asks = container.querySelector("#asks") as HTMLElement;
+    const compares = container.querySelector("#compares") as HTMLElement;
+    expect(marked(asks)).toEqual(["row 1"]);
+
+    held.owner.selected = 2;
+    flushSync();
+    expect(marked(compares)).toEqual(["row 2"]);
+    expect(marked(asks)).toEqual(["row 2"]);
+
+    release();
+    await afterTheWork();
+    flushSync();
+    await afterTheWork();
+    flushSync();
+    held.owner.selected = 4;
+    flushSync();
+    expect(marked(compares)).toEqual(["row 4"]);
+    expect(marked(asks)).toEqual(["row 4"]);
   });
 
   test("an effect that writes the value from its own answer runs as often as it would with `===`", () => {

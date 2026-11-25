@@ -108,6 +108,9 @@ export class Active extends Hook<ActiveProps> {
     super(...args);
     // Torn down with its owner's reactive state, as a hook's props cache is.
     addTo(this[GLOBAL_RUNTIME], "clearReactives", this.stop);
+    // What devtools shows as this hook's props: the value as it is now, read with nothing recording the read —
+    // a row may never have asked, and outside a row nothing keeps a value of its own.
+    this[HOOK_RUNTIME].rawProps = Object.defineProperty({}, "value", { get: this.shown, enumerable: true });
   }
 
   /** Whether the value is `key`. */
@@ -169,13 +172,26 @@ export class Active extends Hook<ActiveProps> {
     for (const signal of sources) signal[attach](this.listener);
     this.sources = sources;
     this.current = value;
-    // What devtools shows as this hook's props.
-    this[HOOK_RUNTIME].rawProps = { value };
   }
 
   /** A source was written: the owner's update reads the value again — see `PROPS_WALK`. */
   private written(): void {
-    ownerRuntime(this).reBuild();
+    const owner = ownerRuntime(this);
+    // An owner waiting in `@deferHydration` takes no update until it resumes, and rows of a component already
+    // hydrated would keep the old answer that long: the value is read now. The owner has no rows of its own yet.
+    if (owner.hydrationPending) this[PROPS_WALK]();
+    else owner.reBuild();
+  }
+
+  /** The value as it is now, for devtools: read with nothing recording the read. */
+  private shown(): unknown {
+    const tracker = trackerContainer.current;
+    trackerContainer.current = null;
+    try {
+      return this[PROPS_SOURCE]().value;
+    } finally {
+      trackerContainer.current = tracker;
+    }
   }
 
   /** Keys nothing listens to: dropped once the commit is over, unless a row has attached by then. */
