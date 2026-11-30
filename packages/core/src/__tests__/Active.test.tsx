@@ -166,7 +166,7 @@ describe("Active", () => {
     expect(marked(container)).toEqual(["row 2"]);
   });
 
-  test("a key that can hold more than the value's type names the wider type", () => {
+  test("a key that can hold what the value's type cannot names a type that holds both", () => {
     interface Tab {
       id: string;
       label: string;
@@ -201,6 +201,39 @@ describe("Active", () => {
     shelf.mode = "grid";
     flushSync();
     expect(marked(container)).toEqual(["Grid"]);
+  });
+
+  test("an optional id against a number names a type that holds both", () => {
+    interface Item {
+      id?: number;
+      label: string;
+    }
+    let picker!: Picker;
+    class Picker extends Component {
+      @state selected = 2;
+      items: Item[] = [{ id: 1, label: "one" }, { id: 2, label: "two" }, { label: "draft" }];
+      // `item.id` may be undefined, which `number` is not: the type that holds both is named.
+      chosen = this.use(Active<number | undefined>, () => ({ value: this.selected }));
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        picker = this;
+      }
+      item(item: Item) {
+        return (
+          <li key={item.label} className={this.chosen.is(item.id) ? "on" : ""}>
+            {item.label}
+          </li>
+        );
+      }
+      render() {
+        return <ul>{list(this.items, this.item)}</ul>;
+      }
+    }
+    const container = mount(<Picker />);
+    expect(marked(container)).toEqual(["two"]);
+    picker.selected = 1;
+    flushSync();
+    expect(marked(container)).toEqual(["one"]);
   });
 
   test("a class that extends Active throws when it is used (RMD065)", () => {

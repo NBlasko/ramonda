@@ -167,8 +167,8 @@ export const rowComparesASharedValue = {
         `    \`${issue.value}\`, so every row runs again when it changes.`,
         `    Write \`private <name> = this.use(Active, () => ({ value: ${issue.value} }))\` and \`${is}\`,`,
         "    with a name of your own for each value the rows compare. `is` takes a key of the value's type:",
-        `    when \`${issue.key}\` can hold what \`${issue.value}\`'s type cannot — a \`string\` against \`"a" | "b"\`,`,
-        "    an optional id — name the wider type: `this.use(Active<string>, …)`.",
+        `    when \`${issue.key}\` can hold what \`${issue.value}\`'s type cannot, name a type that holds both —`,
+        '    `Active<string>` for a `string` key against `"a" | "b"`, `Active<number | undefined>` for an optional id.',
       ];
       if (issue.kind === "inline") {
         lines.push(
@@ -195,9 +195,10 @@ export const rowComparesASharedValue = {
       "`value` is whatever the callback returns: a `@state`, a `@compute`, a prop, a hook's state,\n" +
       "`this.selected?.id`. Two values are two `Active`s.\n\n" +
       "`is` takes a key of the value's type, taken from the callback, so a key that can never equal the\n" +
-      "value is a compile error. A key that can hold more than the value's type — a tab typed `string`\n" +
-      'against a `"list" | "grid"` mode, an optional id against a `number` — names the wider type:\n' +
-      "`this.use(Active<string>, () => ({ value: this.mode }))`.\n\n" +
+      "value is a compile error. A key that can hold what the value's type cannot names a type that holds\n" +
+      'both: a tab typed `string` against a `"list" | "grid"` mode takes\n' +
+      "`this.use(Active<string>, () => ({ value: this.mode }))`, an optional id against a `number` takes\n" +
+      "`this.use(Active<number | undefined>, () => ({ value: this.selected }))`.\n\n" +
       "The row is a METHOD — `list(this.rows, this.row)`. Writing the value renders the component, as\n" +
       "any write of its `@state` does; a method keeps the list's rows through that render, and an\n" +
       "inline callback is a new function on every render, so every row is built again.\n",

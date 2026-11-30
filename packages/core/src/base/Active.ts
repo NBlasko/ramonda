@@ -79,9 +79,10 @@ class KeyRows {
  *
  * `is(key)` answers `value === key`. The key is whatever the row asks with — `item.id`, the item itself,
  * a key made of several fields — and its type is the value's: `Active<T>` takes `T` from the callback, so a
- * key that could never equal the value is a compile error, as `===` between them is. A key that can hold more
- * than the value's type — a tab's `string` id against a `"list" | "grid"` mode — names the wider type:
- * `this.use(Active<string>, () => ({ value: this.mode }))`.
+ * key that could never equal the value is a compile error, as `===` between them is. A key that can hold what
+ * the value's type cannot names a type that holds both: a tab's `string` id against a `"list" | "grid"` mode
+ * takes `this.use(Active<string>, () => ({ value: this.mode }))`, an optional id against a `number` takes
+ * `Active<number | undefined>`.
  *
  * ## In a list row
  *

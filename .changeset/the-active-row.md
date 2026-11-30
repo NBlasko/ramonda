@@ -7,8 +7,10 @@
 `private selection = this.use(Active, () => ({ value: this.selectedId }))`, then
 `this.selection.is(item.id)` in the row. A row asking `is` while it is built listens to its own key alone, so a
 move of the value builds again only the rows that asked about the old key and the new one. The value is read once
-in the owner's update, after its `@watchProp`s, and the two keys' rows are marked there. Outside a list row `is` is exactly `value === key`, and the key's type is the value's. In js-framework-benchmark's table of 1,000
-rows, a click that selects a row takes 9.0 ms of script, against 21.4 ms with
+in the owner's update, after its `@watchProp`s, and the two keys' rows are marked there. Outside a list row `is`
+is exactly `value === key`. The key's type is the value's, taken from the callback; a key that can hold what the
+value's type cannot names a type that holds both: `this.use(Active<string>, …)`. In js-framework-benchmark's
+table of 1,000 rows, a click that selects a row takes 9.0 ms of script, against 21.4 ms with
 `this.selectedId === row.id` written in the row (a Ryzen 5 2500U laptop, Chrome 152). `ramonda-check` reports
 that comparison as the new `row-compares-a-shared-value`: a strict equality, or a `switch`, between a value the
 row computes and a `@state`, a `@compute`, a prop, a hook's state or a getter over any of them, followed into a
