@@ -541,6 +541,37 @@ function appendBuiltChildren(vnodeChildren: unknown[], placeholderComponent: May
 }
 
 /**
+ * The children of an element built this pass, regions among them — a list, a component. The level is built
+ * (`reconcileEntries` with no previous record builds each child in order), recorded on the element as a
+ * region-holding element's children are, and its nodes appended in order: the element is new, so it holds
+ * nothing to read, unmount or move.
+ */
+function appendBuiltRegions(
+  vnodeChildren: unknown[],
+  placeholderComponent: MaybeComponent,
+  parent: EnhancedChildNode,
+): void {
+  if (__DEV__) lintChildKeys(vnodeChildren, placeholderComponent);
+  const unclaimed: (EnhancedChildNode | DONE)[] = [];
+  const result = reconcileEntries(vnodeChildren, NO_ENTRIES, undefined, placeholderComponent, parent, unclaimed);
+  parent[CHILD_RECORD] = result.entries;
+  appendEntries(result.entries, parent);
+}
+
+/** Every node of a record, in order, into `parent` — before a block hosted there, as `appendBuiltChildren` places one. */
+function appendEntries(entries: readonly RecordEntry[], parent: ChildNode): void {
+  for (const entry of entries) {
+    if (isRegion(entry)) {
+      appendEntries(entry.entries, parent);
+      continue;
+    }
+    const block = firstHostedBlock(parent);
+    if (block === null) parent.appendChild(entry);
+    else parent.insertBefore(entry, block);
+  }
+}
+
+/**
  * The children the diff placed in an element last pass, in order — what the next pass claims from,
  * rather than the page's `childNodes`, the way an element's attributes are compared with what was
  * written on it (`WRITTEN` in Attribute.ts). A region keeps its own record instead (`CHILD_RECORD`).
@@ -643,8 +674,12 @@ export function diffChildrenOf(
 ): void {
   // A new element has no children to claim, keep or move: each is built and appended, in order. Those
   // that are regions — a list, a component — keep the path that knows them.
-  if (built && (vnodeChildren as { [HAS_REGION]?: boolean })[HAS_REGION] !== true) {
-    appendBuiltChildren(vnodeChildren, placeholderComponent, enhancedNode);
+  if (built) {
+    if ((vnodeChildren as { [HAS_REGION]?: boolean })[HAS_REGION] === true) {
+      appendBuiltRegions(vnodeChildren, placeholderComponent, enhancedNode as EnhancedChildNode);
+    } else {
+      appendBuiltChildren(vnodeChildren, placeholderComponent, enhancedNode);
+    }
     return;
   }
 
@@ -815,6 +850,23 @@ function applyDiffOnChildren(
  * items — because the unkeyed path hits its preferred position with no
  * allocation at all.
  */
+/** The pool of a level being built: empty, and never written — nothing is claimed from it or added to it. */
+const NO_POOL: readonly (EnhancedChildNode | DONE)[] = Object.freeze([]);
+/** The key index of a level being built: nothing to find. Its map stays empty, since its pool is. */
+const NO_KEY_INDEX: KeyIndex = { map: new Map(), source: NO_POOL as (EnhancedChildNode | DONE)[], firstFree: 0 };
+
+/** A child built in `slot` of a level being built — what `claimOrMount` does when it finds no node for it. */
+function buildInSlot(
+  vchild: ComponentChild,
+  slot: number,
+  placeholderComponent: MaybeComponent,
+  parent: ChildNode,
+): ChildNode | undefined {
+  const mounted = buildDetachedNode(vchild, placeholderComponent, parent);
+  if (mounted) stampBuilt(mounted, slot, typeof vchild !== "string" && vchild.attributes?.key != null);
+  return mounted;
+}
+
 interface KeyIndex {
   map: Map<string, number> | null;
   source: (EnhancedChildNode | DONE)[];
@@ -1257,7 +1309,14 @@ export function reconcileEntries(
    */
   rows?: readonly unknown[],
 ): { entries: RecordEntry[]; changed: boolean; born?: (ListRegion | ComponentRegion)[] } {
-  const cloneChildren: (EnhancedChildNode | DONE)[] = [];
+  /**
+   * A level with no previous record is being BUILT: there is nothing to claim, look up by key or keep in
+   * place, so it gets no pool and no key index — each child is built and recorded in order (see the plain
+   * child below). Measured on main, creating 1,000 rows of five components: 7,001 of the 7,004 levels were
+   * first builds, and each made a pool, a key index and a slot search over an empty pool.
+   */
+  const building = previous.length === 0;
+  const cloneChildren: (EnhancedChildNode | DONE)[] = building ? (NO_POOL as (EnhancedChildNode | DONE)[]) : [];
   // Looked up by owner, never by position: a region keeps its nodes even when it
   // moves among its siblings.
   const previousRegions = previous.length === 0 ? NO_REGIONS : new Map<unknown, ListRegion | ComponentRegion>();
@@ -1315,7 +1374,7 @@ export function reconcileEntries(
    * variable this note used to sit above was such a count, and it was gone before this line was
    * ever committed while the note stayed behind describing it.
    */
-  const keyIndex: KeyIndex = { map: null, source: cloneChildren, firstFree: 0 };
+  const keyIndex: KeyIndex = building ? NO_KEY_INDEX : { map: null, source: cloneChildren, firstFree: 0 };
 
   /**
    * As long as the children, from the start — a level never holds more entries than it has children
@@ -1530,7 +1589,10 @@ export function reconcileEntries(
         const vchild = filterVirtualChild(rawVchild);
         if (vchild === undefined) continue;
 
-        const placed = claimOrMount(vchild, plainIndex++, i, placeholderComponent, parent, cloneChildren, keyIndex);
+        // Built, as `claimOrMount` builds a child it finds no node for — on a first build there is none to find.
+        const placed = building
+          ? buildInSlot(vchild, i, placeholderComponent, parent)
+          : claimOrMount(vchild, plainIndex++, i, placeholderComponent, parent, cloneChildren, keyIndex);
         if (placed) {
           entries[count++] = placed as EnhancedChildNode;
           if (previous[count - 1] !== placed) changed = true;

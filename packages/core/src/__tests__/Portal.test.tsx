@@ -1109,6 +1109,38 @@ describe("a portal placed into an element while its children are built", () => {
     const section = container.querySelector("section") as HTMLElement;
     expect(Array.from(section.childNodes, (node) => node.nodeName)).toEqual(["DIV", "#comment", "I", "#comment"]);
   });
+
+  test("leaves the element's own children first when one of them is a component", async () => {
+    class Guest extends Component<{ target: { current: Element | null } }> {
+      portal = this.use(Portal, (self: Guest) => ({
+        children: <i>guest</i>,
+        target: self.props.target.current as Element,
+      }));
+      render() {
+        return <b>own</b>;
+      }
+    }
+    class Page extends Component {
+      @state shown = false;
+      readonly box = createRef<HTMLElement>();
+      render() {
+        return this.shown ? (
+          <section ref={this.box}>
+            <Guest target={this.box} />
+            <u>after</u>
+          </section>
+        ) : (
+          <p>off</p>
+        );
+      }
+    }
+    const { instance, settle, container } = await getDOM<Page>(<Page />);
+    await settle();
+    instance.shown = true;
+    await settle();
+    const section = container.querySelector("section") as HTMLElement;
+    expect(Array.from(section.childNodes, (node) => node.nodeName)).toEqual(["B", "U", "#comment", "I", "#comment"]);
+  });
 });
 
 describe("Portal reconciles keyed children by identity", () => {
