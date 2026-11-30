@@ -3,7 +3,7 @@ import type { VNode, ListNode } from "../types/vdom";
 import { IS_LIST, attach, detach } from "../helpers/constants";
 import { isListNode } from "../vdom/guards";
 import { trackerContainer } from "../reactivity/tracker";
-import type { State } from "../reactivity/State";
+import type { Heard, State } from "../reactivity/State";
 import { diagnose } from "../debug/diagnostics";
 import { checkRowStability, isStrictRender } from "../debug/renderStability";
 import { identityOf, stampIdentity, carryIdentity } from "./itemIdentity";
@@ -98,8 +98,8 @@ interface ItemScope<T> {
    * measured 120 B a row.
    */
   spare: Set<State<unknown>> | undefined;
-  /** Called by a signal the row read when it changes — the scope is its own listener, see `newScope`. */
-  onChange: () => void;
+  /** Heard by a signal the row read when it changes — the scope itself, through `reBuild`; see `Scope`. */
+  onChange: Heard;
   /** The host the row's last run was built for, which `onChange` asks to render again. */
   host: ListHost;
   /**
@@ -129,6 +129,42 @@ interface ItemScope<T> {
 }
 
 export type RowScope = ItemScope<unknown>;
+
+/**
+ * A row's scope, which is also what it subscribes to every signal it reads: a `State` takes a listener as
+ * `{ id, onChange }`, and the scope is both — its `onChange` is itself, heard through `reBuild`. A class, so a
+ * row carries no function of its own: written as an object literal with an arrow for `onChange` and a method
+ * for `addDep`, each row made two closures. Made once for the life of the row.
+ */
+class Scope implements ItemScope<unknown> {
+  // From `createId()`, the counter every other listener draws from: a `State` keys its listeners by id, so a
+  // number of this row's own would replace whichever compute or effect held it.
+  readonly id = createId();
+  readonly onChange: Heard = this;
+  host = undefined as unknown as ListHost;
+  building = false;
+  vnode = undefined as unknown as VNode;
+  deps: Set<State<unknown>> = NO_DEPS;
+  spare: Set<State<unknown>> | undefined = undefined;
+  dirty = false;
+  empty = false;
+  dirtyBelow = false;
+  key?: string = undefined;
+
+  constructor(
+    public item: unknown,
+    public index: number,
+    readonly engine: ListEngine<unknown>,
+  ) {}
+
+  addDep(state: State<unknown>): void {
+    this.deps.add(state);
+  }
+
+  reBuild(): void {
+    this.engine.rowChanged(this);
+  }
+}
 
 /**
  * The list row the diff is inside right now, or `undefined` outside every list and inside a component.
@@ -667,34 +703,16 @@ export class ListEngine<T> {
    * listener as `{ id, onChange }`, and the scope has both, made once for the life of the row.
    */
   private newScope(item: T, index: number): ItemScope<T> {
-    const scope: ItemScope<T> = {
-      // From `createId()`, the counter every other listener draws from: a `State` keys its listeners
-      // by id, so a number of this row's own would replace whichever compute or effect held it.
-      id: createId(),
-      onChange: undefined as unknown as () => void,
-      host: undefined as unknown as ListHost,
-      building: false,
-      item,
-      index,
-      vnode: undefined as unknown as VNode,
-      deps: NO_DEPS,
-      spare: undefined,
-      dirty: false,
-      empty: false,
-      dirtyBelow: false,
-      engine: this as ListEngine<unknown>,
-      addDep(state: State<unknown>) {
-        this.deps.add(state);
-      },
-    };
-    scope.onChange = () => {
-      if (scope.building) return;
-      scope.dirty = true;
-      this.anyDirty = true;
-      this.markRowsAbove();
-      scope.host.reBuild();
-    };
-    return scope;
+    return new Scope(item, index, this as ListEngine<unknown>) as ItemScope<T>;
+  }
+
+  /** A signal a row read changed: the row is built again on its host's next render — see `Scope.reBuild`. */
+  rowChanged(scope: RowScope): void {
+    if (scope.building) return;
+    scope.dirty = true;
+    this.anyDirty = true;
+    this.markRowsAbove();
+    scope.host.reBuild();
   }
 
   /**
