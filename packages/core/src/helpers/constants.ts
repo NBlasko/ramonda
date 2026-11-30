@@ -66,6 +66,27 @@ export const IS_LIST = Symbol("isList");
 /** The prop names a hook declared with `@StableProps`, held on the class. */
 export const STABLE_PROPS = Symbol("stableProps");
 /**
+ * On a hook whose class has a `PROPS_WALK` method: the hook reads its props callback itself, and nothing
+ * else runs it. `use()` builds no props for it, hands the callback over under `PROPS_SOURCE`, and its
+ * owner's update calls `PROPS_WALK` after the owner's `@watchProp`s, before the render. Internal — `Active`
+ * is the one hook that does this. A method rather than a static flag, so that Rolldown (Vite's bundler)
+ * leaves the class out of an app that never uses it: measured with Rolldown 1.2.13 on `dist/index.prod.js` for
+ * `{ Component, bootstrap, state, list }`, 86,588 B without it and 88,819 B with it. esbuild keeps a class whose member key is computed, and keeps it either way.
+ */
+export const PROPS_SOURCE = Symbol("propsSource");
+/** What the owner's update calls on a hook that reads its own props — see `PROPS_SOURCE`. */
+export const PROPS_WALK = Symbol("propsWalk");
+/** On a component: every hook in it that reads its own props. Absent on a component that has none. */
+export const OWNED_PROPS_WALKS = Symbol("ownedPropsWalks");
+
+/**
+ * A hook that reads its own props, as its owner's update calls it. The walk does not throw: a value that cannot
+ * be read is left to whoever reads it in the render, as it would be without the hook.
+ */
+export interface OwnsItsProps {
+  [PROPS_WALK](): void;
+}
+/**
  * Marks a children array the framework built rather than the app.
  *
  * In DEV, `normalizeChildren` puts it on every array it builds, so a nested array WITHOUT it came

@@ -61,7 +61,7 @@ everything that cannot change alone.
 ```tsx
 row(row: Row) {
   return (
-    <tr className={this.selected === row.id ? "danger" : ""}>
+    <tr className={this.selection.is(row.id) ? "danger" : ""}>
       <td className="col-md-1">{row.id}</td>
       <td className="col-md-4">{row.label}</td>
     </tr>

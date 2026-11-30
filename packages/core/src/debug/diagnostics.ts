@@ -98,7 +98,8 @@ export type DiagnosticCode =
   | "RMD060"
   | "RMD061"
   | "RMD062"
-  | "RMD063";
+  | "RMD063"
+  | "RMD065";
 interface DiagnosticSpec {
   /**
    * The rule, and it is about the OUTCOME rather than how bad the code looks:
@@ -457,6 +458,13 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     severity: "error",
     title: "A hook used after its owner was constructed",
     fix: "A hook is made while its owner is made, and at no other time: write every hook as a field — `private timer = this.use(Timeout, () => ({ run: this.tick }))` — never from a method, `@created`, `@mounted`, a handler or a callback, and never behind a condition. Every `use()` then runs once, in the same order, for every instance: the update walk, the hook tree hydration restores state into, and what `ramonda-check` proves about a class all rest on that. A hook that should do nothing at times is still made; give it options that make it idle — `Timeout` and `Listener` start only when you call `start()` or `listen()`. A Provider used later would be seen by the descendants built after it and not by the ones built before. `ramonda-check` reports every shape but a field before anything runs, as `hook-used-outside-a-field`.",
+  },
+  RMD065: {
+    thrown: true,
+    // An error, and it THROWS in every build — see `Active`'s constructor.
+    severity: "error",
+    title: "A class extends Active",
+    fix: "`Active` is used as it is: `private selection = this.use(Active, () => ({ value: this.selectedId }))`, then `this.selection.is(item.id)` in a row. It reads its value itself, in its owner's update, so `this.props` holds nothing a subclass could follow. What a subclass would add belongs in the owner — a `@compute` for a value derived from the selection, a method for what a row asks.",
   },
   RMD060: {
     // error: nothing renders. The component's output is a promise, so the diff is handed an object

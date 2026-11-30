@@ -152,6 +152,14 @@ export const enclosingRow: { current: RowScope | undefined } = { current: undefi
 export const enclosingHost: { current: ListHost | undefined } = { current: undefined };
 
 /**
+ * The row whose callback is running right now, `undefined` outside every row callback. A `@compute` the
+ * callback calls runs under a tracker of its own while this still names the row, so a reader that wants to
+ * answer for the row alone checks that the current tracker IS this row — or is none at all, which is
+ * development's strict second build of the row: see `Active`.
+ */
+export const buildingRow: { current: RowScope | undefined } = { current: undefined };
+
+/**
  * Runs `run` with `row` and `host` as the list context, and puts what was there back after — however
  * `run` ends. The one place that saves and restores the two, so no entry into the diff can restore
  * one and forget the other. A walk over a list's rows moves `enclosingRow` from row to row inside
@@ -718,7 +726,9 @@ export class ListEngine<T> {
     scope.spare = previous === NO_DEPS ? undefined : previous;
 
     const previousTracker = trackerContainer.current;
+    const previousRow = buildingRow.current;
     trackerContainer.current = scope;
+    buildingRow.current = scope as RowScope;
     scope.building = true;
 
     let vnode: VNode | null | undefined;
@@ -731,6 +741,7 @@ export class ListEngine<T> {
       // Restored rather than nulled: a list may be built from inside a @compute,
       // and that tracker still has reads to collect after this returns.
       trackerContainer.current = previousTracker;
+      buildingRow.current = previousRow;
       scope.building = false;
       if (done) {
         // Subscribe what is read for the first time, and release what was not read again: a branch

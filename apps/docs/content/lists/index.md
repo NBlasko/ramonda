@@ -160,6 +160,83 @@ were bypassed. **If what you want is an array of values rather than a rendered l
 that is `.map()`** — and `.map()` is a perfectly good way to render one too, as long
 as you give the rows a key.
 
+## The selected row
+
+A row that compares itself with one value of the component — the selected row, the open panel, the page a
+menu is showing — asks `Active`:
+
+```tsx
+import { Active, Component, list, state } from "@ramonda/core";
+
+class Board extends Component {
+  @state tasks: Task[] = [];
+  @state selectedId = "";
+  private selection = this.use(Active, () => ({ value: this.selectedId }));
+
+  renderRow(task: Task) {
+    return <li className={this.selection.is(task.id) ? "selected" : ""}>{task.title}</li>;
+  }
+
+  render() {
+    return <ul>{list(this.tasks, this.renderRow)}</ul>;
+  }
+}
+```
+
+`this.selection.is(task.id)` answers what `this.selectedId === task.id` answers. A row asking it while it is
+built listens to its own key alone, so a move of `selectedId` from one task to another builds again two rows:
+the one that was selected and the one that is now. Written as `this.selectedId === task.id`, every row reads
+`selectedId`, and every row is built again. In js-framework-benchmark's table of 1,000 rows, a click that
+selects a row takes 9.0 ms of script with `Active` and 21.4 ms with the comparison written
+out (a Ryzen 5 2500U laptop, Chrome 152).
+
+The key is whatever the row asks with: `task.id`, the task itself when there is no id, a key made of several
+fields. Its type is the value's, taken from the callback: with `selectedId` a string, `is(task.done)` is a
+compile error, as `this.selectedId === task.done` is. When the key can hold what the value's type cannot, name a
+type that holds both: `this.use(Active<string>, () => ({ value: this.mode }))` for a tab's `string` id against a
+`"list" | "grid"` mode, `Active<number | undefined>` for an optional id against a `number`.
+
+`value` is whatever the callback returns: a `@state`, a `@compute`, a prop, the router's path,
+`this.selected?.id`.
+
+- **Several values** are several `Active`s: one for the selected row, one for the row being edited.
+- **A condition that depends on the row** stays in the row: `this.selection.is(task.id) && !task.locked`.
+- **A row that is a component** takes the answer as a prop: `<TaskRow item={task}
+  selected={this.selection.is(task.id)} />`. A child is built again when its props change, so the answer
+  goes down as a prop.
+
+`Active` reads its value once in the component's update, after its `@watchProp`s and before its render, and
+marks the two keys' rows there; they are built in the render that follows. Outside a list row — in `render()`,
+a handler, an effect, a `@compute` — `is` is exactly the comparison, and follows the value as the comparison
+would. So is a row built while the component waits in `@deferHydration`: the first move after the wait builds
+those rows again, as the comparison would, and from then on each listens to its own key.
+
+A write of the value therefore renders the component that holds the `Active`, whether or not its `render()`
+reads the value. Hold it in the component whose `list()` builds the rows: that one renders on a select anyway.
+
+**`ramonda-check` reports the comparison written out in a row**, as `row-compares-a-shared-value`:
+
+```tsx expect-report:row-compares-a-shared-value
+import { Component, list, state } from "@ramonda/core";
+
+class Board extends Component {
+  @state tasks: Task[] = [];
+  @state selected = "";
+
+  row(task: Task) {
+    return <li className={this.selected === task.id ? "selected" : ""}>{task.title}</li>;
+  }
+
+  render() {
+    return <ul>{list(this.tasks, this.row)}</ul>;
+  }
+}
+```
+
+It reads `===`, `!==` and a `switch`, with the row on one side and the component on the other, and follows
+the row into a method of the same class it is handed to. A loose `==` (`"3" == 3`), an order (`star <=
+this.rating`) and a set (`this.chosen.has(task.id)`) are other questions, each answered in the row as written.
+
 ## It's a function, not a `<List>` tag
 
 A list is not a component: it has no state, no lifecycle, and nothing of its own to be. So `list()`

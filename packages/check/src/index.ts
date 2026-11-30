@@ -110,6 +110,7 @@ export type {
   LensPathThroughAGapIssue,
   UnexposedEnvReadIssue,
   RowReadsAPlainFieldIssue,
+  RowComparesASharedValueIssue,
   UnserializableStateIssue,
   UnsplittableImportIssue,
   UnwatchedFieldIssue,
