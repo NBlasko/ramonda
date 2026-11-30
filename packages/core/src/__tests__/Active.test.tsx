@@ -166,7 +166,7 @@ describe("Active", () => {
     expect(marked(container)).toEqual(["row 2"]);
   });
 
-  test("a key that can hold what the value's type cannot names a type that holds both", () => {
+  test("a string key against a literal union takes a type that holds both", () => {
     interface Tab {
       id: string;
       label: string;
@@ -203,7 +203,7 @@ describe("Active", () => {
     expect(marked(container)).toEqual(["Grid"]);
   });
 
-  test("an optional id against a number names a type that holds both", () => {
+  test("an optional id against a number takes a type that holds both", () => {
     interface Item {
       id?: number;
       label: string;

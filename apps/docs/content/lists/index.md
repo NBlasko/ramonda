@@ -192,10 +192,9 @@ out (a Ryzen 5 2500U laptop, Chrome 152).
 
 The key is whatever the row asks with: `task.id`, the task itself when there is no id, a key made of several
 fields. Its type is the value's, taken from the callback: with `selectedId` a string, `is(task.done)` is a
-compile error, as `this.selectedId === task.done` is. A key that can hold what the value's type cannot names a
-type that holds both: a tab's `string` id against a `"list" | "grid"` mode takes
-`this.use(Active<string>, () => ({ value: this.mode }))`, an optional id against a `number` takes
-`Active<number | undefined>`.
+compile error, as `this.selectedId === task.done` is. When the key can hold what the value's type cannot, name a
+type that holds both: `this.use(Active<string>, () => ({ value: this.mode }))` for a tab's `string` id against a
+`"list" | "grid"` mode, `Active<number | undefined>` for an optional id against a `number`.
 
 `value` is whatever the callback returns: a `@state`, a `@compute`, a prop, the router's path,
 `this.selected?.id`.
@@ -203,8 +202,8 @@ type that holds both: a tab's `string` id against a `"list" | "grid"` mode takes
 - **Several values** are several `Active`s: one for the selected row, one for the row being edited.
 - **A condition that depends on the row** stays in the row: `this.selection.is(task.id) && !task.locked`.
 - **A row that is a component** takes the answer as a prop: `<TaskRow item={task}
-  selected={this.selection.is(task.id)} />`. A child asking `is` in its own `render()` is not built again
-  when the answer changes, so the answer goes down as a prop.
+  selected={this.selection.is(task.id)} />`. A child is built again when its props change, so the answer
+  goes down as a prop.
 
 `Active` reads its value once in the component's update, after its `@watchProp`s and before its render, and
 marks the two keys' rows there; they are built in the render that follows. Outside a list row — in `render()`,
@@ -236,7 +235,7 @@ class Board extends Component {
 
 It reads `===`, `!==` and a `switch`, with the row on one side and the component on the other, and follows
 the row into a method of the same class it is handed to. A loose `==` (`"3" == 3`), an order (`star <=
-this.rating`) and a set (`this.chosen.has(task.id)`) are different questions, and it reads none of them.
+this.rating`) and a set (`this.chosen.has(task.id)`) are other questions, each answered in the row as written.
 
 ## It's a function, not a `<List>` tag
 

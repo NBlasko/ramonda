@@ -38,15 +38,16 @@ import { hasDecorator, heritage } from "./render-reach";
  * The row is followed into a method of the same class it is handed to: `this.isSelected(row.id)`
  * whose body compares its parameter is the same comparison.
  *
- * ## What it leaves alone, and why
+ * ## What it reads, and why only that
  *
- * - **A comparison the row does not take part in** (`this.mode === "edit"`): one answer for every row.
- * - **Both sides from the row** (`row.done === true`): nothing shared to move.
- * - **A plain field or `@persist`**: no read of it is recorded, so a change runs nothing either way —
- *   `row-reads-a-plain-field` speaks for that.
- * - **`==`, `!=`, `<`, `>`, `.has()`, `.includes()`**: `Active` answers `===`, and a rule with no right
- *   answer is not a rule.
- * - **A function written inside the row** — a handler runs on a click, not on a render.
+ * - **A comparison with the row on one side and the component on the other**: the component's side is one
+ *   value every row reads; `this.mode === "edit"` gives one answer for every row, and `row.done === true`
+ *   reads nothing shared.
+ * - **A `@state`, a `@compute`, a prop, a hook's state, a getter over any of them**: what a row's read is
+ *   recorded for. A plain field or `@persist` is `row-reads-a-plain-field`'s.
+ * - **`===`, `!==` and `switch`**: what `Active` answers. `==`, an order and a set membership are other
+ *   questions, each with its own answer.
+ * - **The row's own build**: a function written inside the row is a handler, and runs on a click.
  */
 export interface RowComparesASharedValueIssue {
   /** The callback is a method of the class, or written inline at the `list()` call. */
@@ -195,10 +196,10 @@ export const rowComparesASharedValue = {
       "`value` is whatever the callback returns: a `@state`, a `@compute`, a prop, a hook's state,\n" +
       "`this.selected?.id`. Two values are two `Active`s.\n\n" +
       "`is` takes a key of the value's type, taken from the callback, so a key that can never equal the\n" +
-      "value is a compile error. A key that can hold what the value's type cannot names a type that holds\n" +
-      'both: a tab typed `string` against a `"list" | "grid"` mode takes\n' +
-      "`this.use(Active<string>, () => ({ value: this.mode }))`, an optional id against a `number` takes\n" +
-      "`this.use(Active<number | undefined>, () => ({ value: this.selected }))`.\n\n" +
+      "value is a compile error. When the key can hold what the value's type cannot, name a type that\n" +
+      "holds both: `this.use(Active<string>, () => ({ value: this.mode }))` for a tab typed `string`\n" +
+      'against a `"list" | "grid"` mode, `this.use(Active<number | undefined>, () => ({ value: this.pickedId }))`\n' +
+      "for an optional id against a `number`.\n\n" +
       "The row is a METHOD — `list(this.rows, this.row)`. Writing the value renders the component, as\n" +
       "any write of its `@state` does; a method keeps the list's rows through that render, and an\n" +
       "inline callback is a new function on every render, so every row is built again.\n",
