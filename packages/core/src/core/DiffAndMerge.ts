@@ -2272,7 +2272,33 @@ export function unmountChildrenNodes(children: (EnhancedChildNode | DONE)[], flu
  * DOM: no `@destroyed`, no effect cleanups, no signal detach, its timers still
  * firing and a later write scheduling a render into nodes nobody can see.
  */
+/**
+ * On a node already let go of. A node is released once: a region that is dropped releases its nodes, and the
+ * same nodes are then taken out, which asked them again. Measured on main, clearing 1,000 rows of five
+ * components: 10,000 nodes went, and the walk visited 23,000.
+ */
+const RELEASED = Symbol("released");
+
 export function unmountNodeInPlace(node: EnhancedChildNode): void {
+  const held = node as EnhancedChildNode & { [RELEASED]?: true };
+  if (held[RELEASED] === true) return;
+  held[RELEASED] = true;
+  releaseNode(node);
+}
+
+/**
+ * Lets go of `node` and everything under it. A node with a record has its children in it — each child node and
+ * each region, in order — so they are released through the record, children before the node itself, and not
+ * walked a second time. One that hosts a block holds nodes its record does not name, and is walked as one
+ * without a record is.
+ */
+function releaseNode(node: EnhancedChildNode): void {
+  if (node[CHILD_RECORD] !== undefined && (node as { [HOSTS_A_BLOCK]?: true })[HOSTS_A_BLOCK] !== true) {
+    releaseChildRecord(node);
+    releaseRef(node);
+    releaseField(node);
+    return;
+  }
   releaseWithin(node);
   releaseRef(node);
   releaseChildRecord(node);
@@ -2298,10 +2324,7 @@ function releaseWithin(parent: Node): void {
   let child = parent.firstChild as EnhancedChildNode | null;
   while (child !== null) {
     const next = child.nextSibling;
-    if (child.firstChild !== null) releaseWithin(child);
-    releaseRef(child);
-    releaseChildRecord(child);
-    releaseField(child);
+    releaseNode(child);
     const stayed = child.parentNode === parent;
     if (stayed && child.nextSibling === next) child = next as EnhancedChildNode | null;
     // A last node that took itself out leaves nothing after it.

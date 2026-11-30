@@ -173,6 +173,10 @@ Runs when the component is removed. Your state and computed values are still rea
 so you can clean up based on them. It runs exactly once — even for a component that
 failed while building — so write it to tolerate a half-set-up instance.
 
+Children are removed before their parent, in the order they stand on the page — the order they
+mounted in — so a parent's `@destroyed` runs after every component inside it, and whatever it
+provides is still there while they clean up.
+
 ## Server vs. browser: `env` — `LifecycleOptions`
 
 `@created`, `@mounted` and `@destroyed` can be limited to one side with `env`:

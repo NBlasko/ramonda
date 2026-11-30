@@ -444,3 +444,64 @@ describe("a node that takes itself out while it is let go", () => {
     expect(app.instance.second.current).toBe(null);
   });
 });
+
+describe("the order @destroyed runs in when a tree goes", () => {
+  test("in document order, each component after every component inside it", async () => {
+    const order: string[] = [];
+    class Leaf extends Component<{ name: string }> {
+      @destroyed
+      gone() {
+        order.push(this.props.name);
+      }
+      render() {
+        return <i>{this.props.name}</i>;
+      }
+    }
+    class Holder extends Component<{ name: string }> {
+      @destroyed
+      gone() {
+        order.push(this.props.name);
+      }
+      render() {
+        return (
+          <b>
+            <Leaf name={`${this.props.name}.leaf`} />
+          </b>
+        );
+      }
+    }
+    class Row extends Component {
+      @destroyed
+      gone() {
+        order.push("row");
+      }
+      render() {
+        return (
+          <tr>
+            <Leaf name="a" />
+            <Holder name="b" />
+            <td>
+              <Leaf name="c" />
+            </td>
+            <Leaf name="d" />
+          </tr>
+        );
+      }
+    }
+    class Page extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <table>
+            <tbody>{this.shown ? <Row /> : null}</tbody>
+          </table>
+        );
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    await app.settle();
+    app.instance.shown = false;
+    await app.settle();
+    expect(order).toEqual(["a", "b.leaf", "b", "c", "d", "row"]);
+  });
+});
