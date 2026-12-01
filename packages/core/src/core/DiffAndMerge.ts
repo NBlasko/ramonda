@@ -2291,14 +2291,10 @@ export function unmountChildrenNodes(children: (EnhancedChildNode | DONE)[], flu
 const RELEASED = Symbol("released");
 
 /**
- * The teardown above, WITHOUT taking the node out of the document.
- *
- * For the one caller that has to put something else in the node's place:
- * hydration replacing a subtree it could not adopt. `replaceChild` needs the old
- * node to still be a child, so removing it first is not an option — and skipping
- * the teardown is what used to happen instead, leaving a live component with no
- * DOM: no `@destroyed`, no effect cleanups, no signal detach, its timers still
- * firing and a later write scheduling a render into nodes nobody can see.
+ * Lets go of `node` and everything under it, once, and leaves it where it is: taking it out is its caller's.
+ * Both ways a node goes come here — a record let go of (`disposeRegions`) and a pool's leftovers taken out
+ * (`unmountChildrenNodes`) — and a node a dropped component released is then taken out as well, so the
+ * second time it is asked, it returns.
  */
 export function unmountNodeInPlace(node: EnhancedChildNode): void {
   const held = node as EnhancedChildNode & { [RELEASED]?: true };
@@ -2315,7 +2311,7 @@ export function unmountNodeInPlace(node: EnhancedChildNode): void {
  */
 function releaseNode(node: EnhancedChildNode): void {
   if (node[CHILD_RECORD] !== undefined && (node as { [HOSTS_A_BLOCK]?: true })[HOSTS_A_BLOCK] !== true) {
-    // The element's ref first, as below: the components that stand in it go with the ref already cleared.
+    // The ref before the record, as below: a component standing directly in the element goes with it cleared.
     releaseRef(node);
     releaseChildRecord(node);
     releaseWithin(node);

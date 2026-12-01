@@ -11,7 +11,6 @@ portal's block is walked as before.
 
 `@destroyed` runs in the order components stand on the page — the order they mounted in — each after every
 component inside it. Before, a component wrapped in an element went ahead of its siblings, so for
-`<tr><A /><B (holding C) /><td><D /></td><E /></tr>` the order was C, D, A, B, E and is now A, C, B, D, E. An
-element's ref is cleared before the components in it are let go of. Inside an element a `Portal` renders into, both
-are as they were. A component's hooks still go in reverse of the order they were made, before the component's own
-`@destroyed`.
+`<tr><A /><B (holding C) /><td><D /></td><E /></tr>` the order was C, D, A, B, E and is now A, C, B, D, E. Inside
+an element a `Portal` renders into, the order is as it was. A component's hooks still go in reverse of the order
+they were made, before the component's own `@destroyed`.
