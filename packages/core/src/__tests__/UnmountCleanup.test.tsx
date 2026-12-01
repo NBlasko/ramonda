@@ -1,6 +1,6 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { getDOM, findOne } from "../test/setup";
-import { Component, state, destroyed, interval, createContext, list, createRef } from "../index";
+import { Component, state, destroyed, mounted, interval, createContext, list, createRef, bootstrap } from "../index";
 import { effectLike } from "../test/effectLike";
 
 const [Provider, Ctx] = createContext({ v: "a" });
@@ -536,5 +536,52 @@ describe("the order @destroyed runs in when a tree goes", () => {
     app.instance.shown = false;
     await app.settle();
     expect(seen).toEqual([null]);
+  });
+
+  test("and a component mounted by hand into one of the framework's elements goes too", async () => {
+    const order: string[] = [];
+    class Tip extends Component {
+      @destroyed
+      gone() {
+        order.push("tip");
+      }
+      render() {
+        return <em>tip</em>;
+      }
+    }
+    class Leaf extends Component {
+      render() {
+        return <i>leaf</i>;
+      }
+    }
+    class Card extends Component {
+      box = createRef<HTMLDivElement>();
+      @mounted
+      addTip() {
+        const span = document.createElement("span");
+        (this.box.current as HTMLDivElement).appendChild(span);
+        bootstrap(<Tip />, span);
+      }
+      render() {
+        return (
+          <div ref={this.box}>
+            <Leaf />
+          </div>
+        );
+      }
+    }
+    class Page extends Component {
+      @state shown = true;
+      render() {
+        return <main>{this.shown ? <Card /> : null}</main>;
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    await app.settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const tip = app.container.querySelector("em")?.textContent;
+    app.instance.shown = false;
+    await app.settle();
+    expect({ tip, order }).toEqual({ tip: "tip", order: ["tip"] });
   });
 });

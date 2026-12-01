@@ -2309,15 +2309,16 @@ export function unmountNodeInPlace(node: EnhancedChildNode): void {
 
 /**
  * Lets go of `node` and everything under it. A node with a record has its children in it — each child node and
- * each region, in order — so they are released through the record, children before the node itself, and not
- * walked a second time. One that hosts a block holds nodes its record does not name, and is walked as one
- * without a record is.
+ * each region, in order — so they are released through the record, children before the node itself, and the
+ * walk after it lets go of only what the record does not name: a node app code put there, a root it mounted
+ * there. One that hosts a block holds nodes its record does not name, and is walked as one without a record is.
  */
 function releaseNode(node: EnhancedChildNode): void {
   if (node[CHILD_RECORD] !== undefined && (node as { [HOSTS_A_BLOCK]?: true })[HOSTS_A_BLOCK] !== true) {
     // The element's ref first, as below: the components that stand in it go with the ref already cleared.
     releaseRef(node);
     releaseChildRecord(node);
+    releaseWithin(node);
     releaseField(node);
     return;
   }
@@ -2346,7 +2347,8 @@ function releaseWithin(parent: Node): void {
   let child = parent.firstChild as EnhancedChildNode | null;
   while (child !== null) {
     const next = child.nextSibling;
-    releaseNode(child);
+    // A node its parent's record let go of is not asked again.
+    if ((child as { [RELEASED]?: true })[RELEASED] !== true) releaseNode(child);
     const stayed = child.parentNode === parent;
     if (stayed && child.nextSibling === next) child = next as EnhancedChildNode | null;
     // A last node that took itself out leaves nothing after it.
