@@ -31,6 +31,7 @@ import {
   applyChangesOnAttributes,
   changedInPlace,
   dropServerOnly,
+  holdsARecord,
   record,
   writeHoleAttributes,
 } from "./Attribute";
@@ -101,6 +102,34 @@ export interface Template {
   readonly nesting?: readonly string[];
   /** In development: the diagnostics generation this template's nesting was last checked in. */
   nestingChecked?: number;
+  /** The code `@ramonda/build` wrote for this template alone — see `TemplateWriter`. */
+  readonly writer: TemplateWriter | undefined;
+  /** The holes a writer writes as listeners: after a write of one throws, the old listener is still on. */
+  readonly listenerHoles: ReadonlySet<number>;
+}
+
+/**
+ * What `@ramonda/build` writes beside a template's description: code for that template alone, which builds
+ * and updates a block of it without reading the description. Each site's element is found by its fixed
+ * path, and each hole is written by what it is — a class, a text, a listener — which the compiler knew from
+ * the name and the tag where it read the JSX. An element with rules of its own (a field, a media element,
+ * one with a `ref` or a `style`) is written through the attribute diff, as a block read from the
+ * description writes it.
+ *
+ * `create` fills `state.elements` in the order of `template.sites` and writes every hole. `update` writes
+ * each hole in hole order, storing the hole it is on in `state.at` first, so that a write that throws
+ * leaves a record of where it stopped — see `applyBlock`. The app's code is not here: every value is
+ * worked out in the render, where the app wrote it, and the writer only puts it on the page.
+ */
+export interface TemplateWriter {
+  create(root: Element, values: readonly unknown[], state: BlockState, onServer: boolean, owner: MaybeComponent): void;
+  update(
+    state: BlockState,
+    values: readonly unknown[],
+    previous: readonly unknown[],
+    onServer: boolean,
+    owner: MaybeComponent,
+  ): void;
 }
 
 interface BlockData {
@@ -108,7 +137,7 @@ interface BlockData {
   readonly values: unknown[];
 }
 
-interface BlockState {
+export interface BlockState {
   readonly template: Template;
   /** The element of each site, in the order of `template.sites`. */
   readonly elements: Element[];
@@ -121,6 +150,13 @@ interface BlockState {
    */
   unsettled?: boolean[];
   values: unknown[];
+  /**
+   * Built by the template's writer, which updates it too. One a hydration adopted, or one of a template with
+   * no writer, is read from the description for as long as it lives.
+   */
+  written: boolean;
+  /** While the writer updates: the hole it is writing. */
+  at: number;
 }
 
 export type BlockVNode = VNodeString & { [BLOCK]: BlockData };
@@ -144,13 +180,15 @@ function loneText(element: Element): boolean {
 }
 
 /** Defines a template from its description. Called once per JSX tree, where the module is loaded. */
-export function template(description: TemplateNode): Template {
+export function template(description: TemplateNode, writer?: TemplateWriter): Template {
   const sites: Site[] = [];
+  const listenerHoles = new Set<number>();
   const loneHoles: number[] = [];
   const childrenHoles: number[] = [];
   const nesting: string[] | undefined = __DEV__ ? [] : undefined;
   const walk = (node: TemplateNode, path: number[]): void => {
     if (node.d !== undefined || node.h !== undefined || node.k !== undefined) {
+      for (const [name, hole] of node.d ?? []) if (name.startsWith("on")) listenerHoles.add(hole);
       const svg = svgElements.has(node.t);
       const always = node.d?.map(([name]) => COMPARED_WITH_THE_ELEMENT.has(name));
       sites.push({ path, svg, always, d: node.d, h: node.h, k: node.k });
@@ -166,7 +204,18 @@ export function template(description: TemplateNode): Template {
   walk(description, []);
   const rootName = nodeNameOf(description.t);
   const childHoles = new Set([...loneHoles, ...childrenHoles]);
-  return { description, rootName, sites, loneHoles, childrenHoles, childHoles, roots: new WeakMap(), nesting };
+  return {
+    description,
+    rootName,
+    sites,
+    loneHoles,
+    childrenHoles,
+    childHoles,
+    roots: new WeakMap(),
+    nesting,
+    writer,
+    listenerHoles,
+  };
 }
 
 /**
@@ -301,7 +350,7 @@ function sameChildren(next: unknown, previous: unknown): boolean {
 }
 
 /** A child hole (`h`): a string or a number into the text node it holds, anything else as children. */
-function writeChild(
+export function writeChild(
   state: BlockState,
   siteIndex: number,
   element: Element,
@@ -361,6 +410,20 @@ function writeSites(
 const UNKNOWN: unknown = Object.freeze({});
 
 /**
+ * The record a writer's update leaves when a hole's write throws: it wrote the holes before that one, in
+ * hole order, and did not reach the ones after, so each of those holds what the page holds. The hole that
+ * threw holds a value no hole has, so the next update writes it whatever it is — all but a listener, whose
+ * write adds the new one before it takes the old one away (`writeListener`) and so threw with the old one
+ * still on. An element written through the attribute diff is written whole the next time anyway: a pass
+ * of the diff that throws leaves it no record (`writeRuled`).
+ */
+function stoppedAt(state: BlockState, values: unknown[], previous: unknown[]): unknown[] {
+  const at = state.at;
+  const listener = state.template.listenerHoles.has(at);
+  return values.map((value, hole) => (hole < at ? value : hole > at || listener ? previous[hole] : UNKNOWN));
+}
+
+/**
  * Makes `root` the block's, built or adopted: where it came from, its key, and the record its updates read
  * — the elements of its sites, in the order of `template.sites`, and the values written last.
  */
@@ -369,7 +432,14 @@ function stampRoot(root: Element, vnode: BlockVNode, elements: Element[]): Block
   (root as unknown as Record<symbol, unknown>)[ORIGIN_SYM] = vnode[ORIGIN_SYM];
   const key = vnode.attributes.key;
   if (key != null) (root as unknown as Record<symbol, unknown>)[KEY_SYM] = key;
-  const state: BlockState = { template, elements, texts: new Array(template.sites.length), values };
+  const state: BlockState = {
+    template,
+    elements,
+    texts: new Array(template.sites.length),
+    values,
+    written: false,
+    at: 0,
+  };
   (root as unknown as { [BLOCK_STATE]: BlockState })[BLOCK_STATE] = state;
   return state;
 }
@@ -385,7 +455,14 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
     const root = document.importNode(rootOf(template), true);
     const sites = template.sites;
     const elements: Element[] = new Array(sites.length);
-    const { texts } = stampRoot(root, vnode, elements);
+    const state = stampRoot(root, vnode, elements);
+    const writer = template.writer;
+    if (writer !== undefined) {
+      writer.create(root, values, state, onServer, owner);
+      state.written = true;
+      return root;
+    }
+    const { texts } = state;
     for (let i = 0; i < sites.length; i++) {
       const site = sites[i];
       const element = resolve(root, site.path);
@@ -411,6 +488,16 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
   }
 
   const previous = known.values;
+  if (known.written) {
+    try {
+      (template.writer as TemplateWriter).update(known, values, previous, onServer, owner);
+    } catch (error) {
+      known.values = stoppedAt(known, values, previous);
+      throw error;
+    }
+    known.values = values;
+    return existing;
+  }
   try {
     writeSites(known, values, previous, onServer, owner);
   } catch (error) {
@@ -614,4 +701,67 @@ export function blockStateOf(node: unknown): BlockState | undefined {
 
 export function isChildHole(template: Template, index: number): boolean {
   return template.childHoles.has(index);
+}
+
+/*
+ * What a template's writer writes a hole with, beside `writeAttribute` and `writeListener` of the
+ * attribute diff. Each does for its hole what `applyBlock` does for it from the description.
+ */
+
+/** A lone child hole (`h`) built: a string or a number into the text node the template holds. */
+export function buildChild(
+  state: BlockState,
+  siteIndex: number,
+  element: Element,
+  value: unknown,
+  owner: MaybeComponent,
+): void {
+  const text = element.lastChild as Text;
+  if (isText(value)) {
+    text.nodeValue = String(value);
+    state.texts[siteIndex] = text;
+    return;
+  }
+  element.removeChild(text);
+  diffChildrenOf(element, value as unknown[], owner, true);
+}
+
+/** A children hole (`k`) built. */
+export function buildChildren(element: Element, value: unknown, owner: MaybeComponent): void {
+  diffChildrenOf(element, value as unknown[], owner, true);
+}
+
+/** A children hole (`k`) updated. */
+export function writeChildren(element: Element, value: unknown, previous: unknown, owner: MaybeComponent): void {
+  if (!sameChildren(value, previous)) diffChildrenOf(element, value as unknown[], owner, false);
+}
+
+/** The attribute holes of an element with rules of its own, built through the attribute diff. */
+export function buildRuled(state: BlockState, siteIndex: number, values: unknown[], onServer: boolean): void {
+  const site = state.template.sites[siteIndex];
+  const element = state.elements[siteIndex];
+  if (site.svg) (element as unknown as Record<symbol, unknown>)[IS_SVG] = true;
+  applyChangesOnAttributes(element, attributesOf(site, values), onServer, true);
+}
+
+/**
+ * The attribute holes of an element with rules of its own, updated through the attribute diff — when one
+ * of them changed, as `writeSites` asks, or when the diff's last pass on it threw and left it no record.
+ */
+export function writeRuled(
+  state: BlockState,
+  siteIndex: number,
+  values: unknown[],
+  previous: unknown[],
+  onServer: boolean,
+): void {
+  const site = state.template.sites[siteIndex];
+  const element = state.elements[siteIndex];
+  const d = site.d as readonly (readonly [string, number])[];
+  let changed = !holdsARecord(element);
+  for (let j = 0; !changed && j < d.length; j++) {
+    const index = d[j][1];
+    changed = attributeChanged(d[j][0], values[index], previous[index], (site.always as boolean[])[j]);
+  }
+  if (changed) writeHoleAttributes(element, attributesOf(site, values), onServer);
 }

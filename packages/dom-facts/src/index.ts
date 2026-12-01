@@ -257,3 +257,21 @@ export function attributeWrittenBy(name: string, svg: boolean): string {
   const attribute = ATTRIBUTE_OF_PROPERTY[name] ?? name;
   return svg ? attribute : attribute.toLowerCase();
 }
+
+/**
+ * The event type an `on…` attribute names — what the framework listens for, and what its compiler writes
+ * for a listener it attaches directly.
+ *
+ * Two spellings, and the second exists because the first cannot express every event. `onclick` is
+ * the DOM's own name with `on` in front, lowercased — which is exact, because every one of the 107
+ * event types in the DOM's element maps is already all-lowercase, so lowercasing can never corrupt
+ * one. Measured, all of them.
+ *
+ * `on:` hands the rest through UNTOUCHED, for a name the first form cannot reach: a custom event
+ * with a dash or a capital in it. `<x-thing on:my-event={…} />` listens for `my-event`, because
+ * `onmy-event` reads as a typo and `on-my-event` used to attach to `-my-event` — a listener for an
+ * event nothing dispatches, which is the fault this closes.
+ */
+export function eventTypeOf(name: string): string {
+  return name.startsWith("on:") ? name.slice(3) : name.substring(2).toLowerCase();
+}

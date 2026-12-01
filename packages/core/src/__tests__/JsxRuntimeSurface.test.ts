@@ -22,10 +22,16 @@ import * as runtime from "../jsx-runtime";
  * from `jsx-runtime`, a development build's from `jsx-dev-runtime` — removing either fails every compiled
  * app at import.
  */
-const RUNTIME = ["Fragment", "__block", "__template", "jsx", "jsxs"];
+/**
+ * And what the writer the compiler writes beside a template calls (see `TemplateWriter`): one function for
+ * each kind of hole, built and updated.
+ */
+const WRITER = ["__attr", "__children", "__on", "__rechildren", "__reruled", "__retext", "__ruled", "__text"];
+
+const RUNTIME = ["Fragment", "__block", "__template", ...WRITER, "jsx", "jsxs"];
 
 /** `jsxDEV` takes the source location the production one has no argument for. */
-const DEV = ["Fragment", "__block", "__template", "jsxDEV"];
+const DEV = ["Fragment", "__block", "__template", ...WRITER, "jsxDEV"];
 
 describe("the JSX runtime entries", () => {
   test("`jsx-runtime` exports exactly what the transform imports", () => {
@@ -49,8 +55,9 @@ describe("the JSX runtime entries", () => {
    * The same for the compiler's two: a block made by one entry's `__block` carries that module's `BLOCK`
    * symbol, and a copy that differed would be read by the diff as an ordinary element.
    */
-  test("and `__template` and `__block` are each one value, not two", () => {
-    expect(dev.__template).toBe(runtime.__template);
-    expect(dev.__block).toBe(runtime.__block);
+  test("and `__template`, `__block` and the writer's functions are each one value, not two", () => {
+    for (const name of ["__template", "__block", ...WRITER] as const) {
+      expect(dev[name as keyof typeof dev], name).toBe(runtime[name as keyof typeof runtime]);
+    }
   });
 });

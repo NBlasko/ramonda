@@ -72,6 +72,13 @@ row(row: Row) {
 Here the template is the `<tr>` and its cells with their classes, and each render computes three values:
 the row's class, its id and its label. Your `render()` and the JSX in it read exactly as before.
 
+Beside each template the compiler writes the code that puts those values on the page — here the class into
+the `<tr>`, and the id and the label into their cells — each found where the template has it and written as
+what it is. That code is in the build output, next to its template, and it is the same in development and
+in production; the values themselves are still worked out in your `render()`, where you wrote them. A field,
+a media element, and an element with a `ref` or a `style` are written by the same rules as an element
+written any other way.
+
 These are compiled the ordinary way, and an element inside them is a template of its own: a component, a
 fragment, an element with a spread (`{...props}`), a namespaced tag or attribute (`xlink:href`), a `class`
 attribute (write `className`), a `children` attribute, a `key` below a tree's root, an element that writes

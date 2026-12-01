@@ -24,6 +24,7 @@ export {
   keptInAProperty,
   ATTRIBUTE_OF_PROPERTY,
   attributeWrittenBy,
+  eventTypeOf,
 } from "@ramonda/dom-facts";
 
 export const DONE = 5;

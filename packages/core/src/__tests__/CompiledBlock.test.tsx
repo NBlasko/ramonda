@@ -1177,7 +1177,7 @@ describe("a template holding a custom element", () => {
 const LISTENED = __template({ t: "button", d: [["onclick", 0]], c: ["go"] });
 
 describe("an attribute hole holding a listener object", () => {
-  test("is the same listener while it is the same object — the element is not diffed again", async () => {
+  test("is the same listener while it is the same object — it is neither taken off nor added again", async () => {
     const listener = { handleEvent() {} };
     class Toolbar extends Component {
       @state count = 0;
@@ -1189,11 +1189,22 @@ describe("an attribute hole holding a listener object", () => {
     await app.settle();
     // Both ways an element's attributes are diffed: an element's own, and a block's holes.
     const diffed = [vi.spyOn(attribute, "applyChangesOnAttributes"), vi.spyOn(attribute, "writeHoleAttributes")];
+    const added = vi.spyOn(EventTarget.prototype, "addEventListener");
+    const removed = vi.spyOn(EventTarget.prototype, "removeEventListener");
     app.instance.count = 1;
     await app.settle();
     const nodes = diffed.flatMap((spy) => spy.mock.calls.map((call) => (call[0] as Element).nodeName));
-    for (const spy of diffed) spy.mockRestore();
-    expect(nodes).toEqual(["DIV"]);
+    const touched = [...added.mock.calls, ...removed.mock.calls].filter((call) => call[1] === listener).length;
+    for (const spy of [...diffed, added, removed]) spy.mockRestore();
+    expect({
+      count: app.container.querySelector("div")?.getAttribute("data-count"),
+      touched,
+      button: nodes.includes("BUTTON"),
+    }).toEqual({
+      count: "1",
+      touched: 0,
+      button: false,
+    });
   });
 });
 

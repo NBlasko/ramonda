@@ -36,7 +36,14 @@
 import { parseSync } from "oxc-parser";
 import MagicString from "magic-string";
 import { RAMONDA_TRANSFORM } from "./settings";
-import { ATTRIBUTE_OF_PROPERTY, BOOLEAN_ATTRIBUTES, attributeWrittenBy, svgElements } from "@ramonda/dom-facts";
+import {
+  ATTRIBUTE_OF_PROPERTY,
+  BOOLEAN_ATTRIBUTES,
+  attributeWrittenBy,
+  eventTypeOf,
+  keptInAProperty,
+  svgElements,
+} from "@ramonda/dom-facts";
 
 // From the import source the JSX transform is configured with, so the compiler and the transform import
 // the same runtime — two copies of it would read each other's blocks as plain elements.
@@ -83,6 +90,8 @@ export interface Compiled {
   map: ReturnType<MagicString["generateMap"]>;
   /** Each template's description, in the order the module numbers them. */
   templates: string[];
+  /** Each template's writer, in the same order — `undefined` for one with no holes to write. */
+  writers: (string | undefined)[];
 }
 
 /** How to compile a module. */
@@ -129,13 +138,18 @@ export function compileJsx(code: string, id: string, options: CompileOptions = {
   // A `var` for each template made where first used; one made where the module is evaluated needs none.
   const names = compiler.kept.length > 0 ? `var ${compiler.kept.join(", ")};\n` : "";
   const runtime = development ? DEV_RUNTIME : RUNTIME;
-  out.appendLeft(at, `\nimport { __template as ${TEMPLATE}, __block as ${BLOCK} } from "${runtime}";\n${names}`);
+  const helpers = [...compiler.helpers].map((name) => `, __${name} as __ramonda${capitalized(name)}`).join("");
+  out.appendLeft(
+    at,
+    `\nimport { __template as ${TEMPLATE}, __block as ${BLOCK}${helpers} } from "${runtime}";\n${names}`,
+  );
   return {
     code: out.toString(),
     // A mapping per word rather than per character: a breakpoint and a stack frame land on a token either
     // way, and the map is half the size (measured on the SSR template's App.tsx: 13,414 → 6,439 bytes).
     map: out.generateMap({ source: id, includeContent: true, hires: "boundary" }),
     templates: compiler.templates,
+    writers: compiler.writers,
   };
 }
 
@@ -339,8 +353,119 @@ function bakeable(tag: string, name: string): boolean {
  */
 type Piece = string | Node;
 
+/** One element of a template with holes, in the order `core/block.ts` numbers its sites. */
+interface Site {
+  readonly tag: string;
+  /** Each child's index among its parent's, from the root. */
+  readonly path: readonly number[];
+  readonly attributes: (readonly [string, number])[];
+  h?: number;
+  k?: number;
+}
+
+function capitalized(name: string): string {
+  return name[0].toUpperCase() + name.slice(1);
+}
+
+/**
+ * Whether an element's attribute holes are written through the attribute diff rather than one by one: an
+ * element with rules of its own (a field, a media element), or a name with one (`ref`, `style`, `value`…),
+ * a name the element keeps in a property, or a boolean attribute on SVG — everything the diff writes by
+ * more than "set the string, or take it away".
+ */
+function ruled(site: Site, svg: boolean): boolean {
+  if (RULED_ELEMENTS.has(site.tag)) return true;
+  return site.attributes.some(
+    ([name]) =>
+      RULED_NAMES.has(name) || keptInAProperty(site.tag, name) || (svg && BOOLEAN_ATTRIBUTES.has(name.toLowerCase())),
+  );
+}
+
+/**
+ * The writer of a template — see `TemplateWriter` in `@ramonda/core`'s `core/block.ts`: each site's element
+ * found by its path, every hole written on a build, and on an update each hole in hole order, the hole it is
+ * on stored first in `s.at`. `helpers` collects the runtime functions it calls.
+ */
+function writerOf(sites: readonly Site[], helpers: Set<string>): string | undefined {
+  if (sites.length === 0) return undefined;
+  const call = (name: string, args: string): string => {
+    helpers.add(name);
+    return `__ramonda${capitalized(name)}(${args})`;
+  };
+
+  // Every node on the way to a site, named once: from the nearest named sibling before it, or its parent.
+  const named = new Map<string, string>([["", "r"]]);
+  const declarations: string[] = [];
+  const nameOf = (path: readonly number[]): string => {
+    const key = path.join(".");
+    const known = named.get(key);
+    if (known !== undefined) return known;
+    const parent = path.slice(0, -1);
+    const index = path[path.length - 1];
+    let from = `${nameOf(parent)}.firstChild`;
+    for (let i = index - 1; i >= 0; i--) {
+      const sibling = named.get([...parent, i].join("."));
+      if (sibling !== undefined) {
+        from = `${sibling}${".nextSibling".repeat(index - i)}`;
+        break;
+      }
+      if (i === 0) from += ".nextSibling".repeat(index);
+    }
+    const name = `n${named.size}`;
+    named.set(key, name);
+    declarations.push(`${name} = ${from}`);
+    return name;
+  };
+
+  const create: string[] = [];
+  const update: string[] = [];
+  sites.forEach((site, i) => {
+    const element = nameOf(site.path);
+    create.push(`e[${i}] = ${element};`);
+  });
+  sites.forEach((site, i) => {
+    const element = nameOf(site.path);
+    const svg = svgElements.has(site.tag);
+    if (site.attributes.length > 0) {
+      if (ruled(site, svg)) {
+        create.push(`${call("ruled", `s, ${i}, v, o`)};`);
+        update.push(`s.at = ${site.attributes[0][1]}; ${call("reruled", `s, ${i}, v, p, o`)};`);
+      } else {
+        for (const [name, hole] of site.attributes) {
+          if (name.startsWith("on")) {
+            const type = JSON.stringify(eventTypeOf(name));
+            create.push(`${call("on", `${element}, ${type}, v[${hole}], undefined, o`)};`);
+            update.push(`s.at = ${hole}; ${call("on", `e[${i}], ${type}, v[${hole}], p[${hole}], o`)};`);
+          } else {
+            const quoted = JSON.stringify(name);
+            create.push(`${call("attr", `${element}, ${quoted}, v[${hole}], undefined, ${svg}`)};`);
+            update.push(`s.at = ${hole}; ${call("attr", `e[${i}], ${quoted}, v[${hole}], p[${hole}], ${svg}`)};`);
+          }
+        }
+      }
+    }
+    if (site.h !== undefined) {
+      create.push(`${call("text", `s, ${i}, ${element}, v[${site.h}], w`)};`);
+      update.push(`s.at = ${site.h}; ${call("retext", `s, ${i}, e[${i}], v[${site.h}], p[${site.h}], w`)};`);
+    }
+    if (site.k !== undefined) {
+      create.push(`${call("children", `${element}, v[${site.k}], w`)};`);
+      update.push(`s.at = ${site.k}; ${call("rechildren", `e[${i}], v[${site.k}], p[${site.k}], w`)};`);
+    }
+  });
+  const nodes = declarations.length > 0 ? `, ${declarations.join(", ")}` : "";
+  return (
+    `{ create(r, v, s, o, w) { const e = s.elements${nodes}; ${create.join(" ")} }, ` +
+    `update(s, v, p, o, w) { const e = s.elements; ${update.join(" ")} } }`
+  );
+}
+
 class Compiler {
   readonly templates: string[] = [];
+  /** Each template's writer, in the order of `templates`. */
+  readonly writers: (string | undefined)[] = [];
+  /** The runtime functions the writers of this module call. */
+  readonly helpers = new Set<string>();
   /** The names of the templates made where first used and kept in a `var` — see `later`. */
   readonly kept: string[] = [];
   private readonly out: MagicString;
@@ -404,10 +529,12 @@ class Compiler {
     let keyHole: number | undefined;
     const hole = (pieces: Piece[]): number => holes.push(pieces) - 1;
 
-    const describe = (node: JSXElement, root: boolean): string => {
+    const sites: Site[] = [];
+    const describe = (node: JSXElement, root: boolean, path: readonly number[]): string => {
       const tag = hostTag(node) as string;
       const baked: string[] = [];
       const dynamic: string[] = [];
+      const site: Site = { tag, path, attributes: [] };
       for (const attribute of node.openingElement.attributes) {
         const name = attributeName(attribute) as string;
         const value = attribute.value as Node | null;
@@ -435,8 +562,12 @@ class Compiler {
           keyHole = hole(pieces);
           continue;
         }
-        dynamic.push(`[${JSON.stringify(name)}, ${hole(pieces)}]`);
+        const index = hole(pieces);
+        dynamic.push(`[${JSON.stringify(name)}, ${index}]`);
+        site.attributes.push([name, index]);
       }
+      // Its sites in the order the template numbers them: an element before the elements inside it.
+      if (site.attributes.length > 0) sites.push(site);
       const parts = [`t: ${JSON.stringify(tag)}`];
       if (this.places !== undefined) {
         if (root) parts.push(`f: ${JSON.stringify(this.places.file)}`);
@@ -463,12 +594,14 @@ class Compiler {
           }
           if (text !== undefined) described.push(JSON.stringify(text));
           text = undefined;
-          described.push(describe((child as { node: JSXElement }).node, false));
+          described.push(describe((child as { node: JSXElement }).node, false, [...path, described.length]));
         }
         if (text !== undefined) described.push(JSON.stringify(text));
         parts.push(`c: [${described.join(", ")}]`);
       } else if (children.length === 1 && children[0].kind === "expression") {
-        parts.push(`h: ${hole([children[0].node])}`);
+        site.h = hole([children[0].node]);
+        parts.push(`h: ${site.h}`);
+        if (site.attributes.length === 0) sites.push(site);
       } else {
         const pieces: Piece[] = ["["];
         children.forEach((child, i) => {
@@ -476,14 +609,18 @@ class Compiler {
           pieces.push(child.kind === "text" ? JSON.stringify(child.text) : child.node);
         });
         pieces.push("]");
-        parts.push(`k: ${hole(pieces)}`);
+        site.k = hole(pieces);
+        parts.push(`k: ${site.k}`);
+        if (site.attributes.length === 0) sites.push(site);
       }
       if (root && keyHole !== undefined) parts.push(`y: ${keyHole}`);
       return `{ ${parts.join(", ")} }`;
     };
 
-    const description = describe(element, true);
+    const description = describe(element, true, []);
+    const writer = writerOf(sites, this.helpers);
     this.templates.push(description);
+    this.writers.push(writer);
     const name = templateName(this.templates.length - 1);
     if (this.later) this.kept.push(name);
 
@@ -496,8 +633,8 @@ class Compiler {
     // Where the module is evaluated, the block is made once: its template is made right there, and both
     // calls are pure, so a bundler leaves out what nothing imports, as it does a `jsx()` call.
     const template = this.later
-      ? `${name} || (${name} = ${TEMPLATE}(${description}))`
-      : `/* @__PURE__ */ ${TEMPLATE}(${description})`;
+      ? `${name} || (${name} = ${TEMPLATE}(${description}${writer === undefined ? "" : `, ${writer}`}))`
+      : `/* @__PURE__ */ ${TEMPLATE}(${description}${writer === undefined ? "" : `, ${writer}`})`;
     const pieces: Piece[] = [`${braced ? "{" : ""}${this.later ? "" : "/* @__PURE__ */ "}${BLOCK}(${template}, [`];
     holes.forEach((hole, i) => {
       if (i > 0) pieces.push(", ");

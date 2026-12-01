@@ -119,12 +119,15 @@ describe("decorators", () => {
         );
       }
     }
+    const listeners = clickListeners();
     const app = await getDOM<C>(<C />);
     await app.settle();
     // Read the handler off the DOM — calling pick(3) here would mark it used
     // and rescue it from the very cleanup being tested.
-    const lis = Array.from(app.container.querySelectorAll("li")) as any[];
-    const first = lis[2]._listeners?.onclick;
+    const lis = Array.from(app.container.querySelectorAll("li"));
+    const first = listeners.of(lis[2]);
+    const kept = listeners.of(lis[0]);
+    listeners.restore();
     expect(typeof first).toBe("function");
 
     app.instance.ids = [1, 2];
@@ -133,7 +136,7 @@ describe("decorators", () => {
     // Collected, so the map cannot grow forever on a long-lived component.
     expect(app.instance.pick(3)).not.toBe(first);
     // And the ones still on screen keep their identity.
-    expect(app.instance.pick(1)).toBe(lis[0]._listeners?.onclick);
+    expect(app.instance.pick(1)).toBe(kept);
   });
 
   test("@persist holds a value without making it reactive", async () => {
@@ -235,3 +238,20 @@ describe("decorators", () => {
     }).toThrow(/env must be/);
   });
 });
+
+/**
+ * Each element's `click` listener as it was added — read off the DOM's own calls, so that reading it does
+ * not ask a `@memoized` handler factory for it, which would mark it used.
+ */
+function clickListeners(): { of(element: Element): unknown; restore(): void } {
+  const added = vi.spyOn(EventTarget.prototype, "addEventListener");
+  return {
+    of(element) {
+      const i = added.mock.calls.findIndex((call, n) => call[0] === "click" && added.mock.contexts[n] === element);
+      return i === -1 ? undefined : added.mock.calls[i][1];
+    },
+    restore() {
+      added.mockRestore();
+    },
+  };
+}
