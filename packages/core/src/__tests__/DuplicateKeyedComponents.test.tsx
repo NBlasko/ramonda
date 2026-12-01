@@ -3,6 +3,7 @@ import { getDOM } from "../test/setup";
 import { state, destroyed } from "../base/decorators";
 import { Component } from "../base/Component";
 import { componentsIn } from "../core/DiffAndMerge";
+import { list } from "../index";
 import { resetDiagnostics } from "../debug/diagnostics";
 
 /**
@@ -70,5 +71,36 @@ describe("two components with the same key", () => {
       expect(gone).toHaveLength(pass);
       expect(componentsIn(container).filter((c) => c.constructor.name === "Row")).toHaveLength(2);
     }
+  });
+});
+
+describe("two rows with the same key in a list that moved", () => {
+  test("each clean row keeps its node: one found where it stood, the other through the keys", async () => {
+    const x = { key: "x" };
+    const a1 = { key: "a" };
+    const a2 = { key: "a" };
+    const z = { key: "z" };
+
+    class Table extends Component {
+      @state items = [x, a1, a2, z];
+
+      row(item: { key: string }) {
+        return <li key={item.key}>{item.key}</li>;
+      }
+
+      render() {
+        return <ul id="rows">{list(this.items, this.row)}</ul>;
+      }
+    }
+
+    const { container, settle } = await getDOM(<Table />);
+    const rows = container.querySelector("#rows")!;
+    const before = Array.from(rows.children);
+    const table = componentsIn(container).find((c) => c.constructor.name === "Table") as unknown as Table;
+    // `z` moves first, so the keys are indexed; the first `a` stays where it stood, the second moves.
+    table.items = [z, a1, x, a2];
+    await settle();
+    const after = Array.from(rows.children);
+    expect(after.map((li) => before.indexOf(li))).toEqual([3, 1, 0, 2]);
   });
 });

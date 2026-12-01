@@ -504,4 +504,37 @@ describe("the order @destroyed runs in when a tree goes", () => {
     await app.settle();
     expect(order).toEqual(["a", "b.leaf", "b", "c", "d", "row"]);
   });
+
+  test("after the ref of the element they stand in is cleared", async () => {
+    const seen: unknown[] = [];
+    class Inner extends Component<{ box: { current: Element | null } }> {
+      @destroyed
+      gone() {
+        seen.push(this.props.box.current);
+      }
+      render() {
+        return <i>inner</i>;
+      }
+    }
+    class Page extends Component {
+      @state shown = true;
+      box = createRef<HTMLDivElement>();
+      render() {
+        return (
+          <main>
+            {this.shown ? (
+              <div ref={this.box}>
+                <Inner box={this.box} />
+              </div>
+            ) : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    await app.settle();
+    app.instance.shown = false;
+    await app.settle();
+    expect(seen).toEqual([null]);
+  });
 });

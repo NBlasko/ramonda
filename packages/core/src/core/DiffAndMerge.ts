@@ -1659,8 +1659,9 @@ function claimByKey(
     if (candidate !== DONE) {
       const held = candidate[KEY_SYM];
       if (held === key || (held != null && String(held) === String(key))) {
+        // The index is left as it is: a later lookup of a taken slot finds `DONE`, and with a key used twice
+        // the index may point at the OTHER node with it, which is still to be found.
         cloneChildren[preferredIndex] = DONE;
-        keyIndex.map?.delete(String(key));
         return candidate;
       }
     }
@@ -2314,8 +2315,9 @@ export function unmountNodeInPlace(node: EnhancedChildNode): void {
  */
 function releaseNode(node: EnhancedChildNode): void {
   if (node[CHILD_RECORD] !== undefined && (node as { [HOSTS_A_BLOCK]?: true })[HOSTS_A_BLOCK] !== true) {
-    releaseChildRecord(node);
+    // The element's ref first, as below: the components that stand in it go with the ref already cleared.
     releaseRef(node);
+    releaseChildRecord(node);
     releaseField(node);
     return;
   }
