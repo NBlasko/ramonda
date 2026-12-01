@@ -2304,23 +2304,21 @@ export function unmountNodeInPlace(node: EnhancedChildNode): void {
 }
 
 /**
- * Lets go of `node` and everything under it. A node with a record has its children in it — each child node and
- * each region, in order — so they are released through the record, children before the node itself, and the
- * walk after it lets go of only what the record does not name: a node app code put there, a root it mounted
- * there. One that hosts a block holds nodes its record does not name, and is walked as one without a record is.
+ * Lets go of `node` and everything under it, everything under it first: a component inside an element, at any
+ * depth, still finds the element's ref set while it cleans up. A node with a record has its children in it —
+ * each child node and each region, in order — so they are released through the record, and the walk after it
+ * lets go of only what the record does not name: a node app code put there, a root it mounted there. One that
+ * hosts a block holds nodes its record does not name, and is walked as one without a record is.
  */
 function releaseNode(node: EnhancedChildNode): void {
   if (node[CHILD_RECORD] !== undefined && (node as { [HOSTS_A_BLOCK]?: true })[HOSTS_A_BLOCK] !== true) {
-    // The ref before the record, as below: a component standing directly in the element goes with it cleared.
-    releaseRef(node);
     releaseChildRecord(node);
     releaseWithin(node);
-    releaseField(node);
-    return;
+  } else {
+    releaseWithin(node);
+    releaseChildRecord(node);
   }
-  releaseWithin(node);
   releaseRef(node);
-  releaseChildRecord(node);
   releaseField(node);
 }
 

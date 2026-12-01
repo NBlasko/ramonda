@@ -14,3 +14,7 @@ component inside it. Before, a component wrapped in an element went ahead of its
 `<tr><A /><B (holding C) /><td><D /></td><E /></tr>` the order was C, D, A, B, E and is now A, C, B, D, E. Inside
 an element a `Portal` renders into, the order is as it was. A component's hooks still go in reverse of the order
 they were made, before the component's own `@destroyed`.
+
+An element's ref is cleared after everything inside it is let go of, so every component inside it, at any depth,
+finds the ref still set in its `@destroyed`. Before, a component standing directly in the element found `null`
+and one inside a nested element found the element.

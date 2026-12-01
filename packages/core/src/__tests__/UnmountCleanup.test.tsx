@@ -505,7 +505,7 @@ describe("the order @destroyed runs in when a tree goes", () => {
     expect(order).toEqual(["a", "b.leaf", "b", "c", "d", "row"]);
   });
 
-  test("after the ref of the element they stand in is cleared", async () => {
+  test("before the ref of the element they stand in is cleared, at any depth", async () => {
     const seen: unknown[] = [];
     class Inner extends Component<{ box: { current: Element | null } }> {
       @destroyed
@@ -525,6 +525,9 @@ describe("the order @destroyed runs in when a tree goes", () => {
             {this.shown ? (
               <div ref={this.box}>
                 <Inner box={this.box} />
+                <p>
+                  <Inner box={this.box} />
+                </p>
               </div>
             ) : null}
           </main>
@@ -533,9 +536,14 @@ describe("the order @destroyed runs in when a tree goes", () => {
     }
     const app = await getDOM<Page>(<Page />);
     await app.settle();
+    const div = app.instance.box.current;
     app.instance.shown = false;
     await app.settle();
-    expect(seen).toEqual([null]);
+    expect({ set: div !== null, seen: seen.map((x) => x === div), cleared: app.instance.box.current }).toEqual({
+      set: true,
+      seen: [true, true],
+      cleared: null,
+    });
   });
 
   test("and a component mounted by hand into one of the framework's elements goes too", async () => {
