@@ -61,6 +61,28 @@ const FIELD = __template(
   } as never,
 );
 
+/** `<input onclick={a} defaultValue={b} />` — a field's default, written after the diff keeps its record. */
+const DEFAULTED = __template(
+  {
+    t: "input",
+    d: [
+      ["onclick", 0],
+      ["defaultValue", 1],
+    ],
+  },
+  {
+    create(r: Element, v: Values, s: State, o: boolean) {
+      const e = s.elements;
+      e[0] = r;
+      __ruled(s as never, 0, v, o);
+    },
+    update(s: State, v: Values, p: Values, o: boolean) {
+      s.at = 0;
+      __reruled(s as never, 0, v, p, o);
+    },
+  } as never,
+);
+
 /** `<div><span title={a}>{t}</span><b aria-label={l}>x</b></div>` */
 const TWO_SITES = __template(
   {
@@ -198,6 +220,32 @@ describe("an update a template's writer stops halfway", () => {
     const input = app.container.querySelector("input") as HTMLInputElement;
     input.click();
     expect({ stopped, title: input.title, heard }).toEqual({ stopped: true, title: "a", heard: ["one"] });
+  });
+
+  test("writes an element with rules of its own whole when it threw after its record was kept", async () => {
+    const heard: string[] = [];
+    const one = () => heard.push("one");
+    const two = () => heard.push("two");
+    class Form extends Component {
+      @state values: unknown[] = [one, "a"];
+      render() {
+        return <main>{__block(DEFAULTED, this.values)}</main>;
+      }
+    }
+    const app = await getDOM<Form>(<Form />);
+    await app.settle();
+    // The listener hole comes first: `two` goes on, then the default throws as it is written.
+    app.instance.values = [two, unwritable];
+    const stopped = await threw(app.settle);
+    app.instance.values = [one, "a"];
+    await app.settle();
+    const input = app.container.querySelector("input") as HTMLInputElement;
+    input.click();
+    expect({ stopped, value: input.getAttribute("value"), heard }).toEqual({
+      stopped: true,
+      value: "a",
+      heard: ["one"],
+    });
   });
 });
 

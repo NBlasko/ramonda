@@ -31,6 +31,7 @@ import {
   applyChangesOnAttributes,
   changedInPlace,
   dropServerOnly,
+  forgetRecord,
   holdsARecord,
   record,
   writeHoleAttributes,
@@ -763,5 +764,13 @@ export function writeRuled(
     const index = d[j][1];
     changed = attributeChanged(d[j][0], values[index], previous[index], (site.always as boolean[])[j]);
   }
-  if (changed) writeHoleAttributes(element, attributesOf(site, values), onServer);
+  if (!changed) return;
+  try {
+    writeHoleAttributes(element, attributesOf(site, values), onServer);
+  } catch (error) {
+    // The diff keeps its record before a field's default and a ref are written: a throw there would leave
+    // it a record of a pass the page does not hold.
+    forgetRecord(element);
+    throw error;
+  }
 }

@@ -375,9 +375,11 @@ function capitalized(name: string): string {
  */
 function ruled(site: Site, svg: boolean): boolean {
   if (RULED_ELEMENTS.has(site.tag)) return true;
+  // The table is keyed by `nodeName`: upper case for an HTML element, as written for SVG.
+  const nodeName = svg ? site.tag : site.tag.toUpperCase();
   return site.attributes.some(
     ([name]) =>
-      RULED_NAMES.has(name) || keptInAProperty(site.tag, name) || (svg && BOOLEAN_ATTRIBUTES.has(name.toLowerCase())),
+      RULED_NAMES.has(name) || keptInAProperty(nodeName, name) || (svg && BOOLEAN_ATTRIBUTES.has(name.toLowerCase())),
   );
 }
 

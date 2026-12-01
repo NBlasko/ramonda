@@ -840,16 +840,6 @@ function applyDiffOnChildren(
   return { cloneChildren, orderedNodes, previousOrder };
 }
 
-/**
- * The key -> position index, built the first time something actually needs it.
- *
- * Most renders never do: a list that has not reordered finds every child at the
- * position it was already in. Building the index up front cost a `String()` and
- * a `Map.set` per child on every render, which made a KEYED list measurably
- * SLOWER to update than the same list unkeyed — 20-30ms against 16-18ms on 3000
- * items — because the unkeyed path hits its preferred position with no
- * allocation at all.
- */
 /** The pool of a level being built: empty, and never written — nothing is claimed from it or added to it. */
 const NO_POOL: readonly (EnhancedChildNode | DONE)[] = Object.freeze([]);
 /** The key index of a level being built: nothing to find. Its map stays empty, since its pool is. */
@@ -867,6 +857,16 @@ function buildInSlot(
   return mounted;
 }
 
+/**
+ * The key -> position index, built the first time something actually needs it.
+ *
+ * Most renders never do: a list that has not reordered finds every child at the
+ * position it was already in. Building the index up front cost a `String()` and
+ * a `Map.set` per child on every render, which made a KEYED list measurably
+ * SLOWER to update than the same list unkeyed — 20-30ms against 16-18ms on 3000
+ * items — because the unkeyed path hits its preferred position with no
+ * allocation at all.
+ */
 interface KeyIndex {
   map: Map<string, number> | null;
   source: (EnhancedChildNode | DONE)[];
@@ -2283,6 +2283,13 @@ export function unmountChildrenNodes(children: (EnhancedChildNode | DONE)[], flu
 }
 
 /**
+ * On a node already let go of. A node is released once: a region that is dropped releases its nodes, and the
+ * same nodes are then taken out, which asked them again. Measured on main, clearing 1,000 rows of five
+ * components: 10,000 nodes went, and the walk visited 23,000.
+ */
+const RELEASED = Symbol("released");
+
+/**
  * The teardown above, WITHOUT taking the node out of the document.
  *
  * For the one caller that has to put something else in the node's place:
@@ -2292,13 +2299,6 @@ export function unmountChildrenNodes(children: (EnhancedChildNode | DONE)[], flu
  * DOM: no `@destroyed`, no effect cleanups, no signal detach, its timers still
  * firing and a later write scheduling a render into nodes nobody can see.
  */
-/**
- * On a node already let go of. A node is released once: a region that is dropped releases its nodes, and the
- * same nodes are then taken out, which asked them again. Measured on main, clearing 1,000 rows of five
- * components: 10,000 nodes went, and the walk visited 23,000.
- */
-const RELEASED = Symbol("released");
-
 export function unmountNodeInPlace(node: EnhancedChildNode): void {
   const held = node as EnhancedChildNode & { [RELEASED]?: true };
   if (held[RELEASED] === true) return;

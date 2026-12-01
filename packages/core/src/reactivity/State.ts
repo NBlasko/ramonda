@@ -26,7 +26,6 @@ export interface StateOptions<T> {
  */
 export type Heard = (() => void) | { reBuild(): void };
 
-/** Calls whatever a signal heard by — see `Heard`. */
 /** Tells a listener its signal changed — a function is called, a `{ reBuild }` is asked to rebuild. */
 export function hear(listener: Heard): void {
   if (typeof listener === "function") listener();

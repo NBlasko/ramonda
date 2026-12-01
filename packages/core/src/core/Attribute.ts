@@ -661,6 +661,11 @@ export function holdsARecord(element: Element): boolean {
   return (element as Written)[WRITTEN] !== undefined;
 }
 
+/** Lets go of `element`'s record, so the next pass reads the page: what a pass that threw leaves. */
+export function forgetRecord(element: Element): void {
+  (element as Written)[WRITTEN] = undefined;
+}
+
 /**
  * The DOM's name for each attribute the JSX spells differently — read back the way it was written. With no
  * prototype, as `ATTRIBUTE_OF_PROPERTY` has none: a page's attribute may be named `constructor`.

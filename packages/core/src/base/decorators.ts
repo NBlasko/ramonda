@@ -882,6 +882,19 @@ function describeUnkeyableArgs(args: unknown[]): string {
 }
 
 /**
+ * What a `@memoized` builder read, recorded while it runs. The set is made when it reads its first signal: a
+ * handler factory — `select(id)` returning `() => …` — reads none, and made a set, a tracker and a closure for
+ * each row it was asked for.
+ */
+class Reads {
+  deps: Set<State<unknown>> | undefined = undefined;
+
+  addDep(state: State<unknown>): void {
+    (this.deps ??= new Set()).add(state);
+  }
+}
+
+/**
  * One cached handler, and the signals its BUILDER read.
  *
  * ## Why the deps are here at all
@@ -916,19 +929,6 @@ function describeUnkeyableArgs(args: unknown[]): string {
  * And when a signal WAS read, a new identity is the honest answer: the handler behaves differently
  * now, so whatever holds it should hear about it.
  */
-/**
- * What a `@memoized` builder read, recorded while it runs. The set is made when it reads its first signal: a
- * handler factory — `select(id)` returning `() => …` — reads none, and made a set, a tracker and a closure for
- * each row it was asked for.
- */
-class Reads {
-  deps: Set<State<unknown>> | undefined = undefined;
-
-  addDep(state: State<unknown>): void {
-    (this.deps ??= new Set()).add(state);
-  }
-}
-
 interface MemoEntry {
   fn: (...args: any[]) => any;
   used: boolean;
