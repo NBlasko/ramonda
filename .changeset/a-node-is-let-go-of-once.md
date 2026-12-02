@@ -1,5 +1,5 @@
 ---
-"@ramonda/core": patch
+"@ramonda/core": minor
 ---
 
 A node taken out of the page is let go of once. A component's nodes were released when it was dropped and again

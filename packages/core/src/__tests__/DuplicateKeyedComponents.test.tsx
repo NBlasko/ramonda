@@ -104,3 +104,59 @@ describe("two rows with the same key in a list that moved", () => {
     expect(after.map((li) => before.indexOf(li))).toEqual([3, 1, 0, 2]);
   });
 });
+
+describe("two clean rows with the same key show their own content", () => {
+  type Item = { key: string; label: string };
+  const item = (key: string, label: string): Item => ({ key, label });
+
+  async function labelsAfter(first: Item[], second: Item[]) {
+    class Table extends Component {
+      @state items = first;
+
+      row(entry: Item) {
+        return <li key={entry.key}>{entry.label}</li>;
+      }
+
+      render() {
+        return <ul id="rows">{list(this.items, this.row)}</ul>;
+      }
+    }
+
+    const { container, settle } = await getDOM(<Table />);
+    const rows = container.querySelector("#rows")!;
+    const table = componentsIn(container).find((c) => c.constructor.name === "Table") as unknown as Table;
+    table.items = second;
+    await settle();
+    return Array.from(rows.children).map((li) => li.textContent);
+  }
+
+  const one = item("a", "one");
+  const two = item("a", "two");
+  const three = item("a", "three");
+  const x = item("x", "x");
+  const z = item("z", "z");
+
+  test("when they swap", async () => {
+    expect(await labelsAfter([one, two], [two, one])).toEqual(["two", "one"]);
+  });
+
+  test("when three of them rotate", async () => {
+    expect(await labelsAfter([one, two, three], [three, one, two])).toEqual(["three", "one", "two"]);
+  });
+
+  test("when another row moves ahead of them", async () => {
+    expect(await labelsAfter([one, two, x], [x, one, two])).toEqual(["x", "one", "two"]);
+  });
+
+  test("when a row after them changes", async () => {
+    expect(await labelsAfter([one, two, x], [one, two, item("x", "x2")])).toEqual(["one", "two", "x2"]);
+  });
+
+  test("when a row is added after them", async () => {
+    expect(await labelsAfter([one, two], [one, two, item("c", "c")])).toEqual(["one", "two", "c"]);
+  });
+
+  test("when rows around them move", async () => {
+    expect(await labelsAfter([x, one, two, z], [z, one, x, two])).toEqual(["z", "one", "x", "two"]);
+  });
+});

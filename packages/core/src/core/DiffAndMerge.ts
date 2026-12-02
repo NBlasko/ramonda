@@ -29,6 +29,7 @@ import {
   IS_SVG,
   KEY_SYM,
   SLOT_SYM,
+  WRITTEN_FROM,
   BLOCK_CLOSE,
   BLOCK_OWNER,
   HOSTS_A_BLOCK,
@@ -1594,6 +1595,9 @@ export function reconcileEntries(
           ? buildInSlot(vchild, i, placeholderComponent, parent)
           : claimOrMount(vchild, plainIndex++, i, placeholderComponent, parent, cloneChildren, keyIndex);
         if (placed) {
+          // A `list()` row's: what `claimByKey` finds it by on a pass where the row is clean. An array written
+          // in place has no rows to call clean (`clean` is empty), and its nodes are not marked.
+          if (clean !== undefined && clean.length !== 0) (placed as WrittenFrom)[WRITTEN_FROM] = rawVchild;
           entries[count++] = placed as EnhancedChildNode;
           if (previous[count - 1] !== placed) changed = true;
         }
@@ -1637,6 +1641,8 @@ export function reconcileEntries(
   return { entries, changed, born };
 }
 
+type WrittenFrom = { [WRITTEN_FROM]?: unknown };
+
 /**
  * Claims the node a clean item already owns, without diffing into it.
  *
@@ -1644,6 +1650,9 @@ export function reconcileEntries(
  * in a pass over a new array — every tenth row replaced, the rest the same objects — the rows that did not change
  * did not move either. Only an item that moved builds the index of keys. Measured on main, updating every tenth
  * of 1,000 rows: the 900 clean rows were each found through that index, 2.7 ms of a 14 ms update.
+ *
+ * Either way the node is the item's only when it was written from the item's vnode. A node the key points at
+ * that was written from another row's is left for that row, and this one is placed as a changed one is.
  */
 function claimByKey(
   vnode: VNode,
@@ -1656,14 +1665,10 @@ function claimByKey(
 
   if (preferredIndex < cloneChildren.length) {
     const candidate = cloneChildren[preferredIndex];
-    if (candidate !== DONE) {
-      const held = candidate[KEY_SYM];
-      if (held === key || (held != null && String(held) === String(key))) {
-        // The index is left as it is: a later lookup of a taken slot finds `DONE`, and with a key used twice
-        // the index may point at the OTHER node with it, which is still to be found.
-        cloneChildren[preferredIndex] = DONE;
-        return candidate;
-      }
+    if (candidate !== DONE && (candidate as WrittenFrom)[WRITTEN_FROM] === vnode) {
+      // The index is left as it is: a later lookup of a taken slot finds `DONE`.
+      cloneChildren[preferredIndex] = DONE;
+      return candidate;
     }
   }
 
@@ -1673,7 +1678,7 @@ function claimByKey(
   if (index === undefined) return undefined;
 
   const node = cloneChildren[index];
-  if (node === DONE) return undefined;
+  if (node === DONE || (node as WrittenFrom)[WRITTEN_FROM] !== vnode) return undefined;
 
   map.delete(asString);
   cloneChildren[index] = DONE;
@@ -2297,9 +2302,13 @@ const RELEASED = Symbol("released");
  * second time it is asked, it returns.
  */
 export function unmountNodeInPlace(node: EnhancedChildNode): void {
-  const held = node as EnhancedChildNode & { [RELEASED]?: true };
+  const held = node as EnhancedChildNode & { [RELEASED]?: true } & WrittenFrom;
   if (held[RELEASED] === true) return;
   held[RELEASED] = true;
+  // A row's vnode holds its handlers and its children. Left on the element, it lives until the browser frees
+  // the element itself, a collection later: measured as 0.56 MB still in use after one collection, once
+  // 1,000 rows were cleared.
+  if (held[WRITTEN_FROM] !== undefined) held[WRITTEN_FROM] = undefined;
   releaseNode(node);
 }
 

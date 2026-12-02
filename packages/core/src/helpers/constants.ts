@@ -56,6 +56,12 @@ export const KEY_SYM = Symbol("key");
  * Those are matched positionally, exactly as before, and stamped as they are claimed.
  */
 export const SLOT_SYM = Symbol("slot");
+/**
+ * The vnode a `list()` row's node was last written from, or adopted for. A clean row hands over the very vnode
+ * it handed last pass, so the node it owns is the one that holds that vnode, and no other: two rows that
+ * answer the same key (RMD002) are told apart by it, where the key alone gives one row's node to the other.
+ */
+export const WRITTEN_FROM = Symbol("writtenFrom");
 /** The `Ref` currently pointing at an element, so unmount can clear it. */
 export const REF_SYM = Symbol("ref");
 /** The style string last written to an element, for the attribute diff to compare against. */
