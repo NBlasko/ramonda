@@ -1,6 +1,6 @@
 // Each `@@( … )` is a style block: real CSS for one element, compiled to classes at build time.
-// `$color.accent` and the rest are the tokens declared in ramonda.css.ts. The blocks are shared by
-// every page below, so they are written once, here.
+// `$color.accent` and the rest are the tokens declared in ramonda.css.ts. The app's shell and every
+// page use these blocks, so they are written once, in a module of their own that each one imports.
 export const spin = @@keyframes(
   to {
     transform: rotate(360deg);

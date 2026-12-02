@@ -145,8 +145,9 @@ alias from `tsconfig.json` reaches the same file a relative path does, and `impo
 `export … from`, `import()` and `import … = require()` are imports too.
 
 An app moving to modules starts with some of these, and a `ramonda-check-ignore` with a reason holds
-one while it is fixed — on the line of the import, or the line above. For a cycle, put it on the import
-that is going: that import leaves the graph, and if the rest is still a cycle, that is reported.
+one while it is fixed — on the line of the import, or the line above; for a file in no module, on the
+file's first line. For a cycle, put it on the import that is going: that import leaves the graph, and if
+the rest is still a cycle, that is reported.
 
 ## Next
 
