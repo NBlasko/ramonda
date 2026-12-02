@@ -166,12 +166,14 @@ describe("@memoized with an un-keyable argument", () => {
       }
     }
 
+    const listeners = clickListeners();
     const app = await getDOM<Panel>(<Panel />);
     await app.settle();
 
-    const a = app.container.querySelector("#a") as HTMLButtonElement & { _listeners?: Record<string, unknown> };
-    const b = app.container.querySelector("#b") as HTMLButtonElement & { _listeners?: Record<string, unknown> };
-    expect(a._listeners?.onclick).not.toBe(b._listeners?.onclick);
+    const a = listeners.of(app.container.querySelector("#a") as Element);
+    const b = listeners.of(app.container.querySelector("#b") as Element);
+    listeners.restore();
+    expect({ a: typeof a, b: typeof b, same: a === b }).toEqual({ a: "function", b: "function", same: false });
   });
 });
 
@@ -449,3 +451,20 @@ describe("@memoized with more than one argument", () => {
     expect(seen).toEqual(["a|s:b + c", "a + b|s:c"]);
   });
 });
+
+/**
+ * Each element's `click` listener as it was added — read off the DOM's own calls, so that reading it does
+ * not ask a `@memoized` handler factory for it, which would mark it used.
+ */
+function clickListeners(): { of(element: Element): unknown; restore(): void } {
+  const added = vi.spyOn(EventTarget.prototype, "addEventListener");
+  return {
+    of(element) {
+      const i = added.mock.calls.findIndex((call, n) => call[0] === "click" && added.mock.contexts[n] === element);
+      return i === -1 ? undefined : added.mock.calls[i][1];
+    },
+    restore() {
+      added.mockRestore();
+    },
+  };
+}

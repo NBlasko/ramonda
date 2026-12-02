@@ -24,6 +24,7 @@ export {
   keptInAProperty,
   ATTRIBUTE_OF_PROPERTY,
   attributeWrittenBy,
+  eventTypeOf,
 } from "@ramonda/dom-facts";
 
 export const DONE = 5;
@@ -55,6 +56,14 @@ export const KEY_SYM = Symbol("key");
  * Those are matched positionally, exactly as before, and stamped as they are claimed.
  */
 export const SLOT_SYM = Symbol("slot");
+/**
+ * The vnode a `list()` row's node was last written from, or adopted for. A clean row hands over the very vnode
+ * it handed last pass, so the node it owns is the one that holds that vnode, and no other: of two rows that
+ * answer the same key (RMD002), a clean one never takes the other's node, where the key alone gave it. It shows
+ * its own content; its own node it finds only where the key or its position points at it, and when the other row
+ * took the key first it is built afresh. A row that changed is matched by its key, and may take the other's node.
+ */
+export const WRITTEN_FROM = Symbol("writtenFrom");
 /** The `Ref` currently pointing at an element, so unmount can clear it. */
 export const REF_SYM = Symbol("ref");
 /** The style string last written to an element, for the attribute diff to compare against. */

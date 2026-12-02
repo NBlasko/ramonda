@@ -29,6 +29,7 @@ import {
   IS_SVG,
   KEY_SYM,
   SLOT_SYM,
+  WRITTEN_FROM,
   BLOCK_CLOSE,
   BLOCK_OWNER,
   HOSTS_A_BLOCK,
@@ -41,7 +42,7 @@ import {
 } from "../helpers/constants";
 import { generateRenderOutput } from "../helpers/generateRenderOutput";
 import { isListNode, isVNode } from "../vdom/guards";
-import { queuePostCommit, flushAfterCommit } from "./commit";
+import { queuePostCommit, flushAfterCommit, currentCommit } from "./commit";
 import { lifecycleCleanupManagement } from "../helpers/lifecycleMenagement";
 import { checkNesting } from "../debug/domNesting";
 import { seedWatchProps } from "../helpers/watchProps";
@@ -541,6 +542,37 @@ function appendBuiltChildren(vnodeChildren: unknown[], placeholderComponent: May
 }
 
 /**
+ * The children of an element built this pass, regions among them — a list, a component. The level is built
+ * (`reconcileEntries` with no previous record builds each child in order), recorded on the element as a
+ * region-holding element's children are, and its nodes appended in order: the element is new, so it holds
+ * nothing to read, unmount or move.
+ */
+function appendBuiltRegions(
+  vnodeChildren: unknown[],
+  placeholderComponent: MaybeComponent,
+  parent: EnhancedChildNode,
+): void {
+  if (__DEV__) lintChildKeys(vnodeChildren, placeholderComponent);
+  const unclaimed: (EnhancedChildNode | DONE)[] = [];
+  const result = reconcileEntries(vnodeChildren, NO_ENTRIES, undefined, placeholderComponent, parent, unclaimed);
+  parent[CHILD_RECORD] = result.entries;
+  appendEntries(result.entries, parent);
+}
+
+/** Every node of a record, in order, into `parent` — before a block hosted there, as `appendBuiltChildren` places one. */
+function appendEntries(entries: readonly RecordEntry[], parent: ChildNode): void {
+  for (const entry of entries) {
+    if (isRegion(entry)) {
+      appendEntries(entry.entries, parent);
+      continue;
+    }
+    const block = firstHostedBlock(parent);
+    if (block === null) parent.appendChild(entry);
+    else parent.insertBefore(entry, block);
+  }
+}
+
+/**
  * The children the diff placed in an element last pass, in order — what the next pass claims from,
  * rather than the page's `childNodes`, the way an element's attributes are compared with what was
  * written on it (`WRITTEN` in Attribute.ts). A region keeps its own record instead (`CHILD_RECORD`).
@@ -643,8 +675,12 @@ export function diffChildrenOf(
 ): void {
   // A new element has no children to claim, keep or move: each is built and appended, in order. Those
   // that are regions — a list, a component — keep the path that knows them.
-  if (built && (vnodeChildren as { [HAS_REGION]?: boolean })[HAS_REGION] !== true) {
-    appendBuiltChildren(vnodeChildren, placeholderComponent, enhancedNode);
+  if (built) {
+    if ((vnodeChildren as { [HAS_REGION]?: boolean })[HAS_REGION] === true) {
+      appendBuiltRegions(vnodeChildren, placeholderComponent, enhancedNode as EnhancedChildNode);
+    } else {
+      appendBuiltChildren(vnodeChildren, placeholderComponent, enhancedNode);
+    }
     return;
   }
 
@@ -803,6 +839,23 @@ function applyDiffOnChildren(
   }
 
   return { cloneChildren, orderedNodes, previousOrder };
+}
+
+/** The pool of a level being built: empty, and never written — nothing is claimed from it or added to it. */
+const NO_POOL: readonly (EnhancedChildNode | DONE)[] = Object.freeze([]);
+/** The key index of a level being built: nothing to find. Its map stays empty, since its pool is. */
+const NO_KEY_INDEX: KeyIndex = { map: new Map(), source: NO_POOL as (EnhancedChildNode | DONE)[], firstFree: 0 };
+
+/** A child built in `slot` of a level being built — what `claimOrMount` does when it finds no node for it. */
+function buildInSlot(
+  vchild: ComponentChild,
+  slot: number,
+  placeholderComponent: MaybeComponent,
+  parent: ChildNode,
+): ChildNode | undefined {
+  const mounted = buildDetachedNode(vchild, placeholderComponent, parent);
+  if (mounted) stampBuilt(mounted, slot, typeof vchild !== "string" && vchild.attributes?.key != null);
+  return mounted;
 }
 
 /**
@@ -1257,7 +1310,14 @@ export function reconcileEntries(
    */
   rows?: readonly unknown[],
 ): { entries: RecordEntry[]; changed: boolean; born?: (ListRegion | ComponentRegion)[] } {
-  const cloneChildren: (EnhancedChildNode | DONE)[] = [];
+  /**
+   * A level with no previous record is being BUILT: there is nothing to claim, look up by key or keep in
+   * place, so it gets no pool and no key index — each child is built and recorded in order (see the plain
+   * child below). Measured on main, creating 1,000 rows of five components: 7,001 of the 7,004 levels were
+   * first builds, and each made a pool, a key index and a slot search over an empty pool.
+   */
+  const building = previous.length === 0;
+  const cloneChildren: (EnhancedChildNode | DONE)[] = building ? (NO_POOL as (EnhancedChildNode | DONE)[]) : [];
   // Looked up by owner, never by position: a region keeps its nodes even when it
   // moves among its siblings.
   const previousRegions = previous.length === 0 ? NO_REGIONS : new Map<unknown, ListRegion | ComponentRegion>();
@@ -1315,7 +1375,7 @@ export function reconcileEntries(
    * variable this note used to sit above was such a count, and it was gone before this line was
    * ever committed while the note stayed behind describing it.
    */
-  const keyIndex: KeyIndex = { map: null, source: cloneChildren, firstFree: 0 };
+  const keyIndex: KeyIndex = building ? NO_KEY_INDEX : { map: null, source: cloneChildren, firstFree: 0 };
 
   /**
    * As long as the children, from the start — a level never holds more entries than it has children
@@ -1515,7 +1575,7 @@ export function reconcileEntries(
         // subtree is therefore still correct, so it is claimed by key and left
         // alone — no attribute pass, no recursion, no work proportional to its size.
         if (clean !== undefined && clean[i] === true) {
-          const claimedNode = claimByKey(rawVchild as VNode, cloneChildren, keyIndex);
+          const claimedNode = claimByKey(rawVchild as VNode, cloneChildren, keyIndex, plainIndex);
           if (claimedNode !== undefined) {
             // `claimByKey` only ever answers for a KEYED item, so this clears rather than records.
             stampSlot(claimedNode, i, true);
@@ -1530,8 +1590,14 @@ export function reconcileEntries(
         const vchild = filterVirtualChild(rawVchild);
         if (vchild === undefined) continue;
 
-        const placed = claimOrMount(vchild, plainIndex++, i, placeholderComponent, parent, cloneChildren, keyIndex);
+        // Built, as `claimOrMount` builds a child it finds no node for — on a first build there is none to find.
+        const placed = building
+          ? buildInSlot(vchild, i, placeholderComponent, parent)
+          : claimOrMount(vchild, plainIndex++, i, placeholderComponent, parent, cloneChildren, keyIndex);
         if (placed) {
+          // A `list()` row's: what `claimByKey` finds it by on a pass where the row is clean. An array written
+          // in place has no rows to call clean (`clean` is empty), and its nodes are not marked.
+          if (clean !== undefined && clean.length !== 0) (placed as WrittenFrom)[WRITTEN_FROM] = rawVchild;
           entries[count++] = placed as EnhancedChildNode;
           if (previous[count - 1] !== placed) changed = true;
         }
@@ -1575,14 +1641,36 @@ export function reconcileEntries(
   return { entries, changed, born };
 }
 
-/** Claims the node a clean item already owns, without diffing into it. */
+type WrittenFrom = { [WRITTEN_FROM]?: unknown };
+
+/**
+ * Claims the node a clean item already owns, without diffing into it.
+ *
+ * Asked first where the item stood, as `claimOrMount` asks: a clean item is one whose row did not change, and
+ * in a pass over a new array — every tenth row replaced, the rest the same objects — the rows that did not change
+ * did not move either. Only an item that moved builds the index of keys. Measured on main, updating every tenth
+ * of 1,000 rows: the 900 clean rows were each found through that index, 2.7 ms of a 14 ms update.
+ *
+ * Either way the node is the item's only when it was written from the item's vnode. A node the key points at
+ * that was written from another row's is left for that row, and this one is placed as a changed one is.
+ */
 function claimByKey(
   vnode: VNode,
   cloneChildren: (EnhancedChildNode | DONE)[],
   keyIndex: KeyIndex,
+  preferredIndex: number,
 ): EnhancedChildNode | undefined {
   const key = vnode.attributes?.key;
   if (key == null) return undefined;
+
+  if (preferredIndex < cloneChildren.length) {
+    const candidate = cloneChildren[preferredIndex];
+    if (candidate !== DONE && (candidate as WrittenFrom)[WRITTEN_FROM] === vnode) {
+      // The index is left as it is: a later lookup of a taken slot finds `DONE`.
+      cloneChildren[preferredIndex] = DONE;
+      return candidate;
+    }
+  }
 
   const asString = String(key);
   const map = keyIndexOf(keyIndex);
@@ -1590,7 +1678,7 @@ function claimByKey(
   if (index === undefined) return undefined;
 
   const node = cloneChildren[index];
-  if (node === DONE) return undefined;
+  if (node === DONE || (node as WrittenFrom)[WRITTEN_FROM] !== vnode) return undefined;
 
   map.delete(asString);
   cloneChildren[index] = DONE;
@@ -2201,19 +2289,50 @@ export function unmountChildrenNodes(children: (EnhancedChildNode | DONE)[], flu
 }
 
 /**
- * The teardown above, WITHOUT taking the node out of the document.
- *
- * For the one caller that has to put something else in the node's place:
- * hydration replacing a subtree it could not adopt. `replaceChild` needs the old
- * node to still be a child, so removing it first is not an option — and skipping
- * the teardown is what used to happen instead, leaving a live component with no
- * DOM: no `@destroyed`, no effect cleanups, no signal detach, its timers still
- * firing and a later write scheduling a render into nodes nobody can see.
+ * On a node let go of: the commit it was let go of in. A node is released once a commit: a region that is
+ * dropped releases its nodes, and the same nodes are then taken out, or walked as their parent's children,
+ * which asked them again. Measured on main, clearing 1,000 rows of five components: 10,000 nodes went, and the
+ * walk visited 23,000. A node app code kept and put back in the page goes in a later commit, and is let go of
+ * again. A commit ends where its commit-level work runs (`flushAfterCommit`), and unmounting a root ends one too.
+ */
+const RELEASED = Symbol("released");
+
+type Released = { [RELEASED]?: number };
+
+/**
+ * Lets go of `node` and everything under it, once, and leaves it where it is: taking it out is its caller's.
+ * Both ways a node goes come here — a record let go of (`disposeRegions`) and a pool's leftovers taken out
+ * (`unmountChildrenNodes`) — and a node a dropped component released is then taken out as well, so the
+ * second time it is asked in the same commit, it returns.
  */
 export function unmountNodeInPlace(node: EnhancedChildNode): void {
-  releaseWithin(node);
+  const held = node as EnhancedChildNode & Released & WrittenFrom;
+  const commit = currentCommit();
+  if (held[RELEASED] === commit) return;
+  held[RELEASED] = commit;
+  // A row's vnode holds its handlers and its children. Left on the element, it lives until the browser frees
+  // the element itself, a collection later: measured as 0.56 MB still in use after one collection, once
+  // 1,000 rows were cleared.
+  if (held[WRITTEN_FROM] !== undefined) held[WRITTEN_FROM] = undefined;
+  releaseNode(node);
+}
+
+/**
+ * Lets go of `node` and everything under it, everything under it first: a component inside an element, at any
+ * depth, still finds the element's ref set while it cleans up. A node with a record has its children in it —
+ * each child node and each region, in order — so they are released through the record, and the walk after it
+ * lets go of only what the record does not name: a node app code put there, a root it mounted there. One that
+ * hosts a block holds nodes its record does not name, and is walked as one without a record is.
+ */
+function releaseNode(node: EnhancedChildNode): void {
+  if (node[CHILD_RECORD] !== undefined && (node as { [HOSTS_A_BLOCK]?: true })[HOSTS_A_BLOCK] !== true) {
+    releaseChildRecord(node);
+    releaseWithin(node);
+  } else {
+    releaseWithin(node);
+    releaseChildRecord(node);
+  }
   releaseRef(node);
-  releaseChildRecord(node);
   releaseField(node);
 }
 
@@ -2236,10 +2355,8 @@ function releaseWithin(parent: Node): void {
   let child = parent.firstChild as EnhancedChildNode | null;
   while (child !== null) {
     const next = child.nextSibling;
-    if (child.firstChild !== null) releaseWithin(child);
-    releaseRef(child);
-    releaseChildRecord(child);
-    releaseField(child);
+    // A node its parent's record let go of in this commit is not asked again.
+    if ((child as Released)[RELEASED] !== currentCommit()) releaseNode(child);
     const stayed = child.parentNode === parent;
     if (stayed && child.nextSibling === next) child = next as EnhancedChildNode | null;
     // A last node that took itself out leaves nothing after it.

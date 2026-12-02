@@ -22,16 +22,17 @@ import { ramonda as viteRamonda } from "../vite";
 
 /**
  * The module a compile returns, without the import and the `var` put at its head, and each template shown
- * by its name alone — the templates are compared on their own. Both shapes a block takes read the same
+ * by its name alone — its description and its writer — the templates are compared on their own. Both shapes a block takes read the same
  * here: made where first used, inside code that runs later, and made on the spot, pure, where the module
  * is evaluated. The tests of the two shapes read `full`.
  */
-function body(code: string, all: string[]): string {
+function body(code: string, all: string[], writers: (string | undefined)[]): string {
   let text = code.replace(/\nimport \{ __template[^\n]*\n(var [^\n]*;\n)?/, "");
   all.forEach((description, i) => {
     const name = `__ramondaT${i}`;
-    text = text.replace(`${name} || (${name} = __ramondaTemplate(${description}))`, name);
-    text = text.replace(`/* @__PURE__ */ __ramondaTemplate(${description})`, name);
+    const made = writers[i] === undefined ? description : `${description}, ${writers[i]}`;
+    text = text.replace(`${name} || (${name} = __ramondaTemplate(${made}))`, name);
+    text = text.replace(`/* @__PURE__ */ __ramondaTemplate(${made})`, name);
   });
   return text.replaceAll("/* @__PURE__ */ __ramondaBlock(", "__ramondaBlock(");
 }
@@ -39,14 +40,21 @@ function body(code: string, all: string[]): string {
 function compile(source: string, id = "page.tsx") {
   const out = compileJsx(source, id);
   if (out === undefined) throw new Error("nothing was compiled");
-  return { code: body(out.code, out.templates), templates: out.templates, full: out.code };
+  return {
+    code: body(out.code, out.templates, out.writers),
+    templates: out.templates,
+    writers: out.writers,
+    full: out.code,
+  };
 }
 
 describe("where a block is made", () => {
   test("where the module is evaluated: once, its template on the spot, both calls pure", () => {
     const { full } = compile(`export const icon = <svg viewBox="0 0 1 1">{size}</svg>;`);
     expect(full).toContain(
-      `export const icon = /* @__PURE__ */ __ramondaBlock(/* @__PURE__ */ __ramondaTemplate({ t: "svg", a: { "viewBox": "0 0 1 1" }, h: 0 }), [size]);`,
+      `export const icon = /* @__PURE__ */ __ramondaBlock(/* @__PURE__ */ __ramondaTemplate({ t: "svg", a: { "viewBox": "0 0 1 1" }, h: 0 }, ` +
+        `{ create(r, v, s, o, w) { const e = s.elements; e[0] = r; __ramondaText(s, 0, r, v[0], w); }, ` +
+        `update(s, v, p, o, w) { const e = s.elements; s.at = 0; __ramondaRetext(s, 0, e[0], v[0], p[0], w); } }), [size]);`,
     );
   });
 
@@ -206,6 +214,82 @@ describe("a literal written as a hole", () => {
   test("and the elements inside it are still compiled", () => {
     const { code } = compile(`const e = <div title="a" title={t}><p>{x}</p></div>;`);
     expect(code).toBe(`const e = <div title="a" title={t}>{__ramondaBlock(__ramondaT0, [x])}</div>;`);
+  });
+});
+
+describe("a template's writer", () => {
+  /** The writer of the one template a source compiles to, its create and its update. */
+  function writerOf(source: string): { create: string; update: string } {
+    const { writers } = compile(source);
+    const writer = writers[0] as string;
+    const create = writer.match(/create\(r, v, s, o, w\) \{ (.*?) \}, update/)?.[1] as string;
+    const update = writer.match(/update\(s, v, p, o, w\) \{ (.*) \} \}$/)?.[1] as string;
+    return { create, update };
+  }
+
+  test("the js-framework-benchmark row: each element found once, each hole written by what it is", () => {
+    expect(
+      writerOf(
+        `const r = <tr key={row.id} className={cls}><td>{row.id}</td><td><a onclick={select}>{row.label}</a></td>` +
+          `<td><a onclick={remove}><span /></a></td><td /></tr>;`,
+      ),
+    ).toEqual({
+      create:
+        `const e = s.elements, n1 = r.firstChild, n2 = n1.nextSibling, n3 = n2.firstChild, n4 = n2.nextSibling, ` +
+        `n5 = n4.firstChild; e[0] = r; e[1] = n1; e[2] = n3; e[3] = n5; ` +
+        `__ramondaAttr(r, "className", v[1], undefined, false); __ramondaText(s, 1, n1, v[2], w); ` +
+        `__ramondaOn(n3, "click", v[3], undefined, o); __ramondaText(s, 2, n3, v[4], w); ` +
+        `__ramondaOn(n5, "click", v[5], undefined, o);`,
+      update:
+        `const e = s.elements; s.at = 1; __ramondaAttr(e[0], "className", v[1], p[1], false); ` +
+        `s.at = 2; __ramondaRetext(s, 1, e[1], v[2], p[2], w); s.at = 3; __ramondaOn(e[2], "click", v[3], p[3], o); ` +
+        `s.at = 4; __ramondaRetext(s, 2, e[2], v[4], p[4], w); s.at = 5; __ramondaOn(e[3], "click", v[5], p[5], o);`,
+    });
+  });
+
+  test.each([
+    ["a field", `<input value={v} title={t} />`],
+    ["a media element", `<video title={t} />`],
+    ["a name with a rule of its own", `<div ref={r} title={t} />`],
+    ["a style", `<div style={st} title={t} />`],
+    ["a boolean attribute on SVG", `<svg hidden={h} />`],
+  ])("%s: its holes written together, through the attribute diff", (_name, element) => {
+    const { create, update } = writerOf(`const x = ${element};`);
+    expect({ create, update }).toEqual({
+      create: `const e = s.elements; e[0] = r; __ramondaRuled(s, 0, v, o);`,
+      update: `const e = s.elements; s.at = 0; __ramondaReruled(s, 0, v, p, o);`,
+    });
+  });
+
+  test("an SVG element's attributes, `className` among them, written as SVG's", () => {
+    expect(writerOf(`const x = <svg viewBox={vb}><circle className={c} /></svg>;`).create).toBe(
+      `const e = s.elements, n1 = r.firstChild; e[0] = r; e[1] = n1; ` +
+        `__ramondaAttr(r, "viewBox", v[0], undefined, true); __ramondaAttr(n1, "className", v[1], undefined, true);`,
+    );
+  });
+
+  // `on:my-event` is a namespaced name, and an element with one is left to `jsx()`.
+  test("a listener's event type worked out here, by the framework's own rule", () => {
+    expect(writerOf(`const x = <x-thing onclick={a} onkeydown={b} />;`).create).toBe(
+      `const e = s.elements; e[0] = r; __ramondaOn(r, "click", v[0], undefined, o); ` +
+        `__ramondaOn(r, "keydown", v[1], undefined, o);`,
+    );
+  });
+
+  test("children and a text node among the elements: each found from the nearest one named before it", () => {
+    expect(writerOf(`const x = <ul>text<li title={a} />more<li>{b}{c}</li><li title={d} /></ul>;`).create).toBe(
+      `const e = s.elements, n1 = r.firstChild.nextSibling, n2 = n1.nextSibling.nextSibling, n3 = n2.nextSibling; ` +
+        `e[0] = n1; e[1] = n2; e[2] = n3; __ramondaAttr(n1, "title", v[0], undefined, false); ` +
+        `__ramondaChildren(n2, v[1], w); __ramondaAttr(n3, "title", v[2], undefined, false);`,
+    );
+  });
+
+  test("a template with no holes has no writer, and a module imports only what its writers call", () => {
+    const { writers, full } = compile(`const a = <hr />; const b = <p title={t} />;`);
+    expect({ writers, imports: full.match(/import \{[^}]*\}/)?.[0] }).toEqual({
+      writers: [undefined, expect.any(String)],
+      imports: `import { __template as __ramondaTemplate, __block as __ramondaBlock, __attr as __ramondaAttr }`,
+    });
   });
 });
 

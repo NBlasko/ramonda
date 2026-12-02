@@ -8,6 +8,7 @@ import {
   keptInAProperty,
   ATTRIBUTE_OF_PROPERTY,
   attributeWrittenBy,
+  eventTypeOf,
 } from "../helpers/constants";
 import { checkBooleanAttribute } from "../debug/booleanAttribute";
 import {
@@ -509,38 +510,6 @@ function setNextOnenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, val
     return;
   }
 
-  if (name === "className") {
-    // On an SVG element `className` is a READ-ONLY SVGAnimatedString, so the
-    // assignment below throws "which has only a getter" and takes the whole
-    // render down. The attribute is `class` on both, and setting it works
-    // everywhere — the property is only used on HTML because it is faster.
-    if (enhancedNode[IS_SVG]) {
-      enhancedNode.setAttribute("class", value);
-    } else {
-      enhancedNode.className = value;
-    }
-    return;
-  }
-
-  /**
-   * The twin of `className`, and it was missing.
-   *
-   * `concepts/jsx` states the pair as one rule — "`class` and `for` are keywords in JavaScript, so
-   * JSX borrows the DOM property names instead: `className` and `htmlFor`" — and only half of it
-   * was implemented. Measured before this was written: `<label htmlFor="a">` rendered
-   * `htmlfor="a"` and `label.htmlFor` read `""`, because an HTML attribute is written through
-   * `setAttribute`, which lowercases the name and has no idea that `htmlfor` was meant to be `for`.
-   * The label was associated with nothing, in markup that typechecks and looks right.
-   *
-   * Written as the ATTRIBUTE rather than through the property, unlike `className` above: `for` is
-   * an attribute on `<label>` and `<output>` and nothing else, so the property does not exist to
-   * assign on the element somebody may have written it on by mistake.
-   */
-  if (name === "htmlFor") {
-    enhancedNode.setAttribute("for", value);
-    return;
-  }
-
   if (name === "key") {
     enhancedNode[KEY_SYM] = value;
     return;
@@ -583,13 +552,118 @@ function setNextOnenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, val
     return;
   }
 
-  if (enhancedNode[IS_SVG]) {
-    enhancedNode.setAttributeNS(null, name, value);
+  putAttribute(enhancedNode, name, value, enhancedNode[IS_SVG] === true);
+}
 
+/**
+ * An attribute that is a string to set — every name with no rule of its own above — written. What the
+ * attribute diff writes for such a name, and what a compiled template's writer writes for one directly
+ * (see `writeAttribute`), so the two cannot disagree about a name.
+ */
+function putAttribute(element: EnhancedHTMLNode, name: string, value: any, svg: boolean): void {
+  if (name === "className") {
+    // On an SVG element `className` is a READ-ONLY SVGAnimatedString, so the
+    // assignment below throws "which has only a getter" and takes the whole
+    // render down. The attribute is `class` on both, and setting it works
+    // everywhere — the property is only used on HTML because it is faster.
+    if (svg) element.setAttribute("class", value);
+    else element.className = value;
     return;
   }
 
-  enhancedNode.setAttribute(name, value);
+  /**
+   * The twin of `className`, and it was missing.
+   *
+   * `concepts/jsx` states the pair as one rule — "`class` and `for` are keywords in JavaScript, so
+   * JSX borrows the DOM property names instead: `className` and `htmlFor`" — and only half of it
+   * was implemented. Measured before this was written: `<label htmlFor="a">` rendered
+   * `htmlfor="a"` and `label.htmlFor` read `""`, because an HTML attribute is written through
+   * `setAttribute`, which lowercases the name and has no idea that `htmlfor` was meant to be `for`.
+   * The label was associated with nothing, in markup that typechecks and looks right.
+   *
+   * Written as the ATTRIBUTE rather than through the property, unlike `className` above: `for` is
+   * an attribute on `<label>` and `<output>` and nothing else, so the property does not exist to
+   * assign on the element somebody may have written it on by mistake.
+   */
+  if (name === "htmlFor") {
+    element.setAttribute("for", value);
+    return;
+  }
+
+  if (svg) {
+    element.setAttributeNS(null, name, value);
+    return;
+  }
+
+  element.setAttribute(name, value);
+}
+
+/** The removing half of {@link putAttribute}: the attribute a name writes, taken away. */
+function takeAttribute(element: EnhancedHTMLNode, name: string, svg: boolean): void {
+  if (name === "className") {
+    // The DOM attribute is `class`; removing "className" would be a no-op.
+    element.removeAttribute("class");
+    return;
+  }
+  if (name === "htmlFor") {
+    // Same again: the DOM attribute is `for`.
+    element.removeAttribute("for");
+    return;
+  }
+  if (svg) {
+    element.removeAttributeNS(null, name);
+    return;
+  }
+  element.removeAttribute(name);
+}
+
+/**
+ * One attribute of a compiled template, written by the template's writer: a name with no rule of its own
+ * (see `RULED_NAMES` in `@ramonda/build`), on an element that has none (`RULED_ELEMENTS`), so nothing
+ * about it is kept but the value the writer last wrote — `previous`, `undefined` on a build. What the
+ * attribute diff does for that one name, by the same tests: a value invisible on screen takes it away,
+ * an equal one is left, one that may have changed in place is written again.
+ */
+export function writeAttribute(element: Element, name: string, next: unknown, previous: unknown, svg: boolean): void {
+  if (isInvisibleOnScreen(next, name)) {
+    if (!isInvisibleOnScreen(previous, name)) takeAttribute(element as EnhancedHTMLNode, name, svg);
+    return;
+  }
+  if (attributesEqual(next, previous) && !changedInPlace(name, next)) return;
+  if (__DEV__) checkBooleanAttribute(element.nodeName, name, next);
+  putAttribute(element as EnhancedHTMLNode, name, next === true && isBooleanAttribute(name) ? "" : next, svg);
+}
+
+/**
+ * A listener of a compiled template, written by its writer — on an element whose events have no rules of
+ * their own (not an `<input>`, see `INPUT_OWN_EVENTS`); `type` is the event its name gives (`eventTypeOf`),
+ * worked out where the template was compiled. Nothing is kept on the element: `previous` is the listener
+ * the writer added last.
+ *
+ * The new one is added BEFORE the old one goes, so a value the DOM refuses throws with the old listener
+ * still in place — and the writer's record says so (see `applyBlock`). Either order leaves the new
+ * listener behind every other one of its type.
+ */
+export function writeListener(
+  element: Element,
+  type: string,
+  next: unknown,
+  previous: unknown,
+  onServer: boolean,
+): void {
+  if (onServer || next === previous) return;
+  if (!isInvisibleOnScreen(next, "on")) element.addEventListener(type, next as EventListener);
+  if (!isInvisibleOnScreen(previous, "on")) element.removeEventListener(type, previous as EventListener);
+}
+
+/** Whether `element` holds a record of what the attribute diff wrote — none after a pass that threw. */
+export function holdsARecord(element: Element): boolean {
+  return (element as Written)[WRITTEN] !== undefined;
+}
+
+/** Lets go of `element`'s record, so the next pass reads the page: what a pass that threw leaves. */
+export function forgetRecord(element: Element): void {
+  (element as Written)[WRITTEN] = undefined;
 }
 
 /**
@@ -606,21 +680,7 @@ function removeByQualifiedName(enhancedNode: EnhancedHTMLNode, name: string) {
     enhancedNode[KEY_SYM] = undefined;
     return;
   }
-  if (name === "className") {
-    // The DOM attribute is `class`; removing "className" would be a no-op.
-    enhancedNode.removeAttribute("class");
-    return;
-  }
-  if (name === "htmlFor") {
-    // Same again: the DOM attribute is `for`.
-    enhancedNode.removeAttribute("for");
-    return;
-  }
-  if (enhancedNode[IS_SVG]) {
-    enhancedNode.removeAttributeNS(null, name);
-    return;
-  }
-  enhancedNode.removeAttribute(name);
+  takeAttribute(enhancedNode, name, enhancedNode[IS_SVG] === true);
 }
 
 function getPreviousFromenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, value: any) {
@@ -709,23 +769,6 @@ function getAllFromNode(enhancedNode: EnhancedHTMLNode): Record<string, any> {
   }
 
   return nodeAttributes;
-}
-
-/**
- * The event type an `on…` attribute names.
- *
- * Two spellings, and the second exists because the first cannot express every event. `onclick` is
- * the DOM's own name with `on` in front, lowercased — which is exact, because every one of the 107
- * event types in the DOM's element maps is already all-lowercase, so lowercasing can never corrupt
- * one. Measured, all of them.
- *
- * `on:` hands the rest through UNTOUCHED, for a name the first form cannot reach: a custom event
- * with a dash or a capital in it. `<x-thing on:my-event={…} />` listens for `my-event`, because
- * `onmy-event` reads as a typo and `on-my-event` used to attach to `-my-event` — a listener for an
- * event nothing dispatches, which is the fault this closes.
- */
-function eventTypeOf(name: string): string {
-  return name.startsWith("on:") ? name.slice(3) : name.substring(2).toLowerCase();
 }
 
 function removePreviousFromenhancedNode(

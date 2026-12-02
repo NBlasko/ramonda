@@ -1,5 +1,5 @@
 import { enclosingBlock } from "../core/enclosingBlock";
-import { COMPONENT_TYPE, CHILD_RECORD, ORIGIN_SYM, REQUEST_ATTR } from "../helpers/constants";
+import { COMPONENT_TYPE, CHILD_RECORD, ORIGIN_SYM, REQUEST_ATTR, WRITTEN_FROM } from "../helpers/constants";
 import { className, displayName } from "../helpers/utils";
 import { installClientRequestScope } from "./requestContext";
 import { applyChangesOnAttributes, formatAttributes, writeHoleAttributes } from "../core/Attribute";
@@ -906,6 +906,8 @@ function hydrateLevelEntries(
        * counting the ones that render nothing.
        */
       stampSlot(claimed, i, typeof vchild !== "string" && vchild.attributes?.key != null);
+      // A `list()` row's, as the diff marks one it writes: the first update finds a row that did not change by it.
+      if (rows !== undefined) (claimed as { [WRITTEN_FROM]?: unknown })[WRITTEN_FROM] = rawVchild;
       entries.push(claimed);
     }
   }

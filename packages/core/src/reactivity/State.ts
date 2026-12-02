@@ -26,8 +26,8 @@ export interface StateOptions<T> {
  */
 export type Heard = (() => void) | { reBuild(): void };
 
-/** Calls whatever a signal heard by — see `Heard`. */
-function call(listener: Heard): void {
+/** Tells a listener its signal changed — a function is called, a `{ reBuild }` is asked to rebuild. */
+export function hear(listener: Heard): void {
   if (typeof listener === "function") listener();
   else listener.reBuild();
 }
@@ -195,7 +195,7 @@ export class State<T> {
 
     const single = this._listener;
     if (single !== undefined) {
-      call(single);
+      hear(single);
       return;
     }
 
@@ -206,7 +206,7 @@ export class State<T> {
     // while being notified, and iterating the live Map would then be undefined.
     const toNotify = Array.from(map.values());
     for (const listener of toNotify) {
-      call(listener);
+      hear(listener);
     }
   }
 }

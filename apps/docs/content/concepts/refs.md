@@ -107,7 +107,8 @@ one on every render, which
 [`RMD020`](/reference/diagnostics/rmd020)
 reports.
 
-A ref is cleared when its element is removed, so it can't keep a detached node alive.
+A ref is cleared when its element is removed, so it can't keep a detached node alive. It is cleared
+last: every component inside the element still finds it set in its `@destroyed`.
 
 ## `Ref`, `RefTarget` and `RefCallback`
 

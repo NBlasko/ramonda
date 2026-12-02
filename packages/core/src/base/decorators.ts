@@ -882,6 +882,19 @@ function describeUnkeyableArgs(args: unknown[]): string {
 }
 
 /**
+ * What a `@memoized` builder read, recorded while it runs. The set is made when it reads its first signal: a
+ * handler factory — `select(id)` returning `() => …` — reads none, and made a set, a tracker and a closure for
+ * each row it was asked for.
+ */
+class Reads {
+  deps: Set<State<unknown>> | undefined = undefined;
+
+  addDep(state: State<unknown>): void {
+    (this.deps ??= new Set()).add(state);
+  }
+}
+
+/**
  * One cached handler, and the signals its BUILDER read.
  *
  * ## Why the deps are here at all
@@ -1145,19 +1158,15 @@ export function memoized<T extends (...args: any[]) => any>(
        * The collector is a local rather than the entry, because the entry does not exist yet; it is
        * moved onto the entry below, and only if anything was actually read.
        */
-      const collected = new Set<State<unknown>>();
+      const reads = new Reads();
       const previousTracker = trackerContainer.current;
       // Collect only. Forwarding happens on the way out, once the tracker is restored and the deps are
       // known — see the block before `return entry.fn`, and `@compute`'s getter, which does the same.
-      trackerContainer.current = {
-        addDep(state: State<unknown>) {
-          collected.add(state);
-        },
-      };
+      trackerContainer.current = reads;
 
       let fn: unknown;
       try {
-        fn = originalMethod.call(this, ...args);
+        fn = single ? originalMethod.call(this, args[0]) : originalMethod.call(this, ...args);
       } finally {
         // Restored rather than nulled: a handler may be built from inside a render, a `@compute` or a
         // list row, and that tracker still has reads to collect after this returns.
@@ -1169,7 +1178,8 @@ export function memoized<T extends (...args: any[]) => any>(
       entry = fresh;
       table.set(key, fresh);
 
-      if (collected.size > 0) {
+      const collected = reads.deps;
+      if (collected !== undefined) {
         const listenerId = createId();
         fresh.deps = collected;
         fresh.listenerId = listenerId;

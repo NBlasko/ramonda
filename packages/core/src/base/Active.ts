@@ -1,5 +1,5 @@
 import { Hook } from "./Hook";
-import type { State } from "../reactivity/State";
+import { hear, type Heard, type State } from "../reactivity/State";
 import { trackerContainer } from "../reactivity/tracker";
 import { attach, detach, PROPS_SOURCE, PROPS_WALK } from "../helpers/constants";
 import { createId } from "../helpers/createId";
@@ -32,7 +32,7 @@ function waits(owner: ComponentRuntime): boolean {
  * Kept while a row listens; one nothing listens to is dropped once the commit is over.
  */
 class KeyRows {
-  private readonly listeners = new Map<number | string, () => void>();
+  private readonly listeners = new Map<number | string, Heard>();
 
   constructor(
     readonly key: unknown,
@@ -43,7 +43,7 @@ class KeyRows {
     return this.listeners.size > 0;
   }
 
-  [attach](listener: { id: number | string; onChange: () => void }): void {
+  [attach](listener: { id: number | string; onChange: Heard }): void {
     this.listeners.set(listener.id, listener.onChange);
   }
 
@@ -53,7 +53,7 @@ class KeyRows {
   }
 
   notify(): void {
-    for (const onChange of Array.from(this.listeners.values())) onChange();
+    for (const onChange of Array.from(this.listeners.values())) hear(onChange);
   }
 }
 
