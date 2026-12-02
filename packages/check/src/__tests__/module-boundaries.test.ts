@@ -34,11 +34,41 @@ describe("module boundaries", () => {
    * packages that each need the other's types cannot be built one after the other.
    */
   test("modules in a cycle, of two and of three, a type cycle among them", () => {
-    expect(run().moduleCycles.map((issue) => issue.cycle.join(" → "))).toEqual(["d → e → d", "f → g → h → f"]);
+    expect(run().moduleCycles.map((issue) => issue.cycle.join(" → "))).toEqual([
+      "d → e → d",
+      "f → g → h → f",
+      // `o ↔ p`, left once `o → n` is ignored — see the ignore test below.
+      "o → p → o",
+    ]);
   });
 
   test("a file in no module", () => {
     expect(run().looseModuleFiles.map((issue) => local(issue.file))).toEqual(["src/modules/stray.ts"]);
+  });
+
+  /**
+   * An app moving to modules starts with faults, and an ignore is for a fault being fixed — so each of
+   * the four is silenced the way a rule is: the reason goes into `annotated`, printed on every run. The
+   * reports were computed after the stale-ignore pass and never asked for a directive, so an ignore
+   * silenced nothing AND was reported as silencing nothing.
+   *
+   * A cycle's ignore sits on the import that is going, wherever it is in the cycle: that import leaves
+   * the graph, and a cycle the rest of the graph still holds is reported. An ignore on an import that
+   * is in no cycle is stale.
+   */
+  test("an ignore silences each of the four, and is recorded; one on nothing is stale", () => {
+    const result = run();
+    expect(result.annotated.map((site) => `${site.what} ${local(site.file)}:${site.line}`).sort()).toEqual([
+      "file-in-no-module src/modules/kept.ts:1",
+      "module-imports-the-app src/modules/i/I.ts:2",
+      "modules-in-a-cycle src/modules/l/L.ts:2",
+      "modules-in-a-cycle src/modules/o/O.ts:2",
+      "private-file-of-another-module src/modules/j/J.ts:1",
+    ]);
+    expect(result.staleIgnores.map((stale) => `${local(stale.file)}:${stale.line}`)).toEqual(["src/modules/m/M.ts:1"]);
+    // `o → n` is ignored, and `o ↔ p` is a cycle still — reported where an import that stays is written.
+    const left = result.moduleCycles.find((issue) => issue.cycle[0] === "o");
+    expect(left && `${left.cycle.join(" → ")} ${local(left.file)}:${left.line}`).toBe("o → p → o src/modules/o/O.ts:3");
   });
 
   test("each fails the run as a graph report", () => {

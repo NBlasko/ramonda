@@ -19,7 +19,10 @@ export type Place =
 export interface ImportEdge {
   from: string;
   to: string;
-  /** `import`, `import type` (a type is an import too — the design decided it), `export … from`, `import()`. */
+  /**
+   * `import` (and `import … = require(…)`), `import type` (a type is an import too — the design
+   * decided it), `export … from`, `import()`.
+   */
   spelling: "import" | "type" | "export" | "dynamic";
   line: number;
   column: number;
@@ -92,6 +95,9 @@ export function moduleMap(program: ts.Program): ModuleMap {
     ts.forEachChild(source, function visit(node) {
       if (ts.isImportDeclaration(node)) {
         add(node.moduleSpecifier, node.importClause?.isTypeOnly ? "type" : "import");
+      } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+        // `import x = require("…")` — older, still TypeScript, and an import like any other.
+        add(node.moduleReference.expression, node.isTypeOnly ? "type" : "import");
       } else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) {
         add(node.moduleSpecifier, "export");
       } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
@@ -148,11 +154,35 @@ export interface ModuleBoundaries {
   looseModuleFiles: LooseModuleFile[];
 }
 
+/** Where a report is written, which is where its `ramonda-check-ignore` goes. */
+interface At {
+  file: string;
+  line: number;
+  column: number;
+}
+
+/**
+ * Asks whether a `ramonda-check-ignore` on the report's line silences it — the analyzer's own
+ * silencer, so the reason is recorded and the directive counts as used, as it is for every rule.
+ */
+export type BoundarySilencer = (id: string, at: At) => boolean;
+
 /**
  * The four reports of `DESIGN-module-boundaries.md`, from the map. `judged` says which files are
  * judged at all — the analyzer's own sources, so a test may import whatever it needs to render.
+ *
+ * An app moving to modules starts with faults, and an ignore is for a fault being fixed, so each
+ * report asks `silenced` first. A cycle is not one line: its ignore goes on the import that is
+ * GOING, wherever that is in the cycle. Each module-to-module import inside a group that reaches
+ * itself asks once; the ones silenced leave the graph, and whatever cycle the rest still holds is
+ * reported, at an import that stays. An ignore on an import in no cycle is never asked, so it is
+ * listed as silencing nothing.
  */
-export function moduleBoundaries(map: ModuleMap, judged: (file: string) => boolean): ModuleBoundaries {
+export function moduleBoundaries(
+  map: ModuleMap,
+  judged: (file: string) => boolean,
+  silenced: BoundarySilencer = () => false,
+): ModuleBoundaries {
   const found: ModuleBoundaries = {
     privateFileImports: [],
     modulesImportingTheApp: [],
@@ -161,31 +191,49 @@ export function moduleBoundaries(map: ModuleMap, judged: (file: string) => boole
   };
   if (!map.enabled) return found;
 
-  /** module → module → the first import that makes the edge, for the cycle's location. */
-  const between = new Map<string, Map<string, ImportEdge>>();
-  const seenLoose = new Set<string>();
+  /** Every import from one module to another, judged files only. */
+  const crossing: { from: string; to: string; edge: ImportEdge }[] = [];
   for (const edge of map.edges) {
     if (!judged(edge.from)) continue;
     const from = map.placeOf(edge.from);
     const to = map.placeOf(edge.to);
     const at = { file: edge.from, line: edge.line, column: edge.column };
-    if (to.kind === "module" && !to.public && !(from.kind === "module" && from.name === to.name)) {
+    if (
+      to.kind === "module" &&
+      !to.public &&
+      !(from.kind === "module" && from.name === to.name) &&
+      !silenced("private-file-of-another-module", at)
+    ) {
       found.privateFileImports.push({ module: to.name, to: edge.to, ...at });
     }
-    if (from.kind === "module" && to.kind === "app") {
+    if (from.kind === "module" && to.kind === "app" && !silenced("module-imports-the-app", at)) {
       found.modulesImportingTheApp.push({ module: from.name, to: edge.to, ...at });
     }
     if (from.kind === "module" && to.kind === "module" && from.name !== to.name) {
-      const out = between.get(from.name) ?? new Map<string, ImportEdge>();
-      if (!out.has(to.name)) out.set(to.name, edge);
-      between.set(from.name, out);
+      crossing.push({ from: from.name, to: to.name, edge });
     }
   }
-  for (const file of map.files) {
-    if (judged(file) && map.placeOf(file).kind === "loose") seenLoose.add(file);
-  }
-  found.looseModuleFiles = [...seenLoose].sort().map((file) => ({ file, line: 1, column: 1 }));
 
+  found.looseModuleFiles = [...new Set(map.files)]
+    .filter((file) => judged(file) && map.placeOf(file).kind === "loose")
+    .sort()
+    .map((file) => ({ file, line: 1, column: 1 }))
+    .filter((at) => !silenced("file-in-no-module", at));
+
+  // Only an import inside a group that reaches itself can be the one a cycle loses — so only those
+  // ask, and an ignore anywhere else stays unasked, which is what makes it stale.
+  const groupOf = new Map<string, number>();
+  stronglyConnected(graphOf(crossing)).forEach((members, group) => {
+    for (const member of members) groupOf.set(member, group);
+  });
+  const staying = crossing.filter(
+    ({ from, to, edge }) =>
+      groupOf.get(from) === undefined ||
+      groupOf.get(from) !== groupOf.get(to) ||
+      !silenced("modules-in-a-cycle", { file: edge.from, line: edge.line, column: edge.column }),
+  );
+
+  const between = graphOf(staying);
   for (const members of stronglyConnected(between)) {
     const cycle = cycleThrough(members, between);
     const first = between.get(cycle[0])?.get(cycle[1]);
@@ -194,6 +242,17 @@ export function moduleBoundaries(map: ModuleMap, judged: (file: string) => boole
   }
   found.moduleCycles.sort((a, b) => (a.cycle.join() < b.cycle.join() ? -1 : 1));
   return found;
+}
+
+/** module → module → the first import that makes the edge, for the cycle's location. */
+function graphOf(crossing: readonly { from: string; to: string; edge: ImportEdge }[]) {
+  const between = new Map<string, Map<string, ImportEdge>>();
+  for (const { from, to, edge } of crossing) {
+    const out = between.get(from) ?? new Map<string, ImportEdge>();
+    if (!out.has(to)) out.set(to, edge);
+    between.set(from, out);
+  }
+  return between;
 }
 
 /** The groups of modules that reach each other — Tarjan's, each group of more than one. */

@@ -41,7 +41,8 @@ describe("where a file is", () => {
 describe("the imports between files", () => {
   /**
    * Every spelling one file reaches another by, resolved the way TypeScript resolves it — a path alias
-   * from `tsconfig` included — and a type import counts: the design decided it, because a package
+   * from `tsconfig` included, and `import … = require(…)`, which was once read as no import at all —
+   * and a type import counts: the design decided it, because a package
    * cannot be built before the package whose types it needs.
    */
   test("every spelling, resolved, with where it was written", () => {
@@ -50,6 +51,8 @@ describe("the imports between files", () => {
       "src/App.ts:2 import src/modules/b/Pub.ts",
       "src/App.ts:3 import src/modules/loose.ts",
       "src/modules/a/Public.ts:2 import src/modules/a/parts/Private.ts",
+      "src/modules/b/Old.ts:2 import src/modules/a/Public.ts",
+      "src/modules/b/Old.ts:3 type src/modules/a/Public.ts",
       "src/modules/b/Pub.ts:2 type src/modules/a/Public.ts",
       "src/modules/b/Pub.ts:3 import css-system/index.ts",
       "src/modules/b/Pub.ts:4 export src/modules/a/Public.ts",

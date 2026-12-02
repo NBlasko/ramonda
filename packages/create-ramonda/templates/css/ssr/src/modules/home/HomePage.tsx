@@ -10,7 +10,8 @@ export class HomePage extends Component {
    * a crawler, a link preview, a reader mode — and what they see is what is in the file. A page
    * that sets its title on hydration has none for any of them.
    *
-   * Each route sets its own; whatever a route leaves out falls back to the layout's below.
+   * Each route sets its own. What a route leaves out comes from a `Head` above it in the tree, if the
+   * app adds one; with none, the title is `index.html`'s and the rest is not written.
    */
   head = this.use(Head, () => ({
     title: "Home — Ramonda",

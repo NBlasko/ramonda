@@ -110,7 +110,7 @@ And `src/modules/tournaments/Board.tsx` provides it — importing it from `../ta
 
 ```tsx
 import { Component, state } from "@ramonda/core";
-import { ThemeProvider } from "./theme"; // in the app: "../table/theme"
+import { ThemeProvider } from "./theme"; // in your project: "../table/theme"
 
 export class Board extends Component {
   @state tone = "dark";
@@ -142,7 +142,11 @@ it mounts: see [context](/composition/context).
 
 Each fails the run, like every report. Imports are read the way TypeScript resolves them: a path
 alias from `tsconfig.json` reaches the same file a relative path does, and `import type`,
-`export … from` and `import()` are imports too.
+`export … from`, `import()` and `import … = require()` are imports too.
+
+An app moving to modules starts with some of these, and a `ramonda-check-ignore` with a reason holds
+one while it is fixed — on the line of the import, or the line above. For a cycle, put it on the import
+that is going: that import leaves the graph, and if the rest is still a cycle, that is reported.
 
 ## Next
 

@@ -109,10 +109,6 @@ describe("first-party versions", () => {
 });
 
 /**
- * The `mcp` add-on: the server a coding agent starts, and the line that tells the agent to use it.
- * Off unless chosen — a project nobody writes with an agent has no use for either.
- */
-/**
  * Every project starts in modules — `src/modules/<name>/`, the layout `ramonda-check` checks the edges
  * of. No option: a project that starts flat stays flat, because nothing moves files once there are many
  * of them, and one layout is what the docs, the template and the reports can all describe.
@@ -137,6 +133,10 @@ describe("the project starts in modules", () => {
   });
 });
 
+/**
+ * The `mcp` add-on: the server a coding agent starts, and the line that tells the agent to use it.
+ * Off unless chosen — a project nobody writes with an agent has no use for either.
+ */
 describe("the mcp add-on", () => {
   test("installs the server, tells a client how to start it, and tells the agent to check before showing code", () => {
     const { pkg, read } = make("spa", ["mcp"]);
@@ -923,17 +923,26 @@ describe("the generated project, read by a newcomer", () => {
     expect(scriptsOf("spa", []).build).toContain("typecheck");
   });
 
+  /**
+   * The pages moved out of `src/App.tsx` into `src/modules/`, and their comments with them — so every
+   * source file is read, not the one the comments used to live in.
+   */
   test("no comment names a file the project does not have", () => {
     for (const addons of [[], ["css"]] as ScaffoldOptions["addons"][]) {
       const { dir, read } = make("ssr", addons);
-      const app = read("src/App.tsx");
-      for (const named of app.matchAll(/`([\w-]+\.(?:tsx?|mjs))`/g)) {
-        const file = named[1];
-        const there =
-          readdirSync(join(dir, "src")).includes(file) ||
-          readdirSync(dir).includes(file) ||
-          readdirSync(join(dir, "scripts")).includes(file);
-        expect(there, `src/App.tsx names \`${file}\``).toBe(true);
+      const sources = readdirSync(join(dir, "src"), { recursive: true, encoding: "utf8" }).filter((path) =>
+        /\.tsx?$/.test(path),
+      );
+      expect(sources).toContain(join("modules", "home", "HomePage.tsx"));
+      for (const source of sources) {
+        for (const named of read(join("src", source)).matchAll(/`([\w-]+\.(?:tsx?|mjs))`/g)) {
+          const file = named[1];
+          const there =
+            readdirSync(join(dir, "src")).includes(file) ||
+            readdirSync(dir).includes(file) ||
+            readdirSync(join(dir, "scripts")).includes(file);
+          expect(there, `src/${source} names \`${file}\``).toBe(true);
+        }
       }
     }
   });

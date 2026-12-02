@@ -1,4 +1,4 @@
-# Module boundaries — DESIGN (proposed)
+# Module boundaries — DESIGN
 
 Status: **approved** (2026-11-16) — the open questions are decided and the layout measured on a modular copy of a
 real app. Build order below.
@@ -174,7 +174,9 @@ Asked of this design before it is built — what would break it, and what it wou
    pages would be a cycle.
 3. **An app that moves to modules starts with cycles.** Every rule fails the run, and an ignore is for a
    fault being fixed — an existing cycle while the move is under way is exactly that. The report names
-   the whole cycle, so each ignore names which edge is going.
+   the whole cycle, so each ignore names which edge is going: it goes on that import, wherever it is in
+   the cycle, the import leaves the graph, and a cycle the rest still holds is reported. An ignore on an
+   import in no cycle silences nothing and is listed as such.
 4. **Many small modules.** Without `shared`, a helper two modules call becomes a module of one file.
    That is cheap — a module is a folder — and it keeps the graph honest: a `format` module that half the
    app imports is visible as that, where a `shared` folder would have hidden it among everything else.
