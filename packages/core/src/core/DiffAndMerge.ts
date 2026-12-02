@@ -2289,9 +2289,11 @@ export function unmountChildrenNodes(children: (EnhancedChildNode | DONE)[], flu
 }
 
 /**
- * On a node already let go of. A node is released once: a region that is dropped releases its nodes, and the
- * same nodes are then taken out, which asked them again. Measured on main, clearing 1,000 rows of five
- * components: 10,000 nodes went, and the walk visited 23,000.
+ * On a node let go of, until the visit that comes after it. A node is released once: a region that is dropped
+ * releases its nodes, and the same nodes are then taken out, or walked as their parent's children, which asked
+ * them again. Measured on main, clearing 1,000 rows of five components: 10,000 nodes went, and the walk visited
+ * 23,000. That second visit takes the mark off, so a node app code kept and put back in the page is let go of
+ * again when it goes again.
  */
 const RELEASED = Symbol("released");
 
@@ -2299,11 +2301,14 @@ const RELEASED = Symbol("released");
  * Lets go of `node` and everything under it, once, and leaves it where it is: taking it out is its caller's.
  * Both ways a node goes come here — a record let go of (`disposeRegions`) and a pool's leftovers taken out
  * (`unmountChildrenNodes`) — and a node a dropped component released is then taken out as well, so the
- * second time it is asked, it returns.
+ * second time it is asked, it returns, and takes the mark off.
  */
 export function unmountNodeInPlace(node: EnhancedChildNode): void {
   const held = node as EnhancedChildNode & { [RELEASED]?: true } & WrittenFrom;
-  if (held[RELEASED] === true) return;
+  if (held[RELEASED] === true) {
+    held[RELEASED] = undefined;
+    return;
+  }
   held[RELEASED] = true;
   // A row's vnode holds its handlers and its children. Left on the element, it lives until the browser frees
   // the element itself, a collection later: measured as 0.56 MB still in use after one collection, once
@@ -2351,7 +2356,8 @@ function releaseWithin(parent: Node): void {
   while (child !== null) {
     const next = child.nextSibling;
     // A node its parent's record let go of is not asked again.
-    if ((child as { [RELEASED]?: true })[RELEASED] !== true) releaseNode(child);
+    if ((child as { [RELEASED]?: true })[RELEASED] === true) (child as { [RELEASED]?: true })[RELEASED] = undefined;
+    else releaseNode(child);
     const stayed = child.parentNode === parent;
     if (stayed && child.nextSibling === next) child = next as EnhancedChildNode | null;
     // A last node that took itself out leaves nothing after it.

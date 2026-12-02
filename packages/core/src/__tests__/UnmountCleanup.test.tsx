@@ -592,4 +592,68 @@ describe("the order @destroyed runs in when a tree goes", () => {
     await app.settle();
     expect({ tip, order }).toEqual({ tip: "tip", order: ["tip"] });
   });
+
+  // Taken out by itself, and inside an element that goes with it: its parent's walk is the second visit.
+  test.each([
+    ["by itself", false],
+    ["inside an element that goes with it", true],
+  ])("and one mounted into an element app code kept from an earlier mount goes too, %s", async (_, wrapped) => {
+    const order: string[] = [];
+    let kept: HTMLDivElement | undefined;
+    let made = 0;
+    class Tip extends Component {
+      readonly id = ++made;
+      @destroyed
+      gone() {
+        order.push(`tip ${this.id}`);
+      }
+      render() {
+        return <em>tip</em>;
+      }
+    }
+    class Card extends Component {
+      box = createRef<HTMLDivElement>();
+      @mounted
+      addTip() {
+        // The first card's own element is kept; the second card puts it back inside its own.
+        if (kept === undefined) kept = this.box.current as HTMLDivElement;
+        else (this.box.current as HTMLDivElement).appendChild(kept);
+        kept.textContent = "";
+        bootstrap(<Tip />, kept);
+      }
+      render() {
+        return <div ref={this.box} />;
+      }
+    }
+    class Page extends Component {
+      @state shown = true;
+      render() {
+        if (!this.shown) return <main />;
+        return (
+          <main>
+            {wrapped ? (
+              <section>
+                <Card />
+              </section>
+            ) : (
+              <Card />
+            )}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    const settled = async () => {
+      await app.settle();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    await settled();
+    app.instance.shown = false;
+    await settled();
+    app.instance.shown = true;
+    await settled();
+    app.instance.shown = false;
+    await settled();
+    expect(order).toEqual(["tip 1", "tip 2"]);
+  });
 });
