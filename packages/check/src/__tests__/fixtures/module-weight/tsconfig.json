@@ -1,4 +1,9 @@
 {
   "extends": "../tsconfig.base.json",
-  "include": ["src", "css-system"]
+  "compilerOptions": {
+    "paths": {
+      "@ramonda/core": ["../framework.ts"]
+    }
+  },
+  "include": ["src", "css-system", "../framework.ts", "../jsx-runtime.ts"]
 }

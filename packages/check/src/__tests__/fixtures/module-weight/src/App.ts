@@ -1,4 +1,4 @@
 import { cell } from "./modules/heavy/Table";
-import { label } from "./modules/light/Label";
+import { Badge } from "./modules/light/Badge";
 
-export const app = [cell, label];
+export const app = [cell, Badge];

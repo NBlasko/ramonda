@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { analyzeProgram, analyzeProject } from "../analyze";
 import { moduleMap } from "../modules";
 import { moduleWeight } from "../moduleWeight";
 
@@ -29,50 +30,59 @@ describe("module weight", () => {
     expect(
       weigh().map(({ name, files, lines, imports, importedBy }) => ({ name, files, lines, imports, importedBy })),
     ).toMatchInlineSnapshot(`
-        [
-          {
-            "files": 2,
-            "importedBy": 0,
-            "imports": 2,
-            "lines": 14,
-            "name": "heavy",
-          },
-          {
-            "files": 1,
-            "importedBy": 1,
-            "imports": 1,
-            "lines": 5,
-            "name": "light",
-          },
-          {
-            "files": 1,
-            "importedBy": 2,
-            "imports": 0,
-            "lines": 3,
-            "name": "base",
-          },
-          {
-            "files": 1,
-            "importedBy": 0,
-            "imports": 0,
-            "lines": 4,
-            "name": "(app)",
-          },
-        ]
-      `);
+      [
+        {
+          "files": 1,
+          "importedBy": 0,
+          "imports": 0,
+          "lines": 7,
+          "name": "list",
+        },
+        {
+          "files": 2,
+          "importedBy": 0,
+          "imports": 2,
+          "lines": 14,
+          "name": "heavy",
+        },
+        {
+          "files": 3,
+          "importedBy": 1,
+          "imports": 1,
+          "lines": 25,
+          "name": "light",
+        },
+        {
+          "files": 1,
+          "importedBy": 2,
+          "imports": 0,
+          "lines": 3,
+          "name": "base",
+        },
+        {
+          "files": 1,
+          "importedBy": 0,
+          "imports": 0,
+          "lines": 4,
+          "name": "(app)",
+        },
+      ]
+    `);
   });
 
   /**
-   * The point of the measure: size is not cost. `heavy` is a few lines of generic types, `light` a
-   * few lines of plain values, and the checker's work between them differs by far more than the lines.
+   * The point of the measure: size is not cost. `heavy` is a few lines of generic types, `light` more
+   * lines of plain values and a component, and the checker's work runs the other way.
    */
   test("the share of the type check follows what the checker does, not the line count", () => {
     const rows = weigh();
     const of = (name: string) => rows.find((row) => row.name === name);
-    expect(of("heavy")?.check).toBeGreaterThan(10 * (of("light")?.check ?? 0));
+    // `heavy` is the SHORTER of the two, and still the costlier by a multiple.
+    expect(of("heavy")?.lines).toBeLessThan(of("light")?.lines ?? 0);
+    expect(of("heavy")?.check).toBeGreaterThan(3 * (of("light")?.check ?? 0));
     expect(rows.reduce((sum, row) => sum + row.check, 0)).toBeCloseTo(100, 5);
     // Heaviest first: the order the table is printed in.
-    expect(rows.map((row) => row.name)[0]).toBe("heavy");
+    expect(rows.map((row) => row.check)).toEqual(rows.map((row) => row.check).sort((a, b) => b - a));
   });
 
   /**
@@ -104,10 +114,17 @@ describe("module weight", () => {
     const config = ts.readConfigFile(join(root, "tsconfig.json"), ts.sys.readFile);
     const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root, undefined, join(root, "tsconfig.json"));
     const without = ts.createProgram({
-      rootNames: parsed.fileNames.filter((file) => !file.includes("/heavy/") && !file.endsWith("/src/App.ts")),
+      // Every file that imports `heavy` goes too — the test file among them, or `heavy` comes back in.
+      // Read inside the fixture: the fixture itself sits in this package's `__tests__/`.
+      rootNames: parsed.fileNames.filter((file) => {
+        const inside = relative(root, file);
+        return !inside.includes("heavy") && inside !== join("src", "App.ts") && !inside.includes("__tests__");
+      }),
       options: { ...parsed.options, configFilePath: join(root, "tsconfig.json") },
     });
-    expect(light(moduleWeight(without, moduleMap(without)))).toEqual(light(weigh()));
+    const alone = moduleWeight(without, moduleMap(without));
+    expect(alone.map((row) => row.name).sort()).toEqual(["base", "light", "list"]);
+    expect(light(alone)).toEqual(light(weigh()));
     expect(light(weigh())[0]).toBeGreaterThan(0);
   });
 
@@ -123,6 +140,29 @@ describe("module weight", () => {
         key === "getTypeChecker" ? () => ({ ...real, getTypeCount: undefined }) : Reflect.get(target, key, target),
     });
     expect(() => moduleWeight(without, moduleMap(program))).toThrow(/does not count the types it creates/);
+  });
+
+  /**
+   * The rules ask the checker for types as they go — `light`'s `Badge` is a component they read — and
+   * a type once created is not created again. So a program handed to `analyzeProgram` is weighed before
+   * any rule runs, and its rows are the ones a program nothing has touched gives.
+   */
+  test("a program handed in is weighed before the rules read it", () => {
+    const program = programOf(join(root, "tsconfig.json"));
+    expect(analyzeProgram(program, [], { weigh: true }).modules).toEqual(weigh());
+  });
+
+  /**
+   * The rules read a narrower program than `tsc` — the language's lib only, the DOM as stand-ins, no
+   * `@types` — because that is all they need and it is cheaper. A weight read from it is a different
+   * type check: measured on `turniri-2`, `pages` came to 69% there and 89% in the project's own. So
+   * the run weighs a program built the way `tsc` builds it, and `list`'s DOM and `Map` code is what
+   * shows the difference here.
+   */
+  test("a project is weighed as its own type check reads it, not as the rules read it", () => {
+    const tsconfig = join(root, "tsconfig.json");
+    expect(analyzeProject(tsconfig, { weigh: true }).modules).toEqual(weigh());
+    expect(analyzeProject(tsconfig).modules).toBeUndefined();
   });
 
   test("no src/modules, no rows", () => {

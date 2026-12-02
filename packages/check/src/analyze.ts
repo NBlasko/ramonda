@@ -1,4 +1,5 @@
 import { moduleBoundaries, moduleMap, type ModuleBoundaries } from "./modules";
+import { moduleWeight, type ModuleWeight } from "./moduleWeight";
 import { createHash } from "node:crypto";
 import { dirname, relative, resolve, sep } from "node:path";
 import { fileMayHoldABlock, mayHoldABlock, virtualFile } from "@ramonda/css/compiler";
@@ -423,6 +424,8 @@ export interface AnalyzeResult {
   moduleCycles: ModuleBoundaries["moduleCycles"];
   /** Files directly in `src/modules/`, in no module's folder. */
   looseModuleFiles: ModuleBoundaries["looseModuleFiles"];
+  /** Each module's weight, heaviest first — only when the run was asked to weigh. */
+  modules?: ModuleWeight[];
   /** Declarations no root reaches — see `UnreachableIssue`. */
   unreachable: UnreachableIssue[];
   /** Route tables whose views can never appear — see `UnreachableRouteIssue`. */
@@ -698,11 +701,21 @@ export interface AnalyzeOptions {
    * no disk holds is reported at its line, by the same rules, in the same run as the project.
    */
   files?: Readonly<Record<string, string>>;
+  /**
+   * Also weigh each module — `DESIGN-module-weight.md`. It costs a full type check, which a plain run
+   * does not do, so it is asked for: `ramonda-check --modules`.
+   */
+  weigh?: boolean;
 }
 
 export function analyzeProject(tsconfigPath: string, options: AnalyzeOptions = {}): AnalyzeResult {
   const { program, notes } = createProgram(tsconfigPath, options.files);
-  return analyzeProgram(program, notes);
+  const result = analyzeProgram(program, notes);
+  if (options.weigh !== true) return result;
+  // Weighed on a program of its own, built as the project's type check builds it — the rules' program
+  // is narrowed, and a share of it is a share of a different check.
+  const own = createProgram(tsconfigPath, options.files, "weight").program;
+  return { ...result, modules: moduleWeight(own, moduleMap(own)) };
 }
 
 /**
@@ -722,7 +735,15 @@ export function analyzeProject(tsconfigPath: string, options: AnalyzeOptions = {
  * was refused, a package whose declarations could not be read. A caller that built its own program
  * has none to hand over, so it defaults to empty.
  */
-export function analyzeProgram(program: ts.Program, notes: string[] = []): AnalyzeResult {
+export function analyzeProgram(
+  program: ts.Program,
+  notes: string[] = [],
+  options: Pick<AnalyzeOptions, "weigh"> = {},
+): AnalyzeResult {
+  const moduleLayout = moduleMap(program);
+  // FIRST, before any rule asks the checker for a type: a type once created is not created again, and
+  // measured after the rules a module's count lost 98% of its work (`DESIGN-module-weight.md`).
+  const weights = options.weigh === true ? moduleWeight(program, moduleLayout) : undefined;
   const checker = program.getTypeChecker();
   /** `HTMLFormElement`, found once it is first asked about — most runs never ask. */
   let form: { type: ts.Type | undefined } | undefined;
@@ -1371,7 +1392,7 @@ export function analyzeProgram(program: ts.Program, notes: string[] = []): Analy
   // the stale ignores, and through the same silencer a rule uses: an ignore on a boundary report was
   // once never asked for, so it silenced nothing and was then listed as silencing nothing.
   const judged = new Set(sources.map((source) => source.fileName));
-  const boundaries = moduleBoundaries(moduleMap(program), (file) => judged.has(file), silenced);
+  const boundaries = moduleBoundaries(moduleLayout, (file) => judged.has(file), silenced);
   const staleIgnores = sources.flatMap((source) => staleIgnoresIn(source, usedDirectives));
 
   return {
@@ -1381,6 +1402,7 @@ export function analyzeProgram(program: ts.Program, notes: string[] = []): Analy
     annotated,
     staleIgnores,
     ...boundaries,
+    ...(weights === undefined ? {} : { modules: weights }),
     unreachable,
     unreachableRoutes,
     secondProviders,
@@ -4471,7 +4493,15 @@ function samePath(path: string): string {
   return resolve(path).split(sep).join("/");
 }
 
-function overlayHost(options: ts.CompilerOptions, inMemory: ReadonlyMap<string, string> = new Map()): ts.CompilerHost {
+/**
+ * `standIns`: the DOM as the rules read it — `domStub`'s stand-ins in place of the DOM lib. Off for the
+ * program module weight is measured on, which is the project's own type check and reads the real DOM.
+ */
+function overlayHost(
+  options: ts.CompilerOptions,
+  inMemory: ReadonlyMap<string, string> = new Map(),
+  standIns = true,
+): ts.CompilerHost {
   const host = ts.createCompilerHost(options);
   // "The disk" below is the disk with the caller's in-memory files laid over it — see `AnalyzeOptions`.
   const fromDisk = host.readFile.bind(host);
@@ -4508,7 +4538,7 @@ function overlayHost(options: ts.CompilerOptions, inMemory: ReadonlyMap<string, 
     if (fileName === DOM_STUB_FILE) return domStubFile(language);
     // The DOM lib a file asks for itself — `/// <reference lib="dom" />` — read as nothing: the stand-ins
     // are the DOM here, and both at once would merge every interface with its stand-in.
-    if (isTheDomLib(fileName)) return ts.createSourceFile(fileName, "", language, true);
+    if (standIns && isTheDomLib(fileName)) return ts.createSourceFile(fileName, "", language, true);
     const code = virtual(fileName);
     return code === undefined
       ? sourceFromDisk(fileName, language, onError, shouldCreate)
@@ -4789,9 +4819,21 @@ function keyNames(key: ts.Node, checker: ts.TypeChecker): string[] | undefined {
   return members.flatMap((member) => (member.isStringLiteral() ? [member.value] : []));
 }
 
+/**
+ * The project's program. `for` says who reads it:
+ *
+ * - `"rules"` — the narrowed program the rules need, which is the cheaper one; see `options` below.
+ * - `"weight"` — the program the project's own type check builds: its lib, its `@types`. Module weight
+ *   is a share of THAT check, and the narrowed one is a different check — measured on a trial app,
+ *   its heaviest module came to 69% there and 89% in its own (`DESIGN-module-weight.md`).
+ *
+ * Everything else is the same for both: the tsconfig, the files handed in memory, and style blocks
+ * turned into TSX before the compiler sees them.
+ */
 export function createProgram(
   tsconfigPath: string,
   files: Readonly<Record<string, string>> = {},
+  for_: "rules" | "weight" = "rules",
 ): {
   program: ts.Program;
   notes: string[];
@@ -4821,7 +4863,7 @@ export function createProgram(
   }
   const program = ts.createProgram({
     // A file handed in memory is part of the project whether or not the disk has it yet.
-    rootNames: [...new Set([...parsed.fileNames, ...inMemory.keys()]), DOM_STUB_FILE],
+    rootNames: [...new Set([...parsed.fileNames, ...inMemory.keys()]), ...(for_ === "rules" ? [DOM_STUB_FILE] : [])],
     /**
      * The host, with `@@( … )` style blocks turned into TSX before the compiler sees them.
      *
@@ -4843,7 +4885,7 @@ export function createProgram(
      * half-written in an editor's buffer is not a reason to stop analysing the file it is in. Whether
      * the block itself is well formed is `ramonda-css`'s answer, and it is the one that fails a build.
      */
-    host: overlayHost(parsed.options, inMemory),
+    host: overlayHost(parsed.options, inMemory, for_ === "rules"),
     /**
      * The project's own options, with the language's lib in place of whatever lib it names, and no
      * `@types/*`.
@@ -4864,7 +4906,8 @@ export function createProgram(
      * diagnostics: the analyzer's job is to say which context has no provider, and a project
      * that does not compile is `tsc`'s news to break, not this tool's.
      */
-    options: { ...parsed.options, noLib: false, lib: ["lib.esnext.d.ts"], types: [] },
+    options:
+      for_ === "rules" ? { ...parsed.options, noLib: false, lib: ["lib.esnext.d.ts"], types: [] } : parsed.options,
   });
   return { program, notes };
 }

@@ -61,6 +61,16 @@ TypeScript marks them internal: its declarations leave them out, and a version m
 measure reads them through a check, and a checker without them is refused with a sentence, never read
 as zero — a table where every module weighs nothing would look like an answer.
 
+### Weighed on the project's own program, not the rules'
+
+Found building it. `ramonda-check` reads a narrowed program for its rules — the language's lib in place
+of the project's, stand-ins for the DOM, no `@types` — because the rules need no more and it is cheaper.
+A share of THAT is a share of a different type check: on `turniri-2`, `pages` came to 69% there and 89%
+in the project's own, and its instantiations to 9845 instead of 58419. So `--modules` builds a second
+program the way `tsc` does — the same tsconfig, the same style-block translation, the project's lib, the
+real DOM — and weighs that one. On it, measuring before the rules is automatic; `analyzeProgram`, handed
+a program by its caller, still weighs that program before any rule reads it.
+
 ### What it costs
 
 A full semantic check of every file. `ramonda-check` does not run one today — it reads the program, it
