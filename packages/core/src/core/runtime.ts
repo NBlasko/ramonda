@@ -92,7 +92,12 @@ export interface ComponentRuntime extends Runtime {
    * one, and dispatched by name so a subclass override wins.
    */
   catchError?: (e: unknown) => unknown;
-  propsSignals: PropSignals;
+  /**
+   * The signals of the props something besides this component's own render reads — a `@compute`, an effect,
+   * a hook's props, a list row. Made with the first of them: a prop read only in render needs none, since a
+   * change of props renders the component again.
+   */
+  propsSignals: PropSignals | undefined;
   /** Whether construction is over — see `finishConstruction`. */
   constructed: boolean;
   parent?: BaseComponent;
@@ -211,6 +216,11 @@ class PropSignalStore {}
 Object.setPrototypeOf(PropSignalStore.prototype, null);
 delete (PropSignalStore.prototype as { constructor?: unknown }).constructor;
 
+/** A new, empty store of prop signals. */
+export function newPropSignals(): PropSignals {
+  return new PropSignalStore() as PropSignals;
+}
+
 /** The hooks an owner walks on each update, in `use()` order: each one's update. */
 export type HookWalk = (() => void)[];
 
@@ -318,7 +328,7 @@ class ComponentRuntimeRecord {
   holder?: object;
   rawProps: Record<string | symbol, unknown>;
   depth = 1;
-  propsSignals: PropSignals = new PropSignalStore() as PropSignals;
+  propsSignals: PropSignals | undefined = undefined;
   env: RenderEnv = "client";
   constructed = false;
   catchError: ((e: unknown) => unknown) | undefined = undefined;

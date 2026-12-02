@@ -11,8 +11,11 @@ import {
   createComponentRuntime,
   type Runtime,
   GLOBAL_RUNTIME,
+  newPropSignals,
 } from "../core/runtime";
 import { State } from "../reactivity/State";
+import { reactivityScope, trackerContainer } from "../reactivity/tracker";
+import { guardArray } from "../debug/mutationGuard";
 import { reportPropWrite } from "../debug/renderPhase";
 import { bindInstanceMethods } from "../helpers/bindMethods";
 
@@ -73,12 +76,18 @@ const propsHandler: ProxyHandler<object> = {
     }
     const componentRuntime = component[COMPONENT_RUNTIME];
 
-    let sig = componentRuntime.propsSignals[key];
-    if (!sig) {
+    let sig = componentRuntime.propsSignals?.[key];
+    if (sig === undefined) {
       const value = componentRuntime.rawProps[key];
+      // Nothing is reading but the component's own render, and a change of props renders it again: the value
+      // is all it needs. A signal is made for the first reader that has to be told — a `@compute`, an effect,
+      // a hook's props, a list row — and kept from then on.
+      if (reactivityScope.currentEffect === null && trackerContainer.current === null) {
+        return __DEV__ ? guardArray(value, componentRuntime) : value;
+      }
       const runtime = component[GLOBAL_RUNTIME];
       sig = State.heardBy(value, runtime.id, runtime);
-      componentRuntime.propsSignals[key] = sig;
+      (componentRuntime.propsSignals ??= newPropSignals())[key] = sig;
     }
 
     return sig.get();

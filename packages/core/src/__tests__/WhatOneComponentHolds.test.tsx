@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { Component, Hook, bootstrap, list, mounted, state, unmount } from "../index";
+import { Component, Hook, bootstrap, compute, list, mounted, state, unmount } from "../index";
 import { flushSync } from "../testing";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME } from "../core/runtime";
 import { State } from "../reactivity/State";
@@ -96,16 +96,72 @@ describe("a component runtime", () => {
         super(...args);
         page = this;
       }
+      @compute get shout() {
+        return this.props.label.toUpperCase();
+      }
       render() {
-        return <p>{this.props.label}</p>;
+        return <p>{this.shout}</p>;
       }
     }
     mount(<Page label="a" />);
     const runtime = page![GLOBAL_RUNTIME];
     expect(Object.hasOwn(runtime, "reBuild")).toBe(false);
     expect(typeof runtime.reBuild).toBe("function");
-    const signal = page![COMPONENT_RUNTIME].propsSignals.label as unknown as { _listener: unknown };
-    expect(signal._listener).toBe(runtime);
+    // Heard by the runtime and by the compute that read it.
+    const signal = page![COMPONENT_RUNTIME].propsSignals?.label as unknown as {
+      _listeners: Map<number | string, unknown>;
+    };
+    expect(signal._listeners.get(runtime.id)).toBe(runtime);
+  });
+
+  /**
+   * A prop the render alone reads has no signal: a change of props renders the component again, and the
+   * render reads the new value. A `@compute` reading one makes it, since the compute has to be told.
+   */
+  test("makes a prop's signal only for a reader that has to be told", async () => {
+    let page: Page | undefined;
+    class Page extends Component<{ label: string; tone: string }> {
+      constructor(...args: ConstructorParameters<typeof Component<{ label: string; tone: string }>>) {
+        super(...args);
+        page = this;
+      }
+      @compute get loud() {
+        return this.props.tone.toUpperCase();
+      }
+      render() {
+        return (
+          <p>
+            {this.props.label} {this.loud}
+          </p>
+        );
+      }
+    }
+    class Host extends Component {
+      @state label = "a";
+      @state tone = "x";
+      render() {
+        return <Page label={this.label} tone={this.tone} />;
+      }
+    }
+    let host: Host | undefined;
+    class Root extends Host {
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        host = this;
+      }
+    }
+    const root = mount(<Root />);
+    const signals = page![COMPONENT_RUNTIME].propsSignals;
+    expect(signals?.label).toBeUndefined();
+    expect(signals?.tone).toBeInstanceOf(State);
+
+    host!.label = "b";
+    flushSync();
+    expect(root.textContent).toBe("b X");
+    host!.tone = "y";
+    flushSync();
+    expect(root.textContent).toBe("b Y");
+    expect(page![COMPONENT_RUNTIME].propsSignals?.label).toBeUndefined();
   });
 
   test("is one object under both names, and a hook is handed its owner's", () => {
