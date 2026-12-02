@@ -621,7 +621,7 @@ const CORE_ROOTS = new Set(["bootstrap", "hydrateRoot", "renderToString", "rende
  * checked is not a component the package publishes: with tests in, core's fragment carried
  * `LazyThing` from a fixture directory, and query counted 109 components against a real 12.
  */
-const isTest = (relativePath: string): boolean =>
+export const isTest = (relativePath: string): boolean =>
   /(^|\/)(__tests__|tests?)\//.test(relativePath) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(relativePath);
 
 /**

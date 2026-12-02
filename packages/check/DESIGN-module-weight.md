@@ -28,29 +28,38 @@ Per module, plus one row for the app:
 The work is what TypeScript's checker creates while it checks the module's files: **types plus
 instantiations** (`getTypeCount()`, `getInstantiationCount()`, read before and after). Not time.
 
-Measured on `turniri-2` (read only, its top-level folders standing in for modules — 54 files):
+Measured on `turniri-2` (read only, its top-level folders standing in for modules; 35 files, tests
+not counted — an earlier draft of this table counted them by mistake):
 
 | | files | lines | ms | types | instantiations |
 |---|---|---|---|---|---|
-| `pages` | 23 | 2374 | 376 / 377 / 385 | 12861 | 89493 |
-| `domain` | 17 | 1544 | 151 / 149 / 153 | 4115 | 4564 |
-| the app | 13 | 1203 | 37 / 35 / 39 | 1776 | 2104 |
-| `ui` | 1 | 151 | 11 / 12 / 11 | 20 | 1 |
+| `pages` | 17 | 1910 | 310 / 309 / 309 | 7948 | 58419 |
+| `domain` | 9 | 800 | 89 / 92 / 91 | 2063 | 2279 |
+| the app | 8 | 967 | 29 / 29 / 30 | 1881 | 2198 |
+| `ui` | 1 | 150 | 20 / 20 / 18 | 23 | 1 |
 
-- **Size is not cost.** `pages` is 45% of the lines and 87% of the checker's work. By lines it is 1.5
-  times `domain`; by the checker's work, 12 times.
-- **The checker's counts follow the time** (`pages` ≈ 65% of the milliseconds) and do not move between
+- **Size is not cost.** `pages` is 50% of the lines and 89% of the checker's work. By lines it is 2.4
+  times `domain`; by the checker's work, 15 times.
+- **The checker's counts follow the time** (`pages` ≈ 69% of the milliseconds) and do not move between
   runs or machines. Milliseconds do, and a number that changes on every run cannot be tested or
   compared from one week to the next — the lesson of the CSS and router timing tests, which now count.
 - **The order matters, so it is fixed.** A type is created once, by whichever file needs it first, so
-  the first module checked pays for what others share. Checked in an arbitrary order, the app's count
-  moved from 4271 to 2492. Checked **in dependency order** — a module after every module it imports,
-  the app last, and the files of one module by path — each module pays for itself given what it builds
-  on, which is what a package built after its dependencies would pay. Reversing the file order inside
-  each module then moved the counts by 0.5% (`pages`) and 4% (the app); sorted by path, not at all.
+  the first module checked pays for what others share. Checked in the program's own order, the app's
+  types came to 2154 instead of 1881. Checked **in dependency order** — a module after every module it
+  imports, the app last, and the files of one module by path — each module pays for itself given what
+  it builds on, which is what a package built after its dependencies would pay. Reversing the file
+  order inside each module then moved one count, the app's instantiations, by 1.5%; sorted by path,
+  nothing moves.
 
 The modules have no cycle (`modules-in-a-cycle` fails the run), so the dependency order exists. If one
 is ignored while being fixed, the modules of that cycle are checked by name.
+
+### The counters are internal
+
+`getTypeCount()` and `getInstantiationCount()` are what `tsc --extendedDiagnostics` prints, but
+TypeScript marks them internal: its declarations leave them out, and a version may rename them. The
+measure reads them through a check, and a checker without them is refused with a sentence, never read
+as zero — a table where every module weighs nothing would look like an answer.
 
 ### What it costs
 
@@ -60,7 +69,7 @@ does not report type errors — so this is on demand only, never on the default 
 **It is measured before the rules run.** The rules ask the checker for types as they go, and a type,
 once created, is not created again. Measured after them, a module's count would be smaller by whatever
 the rules happened to ask for, and would change whenever a rule did. Measured: with the type of every
-identifier asked for first, `pages` fell from 102354 (types plus instantiations) to 2334 — 98% of it
+identifier asked for first, `pages` fell from 66367 (types plus instantiations) to 1404 — 98% of it
 gone, and the share meaningless.
 
 ## Where it is shown
