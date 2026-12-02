@@ -14,7 +14,7 @@ attribute diff, as before. A block a hydration adopted is updated from the descr
 `__retext`, `__children`, `__rechildren`, `__ruled` and `__reruled`.
 
 A listener written this way is added before the one it replaces is taken off, so a value the DOM refuses leaves
-the old listener in place, and the next update takes it off.
+the old listener in place until an update hands one the DOM accepts.
 
 Measured with js-framework-benchmark (Ryzen 5 2500U, Chrome; the median of three runs of fifteen), script, with
 the code the compiler writes: create 1,000 rows written as a method 26.4 → 18.4 ms, as components 58.7 → 50.4 ms;

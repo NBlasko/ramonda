@@ -58,8 +58,9 @@ export const KEY_SYM = Symbol("key");
 export const SLOT_SYM = Symbol("slot");
 /**
  * The vnode a `list()` row's node was last written from, or adopted for. A clean row hands over the very vnode
- * it handed last pass, so the node it owns is the one that holds that vnode, and no other: two rows that
- * answer the same key (RMD002) are told apart by it, where the key alone gives one row's node to the other.
+ * it handed last pass, so the node it owns is the one that holds that vnode, and no other: of two rows that
+ * answer the same key (RMD002), a clean one takes its own node, where the key alone gave it the other's. A row
+ * that changed is matched by its key, and with a key used twice it may take the other row's node.
  */
 export const WRITTEN_FROM = Symbol("writtenFrom");
 /** The `Ref` currently pointing at an element, so unmount can clear it. */

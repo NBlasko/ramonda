@@ -105,7 +105,10 @@ export interface Template {
   nestingChecked?: number;
   /** The code `@ramonda/build` wrote for this template alone — see `TemplateWriter`. */
   readonly writer: TemplateWriter | undefined;
-  /** The holes a writer writes as listeners: after a write of one throws, the old listener is still on. */
+  /**
+   * The `on…` holes: after a write of one throws, the old listener is still on. One on an element the attribute
+   * diff writes is counted too, and changes nothing: that element is written whole after a throw (`writeRuled`).
+   */
   readonly listenerHoles: ReadonlySet<number>;
 }
 
