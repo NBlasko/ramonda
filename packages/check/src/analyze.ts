@@ -1,3 +1,4 @@
+import { moduleBoundaries, moduleMap, type ModuleBoundaries } from "./modules";
 import { createHash } from "node:crypto";
 import { dirname, relative, resolve, sep } from "node:path";
 import { fileMayHoldABlock, mayHoldABlock, virtualFile } from "@ramonda/css/compiler";
@@ -414,6 +415,14 @@ export interface AnalyzeResult {
   annotated: AnnotatedSite[];
   /** Ignores on a line where nothing is reported — see `StaleIgnore`. */
   staleIgnores: StaleIgnore[];
+  /** Imports of another module's private file — see `DESIGN-module-boundaries.md`. */
+  privateFileImports: ModuleBoundaries["privateFileImports"];
+  /** Modules importing a file of the app. */
+  modulesImportingTheApp: ModuleBoundaries["modulesImportingTheApp"];
+  /** Modules importing each other, named in full. */
+  moduleCycles: ModuleBoundaries["moduleCycles"];
+  /** Files directly in `src/modules/`, in no module's folder. */
+  looseModuleFiles: ModuleBoundaries["looseModuleFiles"];
   /** Declarations no root reaches — see `UnreachableIssue`. */
   unreachable: UnreachableIssue[];
   /** Route tables whose views can never appear — see `UnreachableRouteIssue`. */
@@ -1358,6 +1367,11 @@ export function analyzeProgram(program: ts.Program, notes: string[] = []): Analy
   const keysOffRoute = keysOffTheRoute(reached, routesAbove, pathTo);
   const linksToConditionalRoutes = linksOffTheirCondition(routesAbove);
   // Last: every report has asked for its directive by now, the graph's unresolved tags included.
+  // Judged over the same files every rule is: a test may import whatever it needs to render. Before
+  // the stale ignores, and through the same silencer a rule uses: an ignore on a boundary report was
+  // once never asked for, so it silenced nothing and was then listed as silencing nothing.
+  const judged = new Set(sources.map((source) => source.fileName));
+  const boundaries = moduleBoundaries(moduleMap(program), (file) => judged.has(file), silenced);
   const staleIgnores = sources.flatMap((source) => staleIgnoresIn(source, usedDirectives));
 
   return {
@@ -1366,6 +1380,7 @@ export function analyzeProgram(program: ts.Program, notes: string[] = []): Analy
     unresolved,
     annotated,
     staleIgnores,
+    ...boundaries,
     unreachable,
     unreachableRoutes,
     secondProviders,
