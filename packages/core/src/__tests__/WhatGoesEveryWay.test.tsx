@@ -219,3 +219,75 @@ describe("what goes, every way it goes", () => {
     }
   });
 });
+
+/**
+ * A node is let go of once a commit. What is let go of and then put back in the same commit, by a `@destroyed`
+ * that runs later in it, is let go of again when it goes: whatever is mounted into it is mounted by a commit of
+ * its own, so the mark it carries is an earlier commit's.
+ */
+describe("put back in the commit that let it go", () => {
+  test.each([
+    ["into an element that stays", false],
+    ["into an element the same commit takes away", true],
+  ])("%s", async (_, intoWhatGoes) => {
+    const order: string[] = [];
+    const stage = createRef<HTMLElement>();
+    const stays = createRef<HTMLElement>();
+    let element: HTMLElement | undefined;
+
+    class Widget extends Component {
+      @destroyed gone() {
+        order.push("widget");
+      }
+      render() {
+        return <b>widget</b>;
+      }
+    }
+    class First extends Component {
+      own = createRef<HTMLDivElement>();
+      @mounted keep() {
+        element = this.own.current as HTMLDivElement;
+      }
+      render() {
+        return <div ref={this.own}>first</div>;
+      }
+    }
+    // Later on the page than `First`, so its `@destroyed` runs after `First`'s element was let go of.
+    class Mover extends Component {
+      @destroyed leave() {
+        const into = (intoWhatGoes ? stage.current : stays.current) as HTMLElement;
+        const moved = element as HTMLElement;
+        into.appendChild(moved);
+        moved.textContent = "";
+        bootstrap(<Widget />, moved);
+        order.push("mover");
+      }
+      render() {
+        return <i>mover</i>;
+      }
+    }
+    class Stage extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <main>
+            <div ref={stays} />
+            {this.shown ? <First /> : null}
+            {this.shown ? <Mover /> : null}
+            {this.shown ? (
+              <aside>
+                <section ref={stage} />
+              </aside>
+            ) : null}
+          </main>
+        );
+      }
+    }
+
+    const app = await getDOM<Stage>(<Stage />);
+    app.instance.shown = false;
+    await app.settle();
+    await settle();
+    expect(order).toEqual(["mover", "widget"]);
+  });
+});
