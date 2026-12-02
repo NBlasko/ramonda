@@ -14,9 +14,9 @@ export interface ModuleWeight {
   instantiations: number;
   /** Its share of the checker's work — types plus instantiations — in %. */
   check: number;
-  /** How many other modules it imports. */
+  /** How many modules it imports — the app's row too, which imports modules like any other row. */
   imports: number;
-  /** How many other modules import it. */
+  /** How many other modules import it. Never the app, which is not a module. */
   importedBy: number;
 }
 
