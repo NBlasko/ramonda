@@ -140,7 +140,8 @@ Both modes:
 
 | File | What it is |
 |---|---|
-| `src/App.tsx` | The app. With `css`, its page is written in style blocks |
+| `src/App.tsx` | The app, which puts its modules together |
+| `src/modules/home/` | The first page, in the first [module](/modules). With `css`, it is written in style blocks |
 | `vite.config.ts` | Vite, with `ramonda()` from `@ramonda/build` |
 | `tsconfig.json`, `index.html`, `README.md`, `.gitignore` | What they are anywhere |
 | `AGENTS.md` | For a coding agent: the command that proves a change, how to look up a diagnostic code, and the rules a habit from other libraries breaks first. It names only what the project has |
@@ -173,5 +174,6 @@ panel inside `if (import.meta.env.DEV)`, so a production build leaves it out.
 ## Next
 
 - [Installation](/guide/installation) — the same start, and adding Ramonda to a project you have.
-- [Your first component](/guide/first-component) — what to write in `src/App.tsx`.
+- [Your first component](/guide/first-component) — what to write in `src/modules/home/`.
+- [Modules](/modules) — where code goes as the app grows.
 - [The packages](/reference/api#the-packages) — everything that can be added later.

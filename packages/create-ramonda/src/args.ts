@@ -33,7 +33,7 @@ export const ADD_ON_INFO: Readonly<
     label: "CSS",
     adds: "@ramonda/css",
     hint: "style blocks, tokens, and a strict config to start from",
-    start: "The page in `src/App.tsx` is written in them.",
+    start: "The pages in `src/modules/` are written in them.",
     page: "style-blocks",
   },
   router: { label: "Router", adds: "@ramonda/router", hint: "routes and links", page: "routing" },

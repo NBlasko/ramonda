@@ -31,7 +31,7 @@ empties first — keep your own files in `public/`, not there.
 
 ## How rendering modes work
 
-`src/App.tsx` is a routed app: `createRoutes` holds the table, and registering it
+`src/App.tsx` is a routed app whose pages are modules in `src/modules/`: `createRoutes` holds the table, and registering it
 (`interface Routes`) type-checks every `<Link href>` against your routes. `src/entry-server.tsx` says **how each route
 renders**, and the build refuses to bake anything unsafe:
 

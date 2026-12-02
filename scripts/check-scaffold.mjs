@@ -178,13 +178,17 @@ function addStyleBlocks(app) {
   if (after === before) fail("could not wire `ramondaCss()` into the generated vite.config.ts");
   writeFileSync(config, after);
 
-  const source = join(app, "src", "App.tsx");
+  // The first page lives in its module now — `src/modules/home/` — and that is where a block goes.
+  const source = ["Home.tsx", "HomePage.tsx"]
+    .map((file) => join(app, "src", "modules", "home", file))
+    .find((file) => existsSync(file));
+  if (source === undefined) fail("the generated project has no page in src/modules/home");
   const app_ = readFileSync(source, "utf8");
   const styled = app_.replace(
     '<main className="card">',
     "<main className={@@( display: flex; gap: 8px; padding: 8px; padding-left: 40px; &:hover { gap: 12px; } )}>",
   );
-  if (styled === app_) fail("could not put a style block in the generated App.tsx");
+  if (styled === app_) fail("could not put a style block in the generated first page");
   writeFileSync(source, styled);
 
   // And the type check, which the setup page says to move the moment a file holds a block: `tsc`

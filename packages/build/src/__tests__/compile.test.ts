@@ -8,7 +8,7 @@ function oxc(): { transformSync(file: string, code: string, options: object): { 
   const fromVite = createRequire(createRequire(import.meta.url).resolve("vite"));
   return fromVite("rolldown/utils") as never;
 }
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileJsx } from "../compile";
@@ -555,7 +555,9 @@ describe("the plugins", () => {
   });
 
   test("the Vite plugin reads no file itself: a file outside `server.fs.allow` stays refused", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "ramonda-build-allow-"));
+    // The REAL path: macOS's temporary folder is a symlink (`/var` → `/private/var`), Vite compares
+    // `fs.allow` against the file's real path, and through the link even the file inside was refused.
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "ramonda-build-allow-")));
     const app = join(dir, "app");
     const outside = join(dir, "outside");
     await mkdir(app);

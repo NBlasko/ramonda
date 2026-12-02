@@ -109,6 +109,31 @@ describe("first-party versions", () => {
 });
 
 /**
+ * Every project starts in modules — `src/modules/<name>/`, the layout `ramonda-check` checks the edges
+ * of. No option: a project that starts flat stays flat, because nothing moves files once there are many
+ * of them, and one layout is what the docs, the template and the reports can all describe.
+ */
+describe("the project starts in modules", () => {
+  test.each([
+    ["spa", [], "src/modules/home/Home.tsx"],
+    ["spa", ["css"], "src/modules/home/Home.tsx"],
+    ["ssr", [], "src/modules/home/HomePage.tsx"],
+    ["ssr", ["css"], "src/modules/home/HomePage.tsx"],
+  ] as const)("%s %j: the first page is a module the app imports", (mode, addons, page) => {
+    const { dir, read } = make(mode, [...addons]);
+    expect(existsSync(join(dir, page))).toBe(true);
+    expect(read("src/App.tsx")).toContain(`from "./${page.slice("src/".length).replace(/\.tsx$/, "")}"`);
+  });
+
+  test("AGENTS.md says where code goes and what the checker holds it to", () => {
+    const agents = make("spa", []).read("AGENTS.md");
+    expect(agents).toContain("## Where code goes");
+    expect(agents).toContain("`src/modules/`");
+    expect(agents).toContain("the module that reads it");
+  });
+});
+
+/**
  * The `mcp` add-on: the server a coding agent starts, and the line that tells the agent to use it.
  * Off unless chosen — a project nobody writes with an agent has no use for either.
  */
@@ -755,10 +780,16 @@ describe("the css add-on", () => {
     expect(existsSync(join(dir, "css-system", "tokens.css"))).toBe(true);
     expect(existsSync(join(dir, "css-system", "index.ts"))).toBe(true);
 
-    const app = read("src/App.tsx");
-    expect(app).toContain("@@(");
+    // The first page is a module; its blocks are written there (SSR's shared ones in `modules/ui`).
+    const page = read(mode === "spa" ? "src/modules/home/Home.tsx" : "src/modules/ui/styles.ts");
+    expect(page).toContain("@@(");
     // Every element's class is a block; a class written as a string has no rule anywhere now.
-    expect(app).not.toMatch(/className="/);
+    for (const file of [
+      "src/App.tsx",
+      mode === "spa" ? "src/modules/home/Home.tsx" : "src/modules/home/HomePage.tsx",
+    ]) {
+      expect(read(file)).not.toMatch(/className="/);
+    }
   });
 
   test.each(["spa", "ssr"] as const)("%s: the type check reads blocks, which `tsc` cannot", (mode) => {
@@ -892,17 +923,26 @@ describe("the generated project, read by a newcomer", () => {
     expect(scriptsOf("spa", []).build).toContain("typecheck");
   });
 
+  /**
+   * The pages moved out of `src/App.tsx` into `src/modules/`, and their comments with them — so every
+   * source file is read, not the one the comments used to live in.
+   */
   test("no comment names a file the project does not have", () => {
     for (const addons of [[], ["css"]] as ScaffoldOptions["addons"][]) {
       const { dir, read } = make("ssr", addons);
-      const app = read("src/App.tsx");
-      for (const named of app.matchAll(/`([\w-]+\.(?:tsx?|mjs))`/g)) {
-        const file = named[1];
-        const there =
-          readdirSync(join(dir, "src")).includes(file) ||
-          readdirSync(dir).includes(file) ||
-          readdirSync(join(dir, "scripts")).includes(file);
-        expect(there, `src/App.tsx names \`${file}\``).toBe(true);
+      const sources = readdirSync(join(dir, "src"), { recursive: true, encoding: "utf8" }).filter((path) =>
+        /\.tsx?$/.test(path),
+      );
+      expect(sources).toContain(join("modules", "home", "HomePage.tsx"));
+      for (const source of sources) {
+        for (const named of read(join("src", source)).matchAll(/`([\w-]+\.(?:tsx?|mjs))`/g)) {
+          const file = named[1];
+          const there =
+            readdirSync(join(dir, "src")).includes(file) ||
+            readdirSync(dir).includes(file) ||
+            readdirSync(join(dir, "scripts")).includes(file);
+          expect(there, `src/${source} names \`${file}\``).toBe(true);
+        }
       }
     }
   });
