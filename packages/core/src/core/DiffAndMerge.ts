@@ -1270,7 +1270,7 @@ function reconcileFromInsideALevel(
  */
 function queueMounts(component: BaseComponent, runtime: Runtime, skipEnv: "client" | "server"): void {
   const componentRuntime = component[COMPONENT_RUNTIME];
-  for (const mount of runtime.mounts) {
+  for (const mount of runtime.lifecycles.mounts) {
     if (mount.env !== skipEnv) queuePostCommit(component, () => mount.cb(componentRuntime.env));
   }
 }
@@ -2532,7 +2532,7 @@ function buildComponent(
 ): ComponentRegion {
   const componentRuntime = component[COMPONENT_RUNTIME];
 
-  for (const create of runtime.creates) {
+  for (const create of runtime.lifecycles.creates) {
     if (create.env !== skipEnv) create.cb(componentRuntime.env);
   }
 
@@ -2568,7 +2568,7 @@ function buildComponent(
   // Queued, not called: the nodes are inserted by the CALLER after this returns, so running any of
   // this here meant running it before they were in the document. Queued in the order they used to
   // run — mounts, lint, then effects — so only the timing moved. See core/commit.ts.
-  if (runtime.mounts.length > 0) queueMounts(component, runtime, skipEnv);
+  if (runtime.lifecycles.mounts.length > 0) queueMounts(component, runtime, skipEnv);
 
   if (__DEV__) {
     // After the mounts, as before: this lint is about fields @created AND @mounted

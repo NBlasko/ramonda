@@ -18,15 +18,8 @@ export interface Runtime {
   context: Context;
   /** Whether `context` is this component's own object rather than its parent's. */
   ownsContext: boolean;
-  mounts: readonly LifecycleEntry[];
-  creates: readonly LifecycleEntry[];
-  destroys: readonly LifecycleEntry[];
-  watchProps: readonly WatchPropEntry[];
-  /**
-   * `@deferHydration` methods, bound. Called only while hydrating; each may
-   * return a promise, and hydration waits for all of them.
-   */
-  deferHydrations: readonly (() => unknown)[];
+  /** What it runs at each point of its life — see `Lifecycles`. */
+  lifecycles: Lifecycles;
   /**
    * DEV only. The component this runtime belongs to, so a diagnostic can name it.
    *
@@ -53,6 +46,20 @@ export interface Runtime {
    * which is the proof the lie was free to remove.
    */
   owner: BaseComponent;
+  reBuild(): void;
+}
+
+/** What a component runs at each point of its life, and what it lets go of: the lists `addTo` adds to. */
+export interface Lifecycles {
+  mounts: readonly LifecycleEntry[];
+  creates: readonly LifecycleEntry[];
+  destroys: readonly LifecycleEntry[];
+  watchProps: readonly WatchPropEntry[];
+  /**
+   * `@deferHydration` methods, bound. Called only while hydrating; each may
+   * return a promise, and hydration waits for all of them.
+   */
+  deferHydrations: readonly (() => unknown)[];
   effects: readonly Effect[];
   /**
    * `@updated` methods, bound. Run after the DOM of an UPDATE is committed —
@@ -64,7 +71,6 @@ export interface Runtime {
    */
   updates: readonly (() => void)[];
   clearReactives: readonly (() => void)[];
-  reBuild(): void;
 }
 
 /** A component's own fields, on the same object as its `Runtime` — see `createComponentRuntime`. */
@@ -248,6 +254,21 @@ export const CHILD_HOOKS = Symbol("childHooks");
  */
 const NONE: readonly never[] = Object.freeze([]);
 
+/**
+ * The lists every runtime starts with, shared until something is added to one, as each list shares `NONE`.
+ * Eight fields on every runtime were 32 B a component, for lists most components never write; one is 4.
+ */
+const NO_LIFECYCLES: Lifecycles = Object.freeze({
+  mounts: NONE,
+  creates: NONE,
+  destroys: NONE,
+  watchProps: NONE,
+  deferHydrations: NONE,
+  effects: NONE,
+  updates: NONE,
+  clearReactives: NONE,
+});
+
 /** The names of a runtime's lists. */
 type RuntimeList =
   | "mounts"
@@ -268,10 +289,15 @@ type EntryOf<L> = L extends readonly (infer E)[] ? E : never;
  * A loop already walking that list is unaffected either way: a list that was `NONE` when the loop began
  * had nothing to walk, and one that was already its own is pushed onto in place.
  */
-export function addTo<K extends RuntimeList>(runtime: Runtime, key: K, entry: EntryOf<Runtime[K]>): void {
-  const list: unknown = runtime[key];
+export function addTo<K extends RuntimeList>(runtime: Runtime, key: K, entry: EntryOf<Lifecycles[K]>): void {
+  let lists = runtime.lifecycles;
+  if (lists === NO_LIFECYCLES) {
+    lists = { ...NO_LIFECYCLES };
+    runtime.lifecycles = lists;
+  }
+  const list: unknown = lists[key];
   if (list === NONE) {
-    (runtime as unknown as Record<K, unknown[]>)[key] = [entry];
+    (lists as unknown as Record<K, unknown[]>)[key] = [entry];
     return;
   }
   (list as unknown[]).push(entry);
@@ -284,17 +310,10 @@ export function addTo<K extends RuntimeList>(runtime: Runtime, key: K, entry: En
  * components: the `reBuild` closure and the scope it kept were 48 B of the 582 B a component kept.
  */
 class ComponentRuntimeRecord {
-  mounts: readonly LifecycleEntry[] = NONE;
-  effects: readonly Effect[] = NONE;
-  updates: readonly (() => void)[] = NONE;
+  lifecycles: Lifecycles = NO_LIFECYCLES;
   context: Context;
   ownsContext = false;
-  clearReactives: readonly (() => void)[] = NONE;
   id: number = createId();
-  creates: readonly LifecycleEntry[] = NONE;
-  destroys: readonly LifecycleEntry[] = NONE;
-  watchProps: readonly WatchPropEntry[] = NONE;
-  deferHydrations: readonly (() => unknown)[] = NONE;
   owner: BaseComponent;
   holder?: object;
   rawProps: Record<string | symbol, unknown>;

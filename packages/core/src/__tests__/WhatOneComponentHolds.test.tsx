@@ -138,8 +138,9 @@ describe("a component runtime", () => {
   ] as const;
 
   /**
-   * Eight lists, and most components put nothing in any of them: they share one empty list until
-   * something is added. Frozen, so a `push` past `addTo` throws rather than reaching every component.
+   * Eight lists, and most components put nothing in any of them: they share one set of them, and each list
+   * is one empty list, until something is added. Frozen, so a `push` past `addTo` throws rather than reaching
+   * every component, and so does setting a list on the shared set.
    */
   test("shares one empty list until something is added, and that one cannot be pushed onto", () => {
     const made: Component[] = [];
@@ -165,20 +166,26 @@ describe("a component runtime", () => {
     );
     const [a, b, ready] = made;
 
+    const plain = a[GLOBAL_RUNTIME].lifecycles;
+    expect(plain).toBe(b[GLOBAL_RUNTIME].lifecycles);
+    expect(Object.isFrozen(plain)).toBe(true);
     for (const name of LISTS) {
-      expect(a[GLOBAL_RUNTIME][name], name).toBe(b[GLOBAL_RUNTIME][name]);
-      expect(a[GLOBAL_RUNTIME][name], name).toHaveLength(0);
-      expect(Object.isFrozen(a[GLOBAL_RUNTIME][name]), name).toBe(true);
+      expect(plain[name], name).toHaveLength(0);
+      expect(Object.isFrozen(plain[name]), name).toBe(true);
     }
 
     // The one with a `@mounted` has a list of its own for it, and shares the rest.
-    expect(ready[GLOBAL_RUNTIME].mounts).not.toBe(a[GLOBAL_RUNTIME].mounts);
-    expect(ready[GLOBAL_RUNTIME].mounts).toHaveLength(1);
+    const own = ready[GLOBAL_RUNTIME].lifecycles;
+    expect(own).not.toBe(plain);
+    expect(own.mounts).toHaveLength(1);
     for (const name of LISTS.filter((name) => name !== "mounts")) {
-      expect(ready[GLOBAL_RUNTIME][name], name).toBe(a[GLOBAL_RUNTIME][name]);
+      expect(own[name], name).toBe(plain[name]);
     }
 
-    expect(() => (a[GLOBAL_RUNTIME].effects as unknown[]).push(1)).toThrow(TypeError);
+    expect(() => (plain.effects as unknown[]).push(1)).toThrow(TypeError);
+    expect(() => {
+      (plain as { effects: unknown }).effects = [];
+    }).toThrow(TypeError);
   });
 });
 

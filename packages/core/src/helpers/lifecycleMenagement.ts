@@ -67,7 +67,7 @@ export function lifecycleCleanupManagement(component: BaseComponent<unknown>) {
    * never guarded anywhere. `clearReactives` is read three lines below this
    * loop, in exactly the shape these two now have.
    */
-  const effects = runtime.effects;
+  const effects = runtime.lifecycles.effects;
   for (let i = effects.length - 1; i >= 0; i--) {
     const eff = effects[i];
     for (const dep of eff.deps) {
@@ -81,7 +81,7 @@ export function lifecycleCleanupManagement(component: BaseComponent<unknown>) {
   // It runs while the reactive dependencies are still alive (before
   // clearReactives), so user code in @destroyed can still read reactive and
   // computed values.
-  const destroys = runtime.destroys;
+  const destroys = runtime.lifecycles.destroys;
   for (let i = destroys.length - 1; i >= 0; i--) {
     const entry = destroys[i];
     if (entry.env !== "server") {
@@ -89,7 +89,7 @@ export function lifecycleCleanupManagement(component: BaseComponent<unknown>) {
     }
   }
 
-  const clearReactives = runtime.clearReactives;
+  const clearReactives = runtime.lifecycles.clearReactives;
 
   for (const reactiveSignal of clearReactives) {
     runCleanup("unsubscribing a signal", component, reactiveSignal);
