@@ -1,4 +1,4 @@
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi } from "vitest";
 import { getDOM } from "../test/setup";
 import {
   Component,
@@ -111,7 +111,7 @@ const shapes: Record<string, Shape> = {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-async function cycles(show: (on: boolean) => Promise<void>): Promise<string[]> {
+async function cycles(show: (on: boolean) => Promise<void> | void): Promise<string[]> {
   const out: string[] = [];
   let kept: HTMLDivElement | undefined;
   for (let cycle = 1; cycle <= 2; cycle++) {
@@ -133,6 +133,30 @@ async function cycles(show: (on: boolean) => Promise<void>): Promise<string[]> {
     kept = shown as HTMLDivElement;
     await show(false);
     await settle();
+    log.push(`ref:${box.current ? "set" : "null"}`);
+    out.push(`cycle ${cycle}: ${log.join(" ")}`);
+  }
+  return out;
+}
+
+/** The same two times, in one run of code: nothing between them waits. */
+function cyclesNow(show: (on: boolean) => void): string[] {
+  const out: string[] = [];
+  let kept: HTMLDivElement | undefined;
+  for (let cycle = 1; cycle <= 2; cycle++) {
+    log.length = 0;
+    show(true);
+    const shown = box.current as HTMLDivElement;
+    const span = document.createElement("span");
+    shown.appendChild(span);
+    bootstrap(<Spy name="hand" />, span);
+    if (kept !== undefined) {
+      shown.appendChild(kept);
+      kept.textContent = "";
+      bootstrap(<Spy name="kept" />, kept);
+    }
+    kept = shown;
+    show(false);
     log.push(`ref:${box.current ? "set" : "null"}`);
     out.push(`cycle ${cycle}: ${log.join(" ")}`);
   }
@@ -164,5 +188,34 @@ describe("what goes, every way it goes", () => {
     });
     root.remove();
     expect(seen).toEqual([`cycle 1: ${FIRST}`, `cycle 2: ${SECOND}`]);
+  });
+
+  test("the root, unmounted and mounted again in one run of code", () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const seen = cyclesNow((on) => {
+      if (on) bootstrap(<Holder />, root);
+      else unmount(root);
+    });
+    root.remove();
+    expect(seen).toEqual([`cycle 1: ${FIRST}`, `cycle 2: ${SECOND}`]);
+  });
+
+  // A test runner's fake timers can take `queueMicrotask` too, as Jest's do.
+  test("the root, unmounted, with `queueMicrotask` faked", async () => {
+    vi.useFakeTimers({ toFake: ["queueMicrotask"] });
+    try {
+      const root = document.createElement("div");
+      document.body.appendChild(root);
+      const seen = await cycles(async (on) => {
+        if (on) bootstrap(<Holder />, root);
+        else unmount(root);
+        await settle();
+      });
+      root.remove();
+      expect(seen).toEqual([`cycle 1: ${FIRST}`, `cycle 2: ${SECOND}`]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

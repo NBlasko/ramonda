@@ -256,13 +256,23 @@ export function queueAfterCommit(work: () => void): void {
 }
 
 /**
- * Runs the commit-level work now.
+ * Which commit this is: counted up as each one ends. A node is let go of once a commit — see `RELEASED`.
+ */
+let commitNumber = 0;
+
+export function currentCommit(): number {
+  return commitNumber;
+}
+
+/**
+ * Runs the commit-level work now, and ends the commit.
  *
  * Exported because not every teardown goes through a drain: unmounting a root is
  * called directly, and the work queued by the `@destroyed`s it runs would otherwise
  * sit until something else happened to commit.
  */
 export function flushAfterCommit(): void {
+  commitNumber++;
   if (pendingCommitWork.size === 0) return;
 
   // Snapshotted and cleared first, so work that queues more belongs to the next
