@@ -64,7 +64,7 @@ back until one of these is true:
 That is the default. `validateOn` moves when a field validates for the *first* time:
 
 ```tsx
-this.use(Form<typeof schema>, () => ({ schema, defaultValues, onSubmit, validateOn: "blur" }));
+private form = this.use(Form<typeof schema>, () => ({ schema, defaultValues, onSubmit, validateOn: "blur" }));
 ```
 
 | | |
@@ -195,6 +195,8 @@ on the signals it reads — so a compute means the schema is rebuilt when what i
 and not otherwise:
 
 ```tsx
+import { Component, compute, state } from "@ramonda/core";
+
 class SignupForm extends Component {
   @state accountType: "personal" | "business" = "personal";
 

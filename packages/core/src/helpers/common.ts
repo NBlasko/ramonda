@@ -1,6 +1,22 @@
-import { HOOK_RUNTIME, INTERNAL_HOOKS, GLOBAL_RUNTIME, CHILD_HOOKS } from "../core/runtime";
+import {
+  HOOK_RUNTIME,
+  INTERNAL_HOOKS,
+  GLOBAL_RUNTIME,
+  CHILD_HOOKS,
+  addTo,
+  finishConstruction,
+  isConstructed,
+} from "../core/runtime";
 import { className, displayName } from "./utils";
-import { STABLE_PROPS, attach, detach } from "./constants";
+import {
+  OWNED_PROPS_WALKS,
+  PROPS_SOURCE,
+  PROPS_WALK,
+  STABLE_PROPS,
+  attach,
+  detach,
+  type OwnsItsProps,
+} from "./constants";
 import { valueEqual } from "./valueEqual";
 import { settleMarkup } from "./settleMarkup";
 import { checkPropsStability, checkCachedProps, reportObjectPropsBag } from "../debug/propsStability";
@@ -12,6 +28,7 @@ import { propsPhase } from "../debug/purityGuard";
 import { trackerContainer } from "../reactivity/tracker";
 import type { State } from "../reactivity/State";
 import { createId } from "./createId";
+import { diagnose } from "../debug/diagnostics";
 
 /**
  * A props bag as this file handles it: keys the hook's author chose, values it cannot know.
@@ -191,9 +208,10 @@ const STABLE_DEPTH = 5;
  *
  * ## What it does not do
  *
- * It does not skip the owner's render, and it does not skip the walk: `updateFn` still visits
- * every child hook, because a child can depend on state of its own that the parent's bag says
- * nothing about. Only the CALL and the prop diff are skipped.
+ * It does not skip the owner's render, and a CLEAN pass still walks on: `updateFn` visits every
+ * child hook, because a child can depend on state of its own that the parent's bag says nothing
+ * about. Only the CALL and the prop diff are skipped. Leaving a hook off the walk altogether is a
+ * different decision, made once when it is used — see `register` below.
  */
 interface PropsCache {
   /**
@@ -217,6 +235,24 @@ export function useCommon<T extends BaseHook<unknown>, P>(
   hookProps?: unknown,
   meta?: HookMeta,
 ): T {
+  /**
+   * A hook is made while its owner is made, and at no other time.
+   *
+   * Every `use()` runs once, in the same order, for every instance of the owner: the walk an update
+   * takes, the hook tree hydration restores state into by position, and what `@ramonda/check` proves
+   * about a class all rest on that. A `use()` from a method, `@created`, `@mounted` or a handler runs
+   * on some instances and not others, at a time the owner chooses — a Provider published that way is
+   * seen by the descendants built after it and not by the ones built before. So it is refused here, in
+   * every build, and `@ramonda/check` refuses every shape but a field initializer before anything runs
+   * (`hook-used-outside-a-field`).
+   */
+  if (isConstructed(that)) {
+    if (__DEV__) diagnose("RMD063", `${displayName(that)}:${className(hook)}`);
+    throw new Error(
+      `[RMD063] ${displayName(that)} uses ${className(hook)} after it was constructed. A hook is made while its owner is made: write it as a field — \`private x = this.use(${className(hook)}, …)\` — and give it options that make it idle when it should do nothing, rather than using it later or behind a condition.`,
+    );
+  }
+
   /**
    * A props bag is a CALLBACK, and that is enforced here rather than only typed.
    *
@@ -247,12 +283,9 @@ export function useCommon<T extends BaseHook<unknown>, P>(
     );
   }
 
-  let internalHooks = that[INTERNAL_HOOKS];
-
-  if (!internalHooks) {
-    internalHooks = [];
+  if (!that[INTERNAL_HOOKS]) {
     Object.defineProperty(that, INTERNAL_HOOKS, {
-      value: internalHooks,
+      value: [],
       configurable: false,
       enumerable: false,
       writable: true,
@@ -265,9 +298,13 @@ export function useCommon<T extends BaseHook<unknown>, P>(
   // non-configurable symbol on the class, so it cannot change afterwards.
   const declaredStable = (hook as unknown as { [STABLE_PROPS]?: readonly string[] })[STABLE_PROPS];
 
+  // A hook that reads its props callback itself is handed the callback and nothing else — see
+  // `PROPS_SOURCE`. Nothing below runs the callback for it.
+  const ownsItsProps = typeof (hook.prototype as Partial<OwnsItsProps> | undefined)?.[PROPS_WALK] === "function";
+
   // A hook taking no props at all pays for none of the machinery below: there is no callback to
   // re-run, so there is nothing to cache and no signal to track.
-  const isFactory = hookProps !== undefined;
+  const isFactory = hookProps !== undefined && !ownsItsProps;
 
   const cacheId = isFactory ? createId() : 0;
   const cache: PropsCache | undefined = isFactory
@@ -349,9 +386,21 @@ export function useCommon<T extends BaseHook<unknown>, P>(
     return cache.bag;
   };
 
-  const initialProps = readProps(undefined);
+  const initialProps = ownsItsProps ? undefined : readProps(undefined);
 
   const hookInstance = new hook(runtime, initialProps);
+  if (ownsItsProps) {
+    // Called with the owner, as `buildProps` calls it: `(self: Owner) => …` reads the owner from there.
+    const read = hookProps as (owner: unknown) => unknown;
+    (hookInstance as unknown as { [PROPS_SOURCE]: () => unknown })[PROPS_SOURCE] = () => read(that);
+    const component = runtime.owner as { [OWNED_PROPS_WALKS]?: OwnsItsProps[] };
+    const owned = component[OWNED_PROPS_WALKS];
+    const own = hookInstance as unknown as OwnsItsProps;
+    if (owned === undefined) {
+      Object.defineProperty(component, OWNED_PROPS_WALKS, { value: [own], enumerable: false, writable: true });
+    } else owned.push(own);
+  }
+  finishConstruction(hookInstance);
   const hookRuntime = hookInstance[HOOK_RUNTIME];
 
   /**
@@ -416,7 +465,7 @@ export function useCommon<T extends BaseHook<unknown>, P>(
         for (const key in nextProps) {
           const newVal = nextProps[key];
           if (newVal !== prevProps[key]) {
-            sigs.get(key)?.set(newVal);
+            sigs[key]?.set(newVal);
           }
         }
 
@@ -425,13 +474,13 @@ export function useCommon<T extends BaseHook<unknown>, P>(
         //    visits it again.
         for (const key in prevProps) {
           if (!(key in nextProps)) {
-            sigs.get(key)?.set(undefined);
+            sigs[key]?.set(undefined);
           }
         }
       } else {
         // First render: nothing to compare against, so just seed every signal.
         for (const key in nextProps) {
-          sigs.get(key)?.set(nextProps[key]);
+          sigs[key]?.set(nextProps[key]);
         }
       }
     }
@@ -447,14 +496,39 @@ export function useCommon<T extends BaseHook<unknown>, P>(
     }
   };
 
-  internalHooks.push(updateFn);
+  /**
+   * A hook whose props can never move, with no hook of its own, is left off the owner's walk.
+   *
+   * Its update would read the cached bag, find it the same, and walk no children — on every render
+   * of the owner, for the life of the page. Measured on a page with five hooks rendered ten times:
+   * forty of fifty updates did nothing, and the two hooks taking no props built an empty bag on
+   * each one. "Can never move" is exact: a callback that read no signal has nothing that can mark
+   * its cache dirty, so it is never called again whether or not it is walked, and a hook taking no
+   * props has no callback at all. What the hook sees is the same either way. And it is final: the
+   * hook's own hooks were all made in its constructor, which has returned, so it gains none later.
+   *
+   * A hook that reads its own props — `Active`, see `PROPS_SOURCE` — is off the walk in every build: its
+   * owner's update reads its callback afresh each time, so there is no cached bag to go stale.
+   *
+   * Production only for every other hook. A development build walks them all, because RMD027 is
+   * asked on that walk: it calls the callback again to catch a value no signal backs —
+   * `{ items: this.items }` over a plain field — and that callback is exactly the one that reads no
+   * signal. What could change such a value is `@ramonda/check`'s to refuse
+   * (`cached-read-of-a-plain-field`).
+   *
+   * In `use()` order, which is the order the walk keeps: a hook's props can read a hook used before
+   * it, so the one used first is updated first.
+   */
+  const canMove = cache !== undefined && cache.deps.size > 0;
+  const hasChildren = (hookInstance[INTERNAL_HOOKS]?.length ?? 0) > 0;
+  if (!ownsItsProps && (__DEV__ || canMove || hasChildren)) (that[INTERNAL_HOOKS] as (() => void)[]).push(updateFn);
 
   // The cache holds a listener on every signal its callback read, and those signals outlive the
   // hook — an owner's `@state` belongs to the owner, and a context signal belongs to the
   // provider. Without this the destroyed hook's cache stays subscribed and is invalidated
   // forever by writes it can no longer do anything about.
   if (cache) {
-    runtime.clearReactives.push(() => {
+    addTo(runtime, "clearReactives", () => {
       for (const dep of cache.deps) dep[detach](cacheId);
       cache.deps.clear();
     });

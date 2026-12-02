@@ -1,6 +1,6 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { getDOM, findOne } from "../test/setup";
-import { Component, state, destroyed, interval, createContext, list, createRef } from "../index";
+import { Component, state, destroyed, mounted, interval, createContext, list, createRef, bootstrap } from "../index";
 import { effectLike } from "../test/effectLike";
 
 const [Provider, Ctx] = createContext({ v: "a" });
@@ -170,7 +170,7 @@ describe("unmount cleanup", () => {
     const sym = Object.getOwnPropertySymbols((app.instance as any).p).find((s) =>
       String(s).includes("hookRuntime"),
     ) as symbol;
-    const sig: any = (app.instance as any).p[sym].propsSignals.get("v");
+    const sig: any = (app.instance as any).p[sym].propsSignals.v;
     const count = (x: any) => (x?._listeners ? x._listeners.size : x?._listener !== undefined ? 1 : 0);
     expect(count(sig)).toBe(2); // the consumer, plus the providing component
 
@@ -442,5 +442,259 @@ describe("a node that takes itself out while it is let go", () => {
     app.instance.shown = false;
     await app.settle();
     expect(app.instance.second.current).toBe(null);
+  });
+});
+
+describe("the order @destroyed runs in when a tree goes", () => {
+  test("in document order, each component after every component inside it", async () => {
+    const order: string[] = [];
+    class Leaf extends Component<{ name: string }> {
+      @destroyed
+      gone() {
+        order.push(this.props.name);
+      }
+      render() {
+        return <i>{this.props.name}</i>;
+      }
+    }
+    class Holder extends Component<{ name: string }> {
+      @destroyed
+      gone() {
+        order.push(this.props.name);
+      }
+      render() {
+        return (
+          <b>
+            <Leaf name={`${this.props.name}.leaf`} />
+          </b>
+        );
+      }
+    }
+    class Row extends Component {
+      @destroyed
+      gone() {
+        order.push("row");
+      }
+      render() {
+        return (
+          <tr>
+            <Leaf name="a" />
+            <Holder name="b" />
+            <td>
+              <Leaf name="c" />
+            </td>
+            <Leaf name="d" />
+          </tr>
+        );
+      }
+    }
+    class Page extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <table>
+            <tbody>{this.shown ? <Row /> : null}</tbody>
+          </table>
+        );
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    await app.settle();
+    app.instance.shown = false;
+    await app.settle();
+    expect(order).toEqual(["a", "b.leaf", "b", "c", "d", "row"]);
+  });
+
+  test("before the ref of the element they stand in is cleared, at any depth", async () => {
+    const seen: unknown[] = [];
+    class Inner extends Component<{ box: { current: Element | null } }> {
+      @destroyed
+      gone() {
+        seen.push(this.props.box.current);
+      }
+      render() {
+        return <i>inner</i>;
+      }
+    }
+    class Page extends Component {
+      @state shown = true;
+      box = createRef<HTMLDivElement>();
+      render() {
+        return (
+          <main>
+            {this.shown ? (
+              <div ref={this.box}>
+                <Inner box={this.box} />
+                <p>
+                  <Inner box={this.box} />
+                </p>
+              </div>
+            ) : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    await app.settle();
+    const div = app.instance.box.current;
+    app.instance.shown = false;
+    await app.settle();
+    expect({ set: div !== null, seen: seen.map((x) => x === div), cleared: app.instance.box.current }).toEqual({
+      set: true,
+      seen: [true, true],
+      cleared: null,
+    });
+  });
+
+  test("and a component mounted by hand into one of the framework's elements goes too", async () => {
+    const order: string[] = [];
+    class Tip extends Component {
+      @destroyed
+      gone() {
+        order.push("tip");
+      }
+      render() {
+        return <em>tip</em>;
+      }
+    }
+    class Leaf extends Component {
+      render() {
+        return <i>leaf</i>;
+      }
+    }
+    class Card extends Component {
+      box = createRef<HTMLDivElement>();
+      @mounted
+      addTip() {
+        const span = document.createElement("span");
+        (this.box.current as HTMLDivElement).appendChild(span);
+        bootstrap(<Tip />, span);
+      }
+      render() {
+        return (
+          <div ref={this.box}>
+            <Leaf />
+          </div>
+        );
+      }
+    }
+    class Page extends Component {
+      @state shown = true;
+      render() {
+        return <main>{this.shown ? <Card /> : null}</main>;
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    await app.settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const tip = app.container.querySelector("em")?.textContent;
+    app.instance.shown = false;
+    await app.settle();
+    expect({ tip, order }).toEqual({ tip: "tip", order: ["tip"] });
+  });
+
+  // Taken out by itself, and inside an element that goes with it: its parent's walk is the second visit.
+  test.each([
+    ["by itself", false],
+    ["inside an element that goes with it", true],
+  ])("and one mounted into an element app code kept from an earlier mount goes too, %s", async (_, wrapped) => {
+    const order: string[] = [];
+    let kept: HTMLDivElement | undefined;
+    let made = 0;
+    class Tip extends Component {
+      readonly id = ++made;
+      @destroyed
+      gone() {
+        order.push(`tip ${this.id}`);
+      }
+      render() {
+        return <em>tip</em>;
+      }
+    }
+    class Card extends Component {
+      box = createRef<HTMLDivElement>();
+      @mounted
+      addTip() {
+        // The first card's own element is kept; the second card puts it back inside its own.
+        if (kept === undefined) kept = this.box.current as HTMLDivElement;
+        else (this.box.current as HTMLDivElement).appendChild(kept);
+        kept.textContent = "";
+        bootstrap(<Tip />, kept);
+      }
+      render() {
+        return <div ref={this.box} />;
+      }
+    }
+    class Page extends Component {
+      @state shown = true;
+      render() {
+        if (!this.shown) return <main />;
+        return (
+          <main>
+            {wrapped ? (
+              <section>
+                <Card />
+              </section>
+            ) : (
+              <Card />
+            )}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    const settled = async () => {
+      await app.settle();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    await settled();
+    app.instance.shown = false;
+    await settled();
+    app.instance.shown = true;
+    await settled();
+    app.instance.shown = false;
+    await settled();
+    expect(order).toEqual(["tip 1", "tip 2"]);
+  });
+
+  test("and one mounted into a plain element app code kept from an earlier pass goes too", async () => {
+    const order: string[] = [];
+    let made = 0;
+    class Tip extends Component {
+      readonly id = ++made;
+      @destroyed
+      gone() {
+        order.push(`tip ${this.id}`);
+      }
+      render() {
+        return <em>tip</em>;
+      }
+    }
+    class Page extends Component {
+      @state shown = true;
+      box = createRef<HTMLDivElement>();
+      render() {
+        return <main>{this.shown ? <div ref={this.box} /> : <p />}</main>;
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    const settled = async () => {
+      await app.settle();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    await settled();
+    // Taken out by itself: no region holds it, and nothing walks it after.
+    const kept = app.instance.box.current as HTMLDivElement;
+    bootstrap(<Tip />, kept);
+    app.instance.shown = false;
+    await settled();
+    app.instance.shown = true;
+    await settled();
+    (app.instance.box.current as HTMLDivElement).appendChild(kept);
+    kept.textContent = "";
+    bootstrap(<Tip />, kept);
+    app.instance.shown = false;
+    await settled();
+    expect(order).toEqual(["tip 1", "tip 2"]);
   });
 });

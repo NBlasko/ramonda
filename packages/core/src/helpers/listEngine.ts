@@ -3,12 +3,18 @@ import type { VNode, ListNode } from "../types/vdom";
 import { IS_LIST, attach, detach } from "../helpers/constants";
 import { isListNode } from "../vdom/guards";
 import { trackerContainer } from "../reactivity/tracker";
-import type { State } from "../reactivity/State";
+import type { Heard, State } from "../reactivity/State";
 import { diagnose } from "../debug/diagnostics";
 import { checkRowStability, isStrictRender } from "../debug/renderStability";
 import { identityOf, stampIdentity, carryIdentity } from "./itemIdentity";
 import { createId } from "./createId";
 import type { Each, ItemRender } from "../base/list";
+
+/**
+ * What a row has read before its first run: nothing. Shared by every new row, and never written —
+ * a run records into a set of its own (see `buildItem`).
+ */
+const NO_DEPS: Set<State<unknown>> = new Set();
 
 /**
  * DEV-only: builds the row a SECOND time and reports what came out different — RMD020, for the one
@@ -72,7 +78,8 @@ function describe(value: unknown): string {
  * proportional to what changed, not to the list length.
  */
 interface ItemScope<T> {
-  listenerId: number;
+  /** The listener id the row subscribes under. */
+  id: number;
   item: T;
   /**
    * The position the vnode was built at.
@@ -83,8 +90,31 @@ interface ItemScope<T> {
    */
   index: number;
   vnode: VNode;
+  /** The signals the row's last run read, each subscribed with the scope itself. */
   deps: Set<State<unknown>>;
+  /**
+   * An empty set the next run records into, swapped with `deps` each run — see `buildItem`. Made when
+   * the row runs a second time: most rows never do, and an empty `Set` made for each of 1,000 rows
+   * measured 120 B a row.
+   */
+  spare: Set<State<unknown>> | undefined;
+  /** Heard by a signal the row read when it changes — the scope itself, through `reBuild`; see `Scope`. */
+  onChange: Heard;
+  /** The host the row's last run was built for, which `onChange` asks to render again. */
+  host: ListHost;
+  /**
+   * True while the row's callback runs. Last run's subscriptions stay on through the run, so a write the
+   * callback makes to a signal it read last time reaches this row's own listener — which answers nothing
+   * then, as when the row was detached from everything while it ran. Measured without it: one extra
+   * render of the host for a row that bumps a counter it reads.
+   */
+  building: boolean;
   dirty: boolean;
+  /**
+   * The callback produced nothing for this row last time. The scope stays — its subscriptions are what bring
+   * the row back when what it read changes — and is used again, never replaced by a new one.
+   */
+  empty: boolean;
   /**
    * Something INSIDE this row changed while the row itself did not: a list in it has a row that is
    * dirty. The callback need not run again — its vnode is still right — but the diff must open the
@@ -93,10 +123,48 @@ interface ItemScope<T> {
   dirtyBelow: boolean;
   /** The engine this row belongs to, so a list inside it can climb from row to row. */
   engine: ListEngine<unknown>;
+  /** The id the row is keyed by in this engine — what `scopes` holds it under. */
+  key?: string;
   addDep(state: State<unknown>): void;
 }
 
 export type RowScope = ItemScope<unknown>;
+
+/**
+ * A row's scope, which is also what it subscribes to every signal it reads: a `State` takes a listener as
+ * `{ id, onChange }`, and the scope is both — its `onChange` is itself, heard through `reBuild`. A class, so a
+ * row carries no function of its own: written as an object literal with an arrow for `onChange` and a method
+ * for `addDep`, each row made two closures. Made once for the life of the row.
+ */
+class Scope implements ItemScope<unknown> {
+  // From `createId()`, the counter every other listener draws from: a `State` keys its listeners by id, so a
+  // number of this row's own would replace whichever compute or effect held it.
+  readonly id = createId();
+  readonly onChange: Heard = this;
+  host = undefined as unknown as ListHost;
+  building = false;
+  vnode = undefined as unknown as VNode;
+  deps: Set<State<unknown>> = NO_DEPS;
+  spare: Set<State<unknown>> | undefined = undefined;
+  dirty = false;
+  empty = false;
+  dirtyBelow = false;
+  key?: string = undefined;
+
+  constructor(
+    public item: unknown,
+    public index: number,
+    readonly engine: ListEngine<unknown>,
+  ) {}
+
+  addDep(state: State<unknown>): void {
+    this.deps.add(state);
+  }
+
+  reBuild(): void {
+    this.engine.rowChanged(this);
+  }
+}
 
 /**
  * The list row the diff is inside right now, or `undefined` outside every list and inside a component.
@@ -118,6 +186,14 @@ export const enclosingRow: { current: RowScope | undefined } = { current: undefi
  * report to the component.
  */
 export const enclosingHost: { current: ListHost | undefined } = { current: undefined };
+
+/**
+ * The row whose callback is running right now, `undefined` outside every row callback. A `@compute` the
+ * callback calls runs under a tracker of its own while this still names the row, so a reader that wants to
+ * answer for the row alone checks that the current tracker IS this row — or is none at all, which is
+ * development's strict second build of the row: see `Active`.
+ */
+export const buildingRow: { current: RowScope | undefined } = { current: undefined };
 
 /**
  * Runs `run` with `row` and `host` as the list context, and puts what was there back after — however
@@ -160,11 +236,18 @@ export function inLevel<T>(rows: readonly unknown[] | undefined, host: ListHost 
  * component re-rendered, synchronously inside a row walk would otherwise give its lists that row as
  * their parent and that region's host.
  */
+/**
+ * Whether the list context is already what `atTopLevel` would set — no row, no region's host, and
+ * `block` — so a caller can run its reconcile directly, without handing it over as a callback. A
+ * callback is a closure, and a closure keeps its function's variables in a context made on every call.
+ */
+export function isAtTopLevel(block?: EnclosingBlock): boolean {
+  return enclosingRow.current === undefined && enclosingHost.current === undefined && enclosingBlock.current === block;
+}
+
 export function atTopLevel<T>(run: () => T, block?: EnclosingBlock): T {
   // From a drain — every entry today — all three are already empty, and there is nothing to restore.
-  if (enclosingRow.current === undefined && enclosingHost.current === undefined && enclosingBlock.current === block) {
-    return run();
-  }
+  if (isAtTopLevel(block)) return run();
   const outerBlock = enclosingBlock.current;
   enclosingBlock.current = block;
   try {
@@ -278,6 +361,9 @@ export class ListEngine<T> {
   private anyDirty = false;
   /** Set by `buildItem` so the caller can store the scope it just refreshed. */
   private lastScope: ItemScope<T> | undefined;
+
+  /** Last pass's scope at each position of `each`, `undefined` where the position produced no row. */
+  private byIndex: (ItemScope<T> | undefined)[] | undefined;
   /** Whether last pass's rows carried keys of their own. See `keyed`. */
   private wasKeyed = false;
 
@@ -359,60 +445,91 @@ export class ListEngine<T> {
     /** The keys rows wrote for themselves this pass, for the collision check. */
     let yours: Set<unknown> | undefined;
 
-    const next = new Map<T, Ids>();
+    /**
+     * The same array as last pass, every position holding a scope — an empty row keeps one: a row of it was invalidated
+     * — every row of a list reading the one signal that moved, a select — or a list inside one was. Each
+     * id and each scope is then where last pass left it, so they are taken by position, and the maps
+     * that find them by item and by id are neither read nor rebuilt.
+     */
+    const byIndex = this.byIndex;
+    let same = each === before && !builderChanged && byIndex !== undefined && byIndex.length === each.length;
+    if (same) {
+      for (let i = 0; i < each.length; i++) {
+        // A position holding another item — the array replaced, sorted or reversed in place (RMD005) —
+        // has to find its row by the item, so a row's state goes where its item went. Every position holds
+        // a scope, an empty row's included; one with none is a pass that threw part-way.
+        const scope = (byIndex as (ItemScope<T> | undefined)[])[i];
+        if (scope === undefined || scope.item !== each[i]) {
+          same = false;
+          break;
+        }
+      }
+    }
+
+    const next = same ? this.ids : new Map<T, Ids>();
     const out: VNode[] = [];
     const clean: boolean[] = [];
     const rowScopes: RowScope[] = [];
-    const nextScopes = new Map<string, ItemScope<T>>();
+    const nextScopes = same ? this.scopes : new Map<string, ItemScope<T>>();
+    const nextByIndex: (ItemScope<T> | undefined)[] = same
+      ? (byIndex as (ItemScope<T> | undefined)[])
+      : new Array(each.length);
 
     for (let i = 0; i < each.length; i++) {
       const item = each[i];
 
-      // The key is settled BEFORE anything is built — it is what finds the
-      // item's scope, and the whole point is to decide without calling the
-      // mapper at all.
-      //
-      // Which occurrence of this exact item is this? As many as it has ids already.
-      const carried = next.get(item);
-      const occurrence = countOf(carried);
+      let key: string;
+      let existing: ItemScope<T> | undefined;
+      if (same) {
+        existing = (byIndex as ItemScope<T>[])[i];
+        key = existing.key as string;
+      } else {
+        // The key is settled BEFORE anything is built — it is what finds the
+        // item's scope, and the whole point is to decide without calling the
+        // mapper at all.
+        //
+        // Which occurrence of this exact item is this? As many as it has ids already.
+        const carried = next.get(item);
+        const occurrence = countOf(carried);
 
-      // Reuse the id this occurrence had last render, or mint a new one.
-      // Dropping the rest of `this.ids` is the pruning: an item that left the
-      // list is simply not carried over, so the map cannot grow forever.
-      let id: string | undefined = idAt(this.ids.get(item), occurrence);
+        // Reuse the id this occurrence had last render, or mint a new one.
+        // Dropping the rest of `this.ids` is the pruning: an item that left the
+        // list is simply not carried over, so the map cannot grow forever.
+        let id: string | undefined = idAt(this.ids.get(item), occurrence);
 
-      // The reference missed, so this object is new HERE — but it may be a row
-      // that already exists, handed over as a fresh object by a refetch. Align
-      // the two arrays once, and then the identity is on the item to be read.
-      // Only the first occurrence: a second one is a second row and mints its own.
-      if (id === undefined && occurrence === 0 && !this.wasKeyed) {
-        if (!aligned && before !== undefined) {
-          carryIdentity(before, each, host.name);
-          aligned = true;
+        // The reference missed, so this object is new HERE — but it may be a row
+        // that already exists, handed over as a fresh object by a refetch. Align
+        // the two arrays once, and then the identity is on the item to be read.
+        // Only the first occurrence: a second one is a second row and mints its own.
+        if (id === undefined && occurrence === 0 && !this.wasKeyed) {
+          if (!aligned && before !== undefined) {
+            carryIdentity(before, each, host.name);
+            aligned = true;
+          }
+          id = identityOf(item);
         }
-        id = identityOf(item);
-      }
 
-      if (id === undefined) {
-        // From the process-wide counter, not a per-list one. A per-list counter
-        // was right while identity lived in the region: two lists both starting
-        // at `f0` could not see each other, because neither id ever left. It
-        // travels with the ITEM now, so the same object shown in a second list
-        // carries `f0` into a list that has already minted `f0` for a different
-        // row — one key on two rows, and the diff hands one row's node to the
-        // other. A global id cannot collide with one carried in from anywhere.
-        id = `f${createId()}`;
-        // Written onto the item, so the array that replaces this one can carry
-        // it across — see `carryIdentity`.
-        stampIdentity(item, id);
-      }
-      if (carried === undefined) next.set(item, id);
-      else if (typeof carried === "string") next.set(item, [carried, id]);
-      else carried.push(id);
-      const key = id;
+        if (id === undefined) {
+          // From the process-wide counter, not a per-list one. A per-list counter
+          // was right while identity lived in the region: two lists both starting
+          // at `f0` could not see each other, because neither id ever left. It
+          // travels with the ITEM now, so the same object shown in a second list
+          // carries `f0` into a list that has already minted `f0` for a different
+          // row — one key on two rows, and the diff hands one row's node to the
+          // other. A global id cannot collide with one carried in from anywhere.
+          id = `f${createId()}`;
+          // Written onto the item, so the array that replaces this one can carry
+          // it across — see `carryIdentity`.
+          stampIdentity(item, id);
+        }
+        if (carried === undefined) next.set(item, id);
+        else if (typeof carried === "string") next.set(item, [carried, id]);
+        else carried.push(id);
+        key = id;
 
+        existing = this.scopes.get(key);
+      }
       const scopeKey = key;
-      const existing = this.scopes.get(scopeKey);
 
       // Nothing this item's output depends on has changed, it is still the same
       // object, it has not moved out from under a mapper that reads the position,
@@ -420,6 +537,12 @@ export class ListEngine<T> {
       // render's vnode untouched. `clean` tells the diff it may skip the subtree
       // entirely.
       if (existing && existing.item === item && !existing.dirty && !builderChanged) {
+        // Still nothing: nothing the callback read has moved since it produced none.
+        if (existing.empty) {
+          nextByIndex[i] = existing;
+          if (!same) this.claimScope(nextScopes, scopeKey, existing);
+          continue;
+        }
         rows++;
         if (existing.vnode.attributes?.key != null) keyedRows++;
         out.push(existing.vnode);
@@ -428,7 +551,8 @@ export class ListEngine<T> {
         clean.push(!existing.dirtyBelow);
         existing.dirtyBelow = false;
         rowScopes.push(existing as RowScope);
-        this.claimScope(nextScopes, scopeKey, existing);
+        nextByIndex[i] = existing;
+        if (!same) this.claimScope(nextScopes, scopeKey, existing);
         continue;
       }
 
@@ -440,6 +564,7 @@ export class ListEngine<T> {
         if (__DEV__) {
           diagnose("RMD013", `${host.name}:empty`, `The render callback produced nothing for item ${i}.`);
         }
+        this.keepEmpty(same, i, scopeKey, nextByIndex, nextScopes);
         continue;
       }
 
@@ -456,6 +581,7 @@ export class ListEngine<T> {
             `The render callback returned ${describe(vnode)} for item ${i}.`,
           );
         }
+        this.keepEmpty(same, i, scopeKey, nextByIndex, nextScopes);
         continue;
       }
 
@@ -497,24 +623,55 @@ export class ListEngine<T> {
 
       out.push(vnode);
       clean.push(false);
+      this.lastScope!.empty = false;
       this.lastScope!.dirtyBelow = false;
+      this.lastScope!.key = scopeKey;
       rowScopes.push(this.lastScope! as RowScope);
-      this.claimScope(nextScopes, scopeKey, this.lastScope!);
+      nextByIndex[i] = this.lastScope;
+      if (!same) this.claimScope(nextScopes, scopeKey, this.lastScope!);
     }
 
-    this.ids = next;
     // Every row, or none of it counts — see the note on `keyedRows`.
     this.wasKeyed = rows > 0 && keyedRows === rows;
+    this.byIndex = nextByIndex;
 
-    // Scopes for items that left: unsubscribe, or their signals keep a live
-    // reference to a list entry that no longer exists.
-    for (const [scopeKey, scope] of this.scopes) {
-      if (nextScopes.get(scopeKey) === scope) continue;
-      this.releaseScope(scope);
+    if (!same) {
+      this.ids = next;
+      // Scopes for items that left: unsubscribe, or their signals keep a live
+      // reference to a list entry that no longer exists.
+      for (const [scopeKey, scope] of this.scopes) {
+        if (nextScopes.get(scopeKey) === scope) continue;
+        this.releaseScope(scope);
+      }
+      this.scopes = nextScopes;
     }
-    this.scopes = nextScopes;
 
     return this.wrap(owner, out, clean, rowScopes);
+  }
+
+  /**
+   * A position whose callback produced no row this pass. Its scope — the one `buildItem` just ran, kept or
+   * made — is kept as this position's and this key's, marked empty, so the next pass uses it again: its
+   * subscriptions bring the row back when what it read changes, and it is let go when the item leaves, as
+   * any row's is. Made afresh on every pass instead, the last one's was never let go and a signal the row
+   * read gathered one more subscription per pass.
+   */
+  private keepEmpty(
+    same: boolean,
+    index: number,
+    scopeKey: string,
+    nextByIndex: (ItemScope<T> | undefined)[],
+    nextScopes: Map<string, ItemScope<T>>,
+  ): void {
+    const scope = this.lastScope!;
+    scope.empty = true;
+    // What the row rendered before it went empty is no longer anybody's: nothing reads an empty scope's
+    // vnode, and holding it kept the whole subtree — nested lists, their owners — alive while the row
+    // stayed empty. A new scope starts without one too.
+    scope.vnode = undefined as unknown as VNode;
+    scope.key = scopeKey;
+    nextByIndex[index] = scope;
+    if (!same) this.claimScope(nextScopes, scopeKey, scope);
   }
 
   /**
@@ -537,8 +694,25 @@ export class ListEngine<T> {
 
   /** Unsubscribes a scope from every signal its mapper read. */
   private releaseScope(scope: ItemScope<T>): void {
-    for (const dep of scope.deps) dep[detach](scope.listenerId);
+    for (const dep of scope.deps) dep[detach](scope.id);
     scope.deps.clear();
+  }
+
+  /**
+   * A row's scope, which is also what it subscribes to every signal it reads: a `State` takes a
+   * listener as `{ id, onChange }`, and the scope has both, made once for the life of the row.
+   */
+  private newScope(item: T, index: number): ItemScope<T> {
+    return new Scope(item, index, this as ListEngine<unknown>) as ItemScope<T>;
+  }
+
+  /** A signal a row read changed: the row is built again on its host's next render — see `Scope.reBuild`. */
+  rowChanged(scope: RowScope): void {
+    if (scope.building) return;
+    scope.dirty = true;
+    this.anyDirty = true;
+    this.markRowsAbove();
+    scope.host.reBuild();
   }
 
   /**
@@ -555,51 +729,49 @@ export class ListEngine<T> {
     render: ItemRender<T>,
     host: ListHost,
   ): VNode | null | undefined {
-    const scope: ItemScope<T> = existing ?? {
-      // From `createId()`, the counter every other listener draws from: a `State` keys its listeners
-      // by id, so a number of this row's own would replace whichever compute or effect held it.
-      listenerId: createId(),
-      item,
-      index,
-      vnode: undefined as unknown as VNode,
-      deps: new Set(),
-      dirty: false,
-      dirtyBelow: false,
-      engine: this as ListEngine<unknown>,
-      addDep(state: State<unknown>) {
-        this.deps.add(state);
-      },
-    };
+    const scope = existing ?? this.newScope(item, index);
+    scope.host = host;
 
-    // Drop last run's subscriptions before recording this run's: a branch taken
-    // last time may not be taken now, and a stale dep would keep invalidating.
-    for (const dep of scope.deps) dep[detach](scope.listenerId);
-    scope.deps.clear();
+    // This run's reads go into the spare set, and last run's stay attached until they are compared:
+    // a row that reads the same signals again — `this.selected === row.id`, on every select — is
+    // subscribed to each of them once, for as long as it keeps reading it. Detaching everything and
+    // attaching it again made a select of 1,000 rows do 2,000 subscription writes, and build 1,000
+    // closures and 1,000 listener objects, to arrive where it started.
+    const previous = scope.deps;
+    const reading = scope.spare ?? new Set<State<unknown>>();
+    scope.deps = reading;
+    // A row's first run has no set of last run's reads to keep for the next one.
+    scope.spare = previous === NO_DEPS ? undefined : previous;
 
     const previousTracker = trackerContainer.current;
+    const previousRow = buildingRow.current;
     trackerContainer.current = scope;
+    buildingRow.current = scope as RowScope;
+    scope.building = true;
 
     let vnode: VNode | null | undefined;
+    let done = false;
     try {
       vnode = render(item);
+      if (__DEV__) checkRow(host, item, render, vnode);
+      done = true;
     } finally {
       // Restored rather than nulled: a list may be built from inside a @compute,
       // and that tracker still has reads to collect after this returns.
       trackerContainer.current = previousTracker;
-    }
-
-    if (__DEV__) checkRow(host, item, render, vnode);
-
-    for (const dep of scope.deps) {
-      dep[attach]({
-        id: scope.listenerId,
-        onChange: () => {
-          scope.dirty = true;
-          this.anyDirty = true;
-          this.markRowsAbove();
-          host.reBuild();
-        },
-      });
+      buildingRow.current = previousRow;
+      scope.building = false;
+      if (done) {
+        // Subscribe what is read for the first time, and release what was not read again: a branch
+        // taken last time may not be taken now, and a stale dep would keep invalidating.
+        for (const dep of reading) if (!previous.has(dep)) dep[attach](scope);
+        for (const dep of previous) if (!reading.has(dep)) dep[detach](scope.id);
+      } else {
+        // A run that threw leaves the row subscribed to nothing.
+        for (const dep of previous) dep[detach](scope.id);
+        reading.clear();
+      }
+      previous.clear();
     }
 
     scope.item = item;
@@ -650,10 +822,11 @@ export class ListEngine<T> {
    */
   dispose(): void {
     for (const scope of this.scopes.values()) {
-      for (const dep of scope.deps) dep[detach](scope.listenerId);
+      for (const dep of scope.deps) dep[detach](scope.id);
       scope.deps.clear();
     }
     this.scopes.clear();
+    this.byIndex = undefined;
     // The cached result would otherwise keep the last vnode tree alive too.
     this.lastNode = undefined;
     // And the row above: through it, the outer engine and its whole tree.

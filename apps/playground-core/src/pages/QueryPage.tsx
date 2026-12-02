@@ -1,4 +1,4 @@
-import { Component, list, memoized, state } from "@ramonda/core";
+import { Active, Component, list, memoized, state } from "@ramonda/core";
 import { Link } from "@ramonda/router";
 import { Mutation, Query, QueryClientAccess, type FetchContext, type QueryEntry } from "@ramonda/query";
 
@@ -246,6 +246,7 @@ export class QueryPage extends Component {
   private queries = this.use(QueryClientAccess);
 
   @state id = "ada";
+  private selection = this.use(Active, () => ({ value: this.id }));
   @state second = false;
   @state pollMs = 0;
   /**
@@ -260,7 +261,7 @@ export class QueryPage extends Component {
 
   renderPerson(id: string) {
     return (
-      <button disabled={this.id === id} onclick={this.select(id)}>
+      <button disabled={this.selection.is(id)} onclick={this.select(id)}>
         {id}
       </button>
     );

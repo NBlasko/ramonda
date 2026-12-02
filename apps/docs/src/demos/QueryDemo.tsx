@@ -1,4 +1,4 @@
-import { Component, list, memoized, state } from "@ramonda/core";
+import { Active, Component, list, memoized, state } from "@ramonda/core";
 import { Query, QueryClientProvider, type FetchContext } from "@ramonda/query";
 
 interface Profile {
@@ -82,6 +82,7 @@ export class QueryDemo extends Component {
   private query = this.use(QueryClientProvider);
 
   @state id = "ada";
+  private selection = this.use(Active, () => ({ value: this.id }));
   @state twice = false;
 
   /**
@@ -96,7 +97,7 @@ export class QueryDemo extends Component {
   // Cached by its argument: the same button keeps the same handler across renders.
   renderChoice(id: string) {
     return (
-      <button type="button" disabled={this.id === id} onclick={this.select(id)}>
+      <button type="button" disabled={this.selection.is(id)} onclick={this.select(id)}>
         {id}
       </button>
     );

@@ -19,7 +19,13 @@ export { svgElements } from "@ramonda/dom-facts";
  * twenty-one names apart, and a test that pinned them together was the confession that there were
  * two.
  */
-export { BOOLEAN_ATTRIBUTES, keptInAProperty } from "@ramonda/dom-facts";
+export {
+  BOOLEAN_ATTRIBUTES,
+  keptInAProperty,
+  ATTRIBUTE_OF_PROPERTY,
+  attributeWrittenBy,
+  eventTypeOf,
+} from "@ramonda/dom-facts";
 
 export const DONE = 5;
 export type DONE = 5;
@@ -29,6 +35,8 @@ export const COMPONENT_TYPE = 7;
 export type COMPONENT_TYPE = 7;
 
 export const IS_SVG = Symbol("isSvg");
+/** On a compiled block's vnode: its template and hole values. See `core/block.ts`. */
+export const BLOCK = Symbol("block");
 export const KEY_SYM = Symbol("key");
 /**
  * The JSX child slot this node was built for — its index among its parent's children,
@@ -48,6 +56,14 @@ export const KEY_SYM = Symbol("key");
  * Those are matched positionally, exactly as before, and stamped as they are claimed.
  */
 export const SLOT_SYM = Symbol("slot");
+/**
+ * The vnode a `list()` row's node was last written from, or adopted for. A clean row hands over the very vnode
+ * it handed last pass, so the node it owns is the one that holds that vnode, and no other: of two rows that
+ * answer the same key (RMD002), a clean one never takes the other's node, where the key alone gave it. It shows
+ * its own content; its own node it finds only where the key or its position points at it, and when the other row
+ * took the key first it is built afresh. A row that changed is matched by its key, and may take the other's node.
+ */
+export const WRITTEN_FROM = Symbol("writtenFrom");
 /** The `Ref` currently pointing at an element, so unmount can clear it. */
 export const REF_SYM = Symbol("ref");
 /** The style string last written to an element, for the attribute diff to compare against. */
@@ -58,6 +74,27 @@ export const ORIGIN_SYM = Symbol("origin");
 export const IS_LIST = Symbol("isList");
 /** The prop names a hook declared with `@StableProps`, held on the class. */
 export const STABLE_PROPS = Symbol("stableProps");
+/**
+ * On a hook whose class has a `PROPS_WALK` method: the hook reads its props callback itself, and nothing
+ * else runs it. `use()` builds no props for it, hands the callback over under `PROPS_SOURCE`, and its
+ * owner's update calls `PROPS_WALK` after the owner's `@watchProp`s, before the render. Internal — `Active`
+ * is the one hook that does this. A method rather than a static flag, so that Rolldown (Vite's bundler)
+ * leaves the class out of an app that never uses it: measured with Rolldown 1.2.13 on `dist/index.prod.js` for
+ * `{ Component, bootstrap, state, list }`, 86,588 B without it and 88,819 B with it. esbuild keeps a class whose member key is computed, and keeps it either way.
+ */
+export const PROPS_SOURCE = Symbol("propsSource");
+/** What the owner's update calls on a hook that reads its own props — see `PROPS_SOURCE`. */
+export const PROPS_WALK = Symbol("propsWalk");
+/** On a component: every hook in it that reads its own props. Absent on a component that has none. */
+export const OWNED_PROPS_WALKS = Symbol("ownedPropsWalks");
+
+/**
+ * A hook that reads its own props, as its owner's update calls it. The walk does not throw: a value that cannot
+ * be read is left to whoever reads it in the render, as it would be without the hook.
+ */
+export interface OwnsItsProps {
+  [PROPS_WALK](): void;
+}
 /**
  * Marks a children array the framework built rather than the app.
  *

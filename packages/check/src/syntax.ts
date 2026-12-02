@@ -86,51 +86,81 @@ export function hookNamed(arg: ts.Expression): ts.Expression {
  * How a hook's props callback names the component it belongs to: `this`, the parameter the docs
  * write it with — `(self: App) => self.tick` — or that parameter destructured, `({ tick }) => tick`.
  *
- * One answer for every rule that reads a props callback. Two of them recognised only `this.`, so each
- * was silent on the shape every page teaches; found by measuring the runtime's RMD022 against the
- * checker, one shape at a time.
+ * One answer for every rule that reads a props callback, and every name in it matched by the
+ * declaration it RESOLVES to, never by its text: an inner `(self) => self.rate` is somebody else's
+ * `self`, and `[1, 2].map((rate) => rate * 2)` inside `({ rate }) => …` is somebody else's `rate`.
+ * `this` is the owner only where it is the root's — a `function` written inside has a `this` of its
+ * own (`bindsThis`), on the read side as on the write side.
+ *
+ * Given a body with no parameter — a method's or a getter's, which a rule follows into — the owner is
+ * `this` and nothing else.
  */
 export interface CallbackOwner {
-  /** Whether this expression IS the owner — `this`, or the parameter. */
+  /** Whether this expression IS the owner — the root's `this`, or the parameter itself. */
   is(expression: ts.Expression): boolean;
-  /** A destructured parameter's locals, each with the member it reads: `{ tick: t }` is `t` → `tick`. */
-  destructured: ReadonlyMap<string, string>;
-  /**
-   * Whether this expression is the parameter's REST copy, `{ ...all }` — every member, copied when the
-   * callback is called, so `all.tick` reads `tick`. By the binding it resolves to, not its name: an inner
-   * `(all) => all.total` is somebody else's `all`.
-   */
-  isRest(expression: ts.Expression, resolve: (id: ts.Node) => ts.Symbol | undefined): boolean;
+  /** The member a destructured local reads — `{ tick: t }` makes `t` read `tick` — or `undefined`. */
+  member(id: ts.Identifier): string | undefined;
+  /** Whether this expression is the parameter's REST copy, `{ ...all }` — every member, copied at the call. */
+  isRest(expression: ts.Expression): boolean;
 }
 
-export function callbackOwner(callback: ts.Node): CallbackOwner {
+export function callbackOwner(
+  root: ts.Node,
+  resolve: (id: ts.Node) => ts.Symbol | undefined,
+  /**
+   * `false` for a body a rule FOLLOWS into — a method's, a getter's, a function's it calls — whose owner
+   * is `this` and nothing else, even when the body is itself a function: `(k) => (o) => o.rate` returns
+   * a function, and its `o` is not the component.
+   */
+  withParameter = true,
+): CallbackOwner {
   const parameter =
-    ts.isArrowFunction(callback) || ts.isFunctionExpression(callback) ? callback.parameters[0]?.name : undefined;
-  const self = parameter !== undefined && ts.isIdentifier(parameter) ? parameter.text : undefined;
-  const destructured = new Map<string, string>();
-  const rests: ts.BindingElement[] = [];
-  if (parameter !== undefined && ts.isObjectBindingPattern(parameter)) {
-    for (const element of parameter.elements) {
+    withParameter &&
+    (ts.isArrowFunction(root) ||
+      ts.isFunctionExpression(root) ||
+      ts.isFunctionDeclaration(root) ||
+      ts.isMethodDeclaration(root))
+      ? root.parameters[0]
+      : undefined;
+  const members = new Map<ts.Node, string>();
+  const rests: ts.Node[] = [];
+  if (parameter !== undefined && ts.isObjectBindingPattern(parameter.name)) {
+    for (const element of parameter.name.elements) {
       if (!ts.isIdentifier(element.name)) continue;
-      // A rest element is not a member named after its binding — see `isRest`.
       if (element.dotDotDotToken !== undefined) {
         rests.push(element);
         continue;
       }
       const member = element.propertyName ?? element.name;
-      if (ts.isIdentifier(member)) destructured.set(element.name.text, member.text);
+      if (ts.isIdentifier(member)) members.set(element, member.text);
     }
   }
+  const declarations = (id: ts.Node): readonly ts.Node[] => resolve(id)?.declarations ?? [];
   return {
-    isRest: (expression, resolve) =>
-      rests.length > 0 &&
-      ts.isIdentifier(expression) &&
-      rests.some((rest) => resolve(expression)?.declarations?.includes(rest) === true),
     is: (expression) =>
-      expression.kind === ts.SyntaxKind.ThisKeyword ||
-      (self !== undefined && ts.isIdentifier(expression) && expression.text === self),
-    destructured,
+      (expression.kind === ts.SyntaxKind.ThisKeyword && thisIsTheRoots(expression, root)) ||
+      (parameter !== undefined &&
+        ts.isIdentifier(parameter.name) &&
+        ts.isIdentifier(expression) &&
+        declarations(expression).includes(parameter)),
+    member: (id) => {
+      for (const declaration of declarations(id)) {
+        const member = members.get(declaration);
+        if (member !== undefined) return member;
+      }
+      return undefined;
+    },
+    isRest: (expression) =>
+      rests.length > 0 && ts.isIdentifier(expression) && declarations(expression).some((one) => rests.includes(one)),
   };
+}
+
+/** Whether a `this` written under `root` is the root's: no `function`, class or object method between. */
+function thisIsTheRoots(self: ts.Node, root: ts.Node): boolean {
+  for (let at = self.parent; at !== undefined && at !== root; at = at.parent) {
+    if (bindsThis(at)) return false;
+  }
+  return true;
 }
 
 /** Whether an identifier is a READ of a local, rather than where it is declared or a property name. */
@@ -157,4 +187,85 @@ export function isHandedOver(node: ts.Node): boolean {
   if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return false;
   const parent = node.parent;
   return (ts.isPropertyAssignment(parent) && parent.initializer === node) || ts.isShorthandPropertyAssignment(parent);
+}
+
+/**
+ * Every identifier or property access an assignment's left side writes, through any destructuring —
+ * `[a, this.b] = list`, `({ a, c: this.c } = cfg)`, `[a = 1] = list`.
+ */
+export function targetsOf(left: ts.Node, into: ts.Expression[]): void {
+  if (ts.isIdentifier(left) || ts.isPropertyAccessExpression(left)) into.push(left);
+  else if (ts.isParenthesizedExpression(left)) targetsOf(left.expression, into);
+  else if (ts.isArrayLiteralExpression(left)) for (const one of left.elements) targetsOf(one, into);
+  else if (ts.isObjectLiteralExpression(left)) {
+    for (const one of left.properties) {
+      if (ts.isShorthandPropertyAssignment(one)) into.push(one.name);
+      else if (ts.isPropertyAssignment(one)) targetsOf(one.initializer, into);
+      else if (ts.isSpreadAssignment(one)) targetsOf(one.expression, into);
+    }
+  } else if (ts.isSpreadElement(left)) targetsOf(left.expression, into);
+  else if (ts.isBinaryExpression(left) && left.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    targetsOf(left.left, into);
+  }
+}
+
+/** Whether a class member is `static` — its `this` is the class, not an instance. */
+export function isStatic(member: ts.Node): boolean {
+  return (
+    ts.canHaveModifiers(member) &&
+    ts.getModifiers(member)?.some((one) => one.kind === ts.SyntaxKind.StaticKeyword) === true
+  );
+}
+
+/**
+ * A node with a `this` of its own: a nested class, a `function`, a method or accessor of an object
+ * literal. Only an arrow keeps the `this` around it.
+ */
+export function bindsThis(node: ts.Node): boolean {
+  return (
+    ts.isClassDeclaration(node) ||
+    ts.isClassExpression(node) ||
+    ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ((ts.isMethodDeclaration(node) || ts.isAccessor(node)) && ts.isObjectLiteralExpression(node.parent))
+  );
+}
+
+/**
+ * Every target written under a node — an assignment of any operator (`??=` and `||=` are writes like any
+ * other), `++`/`--`, a `for…of` — through any pattern, with `this` kept bound if asked.
+ */
+export function writesUnder(root: ts.Node, keepThis: boolean, visit: (target: ts.Expression) => void): void {
+  (function walk(at: ts.Node): void {
+    if (keepThis && at !== root && bindsThis(at)) return;
+    const targets: ts.Expression[] = [];
+    if (
+      ts.isBinaryExpression(at) &&
+      at.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      at.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    ) {
+      targetsOf(at.left, targets);
+    } else if (
+      (ts.isPostfixUnaryExpression(at) || ts.isPrefixUnaryExpression(at)) &&
+      (at.operator === ts.SyntaxKind.PlusPlusToken || at.operator === ts.SyntaxKind.MinusMinusToken)
+    ) {
+      targetsOf(at.operand, targets);
+    } else if ((ts.isForOfStatement(at) || ts.isForInStatement(at)) && !ts.isVariableDeclarationList(at.initializer)) {
+      targetsOf(at.initializer, targets);
+    }
+    for (const target of targets) visit(target);
+    ts.forEachChild(at, walk);
+  })(root);
+}
+
+/** `(() => …)()` — a function called where it is written, through any parentheses TypeScript keeps. */
+export function invokedOnTheSpot(fn: ts.ArrowFunction | ts.FunctionExpression): boolean {
+  let at: ts.Node = fn;
+  while (at.parent !== undefined && ts.isParenthesizedExpression(at.parent)) at = at.parent;
+  return at.parent !== undefined && ts.isCallExpression(at.parent) && at.parent.expression === at;
+}
+
+/** Whether `inner` lies inside `outer` — the same file, and within its span. */
+export function contains(outer: ts.Node, inner: ts.Node): boolean {
+  return outer.getSourceFile() === inner.getSourceFile() && inner.pos >= outer.pos && inner.end <= outer.end;
 }

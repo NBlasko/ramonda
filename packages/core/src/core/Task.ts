@@ -3,8 +3,9 @@ import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
 import { errorHandler } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
-import { runComponentEffects } from "../reactivity/effect";
+import { queueComponentEffects } from "../reactivity/effect";
 import { runWatchProps } from "../helpers/watchProps";
+import { OWNED_PROPS_WALKS, PROPS_WALK, type OwnsItsProps } from "../helpers/constants";
 import { notifyComponentUpdate } from "../debug/devtoolsBridge";
 import {
   flushPostCommit,
@@ -12,7 +13,6 @@ import {
   hasPendingPostCommit,
   hasPendingUpdated,
   inACommit,
-  queuePostCommit,
   queueUpdated,
 } from "./commit";
 import { reportWriteAfterUnmount, reportOrphanedUpdate, isRunawayUpdate, startDrain } from "../debug/updateRules";
@@ -143,6 +143,15 @@ function insertTaskInQueue(component: BaseComponent<unknown>) {
   return oldLength;
 }
 
+/**
+ * Every hook of the component that reads its own props takes its value — see `PROPS_SOURCE`. Called where the
+ * component has rendered from what its state says: its update, and the end of its hydration.
+ */
+export function walkOwnedProps(component: BaseComponent<unknown>): void {
+  const owned = (component as { [OWNED_PROPS_WALKS]?: OwnsItsProps[] })[OWNED_PROPS_WALKS];
+  if (owned !== undefined) for (const hook of owned) hook[PROPS_WALK]();
+}
+
 function updateBuild(component: BaseComponent<unknown>) {
   if (component[INTERNAL_HOOKS]) {
     for (const update of component[INTERNAL_HOOKS]) {
@@ -154,6 +163,9 @@ function updateBuild(component: BaseComponent<unknown>) {
   // callback from scheduling a second pass, and lets its new value land in the
   // render below.
   runWatchProps(component);
+  // A hook that reads its own props takes its value here, after every write a `@watchProp` makes and before
+  // the render — see `PROPS_SOURCE`.
+  walkOwnedProps(component);
   componentRuntime.inBuildQueue = false;
 
   // Renders and reconciles its own block. The render lives in there rather than here because a
@@ -189,7 +201,7 @@ function updateBuild(component: BaseComponent<unknown>) {
   // own effect ran before the child had subscribed. `flushPostCommit` at the end
   // of the drain still runs everything within the same microtask, so nothing
   // moved except the order relative to children.
-  queuePostCommit(component, () => runComponentEffects(component));
+  queueComponentEffects(component);
 }
 
 /**

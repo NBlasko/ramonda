@@ -75,6 +75,8 @@ import { ariaThatContradictsTheTag } from "./aria-that-contradicts-the-tag";
 import { roleThatFightsTheTag } from "./role-that-fights-the-tag";
 import { liveRegionThatContradictsItsRole } from "./live-region-that-contradicts-its-role";
 import { arrowFields } from "./arrow-fields";
+import { methodWrittenOver } from "./method-written-over";
+import { hookUsedOutsideAField } from "./hook-used-outside-a-field";
 import { clockReadWhileRendering } from "./clock-read-while-rendering";
 import { refBuiltWhereItCannotBeKept } from "./ref-built-where-it-cannot-be-kept";
 import { stateWrittenWhileRendering } from "./state-written-while-rendering";
@@ -108,6 +110,7 @@ import { oneProviderPerComponent } from "./one-provider-per-component";
 import { lensPathThroughAGap } from "./lens-path-through-a-gap";
 import { unexposedEnvRead } from "./unexposed-env-read";
 import { rowReadsAPlainField } from "./row-reads-a-plain-field";
+import { rowComparesASharedValue } from "./row-compares-a-shared-value";
 import { serverEnvInSharedCode } from "./server-env-in-shared-code";
 
 export type {
@@ -251,6 +254,8 @@ export {
 } from "./live-region-that-contradicts-its-role";
 
 export { arrowFields, type ArrowFieldIssue } from "./arrow-fields";
+export { methodWrittenOver, type MethodWrittenOverIssue } from "./method-written-over";
+export { hookUsedOutsideAField, type HookUsedOutsideAFieldIssue } from "./hook-used-outside-a-field";
 export { asyncRender, type AsyncRenderIssue } from "./async-render";
 export { cachedReadOfAPlainField, type CachedReadOfAPlainFieldIssue } from "./cached-read-of-a-plain-field";
 export { watchOfAPropThatIsNotThere, type WatchOfAPropThatIsNotThereIssue } from "./watch-of-a-prop-that-is-not-there";
@@ -286,6 +291,10 @@ export { unexposedEnvRead, type UnexposedEnvReadIssue } from "./unexposed-env-re
 export { computeTakesNoArguments, type ComputeTakesNoArgumentsIssue } from "./compute-takes-no-arguments";
 export { markupHelperInRender, type MarkupHelperInRenderIssue } from "./markup-helper-in-render";
 export { rowReadsAPlainField, type RowReadsAPlainFieldIssue } from "./row-reads-a-plain-field";
+export {
+  rowComparesASharedValue,
+  type RowComparesASharedValueIssue,
+} from "./row-compares-a-shared-value";
 export { serverEnvInSharedCode, type ServerEnvInSharedCodeIssue } from "./server-env-in-shared-code";
 export { clientOnlyBecause, isServerOnly } from "./lifecycle-env";
 export { contextHalfOf, type ContextHalf } from "./context-pair";
@@ -315,6 +324,8 @@ export const CLASS_RULES = [
   clockReadWhileRendering,
   refBuiltWhereItCannotBeKept,
   cachedReadOfAPlainField,
+  methodWrittenOver,
+  hookUsedOutsideAField,
   arrowFields,
   browserUrl,
   domWrites,
@@ -346,6 +357,7 @@ export const MODULE_RULES = [
   resetTheModelDoesNotHear,
   unexposedEnvRead,
   rowReadsAPlainField,
+  rowComparesASharedValue,
   devGuardAsAnExpression,
   lensPathThroughAGap,
 ] as const;

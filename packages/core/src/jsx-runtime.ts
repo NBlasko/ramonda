@@ -96,3 +96,18 @@ export function Fragment(): never {
       "wanted the vnodes.",
   );
 }
+
+// What `@ramonda/build`'s JSX compiler writes for an element tree whose shape never changes — here, beside
+// `jsx`, because only the compiler calls it. See `core/block.ts`.
+export { template as __template, block as __block } from "./core/block";
+// What the writer `@ramonda/build` writes beside a template is written with — see `TemplateWriter` in
+// `core/block.ts`. Each writes one kind of hole as the description would have it written.
+export {
+  buildChild as __text,
+  writeChild as __retext,
+  buildChildren as __children,
+  writeChildren as __rechildren,
+  buildRuled as __ruled,
+  writeRuled as __reruled,
+} from "./core/block";
+export { writeAttribute as __attr, writeListener as __on } from "./core/Attribute";

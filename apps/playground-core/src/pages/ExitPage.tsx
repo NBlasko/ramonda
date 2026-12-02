@@ -1,4 +1,4 @@
-import { Component, list, memoized, mounted, state, Timeout } from "@ramonda/core";
+import { Active, Component, list, memoized, mounted, state, Timeout } from "@ramonda/core";
 import { type Card, ExitCard } from "../demos/ExitCard";
 import { ViewTransition } from "../demos/ViewTransition";
 
@@ -31,6 +31,7 @@ const make = (): Card => ({ id: next, label: `card ${next++}` });
 export class ExitPage extends Component {
   @state cards: Card[] = [make(), make(), make(), make()];
   @state leaving: number | null = null;
+  private selection = this.use(Active, () => ({ value: this.leaving }));
   @state readout = "nothing tried yet";
   @state log: string[] = [];
 
@@ -207,6 +208,21 @@ export class ExitPage extends Component {
     return () => this.removeWithUpdated(id);
   }
 
+  renderCard(card: Card) {
+    return (
+      <ExitCard
+        key={String(card.id)}
+        card={card}
+        leaving={this.selection.is(card.id)}
+        onRemove={this.removeNowFor(card.id)}
+        onRemoveAfterClass={this.removeAfterClassFor(card.id)}
+        onRemoveInTransition={this.removeInTransitionFor(card.id)}
+        onRemoveWithUpdated={this.removeWithUpdatedFor(card.id)}
+        say={this.say}
+      />
+    );
+  }
+
   render() {
     return (
       <section className="page">
@@ -225,20 +241,7 @@ export class ExitPage extends Component {
           </button>
         </p>
 
-        <ul className="exit-list">
-          {list(this.cards, (card) => (
-            <ExitCard
-              key={String(card.id)}
-              card={card}
-              leaving={this.leaving === card.id}
-              onRemove={this.removeNowFor(card.id)}
-              onRemoveAfterClass={this.removeAfterClassFor(card.id)}
-              onRemoveInTransition={this.removeInTransitionFor(card.id)}
-              onRemoveWithUpdated={this.removeWithUpdatedFor(card.id)}
-              say={this.say}
-            />
-          ))}
-        </ul>
+        <ul className="exit-list">{list(this.cards, this.renderCard)}</ul>
 
         <p className="exit-readout">{this.readout}</p>
 

@@ -1,5 +1,15 @@
 import type { EnhancedHTMLNode } from "../types/vdom";
-import { IS_SVG, KEY_SYM, STYLE_SYM, REF_SYM, BOOLEAN_ATTRIBUTES, keptInAProperty } from "../helpers/constants";
+import {
+  IS_SVG,
+  KEY_SYM,
+  STYLE_SYM,
+  REF_SYM,
+  BOOLEAN_ATTRIBUTES,
+  keptInAProperty,
+  ATTRIBUTE_OF_PROPERTY,
+  attributeWrittenBy,
+  eventTypeOf,
+} from "../helpers/constants";
 import { checkBooleanAttribute } from "../debug/booleanAttribute";
 import {
   INPUT_OWN_EVENTS,
@@ -13,8 +23,17 @@ import {
 import { queueBeforeTheMounts } from "./commit";
 type NodeAttributes = Record<string, any>;
 
+/**
+ * An attribute record this file builds itself, from a page or from holes: with no prototype, so an
+ * attribute named `__proto__`, `constructor` or `hasOwnProperty` is an entry like any other. A record an
+ * author built — the props of an element — is read by its own properties instead.
+ */
+export function record(): NodeAttributes {
+  return Object.create(null) as NodeAttributes;
+}
+
 /** What an element built this pass already carries: nothing. Read, never written. */
-const NONE: NodeAttributes = Object.freeze({});
+const NONE: NodeAttributes = Object.freeze(record());
 
 /**
  * What the diff wrote on an element last pass — the attributes it is compared with on the next.
@@ -80,6 +99,34 @@ export function applyChangesOnAttributes(
     writeDefaults(enhancedNode as unknown as HTMLInputElement, rawNextAttributes, onServer);
     if (!onServer) controlInput(enhancedNode as unknown as HTMLInputElement, rawNextAttributes);
   }
+}
+
+/**
+ * A compiled block's attribute holes, written. Only the names its holes give are this diff's — the
+ * template's own attributes are set where it was built, and read back from the page they would be taken
+ * away as attributes the render no longer gives. So where the element holds no record — the server's,
+ * being hydrated, or one whose last pass threw — the record it starts from is the page's value of each of
+ * those names: a value the page holds and the render does not is still taken away.
+ */
+export function writeHoleAttributes(
+  enhancedNode: ChildNode,
+  rawNextAttributes: NodeAttributes,
+  onServer = false,
+): void {
+  if ((enhancedNode as Written)[WRITTEN] === undefined) {
+    // Matched by the attribute each name writes: the page holds `readonly` where the hole says `readOnly`.
+    // A compiled element writes each attribute from one hole — one written twice is left to `jsx()`.
+    const svg = (enhancedNode as EnhancedHTMLNode)[IS_SVG] === true;
+    const holeOf = new Map<string, string>();
+    for (const name in rawNextAttributes) holeOf.set(attributeWrittenBy(name, svg), name);
+    const written: NodeAttributes = record();
+    for (const [name, value] of Object.entries(getAllFromNode(enhancedNode as EnhancedHTMLNode))) {
+      const hole = holeOf.get(attributeWrittenBy(name, svg));
+      if (hole !== undefined) written[hole] = value;
+    }
+    (enhancedNode as Written)[WRITTEN] = written;
+  }
+  applyChangesOnAttributes(enhancedNode, rawNextAttributes, onServer);
 }
 
 /**
@@ -209,7 +256,7 @@ function toDashed(name: string): string {
 function objectStyleToString(styleObject: Record<string, string>): string {
   let styleString = "";
   for (const key in styleObject) {
-    if (styleObject.hasOwnProperty(key)) {
+    if (Object.hasOwn(styleObject, key)) {
       const value = styleObject[key];
       // A declaration with no value is not a declaration; emitting `key:;` would
       // make the browser drop it, and on some engines the whole rule with it.
@@ -310,6 +357,13 @@ export function writeValue(enhancedNode: EnhancedHTMLNode, value: unknown, onSer
  * still ticked, a video still audible, a checkbox still mixed.
  */
 const PROPERTY_TRUTH = new Set(["checked", "muted", "indeterminate"]);
+
+/**
+ * The names `formPropertyDiverged` compares with the element itself — `value` and `PROPERTY_TRUTH`: a
+ * user moves them on the element, so they reach the attribute diff on every render, however equal their
+ * value is to the last one. A compiled block asks this of each attribute hole (`core/block.ts`).
+ */
+export const COMPARED_WITH_THE_ELEMENT: ReadonlySet<string> = new Set(["value", ...PROPERTY_TRUTH]);
 // `formPropertyDiverged` names the same three, as comparisons: it is asked of every equal attribute.
 
 function attachNextOnenhancedNode(
@@ -319,7 +373,7 @@ function attachNextOnenhancedNode(
   onServer: boolean,
 ) {
   for (const name in nextAttributes) {
-    if (!nextAttributes.hasOwnProperty(name)) continue;
+    if (!Object.hasOwn(nextAttributes, name)) continue;
     const nextAttribute = nextAttributes[name];
 
     if (isInvisibleOnScreen(nextAttribute, name)) {
@@ -456,38 +510,6 @@ function setNextOnenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, val
     return;
   }
 
-  if (name === "className") {
-    // On an SVG element `className` is a READ-ONLY SVGAnimatedString, so the
-    // assignment below throws "which has only a getter" and takes the whole
-    // render down. The attribute is `class` on both, and setting it works
-    // everywhere — the property is only used on HTML because it is faster.
-    if (enhancedNode[IS_SVG]) {
-      enhancedNode.setAttribute("class", value);
-    } else {
-      enhancedNode.className = value;
-    }
-    return;
-  }
-
-  /**
-   * The twin of `className`, and it was missing.
-   *
-   * `concepts/jsx` states the pair as one rule — "`class` and `for` are keywords in JavaScript, so
-   * JSX borrows the DOM property names instead: `className` and `htmlFor`" — and only half of it
-   * was implemented. Measured before this was written: `<label htmlFor="a">` rendered
-   * `htmlfor="a"` and `label.htmlFor` read `""`, because an HTML attribute is written through
-   * `setAttribute`, which lowercases the name and has no idea that `htmlfor` was meant to be `for`.
-   * The label was associated with nothing, in markup that typechecks and looks right.
-   *
-   * Written as the ATTRIBUTE rather than through the property, unlike `className` above: `for` is
-   * an attribute on `<label>` and `<output>` and nothing else, so the property does not exist to
-   * assign on the element somebody may have written it on by mistake.
-   */
-  if (name === "htmlFor") {
-    enhancedNode.setAttribute("for", value);
-    return;
-  }
-
   if (name === "key") {
     enhancedNode[KEY_SYM] = value;
     return;
@@ -530,38 +552,135 @@ function setNextOnenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, val
     return;
   }
 
-  if (enhancedNode[IS_SVG]) {
-    enhancedNode.setAttributeNS(null, name, value);
+  putAttribute(enhancedNode, name, value, enhancedNode[IS_SVG] === true);
+}
 
+/**
+ * An attribute that is a string to set — every name with no rule of its own above — written. What the
+ * attribute diff writes for such a name, and what a compiled template's writer writes for one directly
+ * (see `writeAttribute`), so the two cannot disagree about a name.
+ */
+function putAttribute(element: EnhancedHTMLNode, name: string, value: any, svg: boolean): void {
+  if (name === "className") {
+    // On an SVG element `className` is a READ-ONLY SVGAnimatedString, so the
+    // assignment below throws "which has only a getter" and takes the whole
+    // render down. The attribute is `class` on both, and setting it works
+    // everywhere — the property is only used on HTML because it is faster.
+    if (svg) element.setAttribute("class", value);
+    else element.className = value;
     return;
   }
 
-  enhancedNode.setAttribute(name, value);
+  /**
+   * The twin of `className`, and it was missing.
+   *
+   * `concepts/jsx` states the pair as one rule — "`class` and `for` are keywords in JavaScript, so
+   * JSX borrows the DOM property names instead: `className` and `htmlFor`" — and only half of it
+   * was implemented. Measured before this was written: `<label htmlFor="a">` rendered
+   * `htmlfor="a"` and `label.htmlFor` read `""`, because an HTML attribute is written through
+   * `setAttribute`, which lowercases the name and has no idea that `htmlfor` was meant to be `for`.
+   * The label was associated with nothing, in markup that typechecks and looks right.
+   *
+   * Written as the ATTRIBUTE rather than through the property, unlike `className` above: `for` is
+   * an attribute on `<label>` and `<output>` and nothing else, so the property does not exist to
+   * assign on the element somebody may have written it on by mistake.
+   */
+  if (name === "htmlFor") {
+    element.setAttribute("for", value);
+    return;
+  }
+
+  if (svg) {
+    element.setAttributeNS(null, name, value);
+    return;
+  }
+
+  element.setAttribute(name, value);
 }
 
-/** The DOM's name for each attribute the JSX spells differently — read back the way it was written. */
-const ALIASED_BACK: Readonly<Record<string, string>> = { class: "className", for: "htmlFor" };
+/** The removing half of {@link putAttribute}: the attribute a name writes, taken away. */
+function takeAttribute(element: EnhancedHTMLNode, name: string, svg: boolean): void {
+  if (name === "className") {
+    // The DOM attribute is `class`; removing "className" would be a no-op.
+    element.removeAttribute("class");
+    return;
+  }
+  if (name === "htmlFor") {
+    // Same again: the DOM attribute is `for`.
+    element.removeAttribute("for");
+    return;
+  }
+  if (svg) {
+    element.removeAttributeNS(null, name);
+    return;
+  }
+  element.removeAttribute(name);
+}
+
+/**
+ * One attribute of a compiled template, written by the template's writer: a name with no rule of its own
+ * (see `RULED_NAMES` in `@ramonda/build`), on an element that has none (`RULED_ELEMENTS`), so nothing
+ * about it is kept but the value the writer last wrote — `previous`, `undefined` on a build. What the
+ * attribute diff does for that one name, by the same tests: a value invisible on screen takes it away,
+ * an equal one is left, one that may have changed in place is written again.
+ */
+export function writeAttribute(element: Element, name: string, next: unknown, previous: unknown, svg: boolean): void {
+  if (isInvisibleOnScreen(next, name)) {
+    if (!isInvisibleOnScreen(previous, name)) takeAttribute(element as EnhancedHTMLNode, name, svg);
+    return;
+  }
+  if (attributesEqual(next, previous) && !changedInPlace(name, next)) return;
+  if (__DEV__) checkBooleanAttribute(element.nodeName, name, next);
+  putAttribute(element as EnhancedHTMLNode, name, next === true && isBooleanAttribute(name) ? "" : next, svg);
+}
+
+/**
+ * A listener of a compiled template, written by its writer — on an element whose events have no rules of
+ * their own (not an `<input>`, see `INPUT_OWN_EVENTS`); `type` is the event its name gives (`eventTypeOf`),
+ * worked out where the template was compiled. Nothing is kept on the element: `previous` is the listener
+ * the writer added last.
+ *
+ * The new one is added BEFORE the old one goes, so a value the DOM refuses throws with the old listener
+ * still in place — and the writer's record says so (see `applyBlock`). Either order leaves the new
+ * listener behind every other one of its type.
+ */
+export function writeListener(
+  element: Element,
+  type: string,
+  next: unknown,
+  previous: unknown,
+  onServer: boolean,
+): void {
+  if (onServer || next === previous) return;
+  if (!isInvisibleOnScreen(next, "on")) element.addEventListener(type, next as EventListener);
+  if (!isInvisibleOnScreen(previous, "on")) element.removeEventListener(type, previous as EventListener);
+}
+
+/** Whether `element` holds a record of what the attribute diff wrote — none after a pass that threw. */
+export function holdsARecord(element: Element): boolean {
+  return (element as Written)[WRITTEN] !== undefined;
+}
+
+/** Lets go of `element`'s record, so the next pass reads the page: what a pass that threw leaves. */
+export function forgetRecord(element: Element): void {
+  (element as Written)[WRITTEN] = undefined;
+}
+
+/**
+ * The DOM's name for each attribute the JSX spells differently — read back the way it was written. With no
+ * prototype, as `ATTRIBUTE_OF_PROPERTY` has none: a page's attribute may be named `constructor`.
+ */
+const ALIASED_BACK: Readonly<Record<string, string>> = Object.assign(
+  Object.create(null) as Record<string, string>,
+  Object.fromEntries(Object.entries(ATTRIBUTE_OF_PROPERTY).map(([property, attribute]) => [attribute, property])),
+);
 
 function removeByQualifiedName(enhancedNode: EnhancedHTMLNode, name: string) {
   if (name === "key") {
     enhancedNode[KEY_SYM] = undefined;
     return;
   }
-  if (name === "className") {
-    // The DOM attribute is `class`; removing "className" would be a no-op.
-    enhancedNode.removeAttribute("class");
-    return;
-  }
-  if (name === "htmlFor") {
-    // Same again: the DOM attribute is `for`.
-    enhancedNode.removeAttribute("for");
-    return;
-  }
-  if (enhancedNode[IS_SVG]) {
-    enhancedNode.removeAttributeNS(null, name);
-    return;
-  }
-  enhancedNode.removeAttribute(name);
+  takeAttribute(enhancedNode, name, enhancedNode[IS_SVG] === true);
 }
 
 function getPreviousFromenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, value: any) {
@@ -620,7 +739,7 @@ function formPropertyDiverged(enhancedNode: EnhancedHTMLNode, name: string, next
 }
 
 function getAllFromNode(enhancedNode: EnhancedHTMLNode): Record<string, any> {
-  const nodeAttributes: Record<string, any> = {};
+  const nodeAttributes: Record<string, any> = record();
 
   /**
    * Handed back under the name the JSX WROTE, which is why `_listeners` is keyed by it.
@@ -652,30 +771,14 @@ function getAllFromNode(enhancedNode: EnhancedHTMLNode): Record<string, any> {
   return nodeAttributes;
 }
 
-/**
- * The event type an `on…` attribute names.
- *
- * Two spellings, and the second exists because the first cannot express every event. `onclick` is
- * the DOM's own name with `on` in front, lowercased — which is exact, because every one of the 107
- * event types in the DOM's element maps is already all-lowercase, so lowercasing can never corrupt
- * one. Measured, all of them.
- *
- * `on:` hands the rest through UNTOUCHED, for a name the first form cannot reach: a custom event
- * with a dash or a capital in it. `<x-thing on:my-event={…} />` listens for `my-event`, because
- * `onmy-event` reads as a typo and `on-my-event` used to attach to `-my-event` — a listener for an
- * event nothing dispatches, which is the fault this closes.
- */
-function eventTypeOf(name: string): string {
-  return name.startsWith("on:") ? name.slice(3) : name.substring(2).toLowerCase();
-}
-
 function removePreviousFromenhancedNode(
   enhancedNode: EnhancedHTMLNode,
   previousAttributes: NodeAttributes,
   nextAttributes: NodeAttributes,
 ) {
   for (const name in previousAttributes) {
-    const nextAttribute = nextAttributes[name];
+    // Its own: a page's attribute may be named `constructor`, which every object answers otherwise.
+    const nextAttribute = Object.hasOwn(nextAttributes, name) ? nextAttributes[name] : undefined;
 
     if (!isInvisibleOnScreen(nextAttribute, name)) continue;
     // Nothing was written for it last pass either — a record keeps a name it held as `undefined` or
@@ -704,6 +807,27 @@ function removePreviousFromenhancedNode(
       removeByQualifiedName(enhancedNode, name);
     }
   }
+}
+
+/**
+ * Takes away what only the server wrote on an element a compiled block adopts — an attribute `next` does
+ * not name, the exposed request's stamp among them — by the attribute diff's own removal, which keeps
+ * what it keeps: an attribute a default holds (see {@link heldAsADefault}).
+ *
+ * What `next` names is matched folded on an HTML element, where the parser folded the page's names, and
+ * as written on an SVG one, where it did not: a block writes its baked attributes once, so one the diff
+ * took away for its spelling would not come back.
+ */
+export function dropServerOnly(element: Element, next: NodeAttributes, svg: boolean): void {
+  const named = new Set<string>();
+  for (const name in next) named.add(attributeWrittenBy(name, svg));
+  const page: NodeAttributes = record();
+  for (const attribute of Array.from(element.attributes)) {
+    if (!named.has(attributeWrittenBy(attribute.name, svg))) {
+      page[ALIASED_BACK[attribute.name] ?? attribute.name] = attribute.value;
+    }
+  }
+  removePreviousFromenhancedNode(element as unknown as EnhancedHTMLNode, page, next);
 }
 
 /**
@@ -776,7 +900,7 @@ function isPrimitive(val: unknown): boolean {
  */
 // A `ref` is an object too, and is applied on every pass on its own account — see
 // `getPreviousFromenhancedNode`.
-function changedInPlace(name: string, next: unknown): boolean {
+export function changedInPlace(name: string, next: unknown): boolean {
   // `null` never reaches here: the loop skips a value invisible on screen first.
   return typeof next === "object" && !name.startsWith("on");
 }

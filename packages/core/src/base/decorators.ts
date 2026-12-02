@@ -1,12 +1,13 @@
 import { attach, detach, STATE_KEYS, PERSIST_KEYS, INITIAL_PRIMITIVES } from "../helpers/constants";
 import { reportNonSerializableState } from "../debug/serializableState";
+import { labelState } from "../debug/stateLabels";
 import { createId } from "../helpers/createId";
 import { className, displayName } from "../helpers/utils";
 import type { Effect } from "../reactivity/effect";
 import { State } from "../reactivity/State";
 import { trackerContainer, trackDependency } from "../reactivity/tracker";
 import type { LifecycleEnv } from "../types/vdom";
-import { type Runtime, type ComponentRuntime, GLOBAL_RUNTIME, COMPONENT_RUNTIME } from "../core/runtime";
+import { type Runtime, type ComponentRuntime, GLOBAL_RUNTIME, COMPONENT_RUNTIME, addTo } from "../core/runtime";
 import { diagnose } from "../debug/diagnostics";
 import { markCachedRender } from "../debug/cachedRender";
 import { reportFault } from "../debug/fault";
@@ -101,7 +102,7 @@ function attachEffect(
     mutated: new Set<State<unknown>>(),
   };
 
-  instance[GLOBAL_RUNTIME].effects.push(newEffect);
+  addTo(instance[GLOBAL_RUNTIME], "effects", newEffect);
 }
 
 // --- Building your own subscription decorators -----------------------------
@@ -262,11 +263,8 @@ export function state(_value: unknown, context: EnhancedClassFieldDecoratorConte
     // "through the constructor" case. Later writes are checked in the setter below.
     if (__DEV__) reportNonSerializableState(initialValue, contextName, owner);
 
-    const state = new State(initialValue, {
-      listener: { id: runtime.id, onChange: runtime.reBuild },
-      metaData: contextName,
-      owner,
-    });
+    const state = State.heardBy(initialValue, runtime.id, runtime);
+    if (__DEV__) labelState(state, contextName, owner);
 
     // Register as serializable state (used by hydration) — always, not dev-only.
     // The cast names the ONE property being written rather than opening the whole instance:
@@ -382,7 +380,7 @@ export function updated(value: (...args: never[]) => void, context: EnhancedClas
   ensureStringContextName(context.name, "updated");
 
   context.addInitializer(function (this) {
-    this[GLOBAL_RUNTIME].updates.push(() => value.call(this));
+    addTo(this[GLOBAL_RUNTIME], "updates", () => value.call(this));
   });
 }
 
@@ -561,7 +559,7 @@ export function deferHydration(value: (...args: never[]) => unknown, context: En
   ensureStringContextName(context.name, "deferHydration");
 
   context.addInitializer(function (this) {
-    this[GLOBAL_RUNTIME].deferHydrations.push(() => value.call(this));
+    addTo(this[GLOBAL_RUNTIME], "deferHydrations", () => value.call(this));
   });
 }
 
@@ -658,7 +656,7 @@ function createLifecycleDecorator(phase: LifecyclePhase, decoratorName: string) 
     context.addInitializer(function (this) {
       const bound = this[contextName].bind(this);
       const self = this;
-      this[GLOBAL_RUNTIME][phase].push({
+      addTo(this[GLOBAL_RUNTIME], phase, {
         id: createId(),
         // Wrapped rather than called raw, so a promise that rejects says so. The wrapper returns
         // whatever the method returned — including the promise itself — so every caller behaves
@@ -826,7 +824,7 @@ export function watchProp<
     }
     const contextName = ensureStringContextName(context.name, "watchProp");
     context.addInitializer(function (this) {
-      this[GLOBAL_RUNTIME].watchProps.push({
+      addTo(this[GLOBAL_RUNTIME], "watchProps", {
         id: createId(),
         selectors: selectors as readonly ((props: unknown) => unknown)[],
         cb: this[contextName].bind(this),
@@ -863,8 +861,10 @@ function buildKey(args: unknown[]): string | undefined {
     const arg = args[i];
     const typeofArg = typeof arg;
     if (typeofArg !== "string" && typeofArg !== "number" && typeofArg !== "boolean") return undefined;
-    if (i > 0) key += "|";
-    key += `${typeofArg[0]}:${String(arg)}`;
+    // Each argument with its length in front, so no text an argument holds can pass for the edge between
+    // two: with a separator, `("a|s:b", "c")` and `("a", "b|s:c")` built one key and shared one handler.
+    const text = String(arg);
+    key += `${typeofArg[0]}${text.length}:${text}`;
   }
   return key;
 }
@@ -879,6 +879,19 @@ function describeUnkeyableArgs(args: unknown[]): string {
     })
     .map(({ arg, index }) => `#${index + 1} (${arg === null ? "null" : typeof arg})`);
   return bad.join(", ");
+}
+
+/**
+ * What a `@memoized` builder read, recorded while it runs. The set is made when it reads its first signal: a
+ * handler factory — `select(id)` returning `() => …` — reads none, and made a set, a tracker and a closure for
+ * each row it was asked for.
+ */
+class Reads {
+  deps: Set<State<unknown>> | undefined = undefined;
+
+  addDep(state: State<unknown>): void {
+    (this.deps ??= new Set()).add(state);
+  }
 }
 
 /**
@@ -925,7 +938,25 @@ interface MemoEntry {
   listenerId?: number;
 }
 
-const memoMap = new WeakMap<object, Map<string, MemoEntry>>();
+/**
+ * One instance's cache: a table per decorated method (`member`), each split by how its key is made. A call
+ * with ONE string, number or boolean is looked up by that value itself — a `Map` tells `5` from `"5"` as
+ * the built key did, and the commonest call, `this.select(row.id)` once per row per render, builds no
+ * string to find a handler that is already there. Any other call is keyed by `buildKey`'s string, in a
+ * table of its own, so a single string argument can never meet a built key.
+ */
+interface MemberCache {
+  one: Map<unknown, MemoEntry>;
+  many: Map<string, MemoEntry>;
+}
+type InstanceCache = Map<number, MemberCache>;
+
+const memoMap = new WeakMap<object, InstanceCache>();
+
+function isKeyValue(arg: unknown): boolean {
+  const t = typeof arg;
+  return t === "string" || t === "number" || t === "boolean";
+}
 
 /**
  * Lets go of an entry's subscriptions.
@@ -941,14 +972,21 @@ function releaseMemoEntry(entry: MemoEntry): void {
   entry.deps.clear();
 }
 
-const cleanUp = (instanceMap: Map<string, MemoEntry>) => {
-  for (const [key, entry] of instanceMap.entries()) {
+function sweepTable<K>(table: Map<K, MemoEntry>): void {
+  for (const [key, entry] of table) {
     if (entry.used) {
       entry.used = false;
     } else {
       releaseMemoEntry(entry);
-      instanceMap.delete(key);
+      table.delete(key);
     }
+  }
+}
+
+const cleanUp = (instanceMap: InstanceCache) => {
+  for (const member of instanceMap.values()) {
+    sweepTable(member.one);
+    sweepTable(member.many);
   }
 };
 
@@ -989,7 +1027,7 @@ export function memoized<T extends (...args: any[]) => any>(
      * and `remove(id)`: every row re-rendered on every select.
      */
     if (memoMap.has(this)) return;
-    const instanceMap = new Map<string, MemoEntry>();
+    const instanceMap: InstanceCache = new Map();
     memoMap.set(this, instanceMap);
 
     attachEffect(this, () => cleanUp(instanceMap), true);
@@ -1004,14 +1042,18 @@ export function memoized<T extends (...args: any[]) => any>(
      * and it keeps firing for a handler nobody can reach. `@compute`, the props cache and the context
      * consumer all register the same way, and `releaseMemoEntry`'s own comment says why.
      */
-    this[GLOBAL_RUNTIME].clearReactives.push(() => {
-      for (const entry of instanceMap.values()) releaseMemoEntry(entry);
+    addTo(this[GLOBAL_RUNTIME], "clearReactives", () => {
+      for (const member of instanceMap.values()) {
+        for (const entry of member.one.values()) releaseMemoEntry(entry);
+        for (const entry of member.many.values()) releaseMemoEntry(entry);
+      }
       instanceMap.clear();
     });
   });
 
   return function (this: any, ...args: any[]) {
-    const key = buildKey(args);
+    const single = args.length === 1 && isKeyValue(args[0]);
+    const key: unknown = single ? args[0] : buildKey(args);
 
     if (key === undefined) {
       /**
@@ -1083,12 +1125,17 @@ export function memoized<T extends (...args: any[]) => any>(
      * symbols with the same description render as one string, and two symbol-named methods collided
      * again — the same fault, one shape over.
      *
-     * A `\u0000` separator rather than `:` or `|`, because `buildKey` puts a caller's own string
-     * straight into the key and a separator a caller can type is a separator a caller can forge.
+     * A table per member, so two members' keys never meet whatever a caller's strings spell — see
+     * `MemberCache`.
      */
-    const scoped = `${member}\u0000${key}`;
     const instanceMap = memoMap.get(this)!;
-    let entry = instanceMap.get(scoped);
+    let tables = instanceMap.get(member);
+    if (tables === undefined) {
+      tables = { one: new Map(), many: new Map() };
+      instanceMap.set(member, tables);
+    }
+    const table: Map<unknown, MemoEntry> = single ? tables.one : tables.many;
+    let entry = table.get(key);
 
     if (entry) {
       entry.used = true;
@@ -1111,19 +1158,15 @@ export function memoized<T extends (...args: any[]) => any>(
        * The collector is a local rather than the entry, because the entry does not exist yet; it is
        * moved onto the entry below, and only if anything was actually read.
        */
-      const collected = new Set<State<unknown>>();
+      const reads = new Reads();
       const previousTracker = trackerContainer.current;
       // Collect only. Forwarding happens on the way out, once the tracker is restored and the deps are
       // known — see the block before `return entry.fn`, and `@compute`'s getter, which does the same.
-      trackerContainer.current = {
-        addDep(state: State<unknown>) {
-          collected.add(state);
-        },
-      };
+      trackerContainer.current = reads;
 
       let fn: unknown;
       try {
-        fn = originalMethod.call(this, ...args);
+        fn = single ? originalMethod.call(this, args[0]) : originalMethod.call(this, ...args);
       } finally {
         // Restored rather than nulled: a handler may be built from inside a render, a `@compute` or a
         // list row, and that tracker still has reads to collect after this returns.
@@ -1133,9 +1176,10 @@ export function memoized<T extends (...args: any[]) => any>(
 
       const fresh: MemoEntry = { fn: fn as (...a: any[]) => any, used: true };
       entry = fresh;
-      instanceMap.set(scoped, fresh);
+      table.set(key, fresh);
 
-      if (collected.size > 0) {
+      const collected = reads.deps;
+      if (collected !== undefined) {
         const listenerId = createId();
         fresh.deps = collected;
         fresh.listenerId = listenerId;
@@ -1147,9 +1191,9 @@ export function memoized<T extends (...args: any[]) => any>(
         const invalidate = (): void => {
           // Only if this entry is still the one under that key. A later build for the same key
           // replaced it, and dropping the replacement would throw away a handler this never watched.
-          if (instanceMap.get(scoped) !== fresh) return;
+          if (table.get(key) !== fresh) return;
           releaseMemoEntry(fresh);
-          instanceMap.delete(scoped);
+          table.delete(key);
         };
         for (const dep of collected) dep[attach]({ id: listenerId, onChange: invalidate });
       }
@@ -1754,7 +1798,7 @@ export function compute<T, R>(
     );
 
     // Cleanup when the component is destroyed.
-    runtime.clearReactives.push(() => {
+    addTo(runtime, "clearReactives", () => {
       for (const dep of cache.deps) {
         dep[detach](internalId);
       }
