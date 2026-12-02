@@ -16,6 +16,17 @@ const CORE = join(SRC, "..", "..", "core", "src");
 let root: string;
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+/**
+ * The files every program here shares — `lib.d.ts`, this package's source and core's — parsed ONCE.
+ *
+ * Each question builds a whole program, and each program used to parse all of them again: six tests
+ * took 6.8 s on an idle machine and 217 s on a loaded CI runner, where the first one, which also
+ * warms everything up, passed the 60 s a test is allowed. A program's checker cannot be shared, but
+ * a parsed file can, as long as nothing writes to it — and only the test's own files, under `root`,
+ * are written.
+ */
+const shared = new Map<string, ts.SourceFile>();
+
 /** The errors a program of these files has, as `file: message` lines. */
 function errorsOf(files: Record<string, string>): string[] {
   root = mkdtempSync(join(tmpdir(), "ramonda-register-"));
@@ -23,27 +34,39 @@ function errorsOf(files: Record<string, string>): string[] {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);
   }
+  const options: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ESNext,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+    jsx: ts.JsxEmit.ReactJSX,
+    jsxImportSource: "@ramonda/core",
+    baseUrl: root,
+    paths: {
+      "@ramonda/router": [join(SRC, "index.ts")],
+      "@ramonda/core": [join(CORE, "index.ts")],
+      "@ramonda/core/jsx-runtime": [join(CORE, "jsx-runtime.ts")],
+      "@ramonda/core/jsx-dev-runtime": [join(CORE, "jsx-dev-runtime.ts")],
+    },
+  };
+  const host = ts.createCompilerHost(options);
+  const read = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, language, onError, fresh) => {
+    if (fileName.startsWith(root)) return read(fileName, language, onError, fresh);
+    const known = shared.get(fileName);
+    if (known !== undefined) return known;
+    const parsed = read(fileName, language, onError, fresh);
+    if (parsed !== undefined) shared.set(fileName, parsed);
+    return parsed;
+  };
   const program = ts.createProgram(
     Object.keys(files)
       .filter((name) => !name.startsWith("node_modules/"))
       .map((name) => join(root, name)),
-    {
-      target: ts.ScriptTarget.ESNext,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      strict: true,
-      noEmit: true,
-      skipLibCheck: true,
-      jsx: ts.JsxEmit.ReactJSX,
-      jsxImportSource: "@ramonda/core",
-      baseUrl: root,
-      paths: {
-        "@ramonda/router": [join(SRC, "index.ts")],
-        "@ramonda/core": [join(CORE, "index.ts")],
-        "@ramonda/core/jsx-runtime": [join(CORE, "jsx-runtime.ts")],
-        "@ramonda/core/jsx-dev-runtime": [join(CORE, "jsx-dev-runtime.ts")],
-      },
-    },
+    options,
+    host,
   );
   return ts
     .getPreEmitDiagnostics(program)
@@ -65,7 +88,16 @@ const REGISTER = `declare module "@ramonda/router" {
 }
 `;
 
-describe("a table registered once", () => {
+/**
+ * A whole program type-checked per test is CPU, and a loaded runner divides CPU. Measured: 0.5–1.0 s a
+ * test on an idle machine, 25–61 s on CI inside `turbo run test` — the first, which warms TypeScript
+ * up, passed the repository's 60 s and failed a run nothing had broken. Sharing the parsed files took
+ * a quarter off; the checker cannot be shared. So these get three times the worst seen, which still
+ * calls a program that never finishes hung.
+ */
+const PER_PROGRAM = 180_000;
+
+describe("a table registered once", { timeout: PER_PROGRAM }, () => {
   /**
    * Measured before the default was chosen: a default of the loose table accepted every href
    * SILENTLY and broke `params()` to `never`, so a forgotten registration looked exactly like a
