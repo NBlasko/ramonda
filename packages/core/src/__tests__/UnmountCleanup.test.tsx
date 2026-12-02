@@ -656,4 +656,45 @@ describe("the order @destroyed runs in when a tree goes", () => {
     await settled();
     expect(order).toEqual(["tip 1", "tip 2"]);
   });
+
+  test("and one mounted into a plain element app code kept from an earlier pass goes too", async () => {
+    const order: string[] = [];
+    let made = 0;
+    class Tip extends Component {
+      readonly id = ++made;
+      @destroyed
+      gone() {
+        order.push(`tip ${this.id}`);
+      }
+      render() {
+        return <em>tip</em>;
+      }
+    }
+    class Page extends Component {
+      @state shown = true;
+      box = createRef<HTMLDivElement>();
+      render() {
+        return <main>{this.shown ? <div ref={this.box} /> : <p />}</main>;
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    const settled = async () => {
+      await app.settle();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    await settled();
+    // Taken out by itself: no region holds it, and nothing walks it after.
+    const kept = app.instance.box.current as HTMLDivElement;
+    bootstrap(<Tip />, kept);
+    app.instance.shown = false;
+    await settled();
+    app.instance.shown = true;
+    await settled();
+    (app.instance.box.current as HTMLDivElement).appendChild(kept);
+    kept.textContent = "";
+    bootstrap(<Tip />, kept);
+    app.instance.shown = false;
+    await settled();
+    expect(order).toEqual(["tip 1", "tip 2"]);
+  });
 });
