@@ -11,6 +11,7 @@ import { type AnyRule, failingRules, RULES } from "./rules";
 import { filesOf, splitOf } from "./split";
 import { OPTIONS } from "./cliOptions";
 import { moduleTable } from "./moduleTable";
+import { CannotWeigh } from "./moduleWeight";
 import { docs, explain } from "./docsCommand";
 import { type AnyGraphReport, GRAPH_REPORTS } from "./graphReports";
 import { printJson } from "./jsonReport";
@@ -242,7 +243,17 @@ if (diffAgainst && !existsSync(resolve(diffAgainst))) {
   process.exit(2);
 }
 
-const result = analyzeProject(tsconfig, { weigh: wantsModules });
+const result = (() => {
+  try {
+    return analyzeProject(tsconfig, { weigh: wantsModules });
+  } catch (error) {
+    // `--modules` on a TypeScript whose checker does not count: the project cannot be weighed, which is
+    // 2 like any project that cannot be read — 1 would say a rule found something, and none did.
+    if (!(error instanceof CannotWeigh)) throw error;
+    console.error(`${TAG} ${error.message}`);
+    process.exit(2);
+  }
+})();
 // The faults the graph answers are read through `GRAPH_REPORTS`, not here.
 const { findings, annotated, counts, graph, notes } = result;
 

@@ -20,6 +20,12 @@ export interface ModuleWeight {
   importedBy: number;
 }
 
+/**
+ * This TypeScript cannot be weighed with — its checker does not count. Its own class, so the command
+ * line can tell it from a fault in itself and answer with 2, as for any project it cannot read.
+ */
+export class CannotWeigh extends Error {}
+
 /** The app's row: everything in `src/` outside a module, a file in no module among it. */
 export const APP = "(app)";
 
@@ -60,7 +66,9 @@ export function moduleWeight(program: ts.Program, map: ModuleMap): ModuleWeight[
     if (!counted(edge.from)) continue;
     const from = nameOf(edge.from);
     const to = nameOf(edge.to);
-    if (from === undefined || to === undefined || from === to || from === APP || to === APP) continue;
+    // The app's row counts the modules it imports too; nothing counts the app as imported — it is not
+    // a module, and a module importing it is `module-imports-the-app`.
+    if (from === undefined || to === undefined || from === to || to === APP) continue;
     importsOf.set(from, (importsOf.get(from) ?? new Set()).add(to));
   }
 
@@ -92,7 +100,7 @@ export function moduleWeight(program: ts.Program, map: ModuleMap): ModuleWeight[
       instantiations: counter().instantiations - instantiations,
       check: 0,
       imports: importsOf.get(name)?.size ?? 0,
-      importedBy: [...importsOf.values()].filter((to) => to.has(name)).length,
+      importedBy: [...importsOf].filter(([from, to]) => from !== APP && to.has(name)).length,
     });
   }
 
@@ -114,7 +122,7 @@ function countsOf(checker: ts.TypeChecker): () => { types: number; instantiation
   };
   const { getTypeCount, getInstantiationCount } = counting;
   if (typeof getTypeCount !== "function" || typeof getInstantiationCount !== "function") {
-    throw new Error(
+    throw new CannotWeigh(
       "This TypeScript's checker does not count the types it creates (`getTypeCount`, " +
         "`getInstantiationCount`), so module weight cannot be measured with it.",
     );

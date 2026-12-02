@@ -20,8 +20,8 @@ Per module, plus one row for the app:
 | files | the module's own files (tests are not counted, as they are not judged) |
 | lines | their lines |
 | check | its share of the type check's work, in % — see below |
-| imports | how many other modules it imports |
-| imported by | how many other modules import it |
+| imports | how many modules it imports — the app's row too |
+| imported by | how many other modules import it — not the app, which is not a module |
 
 ### The share of the type check
 
@@ -50,6 +50,12 @@ not counted — an earlier draft of this table counted them by mistake):
   it builds on, which is what a package built after its dependencies would pay. Reversing the file
   order inside each module then moved one count, the app's instantiations, by 1.5%; sorted by path,
   nothing moves.
+
+**What one program cannot split.** All modules share one checker, so a type from a LIBRARY — a generic of
+`@ramonda/core`, say — is created by the first module that uses it, and the modules after it get it
+free. A package built on its own would pay for it again. So a module early in the order can look
+heavier, and one late lighter, than each would alone; checking each module in a program
+of its own would remove it, at the cost of a program per module.
 
 The modules have no cycle (`modules-in-a-cycle` fails the run), so the dependency order exists. If one
 is ignored while being fixed, the modules of that cycle are checked by name.
@@ -84,16 +90,19 @@ gone, and the share meaningless.
 
 ## Where it is shown
 
-- `ramonda-check --modules` prints the table after the run's own output, heaviest first by check share.
-  The run still fails or passes on its reports alone.
+- `ramonda-check --modules` prints the table before the verdict, heaviest first by check share, so the
+  run's last line is still its verdict. The run still fails or passes on its reports alone.
+- A TypeScript whose checker does not count is refused with a sentence and exit code 2, as for any
+  project the run cannot read.
 - `--json` with `--modules` adds a `modules` field: the same rows, with the raw counts beside the
   shares.
 - Only where `src/modules/` exists; otherwise `--modules` says there are none and why.
 
 ## Questions, decided
 
-1. **DECIDED: types plus instantiations.** Instantiations
-   dominate in generic code (`pages`), types in plain code (`domain`); either alone would hide one kind.
+1. **DECIDED: types plus instantiations.** Instantiations are most of the work in generic code
+   (`pages`: 58419 against 7948 types) and about half of it in plain code (`domain`: 2279 against
+   2063); in `ui`, nearly all of it is types. Either alone would hide one kind.
 2. **DECIDED: no line in the default run.** The default run stays about faults, and the measure
    costs a type check.
 3. **DECIDED: not in the MCP server's `check_project` yet** — add it once the table has been used on

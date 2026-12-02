@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { analyzeProgram, analyzeProject } from "../analyze";
 import { moduleMap } from "../modules";
-import { moduleWeight } from "../moduleWeight";
+import { CannotWeigh, moduleWeight } from "../moduleWeight";
 
 /**
  * How much each module weighs (`DESIGN-module-weight.md`, build step 1): its files, its lines, its
@@ -26,6 +26,11 @@ const weigh = (reversed = false) => {
 };
 
 describe("module weight", () => {
+  /**
+   * `imports` counts the modules a row imports — the app's row too, which imports `heavy` and `light`;
+   * it once said 0 there, which no reading of the column makes true. `importedBy` counts modules only:
+   * the app is not a module, and a module importing the app is a fault reported elsewhere.
+   */
   test("size, and who imports whom — a module's private files with it, tests and outside src not at all", () => {
     expect(
       weigh().map(({ name, files, lines, imports, importedBy }) => ({ name, files, lines, imports, importedBy })),
@@ -62,7 +67,7 @@ describe("module weight", () => {
         {
           "files": 1,
           "importedBy": 0,
-          "imports": 0,
+          "imports": 2,
           "lines": 4,
           "name": "(app)",
         },
@@ -140,6 +145,10 @@ describe("module weight", () => {
         key === "getTypeChecker" ? () => ({ ...real, getTypeCount: undefined }) : Reflect.get(target, key, target),
     });
     expect(() => moduleWeight(without, moduleMap(program))).toThrow(/does not count the types it creates/);
+    // Its own class, which the command line answers with exit code 2 and the sentence. That half is not
+    // tested here: TypeScript's exports are getters that cannot be replaced, so no preload can hand the
+    // built CLI a checker without counters. It was checked by forcing the refusal in a build: exit 2.
+    expect(() => moduleWeight(without, moduleMap(program))).toThrow(CannotWeigh);
   });
 
   /**

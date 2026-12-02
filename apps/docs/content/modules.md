@@ -165,7 +165,7 @@ Here on a real app of 35 files, its top-level folders weighed as modules:
   module  files  lines  check  imports  imported by
   pages      17   1910  88.7%        2            0
   domain      9    800   5.8%        0            1
-  (app)       8    967   5.5%        0            0
+  (app)       8    967   5.5%        3            0
   ui          1    150   0.0%        0            1
 ```
 
@@ -177,8 +177,8 @@ Here on a real app of 35 files, its top-level folders weighed as modules:
   can be compared with last week's.
 - Each module is checked **after the modules it imports**, so it pays for its own code and not for
   theirs — what it would cost as a package built after its dependencies.
-- **imports** and **imported by** count other modules. One that many others import is one whose
-  changes reach far.
+- **imports** counts the modules a row imports, the app's included; **imported by** counts the
+  modules that import it. One that many others import is one whose changes reach far.
 
 It costs a full type check, so it runs only when asked. `--json --modules` adds the same rows as a
 `modules` field, with the counts the share is made from.

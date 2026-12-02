@@ -192,3 +192,38 @@ Asked of this design before it is built — what would break it, and what it wou
 3. Docs: a page on modules, and the layout in `create-ramonda` as an option.
 
 [strict by default]: the repository's rule that every report fails the run.
+
+## Measured, and not built
+
+Two more rules on a module's public files were planned with the boundaries. Both were measured on
+2026-12-02, and neither is built: neither has a case to catch. Read this before proposing either again.
+
+### A public file that does work when it is imported
+
+The idea: a public file whose top level does something — a call whose result is dropped, a `document`
+read — breaks loading a module's routes lazily, and tree-shaking.
+
+Measured on every top-level statement of `turniri`, `turniri-2` and `apps/docs` (413 files, tests out,
+style blocks translated first): what runs at import is a value given to a constant — style blocks
+(about 140), form schemas (`string()`, `number()`), `createContext`, `createRoutes`, a `Map`, a class
+with decorators. Real side effects — `document.querySelector("#app")`, a top-level `if`,
+`defineServer` — are in entry files only, which are the app, not a module. The one suspect,
+`turniri`'s `openStore()` as a context default, opens its database on first use. A rule for "any call
+at the top level" would have reported over 150 correct lines; one for "a statement that is not a
+declaration" would have reported none.
+
+### Written types on a public file's exports
+
+The idea, after TypeScript's `isolatedDeclarations`: a module whose public exports carry written types
+can have its `.d.ts` emitted without type-checking it, which makes extraction cheap.
+
+Measured with `isolatedDeclarations` on both trial apps: 100 reports for 133 exports in `turniri-2`,
+153 for 155 in `turniri`. Nearly all are the framework's own idioms, not gaps in the apps — in
+`turniri-2`, 37 fields `x = this.use(…)`, 17 `render()` without a return type, 14 style blocks, 4
+`createContext` pairs, 18 other component methods. A rule would make every component spell out the
+types the framework exists to infer. A `private` field needs no written type (measured), so "hook
+fields are private" would remove the largest group — but that is a decision about how components are
+written, not about modules.
+
+The benefit arrives only when a module becomes a package, and `isolatedDeclarations` can be switched on
+for that package then: TypeScript already does the checking.
