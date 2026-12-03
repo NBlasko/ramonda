@@ -792,6 +792,25 @@ describe("a pass of the list inside another", () => {
     expect(listening(shared)).toBe(4);
   });
 
+  test("that finished does not hide that the outer one threw", () => {
+    const [a, b, c, d, x] = [make(1, "a"), make(2, "b"), make(3, "c"), make(4, "d"), make(9, "x")];
+    const engine = new ListEngine<Item>();
+    const host = { reBuild() {}, name: "Table" };
+    let inside = false;
+    const builder = (item: Item) => {
+      if (inside && item === x) {
+        inside = false;
+        engine.build({ each: [a, b, c], builder }, host, undefined);
+      }
+      if (item === d) throw new Error("boom");
+      return <li>{item.title}</li>;
+    };
+    engine.build({ each: [a, b, c], builder }, host, undefined);
+    inside = true;
+    expect(() => engine.build({ each: [a, x, c, d], builder }, host, undefined)).toThrow("boom");
+    expect((engine as unknown as { unfinished: boolean }).unfinished).toBe(true);
+  });
+
   test("gives an item held twice two rows", () => {
     const [a, b, c, x] = [make(1, "a"), make(2, "b"), make(3, "c"), make(9, "x")];
     const engine = new ListEngine<Item>();

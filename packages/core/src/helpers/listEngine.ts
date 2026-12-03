@@ -379,13 +379,24 @@ export class ListEngine<T> {
   /** How many passes `build` has made: the number a row is taken under. See `ItemScope.taken`. */
   private passes = 0;
   /**
-   * Whether the last pass over a new array threw part-way. Its lookups had already handed rows to other
-   * items, and `alone` says what the last pass that finished held, so the next pass over a new array takes
-   * nothing by position: it looks every row up through the maps.
+   * Whether a pass threw part-way since the last pass over a new array finished. Its lookups had already
+   * handed rows to other items, and `alone` says what the last pass that finished held, so the next pass
+   * over a new array takes nothing by position: it looks every row up through the maps.
    */
   private unfinished = false;
 
   build(descriptor: ListDescriptor<T>, host: ListHost, owner: unknown): ListNode {
+    try {
+      return this.buildPass(descriptor, host, owner);
+    } catch (error) {
+      // Here, and not at the start of the pass and cleared at its end: a pass of this list that ran inside
+      // this one — a row callback flushing the queue — finishes before this one does.
+      this.unfinished = true;
+      throw error;
+    }
+  }
+
+  private buildPass(descriptor: ListDescriptor<T>, host: ListHost, owner: unknown): ListNode {
     const each = descriptor.each;
     const render = descriptor.builder;
     this.parent = enclosingRow.current;
@@ -502,7 +513,6 @@ export class ListEngine<T> {
      */
     const pass = ++this.passes;
     const whole = !same && this.unfinished;
-    if (!same) this.unfinished = true;
     const next = same ? this.ids : new Map<T, Ids>();
     const out: VNode[] = [];
     const clean: boolean[] = [];
