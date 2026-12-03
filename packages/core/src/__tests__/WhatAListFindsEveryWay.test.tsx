@@ -769,8 +769,11 @@ describe("a pass that throws part-way", () => {
  * and still gives an item it holds twice two rows.
  */
 describe("a pass of the list inside another", () => {
-  const listening = (shared: State<number>) =>
-    (shared as unknown as { _listeners?: Map<unknown, unknown> })._listeners?.size ?? 0;
+  // One listener is held in a field of its own; more, in a map.
+  const listening = (signal: State<number>) => {
+    const held = signal as unknown as { _listener?: unknown; _listeners?: Map<unknown, unknown> };
+    return held._listeners?.size ?? (held._listener === undefined ? 0 : 1);
+  };
 
   test("leaves the rows the outer pass kept listening", () => {
     const shared = new State(0);
@@ -809,6 +812,31 @@ describe("a pass of the list inside another", () => {
     inside = true;
     expect(() => engine.build({ each: [a, x, c, d], builder }, host, undefined)).toThrow("boom");
     expect((engine as unknown as { unfinished: boolean }).unfinished).toBe(true);
+  });
+
+  test("over another array leaves a row it let go to be built again", () => {
+    const [a, x, y] = [make(1, "a"), make(2, "x"), make(3, "y")];
+    const signals = new Map([a, x, y].map((item) => [item, new State(0)]));
+    const engine = new ListEngine<Item>();
+    const host = { reBuild() {}, name: "Table" };
+    let inside = false;
+    const builder = (item: Item) => {
+      (signals.get(item) as State<number>).get();
+      if (inside && item === a) {
+        inside = false;
+        engine.build({ each: [a, y], builder }, host, undefined);
+      }
+      return <li key={item.id}>{item.title}</li>;
+    };
+    const each = [a, x, y];
+    engine.build({ each, builder }, host, undefined);
+    // `a`'s row is rebuilt in a pass over the same array, and builds the list without `x` inside it.
+    inside = true;
+    (signals.get(a) as State<number>).set(1);
+    engine.build({ each, builder }, host, undefined);
+    // `x` back where it was.
+    engine.build({ each: [a, x, y], builder }, host, undefined);
+    expect(listening(signals.get(x) as State<number>)).toBe(1);
   });
 
   test("gives an item held twice two rows", () => {

@@ -90,6 +90,6 @@ literal gets a fresh reference rather than a wrong one, which is the safe direct
 
 ## Next
 
-- [Props](/concepts/props) — why every prop is a signal.
+- [Props](/concepts/props) — how a prop is compared.
 - [Context](/composition/context) — the `stableProps` option, in place.
 - [Writing a hook](/hooks/writing) — where the declaration usually belongs.

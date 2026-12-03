@@ -130,7 +130,7 @@ interface ItemScope<T> {
   /**
    * The row's item was held ONCE in the last pass that finished, and `scopes` finds the row under its key.
    * Only such a row is taken by its position — see `build`. Set by `settle`, at the end of a pass that
-   * finished; cleared also by `claimScope`, mid-pass, for a row another item's claim shadows.
+   * finished; cleared by `releaseScope`, whenever the row is let go.
    */
   alone: boolean;
   addDep(state: State<unknown>): void;
@@ -756,18 +756,20 @@ export class ListEngine<T> {
    */
   private claimScope(nextScopes: Map<string, ItemScope<T>>, scopeKey: string, scope: ItemScope<T>): void {
     const shadowed = nextScopes.get(scopeKey);
-    if (shadowed !== undefined && shadowed !== scope) {
-      this.releaseScope(shadowed);
-      shadowed.alone = false;
-    }
+    if (shadowed !== undefined && shadowed !== scope) this.releaseScope(shadowed);
     nextScopes.set(scopeKey, scope);
     scope.taken = this.passes;
   }
 
-  /** Unsubscribes a scope from every signal its mapper read. */
+  /**
+   * Unsubscribes a scope from every signal its mapper read. A row let go is taken by its position no more:
+   * it may still stand in `byIndex` — a pass of this list over another array ran inside a pass over the
+   * same one, which keeps `byIndex` as it was — and a lookup finds it a row that listens.
+   */
   private releaseScope(scope: ItemScope<T>): void {
     for (const dep of scope.deps) dep[detach](scope.id);
     scope.deps.clear();
+    scope.alone = false;
   }
 
   /**

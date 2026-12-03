@@ -38,7 +38,7 @@ always the next section.
 
 ## The one mistake that costs renders
 
-**Every prop is a signal, and a signal compares by reference.** So a value built during the render
+**A prop compares by reference.** So a value built during the render
 is a *changed* prop every time — and a changed prop recomputes every `@compute` reading it, fires
 every `@watchProp` on it, and reconnects a subscription whose `connect` read it.
 
