@@ -1279,6 +1279,13 @@ belongs in `<input type="checkbox" checked={…}>`. `ramonda-check` reports
 the same before it ships, as [`form-value-in-the-wrong-control`](/reference/check) — and that one reads
 the markup, so it finds a field that is still empty too.
 
+A `Date` in `type="datetime-local"` is no mismatch: that control hands back a day and a time, shown with
+`value={field.dateTimeValue}`.
+
+**A file input is reported whatever the field holds.** Its `value` is `C:\fakepath\…`, a name the browser
+makes up, so it hands a form nothing to hold: the field keeps what it had, and the files are read in a
+handler of your own, from `event.currentTarget.files`.
+
 # Query — `RMQ`
 
 ## RMQ001 — a query key that cannot be hashed

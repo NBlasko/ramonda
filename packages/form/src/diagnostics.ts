@@ -88,7 +88,9 @@ const SPECS: Record<FormCode, Spec> = __DEV__
           "slider fills it with a number, and the schema reports a value the reader never typed wrong. Put " +
           "the field in a control that hands back what it holds. A `Select` hands back the chosen option's " +
           "`value` and a radio its own, both as text, and no control picks a number from a list: there the schema takes the choice as a number — " +
-          "`z.coerce.number()` in Zod. `ramonda-check` reports the same before it ships, as " +
+          "`z.coerce.number()` in Zod. A file input hands a form nothing it can hold, so the field keeps its " +
+          "value and the files are read in a handler of your own, from `event.currentTarget.files`. " +
+          "`ramonda-check` reports the same before it ships, as " +
           "`form-value-in-the-wrong-control`.",
       },
     }

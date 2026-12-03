@@ -220,3 +220,38 @@ test("a number field through a Select is told to take the choice as a number", a
     unmount();
   }
 });
+
+/**
+ * A file input hands the form nothing it can hold: its `value` is `C:\fakepath\…`, a name the browser
+ * made up, and the field stored that as text. Bug list #28. `ramonda-check` already said a file input
+ * hands back nothing; the form agrees now — the field keeps what it held, and RMF005 names where the
+ * files are.
+ */
+test("a field in a file input keeps what it held, and is told where the files are", async () => {
+  const schema = anything<{ x?: string }>();
+  class Page extends Component {
+    private f = this.use(Form<typeof schema>, () => ({ schema, defaultValues: { x: "kept" }, onSubmit: () => {} }));
+    render(): RamondaNode {
+      const x = this.f.fields.x.$;
+      return (
+        <div>
+          <input type="file" aria-label="X" name={x.name} oninput={x.oninput} />
+          <output>{String(this.f.values.x)}</output>
+        </div>
+      );
+    }
+  }
+  const { container, unmount } = render((<Page />) as never);
+  try {
+    const field = container.querySelector("input") as HTMLInputElement;
+    await act(async () => {
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelector("output")?.textContent).toBe("kept");
+    const found = records.filter((record) => record.code === "RMF005");
+    expect(found.length).toBe(1);
+    expect(found[0]?.message).toContain("event.currentTarget.files");
+  } finally {
+    unmount();
+  }
+});

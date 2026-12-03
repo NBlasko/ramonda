@@ -227,6 +227,14 @@ export class FieldHandle {
   private checkTheControl(target: EventTarget | null, current: unknown): void {
     const type = (target as { type?: string } | null)?.type;
     if (type === undefined) return;
+    if (type === "file") {
+      report(
+        "RMF005",
+        `\`${this.path}\` is edited through a file input, which hands a form nothing it can hold — its value is a name the browser makes up. The field keeps what it held: read the files in a handler of your own, from \`event.currentTarget.files\`.`,
+        { path: this.path, type, wants: "files" },
+      );
+      return;
+    }
     // True or false, through a control that hands back text: a box is written `checked`, not `value`.
     if (typeof current === "boolean" && type !== "checkbox" && type !== "radio" && !type.startsWith("select")) {
       report(
@@ -250,6 +258,8 @@ export class FieldHandle {
     const wants = typeof current === "number" ? "number" : current instanceof Date ? "date" : undefined;
     if (wants === undefined || type === wants) return;
     if (wants === "number" && type === "range") return;
+    // A day and a time hands a `Date` back too — shown with `dateTimeValue`.
+    if (wants === "date" && type === "datetime-local") return;
     const handsBack =
       type === "checkbox"
         ? "true or false"
@@ -257,7 +267,9 @@ export class FieldHandle {
           ? "a number"
           : type === "date"
             ? "a day"
-            : "text";
+            : type === "datetime-local"
+              ? "a day and a time"
+              : "text";
     // A select hands back the chosen option's `value`, and a radio its own `value`, and no `type` changes
     // that: a choice of numbers is a number once the schema takes it as one.
     const fix =
@@ -321,6 +333,16 @@ export class FieldHandle {
     if (value instanceof Date) return toDateInput(value);
     if (typeof value === "number") return value;
     return value === null || value === undefined ? "" : String(value);
+  }
+
+  /**
+   * A date field's value for `<input type="datetime-local">`: `yyyy-mm-ddThh:mm` in the reader's time
+   * zone, and `""` with nothing in it. `inputValue` writes a day, which that control does not take, so
+   * it showed nothing (bug list #27).
+   */
+  get dateTimeValue(): string {
+    const value = this.host.read(this.at_);
+    return value instanceof Date ? toDateTimeInput(value) : "";
   }
 
   /**
@@ -459,9 +481,16 @@ function fromControl(target: EventTarget | null, current: unknown): unknown {
   if (element === null) return current;
 
   if (element.type === "checkbox") return element.checked;
+  // A file input's `value` is `C:\fakepath\…`, a name the browser makes up: nothing a field can hold.
+  // The field keeps what it had; the files are the app's to read (RMF005 says where). Bug list #28.
+  if (element.type === "file") return current;
   if (element.type === "number") return element.value === "" ? "" : Number(element.value);
   // A slider has no empty position, so it never hands back `""`.
   if (element.type === "range") return Number(element.value);
+  if (element.type === "datetime-local") {
+    if (typeof current === "string") return element.value;
+    return fromDateTimeInput(element.value);
+  }
   if (element.type === "date") {
     if (typeof current === "string") return element.value;
     // The time of day a held date carries is kept; a field that held none starts the day at midnight.
@@ -504,6 +533,27 @@ function toDateInput(value: Date): string {
  * `undefined` for anything that is not a day — an empty control, or a half-typed one — which the field
  * then holds: nothing, which a required `Date` reports on.
  */
+function toDateTimeInput(value: Date): string {
+  const day = toDateInput(value);
+  if (day === "") return "";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${day}T${pad(value.getHours())}:${pad(value.getMinutes())}`;
+}
+
+/**
+ * The day and time the reader picked, as a local `Date` — built from the parts, as `fromDateInput` is,
+ * because `new Date("2026-12-03T08:30")` is local in one engine's reading and was UTC in another's.
+ * Seconds are kept when the control carries them (`step` below 60). `undefined` for an empty control.
+ */
+function fromDateTimeInput(text: string): Date | undefined {
+  const parts = /^(\d{4,6})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(text);
+  if (parts === null) return undefined;
+  const at = new Date(0);
+  at.setFullYear(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]));
+  at.setHours(Number(parts[4]), Number(parts[5]), Number(parts[6] ?? 0), Number((parts[7] ?? "0").padEnd(3, "0")));
+  return Number.isNaN(at.getTime()) ? undefined : at;
+}
+
 function fromDateInput(text: string, current: Date): Date | undefined {
   // Four digits of year to six, as a date input takes them and a `Date` holds them (to 275760).
   const parts = /^(\d{4,6})-(\d{2})-(\d{2})$/.exec(text);

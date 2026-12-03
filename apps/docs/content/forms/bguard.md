@@ -78,6 +78,11 @@ What is derived:
 | `validUrl` | `type="url"` |
 | `isValidDate` · `isValidTime` · `isValidDateTime` | `type="date"` · `type="time"` · `type="datetime-local"` |
 
+**A `type` follows the format, not the value.** `isValidDateTime` checks text, and so does bguard's
+`date()` once it is a schema: both are `format: "date-time"`, so both get `type="datetime-local"`. A
+field of text shows it with `inputValue`; a `date()` field holds a `Date`, which that control shows with
+`dateTimeValue` — `inputValue` writes a day, which it does not take. `ramonda-check` reports the day.
+
 **An exclusive bound is left out.** HTML has no exclusive form, so `minExcluded(0)` produces no
 `min`: reporting `0` would let the browser accept a value the schema rejects, and reporting `1` would
 reject `0.5`, which it accepts. A constraint that cannot be stated exactly is not stated.

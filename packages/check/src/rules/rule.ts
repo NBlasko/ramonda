@@ -607,7 +607,7 @@ export interface Resolver {
 export type FormType = "form" | "unread" | "other";
 
 /** What a form shows in a control's `value` — see `Resolver.formValue`. */
-export type FormValue = "number" | "day" | "text" | "none" | "other" | "unread";
+export type FormValue = "number" | "day" | "daytime" | "text" | "none" | "other" | "unread";
 
 /**
  * Whether a finding carries a written reason, and the recording of it.

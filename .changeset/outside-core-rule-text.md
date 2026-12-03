@@ -10,3 +10,4 @@ is what replaces Vite's `VITE_` prefix, so a Ramonda app on plain Vite is no lon
 not a component; or one comparison twice when a base and its subclass both list over the inherited row.
 `reset-the-model-does-not-hear` no longer reports text or a number beside a reset button as content
 that may hold a field.
+A line a base class writes is reported once, not once under the base and again under every subclass.

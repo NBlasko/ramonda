@@ -623,13 +623,35 @@ export function applyClass(
   findings: Findings,
   silenced: Silencer,
 ): void {
+  let seen = alreadyReported.get(findings);
+  if (seen === undefined) {
+    seen = new Set();
+    alreadyReported.set(findings, seen);
+  }
   for (const rule of active) {
     // Same narrowing as `activate` uses for `needs`, and for the same reason.
     const exempt = "exempt" in rule ? (rule.exempt as string) : undefined;
     if (exempt !== undefined && context.self.id.startsWith(exempt)) continue;
-    collect(findings, rule, rule.read(cls, context), silenced);
+    const once = (rule.read(cls, context) as readonly object[]).filter((issue) => {
+      const { component: _named, ...rest } = issue as { component?: unknown };
+      const key = `${rule.id}\u0000${JSON.stringify(rest)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    collect(findings, rule, once, silenced);
   }
 }
+
+/**
+ * What a run has reported from a class rule, by everything but the component's name.
+ *
+ * A class rule is asked once per class, and a line a base writes is read again for every class that
+ * inherits it — so one fault came back once under the base and once under each subclass (bug list
+ * #21, three reports of one `click()`). The same line, the same finding, is one report, under the
+ * first class that reached it. Keyed by the run's `findings`, which is one object per run.
+ */
+const alreadyReported = new WeakMap<Findings, Set<string>>();
 
 /**
  * Every active per-file rule over one source file.

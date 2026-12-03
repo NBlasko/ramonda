@@ -31,6 +31,24 @@ export class Signup extends Component {
         <input aria-label="age as text" value={age.$.inputValue} oninput={age.$.oninput} />
         <input type="date" aria-label="born" value={born.$.inputValue} oninput={born.$.oninput} />
         <input aria-label="born as text" value={born.$.inputValue} oninput={born.$.oninput} />
+        <input
+          type="datetime-local"
+          aria-label="born, day and time"
+          value={born.$.dateTimeValue}
+          oninput={born.$.oninput}
+        />
+        <input
+          type="datetime-local"
+          aria-label="born, a day in a day and time"
+          value={born.$.inputValue}
+          oninput={born.$.oninput}
+        />
+        <input
+          type="date"
+          aria-label="born, a day and time in a day"
+          value={born.$.dateTimeValue}
+          oninput={born.$.oninput}
+        />
         <input aria-label="name" value={name.$.inputValue} oninput={name.$.oninput} />
         <input type="range" aria-label="name on a slider" value={name.$.inputValue} oninput={name.$.oninput} />
         <input type={maybeEmail} aria-label="name, its type left off or email" value={name.$.inputValue} />

@@ -98,13 +98,14 @@ recognises — `<form onsubmit={this.form.submit}>` — `@ramonda/check` reports
 | `number` | `type="number" value={x.inputValue}` — `""` for an emptied field; or `type="range"`, a slider |
 | `boolean` | `type="checkbox" checked={x.value === true}` — a value not set yet, or cleared by a reset, is an unticked box |
 | `Date` | `type="date" value={x.inputValue}` — the day, as `YYYY-MM-DD`; emptied, it holds nothing (`undefined`), so a date that may be empty takes it — `z.date().nullish()` |
+| `Date`, with its time | `type="datetime-local" value={x.dateTimeValue}` — the day and the time, as `YYYY-MM-DDThh:mm`, in the reader's time zone; emptied, it holds nothing |
 | an object or a list | no control holds one: its `$` has no `oninput`, and writing it is a type error |
 
 `inputValue` is what a control shows of the value (`InputValue<T>`): a date as its `YYYY-MM-DD`. An
 element's `value` takes anything, so a `Date` written there directly — `value={born.value}` — compiles,
 and the field shows nothing: write `inputValue`. A number shows as `FormNumber`, a date as
-`FormDay` and text as `FormText` — a `number` and two `string`s, marked for `ramonda-check`, which
-reads the mark below.
+`FormDay`, a date with its time as `FormDayTime` and text as `FormText` — a `number` and three
+`string`s, marked for `ramonda-check`, which reads the mark below.
 
 The `type` is what turns an edit back into the value: `type="number"` and `type="range"` hand back a
 number — whatever the field held, as an empty field could be waiting for a number or text alike — a

@@ -177,6 +177,18 @@ export type FormNumber = number & { readonly "@ramonda/form:number": true };
 export type FormDay = string & { readonly "@ramonda/form:day": true };
 
 /**
+ * A day and a time a form's date field shows, `yyyy-mm-ddThh:mm`, in the reader's time zone: a string,
+ * marked as `FormNumber` is, for `type="datetime-local"`.
+ */
+export type FormDayTime = string & { readonly "@ramonda/form:daytime": true };
+
+/**
+ * What `<input type="datetime-local">`'s `value` takes for a field of `T`: a `Date` as a day and a time,
+ * `""` with nothing in it. Only a date field has one; text is shown as text, by `inputValue`.
+ */
+export type DateTimeValue<T> = NonNullable<T> extends Date ? FormDayTime | "" : never;
+
+/**
  * The text a form's text field shows: a string, marked as `FormNumber` is — for any control but the ones
  * that hand back a number or a day, which would write one into a field of text.
  */
@@ -205,6 +217,8 @@ export type FormText = string & { readonly "@ramonda/form:text": true };
 export interface LeafApi<T> extends FieldApi<T> {
   /** The value as the control shows it — see `InputValue`. */
   readonly inputValue: InputValue<T>;
+  /** A date field's value as `<input type="datetime-local">` shows it — see `DateTimeValue`. */
+  readonly dateTimeValue: DateTimeValue<T>;
   /** `true` while the field has a message, and no value otherwise: the control's `aria-invalid`. */
   readonly invalid: true | undefined;
   /** The control's own `oninput`, which writes what it produced into the form. */

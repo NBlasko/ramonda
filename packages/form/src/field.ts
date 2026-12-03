@@ -2,7 +2,7 @@ import { created, destroyed, Hook, INSPECT, state, watchProp } from "@ramonda/co
 
 import { ASPECT, FIELD_TARGET, type FieldHandle, type Watcher } from "./fieldTree";
 import type { Path } from "./path";
-import type { FieldApi, FieldIssue, FieldNode, InputValue, Row } from "./types";
+import type { DateTimeValue, FieldApi, FieldIssue, FieldNode, InputValue, Row } from "./types";
 
 /** What a component hands to `Field`: any field node, whatever kind it is. Every one has a `$`. */
 export interface FieldTarget<T> {
@@ -276,6 +276,12 @@ export class Field<T> extends Hook<{ of: FieldTarget<T> }> implements Watcher {
   get inputValue(): InputValue<T> {
     this.reads |= ASPECT.value;
     return this.live.inputValue as InputValue<T>;
+  }
+
+  /** A date field's value as `<input type="datetime-local">` shows it — see `DateTimeValue`. */
+  get dateTimeValue(): DateTimeValue<T> {
+    this.reads |= ASPECT.value;
+    return this.live.dateTimeValue as DateTimeValue<T>;
   }
 
   /** Whether the field has a message: the control's `aria-invalid`. Held back as `error` is — see there. */
