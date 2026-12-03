@@ -83,6 +83,7 @@ const propsHandler: ProxyHandler<object> = {
       // is all it needs. A signal is made for the first reader that has to be told — a `@compute`, an effect,
       // a hook's props, a list row — and kept from then on.
       if (reactivityScope.currentEffect === null && trackerContainer.current === null) {
+        // Unlabelled, as a prop's signal is: RMD005 names "an array in state", as it does for one.
         return __DEV__ ? guardArray(value, componentRuntime) : value;
       }
       const runtime = component[GLOBAL_RUNTIME];
