@@ -621,12 +621,13 @@ describe("what happens while a delete is in flight", () => {
 });
 
 /**
- * A WRITE while the delete is in flight must keep the key; a READ must not.
+ * A page asked for again while its delete is in flight must be stored, and counted, once that delete
+ * has landed.
  *
- * The delete removes the entry before its reply lands, so a request arriving in that window misses and
- * `bake` stores a NEW one under the same path. Forgetting the key then leaves that entry with nothing
- * in the count pointing at it, and no later trim can reach it — measured: two pages in a cache allowed
- * one, and still two four requests later.
+ * The delete removes the entry before its reply lands, so a request arriving in that window misses.
+ * Its `bake` used to store a NEW entry inside the window, and forgetting the key afterwards orphaned it
+ * — measured: two pages in a cache allowed one, and still two four requests later. Now the write waits
+ * for the delete of its own key (bug list #29), so it lands after the reply and is counted.
  *
  * Observed from OUTSIDE, because the count is bookkeeping rather than API: an orphan is a store that
  * never comes back under its cap, however many requests follow.
@@ -673,18 +674,17 @@ describe("a page rebuilt while its own eviction is in flight", () => {
     await inside;
 
     /**
-     * In the window, and it has to COMPLETE before the parked delete is released.
-     *
-     * Released first, and the plants aimed at this do not fail: the parked trim resumes before the
-     * rebuild's write, so it forgets a key that has not been rewritten yet and the rebuild records it
-     * again. Nothing is orphaned, and nothing is proved. The window is between the WRITE and the
-     * delete's reply, so the write has to be inside it.
-     *
-     * It can finish on its own: its own trim evicts `/products/2`, and only the first delete parks.
+     * In the window. The rebuild used to WRITE inside it, before the delete's reply, and that write is
+     * what an orphan was made of. Now a write waits for the delete of its own key (bug list #29), so the
+     * store sees "delete, then set" — and the rebuild has written nothing while the delete is parked.
      */
-    await isr.serve("/products/1");
+    const rebuilt = isr.serve("/products/1");
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    expect(entries.has("/products/1")).toBe(false);
     parked?.();
     await second;
+    expect((await rebuilt)?.mode).toBe("isr-cold");
+    expect(entries.has("/products/1")).toBe(true);
 
     // Four more pages, each of which trims. An orphan would sit through all of them.
     for (const id of [3, 4, 5, 6]) await isr.serve(`/products/${id}`);
@@ -763,19 +763,16 @@ describe("a page read while its own eviction is in flight", () => {
 });
 
 /**
- * What a store without compare-and-set cannot promise, pinned so it cannot get worse quietly.
+ * A rebake that lands while its own page is being evicted, over a store whose removal happens at the END
+ * of the round trip.
  *
- * `IsrStore` is three methods over anything an app already runs, and none of them is conditional. So a
- * `delete` this cache issued cannot be called off once a rebake decides the page should live: the
- * removal happens whenever that store commits it, which may be after the write.
- *
- * The window is narrow and specific — a page has to go stale in the same moment its eviction is
- * travelling — and the cost is one page and one render, never a wrong page. What matters is that it
- * HEALS: the key left pointing at nothing is picked by a later trim, deleted (a no-op), and forgotten.
- * A permanent phantom would be a slot the cache can never use again, and that is the regression here.
+ * This used to be pinned as a cost: `IsrStore` has no compare-and-set, so the delete removed what the
+ * rebake had just written, and the key stayed counted with nothing behind it until a later trim (bug
+ * list #29). Compare-and-set was never needed. This process issued both calls, so it orders them: the
+ * rebake's write waits for the delete of its own key, and the page survives it.
  */
 describe("a rebake that lands inside its own eviction", () => {
-  test("loses that page, and the cache comes back to full use", async () => {
+  test("waits for the delete, keeps the page, and the cache stays at its cap", async () => {
     const entries = new Map<string, { html: string; at: number }>();
     let release: (() => void) | undefined;
     let issued: (() => void) | undefined;
@@ -825,15 +822,60 @@ describe("a rebake that lands inside its own eviction", () => {
     // Stale, so the visitor gets the old copy and a rebake starts behind it.
     expect(await isr.serve("/products/1")).toEqual({ html: "/products/1", mode: "isr-stale" });
     await vi.waitFor(() => expect(baked).toBe(3));
-    expect(entries.has("/products/1")).toBe(true);
+    // Rendered, and holding its write until the delete has landed: the old copy is still the one stored.
+    expect(entries.get("/products/1")?.at).toBe(1_000_000);
 
-    // The eviction lands and takes the page the rebake just wrote.
+    // The eviction lands first, and then the rebake writes the new page.
     release?.();
     await second;
-    expect(entries.has("/products/1")).toBe(false);
+    await vi.waitFor(() => expect(entries.get("/products/1")?.at).toBe(1_061_000));
+    // One page under a cap of one: the rebake's own trim gave back `/products/2`, the older.
+    expect([...entries.keys()]).toEqual(["/products/1"]);
 
     // Four more pages, each of which trims. A phantom would hold a slot through all of them.
     for (const id of [3, 4, 5, 6]) await isr.serve(`/products/${id}`);
     expect([...entries.keys()]).toEqual(["/products/6"]);
+  });
+});
+
+/**
+ * A store whose `delete` throws instead of rejecting. `IsrStore` says it returns a promise, and an app's
+ * store over a client library can still throw before it gets that far — a type is not a defence. Found
+ * by review: the delete was called outside the `try` once it had to be remembered for a waiting write.
+ */
+describe("a delete that throws before it returns", () => {
+  test("is reported, and the page it could not drop is tried again later", async () => {
+    const entries = new Map<string, { html: string; at: number }>();
+    const reported: string[] = [];
+    let refuse = true;
+    const store: IsrStore = {
+      async get(key) {
+        return entries.get(key);
+      },
+      async set(key, entry) {
+        entries.set(key, entry);
+      },
+      delete(key) {
+        if (refuse) throw new Error("not connected");
+        entries.delete(key);
+        return Promise.resolve();
+      },
+    };
+    const isr = createIsrCache({
+      plan: { isr: [{ path: "/products/:id", revalidate: 60 }] },
+      store,
+      maxPages: 1,
+      render: async (path) => path,
+      onError: (path) => reported.push(path),
+      now: () => 1_000_000,
+    });
+
+    await isr.serve("/products/1");
+    expect((await isr.serve("/products/2"))?.mode).toBe("isr-cold");
+    expect(reported).toEqual(["/products/1"]);
+
+    refuse = false;
+    for (const id of [3, 4]) await isr.serve(`/products/${id}`);
+    expect([...entries.keys()]).toEqual(["/products/4"]);
   });
 });

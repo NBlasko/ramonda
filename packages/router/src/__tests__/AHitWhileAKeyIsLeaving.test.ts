@@ -114,25 +114,17 @@ describe("a request arriving while its page is being evicted", () => {
   });
 
   /**
-   * The other `touch`, on the stale path — and it costs more than the note about it says.
+   * The other `touch`, on the stale path — where serving the page starts a REBAKE, and here the rebake
+   * lands inside the eviction.
    *
-   * A stale page is still a page the store holds, so the same window exists. What is different is
-   * that serving it starts a REBAKE, and here the rebake lands inside the eviction: measured, the
-   * store is written a fourth time (`/p/1` again) and holds the page, and then the delete that was
-   * already in flight removes what the rebake had just put there. That much was known and is
-   * accepted — an entry lost, re-rendered on the next request, never a wrong page.
-   *
-   * What was NOT written down is the second half. The write uncondemned the key, so it stays in the
-   * count while the store no longer has it — and the next insert is two over the cap instead of one.
-   * It evicts twice, and the second one is a LIVE page: the cache ends holding a single page under a
-   * cap of two. It heals, because a later trim reaches the phantom and drops it, but the healing
-   * costs a page that had done nothing wrong.
-   *
-   * Written down as the cost it is. Fixing it needs compare-and-set in `IsrStore`, which turns three
-   * unconditional methods into an interface most stores cannot satisfy — which is why it is a test
-   * and not a patch.
+   * It used to cost a page and a slot. The rebake wrote `/p/1` back, then the delete already in flight
+   * removed it, and the key stayed in the count with nothing behind it: the next insert was two over the
+   * cap and took a LIVE page with it, leaving one page under a cap of two (bug list #29). The fix was
+   * thought to need compare-and-set in `IsrStore`. It does not: this process issued both calls, so it
+   * orders them — the write waits for the delete of its own key, and the store receives "delete, then
+   * set", which every store applies the right way round.
    */
-  test("a rebake landing inside its own eviction costs a live page as well", async () => {
+  test("a rebake landing inside its own eviction waits for the delete, and keeps the page", async () => {
     const time = clock();
     const store = pausableStore();
     const isr = createIsrCache({
@@ -156,27 +148,27 @@ describe("a request arriving while its page is being evicted", () => {
     await tick();
     await tick();
 
-    // The rebake has written it back, and the store holds it — for now.
-    expect((await store.get("/p/1")) !== undefined).toBe(true);
-
     store.release();
     await third;
     await tick();
     await tick();
 
-    // The delete lands on what the rebake wrote. This is the known half.
-    expect((await store.get("/p/1")) !== undefined).toBe(false);
+    // The rebake wrote AFTER the delete, so the store holds the new bake.
+    expect((await store.get("/p/1")) !== undefined).toBe(true);
 
-    // The half that was not written down: the key stayed in the count, so this insert is two over
-    // the cap and takes a live page with it.
+    // And the count is honest: each insert past the cap evicts one page, the least recently wanted.
     await isr.serve("/p/4");
     await tick();
 
+    const held = async () =>
+      (
+        await Promise.all(
+          ["/p/1", "/p/2", "/p/3", "/p/4"].map(async (key) => [key, (await store.get(key)) !== undefined]),
+        )
+      )
+        .filter(([, present]) => present)
+        .map(([key]) => key);
+    expect(await held()).toEqual(["/p/1", "/p/4"]);
     expect(store.deletes).toEqual(["/p/1", "/p/2", "/p/3"]);
-    expect({
-      two: (await store.get("/p/2")) !== undefined,
-      three: (await store.get("/p/3")) !== undefined,
-      four: (await store.get("/p/4")) !== undefined,
-    }).toEqual({ two: false, three: false, four: true });
   });
 });
