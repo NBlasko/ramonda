@@ -81,9 +81,10 @@ export class State<T> {
   /**
    * A signal with one listener already on it — a prop's, or `@state`'s, which the component's own
    * re-render listens to — made without the two objects `{ listener: { id, onChange } }` that the
-   * constructor reads and drops. A prop signal is made for every prop a component reads, so those two
-   * objects were made for nearly every component built: measured in Chrome, creating 1,000 rows of five
-   * components, the props proxy's `get` allocated 73 B per component, most of it these.
+   * constructor reads and drops. Prop signals are made in numbers — a hook's for every prop it reads, a
+   * component's for every prop a `@compute`, an effect or a list row reads — and those two objects came
+   * with each: measured in Chrome, creating 1,000 rows of five components whose render read every prop
+   * through a signal, the props proxy's `get` allocated 73 B per component, most of it these.
    */
   static heardBy<T>(initialValue: T, id: number | string, onChange: Heard): State<T> {
     const state = new State(initialValue);

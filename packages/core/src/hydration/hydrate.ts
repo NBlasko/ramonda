@@ -430,7 +430,7 @@ function hydrateComponentRegion(
     }
 
     // create/mount ran on the server (shared/server env) → skip; run client only.
-    for (const create of runtime.creates) {
+    for (const create of runtime.lifecycles.creates) {
       if (create.env === "client") create.cb(componentRuntime.env);
     }
 
@@ -475,7 +475,7 @@ function hydrateComponentRegion(
     // decorator. Asked AFTER the restore, the client @created and the hook refresh,
     // so it decides with its final state; and BEFORE the render below, which is
     // the step that would produce output disagreeing with the server's markup.
-    const deferred = collectDeferrals(runtime.deferHydrations);
+    const deferred = collectDeferrals(runtime.lifecycles.deferHydrations);
     if (deferred) {
       /**
        * The block is left exactly as the server wrote it, markers included.
@@ -553,7 +553,7 @@ function hydrateComponentRegion(
     // so skipping it on the client means the work simply never happens for any
     // prerendered page. `AsyncLoad` is the proof: its `@mounted` is what calls
     // `load()`, so with that filter a prerendered page never fetched its module.
-    for (const mount of runtime.mounts) {
+    for (const mount of runtime.lifecycles.mounts) {
       if (mount.env !== "server") queuePostCommit(component, () => mount.cb(componentRuntime.env));
     }
 
@@ -1030,7 +1030,7 @@ function resumeHydration(component: BaseComponent): void {
     return;
   }
 
-  for (const mount of runtime.mounts) {
+  for (const mount of runtime.lifecycles.mounts) {
     if (mount.env !== "server") queuePostCommit(component, () => mount.cb(componentRuntime.env));
   }
   queueComponentEffects(component);

@@ -165,9 +165,10 @@ export function isSameMarkup(key: string, a: unknown, b: unknown): boolean {
  * unchanged.
  *
  * Every markup value is settled, even when some other prop has changed and the component will render
- * anyway: each prop is a signal of its own, and a `@watchProp` on `children` or a `@compute` reading it
- * must not run because a `count` beside it moved. What is cheap is asked first — a reference or a
- * primitive answers at once — and only markup that differs by reference is opened.
+ * anyway: a prop that a `@compute`, an effect or a hook reads has a signal of its own, and a `@watchProp`
+ * on `children` or a `@compute` reading it must not run because a `count` beside it moved. What is cheap
+ * is asked first — a reference or a primitive answers at once — and only markup that differs by
+ * reference is opened.
  */
 export function settleMarkup(next: Bag, prev: Bag | undefined): Bag {
   if (prev === undefined) return next;

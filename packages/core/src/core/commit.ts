@@ -182,7 +182,7 @@ export function flushUpdated(): void {
       const componentRuntime = component[COMPONENT_RUNTIME];
       if (componentRuntime.isDestroyed || componentRuntime.env === "server") continue;
 
-      const updates = component[GLOBAL_RUNTIME].updates;
+      const updates = component[GLOBAL_RUNTIME].lifecycles.updates;
       try {
         for (let i = 0; i < updates.length; i++) updates[i]();
       } catch (e) {

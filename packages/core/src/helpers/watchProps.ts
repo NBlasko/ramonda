@@ -6,7 +6,7 @@ import { displayName } from "./utils";
 /**
  * The props the entry's own owner was given.
  *
- * A hook shares its owner component's runtime, so `runtime.watchProps` holds the
+ * A hook shares its owner component's runtime, so `runtime.lifecycles.watchProps` holds the
  * entries of the component AND of every hook in its tree, in one list. Running
  * that list therefore has to ask each entry whose props it wants — which is what
  * `owner` on the entry is for.
@@ -74,7 +74,7 @@ function safeSelect(entry: WatchPropEntry, selector: (props: unknown) => unknown
  * previous value for the first one to differ from.
  */
 export function seedWatchProps(component: BaseComponent<unknown>) {
-  const watchProps = component[GLOBAL_RUNTIME].watchProps;
+  const watchProps = component[GLOBAL_RUNTIME].lifecycles.watchProps;
   if (!watchProps.length) return;
 
   for (const entry of watchProps) {
@@ -94,7 +94,7 @@ export function seedWatchProps(component: BaseComponent<unknown>) {
  * so a hook's selector sees this render's props rather than the last one's.
  */
 export function runWatchProps(component: BaseComponent<unknown>) {
-  const watchProps = component[GLOBAL_RUNTIME].watchProps;
+  const watchProps = component[GLOBAL_RUNTIME].lifecycles.watchProps;
   if (!watchProps.length) return;
 
   for (const entry of watchProps) {

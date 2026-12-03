@@ -202,9 +202,9 @@ See [`RMD009`](/reference/diagnostics/rmd009) and [`RMD001`](/reference/diagnost
 
 ### A child re-renders every time its parent does
 
-It is handed a value built during the render. Every prop is a signal and a signal compares by
-reference, so an array or an object rebuilt each time is a *changed* prop — which recomputes every
-`@compute` reading it and fires every `@watchProp` on it. See [performance](/performance),
+It is handed a value built during the render. A prop compares by reference, so an array or an object
+rebuilt each time is a *changed* prop — which recomputes every `@compute` reading it and fires every
+`@watchProp` on it. See [performance](/performance),
 [props](/concepts/props),
 [`RMD022`](/reference/diagnostics/rmd022) and
 [`fresh-object-in-props`](/rules/fresh-object-in-props).

@@ -51,23 +51,23 @@ export function lifecycleCleanupManagement(component: BaseComponent<unknown>) {
   /**
    * No check for the array being there, and that is not an oversight.
    *
-   * `effects` and `destroys` below are non-optional on `Runtime` and are assigned a list — the shared
-   * empty one until `addTo` adds the first entry — by `createComponentRuntime`, which is the only
-   * producer of one — verified: it is called from `Component`'s
-   * constructor and nowhere else, a `Hook` is handed its OWNER's runtime, and `renderHook` mounts a
-   * real component rather than building a runtime by hand. Neither assignment sits under
-   * `if (__DEV__)`, so both builds have arrays.
+   * `effects` and `destroys` below are non-optional on `Lifecycles`, and `runtime.lifecycles` is
+   * assigned one — the shared frozen `NO_LIFECYCLES`, whose lists are all empty, until `addTo` adds the
+   * first entry — by `createComponentRuntime`, which is the only producer of a runtime — verified: it
+   * is called from `Component`'s constructor and nowhere else, a `Hook` is handed its OWNER's runtime,
+   * and `renderHook` mounts a real component rather than building a runtime by hand. That assignment
+   * does not sit under `if (__DEV__)`, so both builds have arrays.
    *
    * They were guarded with `if (effects)` / `if (destroys)`. Removing both changed nothing across
    * 1466 tests, which is what a branch nothing can enter looks like — two more paths to read and
    * none to trust. `reactivity/effect.ts` had the third copy and lost it too.
    *
-   * And it is not an arbitrary pick of two: `Runtime` holds eight of these lists, and the other
+   * And it is not an arbitrary pick of two: `Lifecycles` holds eight of these lists, and the other
    * six — `mounts`, `updates`, `creates`, `watchProps`, `deferHydrations`, `clearReactives` — were
    * never guarded anywhere. `clearReactives` is read three lines below this
    * loop, in exactly the shape these two now have.
    */
-  const effects = runtime.effects;
+  const effects = runtime.lifecycles.effects;
   for (let i = effects.length - 1; i >= 0; i--) {
     const eff = effects[i];
     for (const dep of eff.deps) {
@@ -81,7 +81,7 @@ export function lifecycleCleanupManagement(component: BaseComponent<unknown>) {
   // It runs while the reactive dependencies are still alive (before
   // clearReactives), so user code in @destroyed can still read reactive and
   // computed values.
-  const destroys = runtime.destroys;
+  const destroys = runtime.lifecycles.destroys;
   for (let i = destroys.length - 1; i >= 0; i--) {
     const entry = destroys[i];
     if (entry.env !== "server") {
@@ -89,7 +89,7 @@ export function lifecycleCleanupManagement(component: BaseComponent<unknown>) {
     }
   }
 
-  const clearReactives = runtime.clearReactives;
+  const clearReactives = runtime.lifecycles.clearReactives;
 
   for (const reactiveSignal of clearReactives) {
     runCleanup("unsubscribing a signal", component, reactiveSignal);

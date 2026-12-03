@@ -133,7 +133,7 @@ describe("watchProp", () => {
    * callback produces.
    *
    * It did not until 2026-07-28, and the failure was silent. A hook shares its
-   * owner's runtime, so `runtime.watchProps` holds the component's entries and
+   * owner's runtime, so `runtime.lifecycles.watchProps` holds the component's entries and
    * every hook's in one list, and running that list handed all of them the
    * COMPONENT's `rawProps`. So a hook selecting `p => p.userId` read the owner's
    * `userId`, and its own prop changing fired nothing at all. Each entry now

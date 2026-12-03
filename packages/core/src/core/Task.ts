@@ -185,7 +185,7 @@ function updateBuild(component: BaseComponent<unknown>) {
   // `flushUpdated` — an update does not reach children through the parent's diff
   // the way a first mount does, so FIFO would run a parent before its children,
   // which is backwards for anything that measures a subtree.
-  if (component[GLOBAL_RUNTIME].updates.length > 0) {
+  if (component[GLOBAL_RUNTIME].lifecycles.updates.length > 0) {
     queueUpdated(component);
   }
 
