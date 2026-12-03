@@ -4,6 +4,7 @@ import { Component, list, state } from "../index";
 import { created, destroyed } from "../base/decorators";
 import { State } from "../reactivity/State";
 import { CHILD_RECORD } from "../helpers/constants";
+import { ListEngine } from "../helpers/listEngine";
 
 /**
  * Every way a list finds a row's last render, against every kind of list — one table.
@@ -198,6 +199,15 @@ const OPS: Record<string, Op> = {
   "the first item put in once more, at the front": (app) => {
     app.rows = [app.rows[0], ...app.rows];
   },
+  "the second put over the first, so it stands twice": (app) => {
+    app.rows = [app.rows[1], ...app.rows.slice(1)];
+  },
+  "the last put in once more, at the front": (app) => {
+    app.rows = [app.rows[app.rows.length - 1], ...app.rows];
+  },
+  "the first two swapped": (app) => {
+    app.rows = [app.rows[1], app.rows[0], ...app.rows.slice(2)];
+  },
   "one replaced by a different entity": (app, kind) => {
     const rows = [...app.rows];
     rows[1] = fresh(5, kind);
@@ -319,6 +329,12 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
       "text a b n5 c d | rows 1,2,5,3,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 5 scopes 5",
     "the first item put in once more, at the front":
       "text a a b c d | rows 1,5,2,3,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 4 scopes 5",
+    "the second put over the first, so it stands twice":
+      "text b b c d | rows 2,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 3 scopes 4",
+    "the last put in once more, at the front":
+      "text d a b c d | rows 4,1,2,3,5 | created 1 destroyed 0 rendered 1 | listeners 5 ids 4 scopes 5",
+    "the first two swapped":
+      "text b a c d | rows 2,1,3,4 | created 0 destroyed 0 rendered 0 | listeners 4 ids 4 scopes 4",
     "one replaced by a different entity":
       "text a n5 c d | rows 1,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 4 scopes 4",
     "a refetch of the same data":
@@ -367,6 +383,12 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
       "text a b n5 c d | rows 1,2,5,3,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 5 scopes 5",
     "the first item put in once more, at the front":
       "text a a b c d | rows 5,6,2,3,4 | created 2 destroyed 1 rendered 1 | listeners 5 ids 4 scopes 5",
+    "the second put over the first, so it stands twice":
+      "text b b c d | rows 5,6,3,4 | created 2 destroyed 2 rendered 1 | listeners 4 ids 3 scopes 4",
+    "the last put in once more, at the front":
+      "text d a b c d | rows 5,1,2,3,6 | created 2 destroyed 1 rendered 1 | listeners 5 ids 4 scopes 5",
+    "the first two swapped":
+      "text b a c d | rows 2,1,3,4 | created 0 destroyed 0 rendered 0 | listeners 4 ids 4 scopes 4",
     "one replaced by a different entity":
       "text a n5 c d | rows 1,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 4 scopes 4",
     "a refetch of the same data":
@@ -415,6 +437,12 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
       "text a b n5 c d | rows 1,2,5,3,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 5 scopes 5",
     "the first item put in once more, at the front":
       "text a a b c d | rows 1,5,2,3,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 4 scopes 5",
+    "the second put over the first, so it stands twice":
+      "text b b c d | rows 2,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 3 scopes 4",
+    "the last put in once more, at the front":
+      "text d a b c d | rows 4,1,2,3,5 | created 1 destroyed 0 rendered 1 | listeners 5 ids 4 scopes 5",
+    "the first two swapped":
+      "text b a c d | rows 2,1,3,4 | created 0 destroyed 0 rendered 0 | listeners 4 ids 4 scopes 4",
     "one replaced by a different entity":
       "text a n5 c d | rows 1,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 4 scopes 4",
     "a refetch of the same data":
@@ -463,6 +491,12 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
       "text a b n5 a d | rows 1,2,5,3,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 4 scopes 5",
     "the first item put in once more, at the front":
       "text a a b a d | rows 1,3,2,5,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 3 scopes 5",
+    "the second put over the first, so it stands twice":
+      "text b b a d | rows 2,5,1,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 3 scopes 4",
+    "the last put in once more, at the front":
+      "text d a b a d | rows 4,1,2,3,5 | created 1 destroyed 0 rendered 1 | listeners 5 ids 3 scopes 5",
+    "the first two swapped":
+      "text b a a d | rows 2,1,3,4 | created 0 destroyed 0 rendered 0 | listeners 4 ids 3 scopes 4",
     "one replaced by a different entity":
       "text a n5 a d | rows 1,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 3 scopes 4",
     // WRONG on main too, pinned as it is: a row subscribed to nothing — both copies of `a` carry its
@@ -518,6 +552,11 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
       "text a b n5 d | rows 1,2,4,3 | created 1 destroyed 0 rendered 1 | listeners 5 ids 5 scopes 5",
     "the first item put in once more, at the front":
       "text a a b d | rows 1,4,2,3 | created 1 destroyed 0 rendered 1 | listeners 5 ids 4 scopes 5",
+    "the second put over the first, so it stands twice":
+      "text b b d | rows 2,4,3 | created 1 destroyed 1 rendered 1 | listeners 4 ids 3 scopes 4",
+    "the last put in once more, at the front":
+      "text d a b d | rows 3,1,2,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 4 scopes 5",
+    "the first two swapped": "text b a d | rows 2,1,3 | created 0 destroyed 0 rendered 0 | listeners 4 ids 4 scopes 4",
     "one replaced by a different entity":
       "text a n5 d | rows 1,4,3 | created 1 destroyed 1 rendered 1 | listeners 4 ids 4 scopes 4",
     "a refetch of the same data":
@@ -568,6 +607,12 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
       "text ax by n5q cz dw | rows 1,2,5,3,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 5 scopes 5",
     "the first item put in once more, at the front":
       "text ax ax by cz dw | rows 1,5,2,3,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 4 scopes 5",
+    "the second put over the first, so it stands twice":
+      "text by by cz dw | rows 2,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 3 scopes 4",
+    "the last put in once more, at the front":
+      "text dw ax by cz dw | rows 4,1,2,3,5 | created 1 destroyed 0 rendered 1 | listeners 5 ids 4 scopes 5",
+    "the first two swapped":
+      "text by ax cz dw | rows 2,1,3,4 | created 0 destroyed 0 rendered 0 | listeners 4 ids 4 scopes 4",
     "one replaced by a different entity":
       "text ax n5q cz dw | rows 1,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 4 scopes 4",
     "a refetch of the same data":
@@ -605,4 +650,80 @@ describe("what a list finds, every way", () => {
       }
     });
   }
+});
+
+/**
+ * A pass that throws part-way — a row's callback throws — must leave nothing the next pass trusts. The
+ * engine is driven directly here, so it outlives the throw as it does when an error boundary or a
+ * `@catchError` above the list keeps the component on the page.
+ */
+describe("a pass that throws part-way", () => {
+  test("leaves an item held twice to the maps, and on the list", () => {
+    const x = make(1, "x");
+    const y = make(2, "y");
+    let boom = false;
+    const engine = new ListEngine<Item>();
+    const host = { reBuild() {}, name: "Table" };
+    const builder = (item: Item) => {
+      if (boom && item === y) throw new Error("boom");
+      return <li>{item.title}</li>;
+    };
+    const ids = () => (engine as unknown as Engine).ids;
+    engine.build({ each: [x, x], builder }, host, undefined);
+    boom = true;
+    expect(() => engine.build({ each: [x, x, y], builder }, host, undefined)).toThrow("boom");
+    boom = false;
+    const node = engine.build({ each: [x, y], builder }, host, undefined) as unknown as { vnodes: unknown[] };
+    expect({ rows: node.vnodes.length, holdsX: ids().has(x), holdsY: ids().has(y) }).toEqual({
+      rows: 2,
+      holdsX: true,
+      holdsY: true,
+    });
+  });
+});
+
+/**
+ * What the position rule is for: in a new array where one row changed, the rows that did not move cost the
+ * maps nothing. Counted as map reads and writes made while the engine builds, for the same edit in a list
+ * of 10 rows and of 1,000 — the same number for both, because none of it is spent on the unmoved rows.
+ *
+ * Keyed rows, as js-framework-benchmark's. A list whose rows carry no key also aligns the old array with
+ * the new one when an object is new to it (`carryIdentity`, for a refetch), and that walks both arrays.
+ */
+describe("the rows that did not move", () => {
+  test("cost the maps nothing, however many there are", () => {
+    const mapWork = (count: number) => {
+      const items = Array.from({ length: count }, (_, i) => make(i, `r${i}`));
+      const engine = new ListEngine<Item>();
+      const host = { reBuild() {}, name: "Table" };
+      const builder = (item: Item) => <li key={item.id}>{item.title}</li>;
+      engine.build({ each: items, builder }, host, undefined);
+      const edited = [...items];
+      edited[3] = { ...items[3], title: "edited" };
+      const { get, set, has } = Map.prototype;
+      let calls = 0;
+      Map.prototype.get = function (this: Map<unknown, unknown>, key: unknown) {
+        calls++;
+        return get.call(this, key);
+      };
+      Map.prototype.set = function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+        calls++;
+        return set.call(this, key, value);
+      };
+      Map.prototype.has = function (this: Map<unknown, unknown>, key: unknown) {
+        calls++;
+        return has.call(this, key);
+      };
+      try {
+        engine.build({ each: edited, builder }, host, undefined);
+      } finally {
+        Map.prototype.get = get;
+        Map.prototype.set = set;
+        Map.prototype.has = has;
+      }
+      return calls;
+    };
+    const small = mapWork(10);
+    expect(mapWork(1000)).toBe(small);
+  });
 });

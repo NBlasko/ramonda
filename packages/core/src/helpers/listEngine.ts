@@ -131,7 +131,8 @@ interface ItemScope<T> {
   byPosition: boolean;
   /**
    * The row's item was held ONCE when the row was last taken through the maps, and `scopes` finds the row
-   * under its key. Only such a row is taken by its position — see `build`.
+   * under its key. Only such a row is taken by its position — see `build`. Written by `settle`, at the end
+   * of a pass that finished.
    */
   alone: boolean;
   addDep(state: State<unknown>): void;
@@ -495,8 +496,12 @@ export class ListEngine<T> {
      * engine's pass went from about 0.8 to 0.6 ms (headless Chrome, Ryzen 5 2500U).
      *
      * A row is taken by its position only when that gives what the lookup would give: its item was held
-     * once (`alone`), so its one id is this row's. An item held twice keeps going through the maps, where
-     * which occurrence it is decides which row it gets.
+     * once (`alone`), so its one id is this row's, and no earlier position took the row this pass — an
+     * item copied to an earlier place is found there through the maps, and here it is a second occurrence.
+     * An item held twice keeps going through the maps, where which occurrence it is decides which row it
+     * gets. `alone` is written only by `settle`, at the end of a pass that finished: a pass that throws
+     * part-way leaves it as the last finished pass did, and `taken` belongs to a pass number that never
+     * comes again.
      */
     const pass = ++this.passes;
     let displaced: T[] | undefined;
@@ -521,7 +526,7 @@ export class ListEngine<T> {
       if (same) {
         existing = (byIndex as ItemScope<T>[])[i];
         key = existing.key as string;
-      } else if (held !== undefined && held.alone && held.item === item) {
+      } else if (held !== undefined && held.alone && held.item === item && held.taken !== pass) {
         existing = held;
         key = held.key as string;
         held.taken = pass;
@@ -735,7 +740,10 @@ export class ListEngine<T> {
     if (displaced !== undefined) for (const item of displaced) this.letGoUnlessHeld(item, pass, next);
     if (this.orphans !== undefined) for (const item of this.orphans) this.letGoUnlessHeld(item, pass, next);
     this.orphans = orphans;
-    for (const [scopeKey, scope] of nextScopes) this.scopes.set(scopeKey, scope);
+    for (const [scopeKey, scope] of nextScopes) {
+      this.scopes.set(scopeKey, scope);
+      scope.alone = true;
+    }
     for (const [item, ids] of next) {
       this.ids.set(item, ids);
       // Held more than once: which occurrence it is decides its row, so none of its rows is taken by position.
@@ -802,7 +810,6 @@ export class ListEngine<T> {
     nextScopes.set(scopeKey, scope);
     scope.taken = this.passes;
     scope.byPosition = false;
-    scope.alone = true;
   }
 
   /** Unsubscribes a scope from every signal its mapper read. */
