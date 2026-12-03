@@ -680,6 +680,87 @@ describe("a pass that throws part-way", () => {
       holdsY: true,
     });
   });
+
+  test("lets go of an item whose row it handed to a refetched copy, once the copy leaves", () => {
+    const a = make(1, "a");
+    const b = make(2, "b");
+    const b2 = { ...b };
+    const d = make(3, "d");
+    let boom = false;
+    const engine = new ListEngine<Item>();
+    const host = { reBuild() {}, name: "Table" };
+    const builder = (item: Item) => {
+      if (boom && item === d) throw new Error("boom");
+      return <li>{item.title}</li>;
+    };
+    engine.build({ each: [a, b], builder }, host, undefined);
+    boom = true;
+    expect(() => engine.build({ each: [a, b2, d], builder }, host, undefined)).toThrow("boom");
+    boom = false;
+    engine.build({ each: [a, b2], builder }, host, undefined);
+    engine.build({ each: [a], builder }, host, undefined);
+    expect([...(engine as unknown as Engine).ids.keys()]).toEqual([a]);
+  });
+
+  /**
+   * Edits of every kind — copies, duplicates, moves, removals, a reverse — with the callback throwing on
+   * one row in four passes. After each pass that finished, `ids` holds what the list shows: every item in
+   * it, and nothing else.
+   */
+  test("leaves the map of items holding what the list shows, whatever it threw on", () => {
+    let wrong = 0;
+    let finished = 0;
+    for (let seed = 1; seed <= 300; seed++) {
+      let state = seed;
+      const random = () => {
+        state = (state * 1103515245 + 12345) & 0x7fffffff;
+        return state / 0x7fffffff;
+      };
+      const keyed = random() < 0.4;
+      let id = 0;
+      const fresh = () => make(id++, "t");
+      let boom: Item | undefined;
+      const builder = (item: Item) => {
+        if (item === boom) throw new Error("boom");
+        return keyed ? <li key={item.id}>{item.title}</li> : <li>{item.title}</li>;
+      };
+      const engine = new ListEngine<Item>();
+      const maps = engine as unknown as Engine;
+      const host = { reBuild() {}, name: "Table" };
+      let each = Array.from({ length: 1 + Math.floor(random() * 5) }, fresh);
+      for (let step = 0; step < 12; step++) {
+        if (step > 0) {
+          const next = [...each];
+          for (let edits = 1 + Math.floor(random() * 3); edits > 0; edits--) {
+            const edit = Math.floor(random() * 7);
+            const i = Math.floor(random() * Math.max(next.length, 1));
+            if (edit === 0 && next.length > 0) next[i] = { ...next[i] };
+            else if (edit === 1 && next.length > 0) next.splice(i, 1);
+            else if (edit === 2) next.splice(i, 0, fresh());
+            else if (edit === 3 && next.length > 0) next.splice(Math.floor(random() * (next.length + 1)), 0, next[i]);
+            else if (edit === 4 && next.length > 1) {
+              const j = Math.floor(random() * next.length);
+              [next[i], next[j]] = [next[j], next[i]];
+            } else if (edit === 5) next.reverse();
+            else if (edit === 6 && next.length > 0) next[i] = next[Math.floor(random() * next.length)];
+          }
+          each = next;
+        }
+        boom = random() < 0.25 && each.length > 0 ? each[Math.floor(random() * each.length)] : undefined;
+        try {
+          engine.build({ each, builder }, host, undefined);
+        } catch {
+          continue;
+        } finally {
+          boom = undefined;
+        }
+        finished++;
+        const items = new Set(maps.ids.keys());
+        if (items.size !== new Set(each).size || each.some((item) => !items.has(item))) wrong++;
+      }
+    }
+    expect({ wrong, finished: finished > 2500 }).toEqual({ wrong: 0, finished: true });
+  });
 });
 
 /**

@@ -386,6 +386,12 @@ export class ListEngine<T> {
    * looks at them on the next pass, when nothing else would. See `settle`.
    */
   private orphans: T[] | undefined;
+  /**
+   * Whether the last pass over a new array threw part-way. Its lookups had already handed rows to other
+   * items, and what they found never reached the maps, so the next pass over a new array takes nothing by
+   * position and makes both maps again from its own lookups. See `settle`.
+   */
+  private unfinished = false;
 
   build(descriptor: ListDescriptor<T>, host: ListHost, owner: unknown): ListNode {
     const each = descriptor.each;
@@ -501,9 +507,12 @@ export class ListEngine<T> {
      * An item held twice keeps going through the maps, where which occurrence it is decides which row it
      * gets. `alone` is written only by `settle`, at the end of a pass that finished: a pass that throws
      * part-way leaves it as the last finished pass did, and `taken` belongs to a pass number that never
-     * comes again.
+     * comes again. What that pass's lookups found never reached the maps, so the next pass over a new array
+     * takes nothing by its position and makes the maps again (`unfinished`).
      */
     const pass = ++this.passes;
+    const whole = !same && this.unfinished;
+    if (!same) this.unfinished = true;
     let displaced: T[] | undefined;
     let orphans: T[] | undefined;
     const next = same ? this.ids : new Map<T, Ids>();
@@ -522,7 +531,7 @@ export class ListEngine<T> {
       let existing: ItemScope<T> | undefined;
       /** Taken through the maps this pass, so its claim goes into them. */
       let looked = false;
-      const held = same ? undefined : byIndex?.[i];
+      const held = same || whole ? undefined : byIndex?.[i];
       if (same) {
         existing = (byIndex as ItemScope<T>[])[i];
         key = existing.key as string;
@@ -701,7 +710,7 @@ export class ListEngine<T> {
     this.wasKeyed = rows > 0 && keyedRows === rows;
     this.byIndex = nextByIndex;
 
-    if (!same) this.settle(pass, byIndex, next, nextScopes, displaced, orphans);
+    if (!same) this.settle(pass, whole, byIndex, next, nextScopes, displaced, orphans);
 
     return this.wrap(owner, out, clean, rowScopes);
   }
@@ -717,16 +726,25 @@ export class ListEngine<T> {
    * `rows`, last pass's row at each position, and every item `ids` holds is the item of one of them — or
    * was, when a lookup this pass took that row for another item (`displaced`), or last pass did
    * (`this.orphans`). Not last pass's ARRAY: changed in place (RMD005), it no longer says what it held.
+   *
+   * After a pass that threw part-way (`whole`), the maps are this pass's: every row was looked up, so they
+   * hold every item and every row, and a row the maps held that this pass did not take is let go.
    */
   private settle(
     pass: number,
+    whole: boolean,
     rows: (ItemScope<T> | undefined)[] | undefined,
     next: Map<T, Ids>,
     nextScopes: Map<string, ItemScope<T>>,
     displaced: T[] | undefined,
     orphans: T[] | undefined,
   ): void {
-    if (rows !== undefined) {
+    this.unfinished = false;
+    if (whole) {
+      for (const [scopeKey, scope] of this.scopes) if (nextScopes.get(scopeKey) !== scope) this.releaseScope(scope);
+      this.ids = next;
+      this.scopes = nextScopes;
+    } else if (rows !== undefined) {
       for (let i = 0; i < rows.length; i++) {
         const scope = rows[i];
         // Taken this pass, by its position or through the maps.
@@ -948,6 +966,7 @@ export class ListEngine<T> {
     this.scopes.clear();
     this.byIndex = undefined;
     this.orphans = undefined;
+    this.unfinished = false;
     // The cached result would otherwise keep the last vnode tree alive too.
     this.lastNode = undefined;
     // And the row above: through it, the outer engine and its whole tree.
