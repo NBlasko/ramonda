@@ -488,6 +488,14 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
        */
       const devSourcemap = (userConfig as { css?: { devSourcemap?: boolean } } | undefined)?.css?.devSourcemap;
       /**
+       * Vite 8.4 moved it to `dev.sourcemap.css`, and warns on every start about the old option — a
+       * warning about a setting the project never wrote. Vite 8.3 has no `dev.sourcemap.css` and reads
+       * only `css.devSourcemap` (measured on 8.3.4), so the version decides, not only the major. A missing
+       * `js` keeps its default of `true` (measured on 8.4.1).
+       */
+      const devMaps = (userConfig as { dev?: { sourcemap?: unknown } } | undefined)?.dev?.sourcemap;
+      const mapsSaid = devSourcemap !== undefined || devMaps !== undefined;
+      /**
        * Vite 8 walks the entries with Rolldown, and reads `esbuildOptions` only to translate it, with
        * a warning on every start. So each is handed the scan in its own shape. The version is Vite's
        * own `this.meta.viteVersion`; a caller that sets none is answered as Vite 7 — the same answer,
@@ -496,6 +504,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
        */
       const version = (this as { meta?: { viteVersion?: string } } | undefined)?.meta?.viteVersion;
       const major = Number.parseInt(version ?? "7", 10);
+      const minor = Number.parseInt((version ?? "7.0").split(".")[1] ?? "0", 10);
+      const devMapsOption = major > 8 || (major === 8 && minor >= 4);
       const optimizeDeps =
         major >= 8
           ? {
@@ -533,7 +543,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
               },
             };
       return {
-        ...(devSourcemap === undefined ? { css: { devSourcemap: true } } : {}),
+        ...(mapsSaid ? {} : devMapsOption ? { dev: { sourcemap: { css: true } } } : { css: { devSourcemap: true } }),
         optimizeDeps,
       };
     },

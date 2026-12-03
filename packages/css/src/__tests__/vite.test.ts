@@ -766,6 +766,30 @@ describe("a file's stylesheet, with its source map", () => {
     expect(asked({})).toEqual({ devSourcemap: true });
     expect(asked({ css: { devSourcemap: false } })).toBeUndefined();
   });
+
+  /**
+   * Vite 8.4 moved the setting to `dev.sourcemap.css` and warns about the old one on every start and every
+   * test run — a warning about a setting the project never wrote. Found by the third trial, on 8.4.1. Vite
+   * 8.3 has no `dev.sourcemap.css` at all and reads only `css.devSourcemap` (measured on 8.3.4), so there
+   * the old one is still the one that works. Found by review: the first fix keyed on the major version,
+   * and would have turned the maps off on 8.3.
+   */
+  test.each([
+    ["8.3.4", { css: { devSourcemap: true } }],
+    ["8.4.1", { dev: { sourcemap: { css: true } } }],
+    ["9.0.0", { dev: { sourcemap: { css: true } } }],
+  ])("on Vite %s the map is asked for where that version reads it", (version, expected) => {
+    const asked = (userConfig: unknown) => {
+      const { css, dev } = ramondaCss().config.call({ meta: { viteVersion: version } }, userConfig, {
+        mode: "development",
+      }) as { css?: unknown; dev?: unknown };
+      return { ...(css === undefined ? {} : { css }), ...(dev === undefined ? {} : { dev }) };
+    };
+    expect(asked({})).toEqual(expected);
+    // A project that said either, in either spelling, is left alone.
+    expect(asked({ dev: { sourcemap: false } })).toEqual({});
+    expect(asked({ css: { devSourcemap: false } })).toEqual({});
+  });
 });
 
 /**

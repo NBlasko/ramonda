@@ -98,7 +98,7 @@ class Board extends Component {
   @state tasks: Task[] = [];
   @state label = "";
 
-  row(task: Task) {
+  row(task: Task): VNode {
     return <li>{task.title} {this.label}</li>;    // reads its state INSIDE — tracked
   }
 
@@ -107,6 +107,9 @@ class Board extends Component {
   }
 }
 ```
+
+**A row is exactly one element, so a row method returns `VNode`** — not `RamondaNode`, the type a
+markup helper elsewhere takes, which also allows nothing, text and arrays, none of which can be a row.
 
 **A method is the form to reach for when a list is large.** A module-level function counts too, for the
 same reason — it cannot see any render either.

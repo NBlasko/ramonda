@@ -137,6 +137,21 @@ describe("the project starts in modules", () => {
  * The `mcp` add-on: the server a coding agent starts, and the line that tells the agent to use it.
  * Off unless chosen — a project nobody writes with an agent has no use for either.
  */
+/** Found by the third trial: two sentences of AGENTS.md sent the agent the wrong way. */
+describe("AGENTS.md says what the tools really take and give", () => {
+  test("a JSON finding's keys, by name — `code`, not a rule", () => {
+    const agents = make("spa", []).read("AGENTS.md");
+    expect(agents).toContain("`code`, `severity`, `file`, `line`, `column`, `message` and `data`");
+    expect(agents).not.toContain("with the rule, the file, the line and the message");
+  });
+
+  test("a row method handed to list() returns one element, typed `VNode`", () => {
+    expect(make("spa", []).read("AGENTS.md")).toContain(
+      "a row method handed to `list()` returns one element, typed `VNode`",
+    );
+  });
+});
+
 describe("the mcp add-on", () => {
   test("installs the server, tells a client how to start it, and tells the agent to check before showing code", () => {
     const { pkg, read } = make("spa", ["mcp"]);
