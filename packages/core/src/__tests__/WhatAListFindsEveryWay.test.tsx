@@ -764,24 +764,25 @@ describe("a pass that throws part-way", () => {
 });
 
 /**
- * What the position rule is for: in a new array where one row changed, the rows that did not move cost the
- * maps nothing. Counted as map reads and writes made while the engine builds, for the same edit in a list
- * of 10 rows and of 1,000 — the same number for both, because none of it is spent on the unmoved rows.
+ * What the position rule is for: in a new array where one row changed, a row that did not move goes into
+ * this pass's maps as it is, and last pass's maps are not read to find it. Counted as map reads, writes and
+ * deletes made while the engine builds, per row, as the difference between a list of 1,000 rows and one of
+ * 10: three for a row that stayed where it was, against six for a row looked up — every row of a reversed
+ * list, as every row was before the rule.
  *
  * Keyed rows, as js-framework-benchmark's. A list whose rows carry no key also aligns the old array with
  * the new one when an object is new to it (`carryIdentity`, for a refetch), and that walks both arrays.
  */
 describe("the rows that did not move", () => {
-  test("cost the maps nothing, however many there are", () => {
-    const mapWork = (count: number) => {
+  test("cost the maps half what a row looked up costs", () => {
+    const mapWork = (count: number, edit: (items: Item[]) => Item[]) => {
       const items = Array.from({ length: count }, (_, i) => make(i, `r${i}`));
       const engine = new ListEngine<Item>();
       const host = { reBuild() {}, name: "Table" };
       const builder = (item: Item) => <li key={item.id}>{item.title}</li>;
       engine.build({ each: items, builder }, host, undefined);
-      const edited = [...items];
-      edited[3] = { ...items[3], title: "edited" };
-      const { get, set, has } = Map.prototype;
+      const edited = edit(items);
+      const { get, set, has, delete: remove } = Map.prototype;
       let calls = 0;
       Map.prototype.get = function (this: Map<unknown, unknown>, key: unknown) {
         calls++;
@@ -795,16 +796,27 @@ describe("the rows that did not move", () => {
         calls++;
         return has.call(this, key);
       };
+      Map.prototype.delete = function (this: Map<unknown, unknown>, key: unknown) {
+        calls++;
+        return remove.call(this, key);
+      };
       try {
         engine.build({ each: edited, builder }, host, undefined);
       } finally {
         Map.prototype.get = get;
         Map.prototype.set = set;
         Map.prototype.has = has;
+        Map.prototype.delete = remove;
       }
       return calls;
     };
-    const small = mapWork(10);
-    expect(mapWork(1000)).toBe(small);
+    const oneEdited = (items: Item[]) => {
+      const edited = [...items];
+      edited[3] = { ...items[3], title: "edited" };
+      return edited;
+    };
+    const reversed = (items: Item[]) => [...items].reverse();
+    const perRow = (edit: (items: Item[]) => Item[]) => (mapWork(1000, edit) - mapWork(10, edit)) / 990;
+    expect({ stayed: perRow(oneEdited), looked: perRow(reversed) }).toEqual({ stayed: 3, looked: 6 });
   });
 });
