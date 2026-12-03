@@ -125,6 +125,15 @@ interface ItemScope<T> {
   engine: ListEngine<unknown>;
   /** The id the row is keyed by in this engine — what `scopes` holds it under. */
   key?: string;
+  /** The pass of `build` that last took this row, by its position or through the maps. */
+  taken: number;
+  /** Whether that pass took it by its position, leaving the maps as they were. */
+  byPosition: boolean;
+  /**
+   * The row's item was held ONCE when the row was last taken through the maps, and `scopes` finds the row
+   * under its key. Only such a row is taken by its position — see `build`.
+   */
+  alone: boolean;
   addDep(state: State<unknown>): void;
 }
 
@@ -150,6 +159,9 @@ class Scope implements ItemScope<unknown> {
   empty = false;
   dirtyBelow = false;
   key?: string = undefined;
+  taken = 0;
+  byPosition = false;
+  alone = false;
 
   constructor(
     public item: unknown,
@@ -366,6 +378,13 @@ export class ListEngine<T> {
   private byIndex: (ItemScope<T> | undefined)[] | undefined;
   /** Whether last pass's rows carried keys of their own. See `keyed`. */
   private wasKeyed = false;
+  /** How many passes `build` has made: the number a row is taken under. See `ItemScope.taken`. */
+  private passes = 0;
+  /**
+   * Items of last pass whose row another item took in the same pass, so that no row holds them: `settle`
+   * looks at them on the next pass, when nothing else would. See `settle`.
+   */
+  private orphans: T[] | undefined;
 
   build(descriptor: ListDescriptor<T>, host: ListHost, owner: unknown): ListNode {
     const each = descriptor.each;
@@ -466,6 +485,22 @@ export class ListEngine<T> {
       }
     }
 
+    /**
+     * A NEW array — and still, nearly always, most of it holds what it held last pass where it held it: an
+     * edit of a few rows hands over a copy of the array with every other item in its place. Such a row is
+     * taken by its POSITION: last pass's scope there holds this very item, and the maps already say
+     * everything about it, so they are neither read nor written for it. Only the rest is looked up, and
+     * `ids` and `scopes` are then brought up to date from what the lookups found, instead of being made
+     * again for every row. Measured on js-framework-benchmark's update of every 10th of 1,000 rows: the
+     * engine's pass went from about 0.8 to 0.6 ms (headless Chrome, Ryzen 5 2500U).
+     *
+     * A row is taken by its position only when that gives what the lookup would give: its item was held
+     * once (`alone`), so its one id is this row's. An item held twice keeps going through the maps, where
+     * which occurrence it is decides which row it gets.
+     */
+    const pass = ++this.passes;
+    let displaced: T[] | undefined;
+    let orphans: T[] | undefined;
     const next = same ? this.ids : new Map<T, Ids>();
     const out: VNode[] = [];
     const clean: boolean[] = [];
@@ -480,22 +515,36 @@ export class ListEngine<T> {
 
       let key: string;
       let existing: ItemScope<T> | undefined;
+      /** Taken through the maps this pass, so its claim goes into them. */
+      let looked = false;
+      const held = same ? undefined : byIndex?.[i];
       if (same) {
         existing = (byIndex as ItemScope<T>[])[i];
         key = existing.key as string;
+      } else if (held !== undefined && held.alone && held.item === item) {
+        existing = held;
+        key = held.key as string;
+        held.taken = pass;
+        held.byPosition = true;
       } else {
+        looked = true;
         // The key is settled BEFORE anything is built — it is what finds the
         // item's scope, and the whole point is to decide without calling the
         // mapper at all.
         //
         // Which occurrence of this exact item is this? As many as it has ids already.
-        const carried = next.get(item);
+        let carried = next.get(item);
+        const had = this.ids.get(item);
+        // Taken by its position earlier this pass: that was this item's first occurrence, though `next`
+        // never heard of it.
+        if (carried === undefined && typeof had === "string") {
+          const first = this.scopes.get(had);
+          if (first !== undefined && first.taken === pass && first.byPosition && first.item === item) carried = had;
+        }
         const occurrence = countOf(carried);
 
         // Reuse the id this occurrence had last render, or mint a new one.
-        // Dropping the rest of `this.ids` is the pruning: an item that left the
-        // list is simply not carried over, so the map cannot grow forever.
-        let id: string | undefined = idAt(this.ids.get(item), occurrence);
+        let id: string | undefined = idAt(had, occurrence);
 
         // The reference missed, so this object is new HERE — but it may be a row
         // that already exists, handed over as a fresh object by a refetch. Align
@@ -528,6 +577,18 @@ export class ListEngine<T> {
         key = id;
 
         existing = this.scopes.get(key);
+        if (existing !== undefined && existing.item !== item) {
+          if (existing.taken === pass) {
+            // Already this pass's row for another item, and about to be this one's as well. Taken by its
+            // position, that item was seen all the same, and a second occurrence of it is a second row —
+            // as it is when `next` saw it. Either way no row holds it after this pass.
+            if (existing.byPosition && !next.has(existing.item)) next.set(existing.item, key);
+            (orphans ??= []).push(existing.item);
+          } else {
+            // Last pass's row for another item: that item may have left.
+            (displaced ??= []).push(existing.item);
+          }
+        }
       }
       const scopeKey = key;
 
@@ -540,7 +601,7 @@ export class ListEngine<T> {
         // Still nothing: nothing the callback read has moved since it produced none.
         if (existing.empty) {
           nextByIndex[i] = existing;
-          if (!same) this.claimScope(nextScopes, scopeKey, existing);
+          if (looked) this.claimScope(nextScopes, scopeKey, existing);
           continue;
         }
         rows++;
@@ -552,7 +613,7 @@ export class ListEngine<T> {
         existing.dirtyBelow = false;
         rowScopes.push(existing as RowScope);
         nextByIndex[i] = existing;
-        if (!same) this.claimScope(nextScopes, scopeKey, existing);
+        if (looked) this.claimScope(nextScopes, scopeKey, existing);
         continue;
       }
 
@@ -564,7 +625,7 @@ export class ListEngine<T> {
         if (__DEV__) {
           diagnose("RMD013", `${host.name}:empty`, `The render callback produced nothing for item ${i}.`);
         }
-        this.keepEmpty(same, i, scopeKey, nextByIndex, nextScopes);
+        this.keepEmpty(looked, i, scopeKey, nextByIndex, nextScopes);
         continue;
       }
 
@@ -581,7 +642,7 @@ export class ListEngine<T> {
             `The render callback returned ${describe(vnode)} for item ${i}.`,
           );
         }
-        this.keepEmpty(same, i, scopeKey, nextByIndex, nextScopes);
+        this.keepEmpty(looked, i, scopeKey, nextByIndex, nextScopes);
         continue;
       }
 
@@ -628,25 +689,71 @@ export class ListEngine<T> {
       this.lastScope!.key = scopeKey;
       rowScopes.push(this.lastScope! as RowScope);
       nextByIndex[i] = this.lastScope;
-      if (!same) this.claimScope(nextScopes, scopeKey, this.lastScope!);
+      if (looked) this.claimScope(nextScopes, scopeKey, this.lastScope!);
     }
 
     // Every row, or none of it counts — see the note on `keyedRows`.
     this.wasKeyed = rows > 0 && keyedRows === rows;
     this.byIndex = nextByIndex;
 
-    if (!same) {
-      this.ids = next;
-      // Scopes for items that left: unsubscribe, or their signals keep a live
-      // reference to a list entry that no longer exists.
-      for (const [scopeKey, scope] of this.scopes) {
-        if (nextScopes.get(scopeKey) === scope) continue;
-        this.releaseScope(scope);
-      }
-      this.scopes = nextScopes;
-    }
+    if (!same) this.settle(pass, byIndex, next, nextScopes, displaced, orphans);
 
     return this.wrap(owner, out, clean, rowScopes);
+  }
+
+  /**
+   * Brings `ids` and `scopes` up to date after a pass over a new array: what was looked up goes in, and what
+   * this pass took neither by its position nor through the maps goes out.
+   *
+   * A row that left is unsubscribed, or its signals keep a live reference to a list entry that no longer
+   * exists; and its item, unless still in the list, is dropped from `ids`, so the map cannot grow forever.
+   *
+   * Both are found from the rows, which is cheaper than walking the maps: every row `scopes` holds is in
+   * `rows`, last pass's row at each position, and every item `ids` holds is the item of one of them — or
+   * was, when a lookup this pass took that row for another item (`displaced`), or last pass did
+   * (`this.orphans`). Not last pass's ARRAY: changed in place (RMD005), it no longer says what it held.
+   */
+  private settle(
+    pass: number,
+    rows: (ItemScope<T> | undefined)[] | undefined,
+    next: Map<T, Ids>,
+    nextScopes: Map<string, ItemScope<T>>,
+    displaced: T[] | undefined,
+    orphans: T[] | undefined,
+  ): void {
+    if (rows !== undefined) {
+      for (let i = 0; i < rows.length; i++) {
+        const scope = rows[i];
+        // Taken this pass, by its position or through the maps.
+        if (scope === undefined || scope.taken === pass) continue;
+        this.releaseScope(scope);
+        const scopeKey = scope.key as string;
+        if (this.scopes.get(scopeKey) === scope && !nextScopes.has(scopeKey)) this.scopes.delete(scopeKey);
+        this.letGoUnlessHeld(scope.item, pass, next);
+      }
+    }
+    if (displaced !== undefined) for (const item of displaced) this.letGoUnlessHeld(item, pass, next);
+    if (this.orphans !== undefined) for (const item of this.orphans) this.letGoUnlessHeld(item, pass, next);
+    this.orphans = orphans;
+    for (const [scopeKey, scope] of nextScopes) this.scopes.set(scopeKey, scope);
+    for (const [item, ids] of next) {
+      this.ids.set(item, ids);
+      // Held more than once: which occurrence it is decides its row, so none of its rows is taken by position.
+      if (typeof ids !== "string") for (const id of ids) (this.scopes.get(id) as ItemScope<T>).alone = false;
+    }
+  }
+
+  /** Drops an item from `ids` unless this pass holds it, through the maps or by its position. */
+  private letGoUnlessHeld(item: T, pass: number, next: Map<T, Ids>): void {
+    if (!next.has(item) && !this.heldByPosition(item, pass)) this.ids.delete(item);
+  }
+
+  /** Whether `item` is in the list this pass through a row taken by its position. */
+  private heldByPosition(item: T, pass: number): boolean {
+    const id = this.ids.get(item);
+    if (typeof id !== "string") return false;
+    const scope = this.scopes.get(id);
+    return scope !== undefined && scope.taken === pass && scope.byPosition && scope.item === item;
   }
 
   /**
@@ -657,7 +764,7 @@ export class ListEngine<T> {
    * read gathered one more subscription per pass.
    */
   private keepEmpty(
-    same: boolean,
+    looked: boolean,
     index: number,
     scopeKey: string,
     nextByIndex: (ItemScope<T> | undefined)[],
@@ -671,7 +778,7 @@ export class ListEngine<T> {
     scope.vnode = undefined as unknown as VNode;
     scope.key = scopeKey;
     nextByIndex[index] = scope;
-    if (!same) this.claimScope(nextScopes, scopeKey, scope);
+    if (looked) this.claimScope(nextScopes, scopeKey, scope);
   }
 
   /**
@@ -688,8 +795,14 @@ export class ListEngine<T> {
    */
   private claimScope(nextScopes: Map<string, ItemScope<T>>, scopeKey: string, scope: ItemScope<T>): void {
     const shadowed = nextScopes.get(scopeKey);
-    if (shadowed !== undefined && shadowed !== scope) this.releaseScope(shadowed);
+    if (shadowed !== undefined && shadowed !== scope) {
+      this.releaseScope(shadowed);
+      shadowed.alone = false;
+    }
     nextScopes.set(scopeKey, scope);
+    scope.taken = this.passes;
+    scope.byPosition = false;
+    scope.alone = true;
   }
 
   /** Unsubscribes a scope from every signal its mapper read. */
@@ -827,6 +940,7 @@ export class ListEngine<T> {
     }
     this.scopes.clear();
     this.byIndex = undefined;
+    this.orphans = undefined;
     // The cached result would otherwise keep the last vnode tree alive too.
     this.lastNode = undefined;
     // And the row above: through it, the outer engine and its whole tree.
