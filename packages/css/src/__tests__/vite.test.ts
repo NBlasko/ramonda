@@ -768,23 +768,27 @@ describe("a file's stylesheet, with its source map", () => {
   });
 
   /**
-   * Vite 8 deprecated `css.devSourcemap` for `dev.sourcemap.css`, and warned on every start and every
-   * test run of a fresh project — a warning about a setting the project never wrote. Found by the third
-   * trial. `js` is set beside `css` because an object without it is read as `js: false`, and Vite's own
-   * default is `{ js: true }`.
+   * Vite 8.4 moved the setting to `dev.sourcemap.css` and warns about the old one on every start and every
+   * test run — a warning about a setting the project never wrote. Found by the third trial, on 8.4.1. Vite
+   * 8.3 has no `dev.sourcemap.css` at all and reads only `css.devSourcemap` (measured on 8.3.4), so there
+   * the old one is still the one that works. Found by review: the first fix keyed on the major version,
+   * and would have turned the maps off on 8.3.
    */
-  test("on Vite 8 the map is asked for under dev.sourcemap, and the deprecated option is not set", () => {
-    const VITE_8 = { meta: { viteVersion: "8.3.4" } };
-    const asked = (userConfig: unknown) =>
-      ramondaCss().config.call(VITE_8, userConfig, { mode: "development" }) as {
-        css?: unknown;
-        dev?: { sourcemap?: unknown };
-      };
-
-    expect(asked({}).css).toBeUndefined();
-    expect(asked({}).dev).toEqual({ sourcemap: { js: true, css: true } });
-    expect(asked({ dev: { sourcemap: false } }).dev).toBeUndefined();
-    expect(asked({ css: { devSourcemap: false } }).dev).toBeUndefined();
+  test.each([
+    ["8.3.4", { css: { devSourcemap: true } }],
+    ["8.4.1", { dev: { sourcemap: { css: true } } }],
+    ["9.0.0", { dev: { sourcemap: { css: true } } }],
+  ])("on Vite %s the map is asked for where that version reads it", (version, expected) => {
+    const asked = (userConfig: unknown) => {
+      const { css, dev } = ramondaCss().config.call({ meta: { viteVersion: version } }, userConfig, {
+        mode: "development",
+      }) as { css?: unknown; dev?: unknown };
+      return { ...(css === undefined ? {} : { css }), ...(dev === undefined ? {} : { dev }) };
+    };
+    expect(asked({})).toEqual(expected);
+    // A project that said either, in either spelling, is left alone.
+    expect(asked({ dev: { sourcemap: false } })).toEqual({});
+    expect(asked({ css: { devSourcemap: false } })).toEqual({});
   });
 });
 

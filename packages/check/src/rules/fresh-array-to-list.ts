@@ -18,7 +18,9 @@ import type { Rule } from "./rule";
  * what the module exports, so an alias is caught and an app's own function of that name is not.
  *
  * **Silent in a `@compute` or a `@memoized` member**: there the array is built once and kept, which is
- * the fix. A module constant is built once too, and `freshnessOf` does not follow one.
+ * the fix. A module constant is built once too, and `freshnessOf` does not follow one. So is a field's
+ * initializer, which runs once when the component is made — found by review; a function the field
+ * holds runs again, and is read.
  */
 export interface FreshArrayToListIssue {
   component: string;
@@ -62,8 +64,12 @@ export const freshArrayToList = {
       const method = memberName(member);
       if (method === undefined) continue;
 
-      ts.forEachChild(member, function visit(node) {
+      // A field's initializer runs once, when the component is made, so a list built there is built
+      // once. Only a function the field holds — an arrow written as a field — runs again.
+      const runsOnce = ts.isPropertyDeclaration(member);
+      ts.forEachChild(member, function visit(node, inFunction = !runsOnce) {
         if (
+          inFunction &&
           ts.isCallExpression(node) &&
           ts.isIdentifier(node.expression) &&
           importedFromCore(node.expression, resolveLocal, resolveStep, "list")
@@ -74,7 +80,8 @@ export const freshArrayToList = {
             found.push({ component: self.name, method, written: shorten(items), ...positionOf(items) });
           }
         }
-        ts.forEachChild(node, visit);
+        const into = inFunction || ts.isFunctionLike(node);
+        ts.forEachChild(node, (child) => visit(child, into));
       });
     }
     return found;

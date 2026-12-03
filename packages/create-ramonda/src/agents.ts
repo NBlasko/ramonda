@@ -51,7 +51,7 @@ export function agentsFile(mode: Mode, addons: readonly AddOn[]): string {
     "`npx ramonda-check explain RMD020` prints the same page for the version this project installs, with no network, and `npx ramonda-check docs <page>` any page of the docs (`npx ramonda-check docs` lists them). Prefer these to the site, which describes the latest release.",
     "",
     `- A \`ramonda-check\` finding names a rule. The rules are on ${DOCS}/reference/check.`,
-    `- ${has("css") ? "`npx ramonda-check --json`, `npx ramonda-check-bundle <folder> --json` and `npx ramonda-css --json` print" : "`npx ramonda-check --json` and `npx ramonda-check-bundle <folder> --json` print"} the findings as one JSON object. Each finding has \`code\`, \`severity\`, \`file\`, \`line\`, \`column\`, \`message\` and \`data\`; \`code\` is the rule's id or the diagnostic's. Read that rather than the prose.`,
+    `- ${has("css") ? "`npx ramonda-check --json`, `npx ramonda-check-bundle <folder> --json` and `npx ramonda-css --json` print" : "`npx ramonda-check --json` and `npx ramonda-check-bundle <folder> --json` print"} the findings as one JSON object. Each finding has \`code\`, \`severity\`, \`file\`, \`line\`, \`column\`, \`message\` and \`data\`; \`code\` names what found it — a rule's id, or a TypeScript code such as \`TS2322\`. Read that rather than the prose.`,
   ];
   if (has("css")) {
     codes.push(

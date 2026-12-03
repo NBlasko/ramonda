@@ -18,6 +18,9 @@ export class Own extends Component<{ rounds: number[] }> {
     );
   }
 
+  /** A field: built once, when the component is made. */
+  private fixed = coreList([1, 2, 3], this.cell);
+
   render() {
     return (
       <div>
@@ -32,3 +35,20 @@ export class Own extends Component<{ rounds: number[] }> {
 }
 
 bootstrap(<Own rounds={[]} />, document.body);
+
+/** A field that holds a function: the function runs on every call, so its list is reported. */
+export class Arrow extends Component<{ rounds: number[][] }> {
+  cell(n: number) {
+    return <li>{n}</li>;
+  }
+
+  rowOf = (r: number[]) =>
+    coreList(
+      r.filter((n) => n > 0),
+      this.cell,
+    );
+
+  render() {
+    return <div>{coreList(this.props.rounds, this.rowOf)}</div>;
+  }
+}
