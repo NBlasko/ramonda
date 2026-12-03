@@ -817,7 +817,7 @@ describe("a pass of the list inside another", () => {
  * this pass's maps as it is, and last pass's maps are not read to find it. Counted as map reads, writes and
  * deletes made while the engine builds, per row, as the difference between a list of 1,000 rows and one of
  * 10: four for a row that stayed where it was, against seven for a row looked up — every row of a reversed
- * list, as every row was before the rule.
+ * list.
  *
  * Keyed rows, as js-framework-benchmark's. A list whose rows carry no key also aligns the old array with
  * the new one when an object is new to it (`carryIdentity`, for a refetch), and that walks both arrays.

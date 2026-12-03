@@ -381,7 +381,7 @@ export class ListEngine<T> {
   /**
    * Whether the last pass over a new array threw part-way. Its lookups had already handed rows to other
    * items, and `alone` says what the last pass that finished held, so the next pass over a new array takes
-   * nothing by position: it looks every row up, as a pass did before the position rule.
+   * nothing by position: it looks every row up through the maps.
    */
   private unfinished = false;
 

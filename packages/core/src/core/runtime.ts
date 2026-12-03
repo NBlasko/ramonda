@@ -268,7 +268,8 @@ const NONE: readonly never[] = Object.freeze([]);
 
 /**
  * The lists every runtime starts with, shared until something is added to one, as each list shares `NONE`.
- * Eight fields on every runtime were 32 B a component, for lists most components never write; one is 4.
+ * One field holds all eight lists, most of which a component never writes: 4 B a component, where a field
+ * for each list is 32.
  */
 const NO_LIFECYCLES: Lifecycles = Object.freeze({
   mounts: NONE,
