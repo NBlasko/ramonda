@@ -10,6 +10,8 @@ import { certify, packageRootOf, renderCertificate } from "./certify";
 import { type AnyRule, failingRules, RULES } from "./rules";
 import { filesOf, splitOf } from "./split";
 import { OPTIONS } from "./cliOptions";
+import { moduleTable } from "./moduleTable";
+import { CannotWeigh } from "./moduleWeight";
 import { docs, explain } from "./docsCommand";
 import { type AnyGraphReport, GRAPH_REPORTS } from "./graphReports";
 import { printJson } from "./jsonReport";
@@ -139,6 +141,7 @@ const wantsSplit = argv.includes("--split");
 const wantsFix = argv.includes("--fix");
 const wantsCertify = argv.includes("--certify");
 const wantsJson = argv.includes("--json");
+const wantsModules = argv.includes("--modules");
 const dryRun = argv.includes("--dry-run");
 // By POSITION: a word is a path unless the word before it is a flag that takes one. Matched by text,
 // `--graph out.json out.json` dropped the second as "the value" and checked ./tsconfig.json instead.
@@ -240,11 +243,25 @@ if (diffAgainst && !existsSync(resolve(diffAgainst))) {
   process.exit(2);
 }
 
-const result = analyzeProject(tsconfig);
+const result = (() => {
+  try {
+    return analyzeProject(tsconfig, { weigh: wantsModules });
+  } catch (error) {
+    // `--modules` on a TypeScript whose checker does not count: the project cannot be weighed, which is
+    // 2 like any project that cannot be read — 1 would say a rule found something, and none did.
+    if (!(error instanceof CannotWeigh)) throw error;
+    console.error(`${TAG} ${error.message}`);
+    process.exit(2);
+  }
+})();
 // The faults the graph answers are read through `GRAPH_REPORTS`, not here.
 const { findings, annotated, counts, graph, notes } = result;
 
 if (!wantsJson) for (const note of notes) console.warn(`${TAG} ${note}`);
+
+// Information, not a fault: printed before the verdict, so the run's last line is still the verdict,
+// and it changes nothing about the exit code. `DESIGN-module-weight.md`.
+if (wantsModules && !wantsJson) for (const line of moduleTable(result.modules ?? [])) console.log(line);
 /** What the run says about a file it wrote. On stderr under `--json`, where stdout is the object. */
 const said = wantsJson ? console.error : console.log;
 

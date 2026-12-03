@@ -112,6 +112,7 @@ is the only one that sees a tree assembled at runtime.
 | `--dry-run` | With `--fix`: says what it would write, and writes nothing. |
 | `--certify` | Prints what a package can and cannot claim about the graph it ships. |
 | `--json` | Prints the findings as one JSON object on stdout, for a program to read. [Reading the result from a program](#reading-the-result-from-a-program) |
+| `--modules` | Also weighs each module: its files, lines, and share of the type check. [Modules](/modules#how-much-a-module-weighs) |
 | `--help`, `-h` | Prints the options and exits. |
 | `--version`, `-v` | Prints the version and exits. |
 
@@ -183,6 +184,9 @@ for a program — a coding agent above all — that would otherwise read the pro
 - `message` is what the text run prints for the finding; `data` is everything the finding records.
 - `ok` is `false` exactly when the run exits 1. `ignored` lists every `ramonda-check-ignore` with its
   reason, and `counts` what the run read.
+- `modules`, with `--modules` only: one row per module and one for the app, heaviest first — `name`,
+  `files`, `lines`, `check` (the share, in %), `types` and `instantiations` (what the share is counted
+  from), `imports` and `importedBy`. An empty list when the project has no `src/modules/`.
 
 `ramonda-check-bundle --json` prints the same shape, one `unparseable-bundle` finding per file that does
 not parse, and so does [`ramonda-css --json`](/style-blocks/tooling#reading-the-result-from-a-program).
@@ -487,14 +491,18 @@ your source with, so `ramonda-check` stops and says so.
 
 ### It does not typecheck
 
-It asks the compiler only where a symbol was declared — never what type anything is. So it reads
-your config with `noLib` and `types` overridden, and skips the whole TypeScript lib and every
-`@types/*` package you have installed. That is most of what a run would otherwise cost, which
-matters for something that goes first in a build.
+It asks the compiler mostly where a symbol was declared, and what type something is only in a few
+rules. So it reads your config with the language's lib in place of the one you name, stand-ins for the
+DOM's names, and no `@types/*` package you have installed. That is most of what a run would otherwise
+cost, which matters for something that goes first in a build.
+
+`--modules` is the exception, and the reason it is asked for: a module's weight is its share of YOUR
+type check, so it builds a second program the way `tsc` does — your lib, the DOM, your `@types` — and
+checks every file in it.
 
 A project that does not compile is still `tsc`'s news to break. Run both.
 
-### `analyzeProgram(program, notes?)`
+### `analyzeProgram(program, notes?, options?)`
 
 `analyzeProject` reads a tsconfig and builds a `ts.Program` from it. Hand over one you already have
 instead, because **the program is the cost of a run** — the rules themselves are close to free — so
@@ -511,6 +519,11 @@ const { findings, notes } = analyzeProgram(program);
 It also keeps the checker looking at exactly what your type-check looked at, which a re-derived
 tsconfig cannot promise. `notes` is what the run wants to say about the program it was given — a
 graph fragment it refused, a package whose declarations it could not read.
+
+`{ weigh: true }` adds `modules`, each module's weight, measured on the program you handed over and
+before any rule asks it for a type — a type the checker has made once is not made again, so weighed
+after the rules a module would look lighter than it is. `analyzeProject(tsconfig, { weigh: true })`
+does the same on a second program built as `tsc` builds it.
 
 ### Code that is not saved yet
 

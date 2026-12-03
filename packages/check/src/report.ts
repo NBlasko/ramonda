@@ -46,5 +46,7 @@ export function reportOf(result: AnalyzeResult): JsonReport {
     notes: result.notes,
     ignored: result.annotated,
     counts: result.counts,
+    // Only when the run was asked to weigh — `--modules`.
+    ...(result.modules === undefined ? {} : { modules: result.modules }),
   };
 }
