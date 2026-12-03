@@ -35,9 +35,10 @@ export function given(children: RamondaNode | undefined): ComponentChild[] {
  *
  * The names are on `rawProps`, which is replaced just before the render that will use it, so at this
  * moment they are this render's. Each is read back THROUGH the proxy, so a tracked caller — a
- * `@compute` or an effect that calls this — depends on all of them, which is right for something whose
- * whole job is to pass them on. A render needs no signal for them: a change of props renders the
- * component again.
+ * `@compute` or an effect that calls this — depends on every one of them that was there when it ran,
+ * which is right for something whose whole job is to pass them on. A prop added later is not among them:
+ * the names come from `rawProps`, which nothing tracks, so call this from `render()`, which a change of
+ * props runs again, and not from a `@compute`.
  *
  * Public for exactly that job — a component that wraps one element and passes the rest on, as
  * `Select` does and as the router's `Link` does:
