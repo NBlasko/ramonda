@@ -133,6 +133,20 @@ function afterRoot(node: ts.Expression): string | undefined {
   }
 }
 
+/**
+ * The components core exports for an app to extend. A walk up the bases stops at core's declaration
+ * files, so a class extending `ErrorBoundary` is known to be a component only by the name. Not "any of
+ * core's classes but `Hook`": `Listener`, `Interval` and the rest are hooks (both found by review). A
+ * test compares this with core's source, so a component core adds is not missed.
+ */
+export const CORE_COMPONENTS: ReadonlySet<string> = new Set([
+  "AsyncLoad",
+  "Component",
+  "ErrorBoundary",
+  "Select",
+  "TextArea",
+]);
+
 type SymbolOf = (node: ts.Node) => ts.Symbol | undefined;
 
 /**
@@ -302,7 +316,18 @@ export const rowComparesASharedValue = {
         const member = members.get(root);
         if (member === undefined || !ts.isPropertyDeclaration(member) || member.initializer === undefined) return false;
         const value = bare(member.initializer);
-        if (!ts.isCallExpression(value) || value.arguments.length === 0) return false;
+        // A hook, `this.use(…)` — not any call: a `@state` made by `make(Pointer)` moves, whatever
+        // `Pointer` holds (found by review).
+        if (
+          !ts.isCallExpression(value) ||
+          value.arguments.length === 0 ||
+          !ts.isPropertyAccessExpression(value.expression) ||
+          value.expression.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+          value.expression.name.text !== "use" ||
+          hasDecorator(member, "state", context.resolve)
+        ) {
+          return false;
+        }
         let target: ts.Expression = value.arguments[0] as ts.Expression;
         if (ts.isExpressionWithTypeArguments(target)) target = target.expression;
         const hook = context
@@ -465,14 +490,15 @@ export const rowComparesASharedValue = {
     };
 
     /**
-     * Only a component: its own `extends`, or a base's, names core's `Component`. A plain class with a
-     * `props` field was reported, with advice that needs `this.use`. Bug list #2.
+     * Only a component: its own `extends`, or a base's, names one of `CORE_COMPONENTS`. A plain class
+     * with a `props` field was reported, with advice that needs `this.use`. Bug list #2.
      */
     const isComponent = (cls: ts.ClassDeclaration): boolean =>
       [cls, ...heritage(cls, context.resolve)].some((declaring) => {
         const base = declaring.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)
           ?.types[0]?.expression;
-        return base !== undefined && context.resolve.coreName(base) === "Component";
+        const core = base === undefined ? undefined : context.resolve.coreName(base);
+        return core !== undefined && CORE_COMPONENTS.has(core);
       });
 
     (function look(node: ts.Node): void {

@@ -1,4 +1,4 @@
-import { created, destroyed, Hook, INSPECT, type RenderEnv, state, watchProp } from "@ramonda/core";
+import { created, destroyed, Hook, INSPECT, mounted, type RenderEnv, state, watchProp } from "@ramonda/core";
 
 import { ASPECT, EVERY_ASPECT, type FieldHandle, type FieldHost, FieldTree, type Watcher } from "./fieldTree";
 import { FACT, type FormFacts, FormProvider, type FormWatcher } from "./formState";
@@ -264,6 +264,36 @@ export class Form<S extends StandardSchemaV1> extends Hook<FormProps<S>> impleme
 
   /** Whether `join` ran on this side — see `joinAfterHydration`. */
   private joined = false;
+
+  /**
+   * A `Date` is shown in the reader's time zone, which a server does not know.
+   *
+   * Measured: rendered in UTC and hydrated in Belgrade, `2026-01-01T23:30Z` was `2026-01-01` in the page
+   * and `2026-01-02` in the browser — the reader saw the wrong day, and hydration reported RMD007 and
+   * rewrote it. Writing `""` on the server alone did not help: the hydrating render wrote the day, and
+   * that was the mismatch. So a date is shown only once the form is mounted in the browser — `""` on the
+   * server and in the hydrating render, the day on the next commit, before the browser paints. The
+   * pattern `ssr/mismatches.md` gives for a value only the browser knows.
+   *
+   * Only a field that hid a date is woken, so a form without one renders no second time.
+   */
+  private datesShown = false;
+  private readonly hiddenDates = new Map<string, Path>();
+
+  mayShowDate(path: Path): boolean {
+    if (this.datesShown) return true;
+    this.hiddenDates.set(pathKey(path), path);
+    return false;
+  }
+
+  @mounted({ env: "client" })
+  showDates(): void {
+    this.datesShown = true;
+    if (this.hiddenDates.size === 0) return;
+    this.bump();
+    for (const path of this.hiddenDates.values()) this.wakeAt(path, ASPECT.value);
+    this.hiddenDates.clear();
+  }
 
   @destroyed
   dispose(): void {
@@ -1007,6 +1037,7 @@ export class Form<S extends StandardSchemaV1> extends Hook<FormProps<S>> impleme
   private quietHost(): FieldHost {
     return {
       read: (path) => this.readQuietly(path),
+      mayShowDate: (path) => this.mayShowDate(path),
       errorsAt: (path) => this.errorsAtQuietly(path),
       touchedAt: (path) => this.touchedAtQuietly(path),
       dirtyAt: (path) => this.dirtyAtQuietly(path),

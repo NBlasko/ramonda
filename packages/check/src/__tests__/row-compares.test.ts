@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeProject } from "../analyze";
 import { rowComparesASharedValue } from "../rules";
+import { CORE_COMPONENTS } from "../rules/row-compares-a-shared-value";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const run = () => analyzeProject(join(here, "fixtures", "row-compares", "tsconfig.json"));
@@ -42,6 +44,8 @@ describe("a row compares a shared value", () => {
       "APlainHookField.row: this.live.current == row.id",
       "ThroughAnAppBase.row: this.props.current == row.id",
       "ListBase.row: this.selected == row.id",
+      "ThroughErrorBoundary.row: this.selected == row.id",
+      "AStateFromACall.row: this.picked.id == row.id",
     ]);
   });
 
@@ -54,4 +58,22 @@ describe("a row compares a shared value", () => {
     );
     expect(inline && rowComparesASharedValue.report.lines(inline).join("\n")).toContain("make the row a method");
   });
+});
+
+/**
+ * The list the rule tells a component by. Read from core's source, because a component core adds and the
+ * list leaves out would make the rule silent on every app class extending it.
+ */
+test("the components the rule knows are the ones core exports", () => {
+  const base = join(here, "..", "..", "..", "core", "src", "base");
+  const exported = new Set(["Component"]);
+  for (const name of readdirSync(base)) {
+    if (!/\.tsx?$/.test(name)) continue;
+    for (const match of readFileSync(join(base, name), "utf8").matchAll(
+      /export class (\w+)(?:<[^>]*>)? extends Component\b/g,
+    )) {
+      exported.add(match[1] as string);
+    }
+  }
+  expect([...CORE_COMPONENTS].sort()).toEqual([...exported].sort());
 });

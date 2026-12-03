@@ -1,4 +1,4 @@
-import { Component, Hook, compute, createContext, list, persist, state } from "@ramonda/core";
+import { Component, ErrorBoundary, Hook, Listener, compute, createContext, list, persist, state } from "@ramonda/core";
 
 interface Row {
   id: number;
@@ -438,5 +438,47 @@ class ListBase extends Component {
 export class ListSub extends ListBase {
   render() {
     return <section>{list(this.rows, this.row)}</section>;
+  }
+}
+
+/** A component through another of core's components: still a component. Found by review. */
+export class ThroughErrorBoundary extends ErrorBoundary {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A `@state` made by a call to a class with plain fields: the state moves, whatever the class holds. Found by review. */
+class Pointer {
+  id = 0;
+}
+function make(of: typeof Pointer): Pointer {
+  return new of();
+}
+export class AStateFromACall extends Component {
+  @state rows: Row[] = [];
+  @state picked = make(Pointer);
+  row(row: Row) {
+    return <li className={this.picked.id === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A hook through one of core's hooks: not a component, and not read. Found by review. */
+export class ThroughListener extends Listener {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
   }
 }

@@ -53,11 +53,14 @@ describe("the rule catalogue", () => {
    * The advice is printed under the report and is a rule's page on the site, so it must not say the
    * report is a warning when it fails the run. Every rule is an error now; three still said "which is
    * why this is a warning", written before that, and a reader was told the opposite of what happened.
+   * Any mention of a warning, not three phrasings of one: a fourth, "A warning rather than an error, and
+   * it stays one", passed the first version of this test (found by review). Only "rather than a
+   * warning" — which says it is not one — is allowed.
    */
   test("the advice does not call an error a warning", () => {
     for (const rule of ruleCatalogue()) {
       if (rule.severity !== "error") continue;
-      expect(rule.advice, rule.id).not.toMatch(/\b(is|it is) a warning\b|a warning and not/);
+      expect(rule.advice.replace(/rather than a warning/gi, ""), rule.id).not.toMatch(/warning/i);
     }
   });
 

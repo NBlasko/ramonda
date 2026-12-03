@@ -31,6 +31,8 @@ test("the check reads a number, a day and text off the form's real types", () =>
   expect(found.map((issue) => [issue.line, issue.kind])).toEqual([
     [lineOf("age as text"), "number"],
     [lineOf("born as text"), "day"],
+    // The constraints' `type` is not read: a date field writes its own.
+    [lineOf("born, its type from the constraints"), "day"],
     // Bug list #27: a day in a day-and-time control, and a day and time in a day control.
     [lineOf("born, a day in a day and time"), "day"],
     [lineOf("born, a day and time in a day"), "daytime"],

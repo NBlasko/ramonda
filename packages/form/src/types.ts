@@ -148,7 +148,9 @@ export interface FieldApi<T> {
 
 /**
  * What a control's `value` attribute takes for a field of `T`: a date as `yyyy-mm-dd`, a number as
- * itself — `""` for either one with nothing in it yet, or emptied — and text as text. A checkbox takes `checked={field.value === true}`.
+ * itself — `""` for either one with nothing in it yet, or emptied — and text as text. A `Date` is `""`
+ * on a server and in the render that hydrates, too: it is shown in the reader's time zone, once the
+ * form is mounted in the browser. A checkbox takes `checked={field.value === true}`.
  */
 export type InputValue<T> = InputValueOf<NonNullable<T>>;
 
@@ -184,7 +186,8 @@ export type FormDayTime = string & { readonly "@ramonda/form:daytime": true };
 
 /**
  * What `<input type="datetime-local">`'s `value` takes for a field of `T`: a `Date` as a day and a time,
- * `""` with nothing in it. Only a date field has one; text is shown as text, by `inputValue`.
+ * `""` with nothing in it — and on a server and in the render that hydrates, like `InputValue`. Only a
+ * date field has one; text is shown as text, by `inputValue`.
  */
 export type DateTimeValue<T> = NonNullable<T> extends Date ? FormDayTime | "" : never;
 

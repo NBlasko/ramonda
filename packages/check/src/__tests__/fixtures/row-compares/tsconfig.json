@@ -2,7 +2,7 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "paths": {
-      "@ramonda/core": ["../framework.ts"]
+      "@ramonda/core": ["./core.ts"]
     }
   },
   "include": [".", "../framework.ts", "../jsx-runtime.ts"]

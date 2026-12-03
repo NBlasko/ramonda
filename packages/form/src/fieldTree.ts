@@ -9,6 +9,11 @@ import { REFUSAL, refuse, report } from "./diagnostics";
  */
 export interface FieldHost {
   read(path: Path): unknown;
+  /**
+   * Whether a `Date` may be shown yet — `false` on a server and in the render before the form is mounted
+   * in the browser, which records the path so it is shown on the next commit. See `Form.showDates`.
+   */
+  mayShowDate(path: Path): boolean;
   write(path: Path, next: unknown): void;
   errorsAt(path: Path): readonly string[];
   touchedAt(path: Path): boolean;
@@ -330,7 +335,7 @@ export class FieldHandle {
    */
   get inputValue(): string | number {
     const value = this.host.read(this.at_);
-    if (value instanceof Date) return toDateInput(value);
+    if (value instanceof Date) return this.host.mayShowDate(this.at_) ? toDateInput(value) : "";
     if (typeof value === "number") return value;
     return value === null || value === undefined ? "" : String(value);
   }
@@ -342,7 +347,7 @@ export class FieldHandle {
    */
   get dateTimeValue(): string {
     const value = this.host.read(this.at_);
-    return value instanceof Date ? toDateTimeInput(value) : "";
+    return value instanceof Date && this.host.mayShowDate(this.at_) ? toDateTimeInput(value) : "";
   }
 
   /**

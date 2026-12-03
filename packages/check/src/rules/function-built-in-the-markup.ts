@@ -87,11 +87,11 @@ import type { ElementRule } from "./rule";
  * asymmetry `fresh-object-in-props` records: a spread may supply an attribute that is MISSING, but
  * it cannot un-build one that is plainly there.
  *
- * ## Why a warning
+ * ## What it costs
  *
  * The page is right either way. The listener is removed and re-added and the handler still runs;
  * the child renders again and produces the same output. What it costs is work, and inside a `list`
- * it multiplies by the number of rows.
+ * it multiplies by the number of rows. It fails the run like every rule.
  */
 export interface FunctionBuiltInTheMarkupIssue {
   /** The tag as written — a host element's name, or the component's. */

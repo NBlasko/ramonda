@@ -53,4 +53,16 @@ describe("what the report tells the author", () => {
     expect(line("<Select>")).not.toContain('<input type="number">');
     expect(line("<input>")).toContain('<input type="number">');
   });
+
+  /** Bug list #27: the two halves of a date — a day where a day and a time goes, and the other way. */
+  test("a day in a day-and-time control is told to use dateTimeValue; a day and a time, its control", () => {
+    const told = (kind: "day" | "daytime", control: string) =>
+      formValueInTheWrongControl.report
+        .lines({ kind, control, file: "app.tsx", line: 1, column: 1 })
+        .slice(1)
+        .join("\n");
+    expect(told("day", '<input type="datetime-local">')).toContain("value={field.dateTimeValue}");
+    expect(told("day", '<input type="text">')).toContain('<input type="date">');
+    expect(told("daytime", '<input type="date">')).toContain('<input type="datetime-local">');
+  });
 });
