@@ -764,17 +764,66 @@ describe("a pass that throws part-way", () => {
 });
 
 /**
+ * A row callback that flushes the queue can run a pass of the same list inside the one that called it. The
+ * inner pass marks the rows it takes with its own number; the outer one still keeps its rows subscribed,
+ * and still gives an item it holds twice two rows.
+ */
+describe("a pass of the list inside another", () => {
+  const listening = (shared: State<number>) =>
+    (shared as unknown as { _listeners?: Map<unknown, unknown> })._listeners?.size ?? 0;
+
+  test("leaves the rows the outer pass kept listening", () => {
+    const shared = new State(0);
+    const [a, b, c, d] = [make(1, "a"), make(2, "b"), make(3, "c"), make(4, "d")];
+    const engine = new ListEngine<Item>();
+    const host = { reBuild() {}, name: "Table" };
+    let inside = false;
+    const builder = (item: Item) => {
+      shared.get();
+      if (inside && item === d) {
+        inside = false;
+        engine.build({ each: [a, b, c, d], builder }, host, undefined);
+      }
+      return <li key={item.id}>{item.title}</li>;
+    };
+    engine.build({ each: [a, b, c], builder }, host, undefined);
+    inside = true;
+    engine.build({ each: [a, b, c, d], builder }, host, undefined);
+    expect(listening(shared)).toBe(4);
+  });
+
+  test("gives an item held twice two rows", () => {
+    const [a, b, c, x] = [make(1, "a"), make(2, "b"), make(3, "c"), make(9, "x")];
+    const engine = new ListEngine<Item>();
+    const host = { reBuild() {}, name: "Table" };
+    let inside = false;
+    const builder = (item: Item) => {
+      if (inside && item === x) {
+        inside = false;
+        engine.build({ each: [a, b, c], builder }, host, undefined);
+      }
+      return <li>{item.title}</li>;
+    };
+    engine.build({ each: [a, b, c], builder }, host, undefined);
+    inside = true;
+    engine.build({ each: [c, x, c], builder }, host, undefined);
+    const rows = (engine as unknown as { byIndex: unknown[] }).byIndex;
+    expect({ rows: rows.length, apart: rows[0] !== rows[2] }).toEqual({ rows: 3, apart: true });
+  });
+});
+
+/**
  * What the position rule is for: in a new array where one row changed, a row that did not move goes into
  * this pass's maps as it is, and last pass's maps are not read to find it. Counted as map reads, writes and
  * deletes made while the engine builds, per row, as the difference between a list of 1,000 rows and one of
- * 10: three for a row that stayed where it was, against six for a row looked up — every row of a reversed
+ * 10: four for a row that stayed where it was, against seven for a row looked up — every row of a reversed
  * list, as every row was before the rule.
  *
  * Keyed rows, as js-framework-benchmark's. A list whose rows carry no key also aligns the old array with
  * the new one when an object is new to it (`carryIdentity`, for a refetch), and that walks both arrays.
  */
 describe("the rows that did not move", () => {
-  test("cost the maps half what a row looked up costs", () => {
+  test("cost the maps less than a row looked up", () => {
     const mapWork = (count: number, edit: (items: Item[]) => Item[]) => {
       const items = Array.from({ length: count }, (_, i) => make(i, `r${i}`));
       const engine = new ListEngine<Item>();
@@ -817,6 +866,6 @@ describe("the rows that did not move", () => {
     };
     const reversed = (items: Item[]) => [...items].reverse();
     const perRow = (edit: (items: Item[]) => Item[]) => (mapWork(1000, edit) - mapWork(10, edit)) / 990;
-    expect({ stayed: perRow(oneEdited), looked: perRow(reversed) }).toEqual({ stayed: 3, looked: 6 });
+    expect({ stayed: perRow(oneEdited), looked: perRow(reversed) }).toEqual({ stayed: 4, looked: 7 });
   });
 });

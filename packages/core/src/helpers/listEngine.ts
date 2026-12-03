@@ -496,7 +496,9 @@ export class ListEngine<T> {
      * once (`alone`), so its one id is this row's, and no earlier position took the row this pass — an
      * item copied to an earlier place is found there through the maps, and here it is a second occurrence.
      * An item held twice keeps going through the maps, where which occurrence it is decides which row it
-     * gets. After a pass that threw part-way, nothing is taken by its position (`unfinished`).
+     * gets. After a pass that threw part-way, nothing is taken by its position (`unfinished`); nor once a
+     * pass of this list ran inside this one — a row callback that flushes the queue — which marked the rows
+     * it took with its own number, so `taken` no longer says which of them this pass took.
      */
     const pass = ++this.passes;
     const whole = !same && this.unfinished;
@@ -519,7 +521,13 @@ export class ListEngine<T> {
       if (same) {
         existing = (byIndex as ItemScope<T>[])[i];
         key = existing.key as string;
-      } else if (held !== undefined && held.alone && held.item === item && held.taken !== pass) {
+      } else if (
+        held !== undefined &&
+        held.alone &&
+        held.item === item &&
+        held.taken !== pass &&
+        this.passes === pass
+      ) {
         existing = held;
         key = held.key as string;
         held.taken = pass;
@@ -675,29 +683,20 @@ export class ListEngine<T> {
     this.wasKeyed = rows > 0 && keyedRows === rows;
     this.byIndex = nextByIndex;
 
-    if (!same) this.settle(pass, byIndex, next, nextScopes);
+    if (!same) this.settle(next, nextScopes);
 
     return this.wrap(owner, out, clean, rowScopes);
   }
 
   /**
    * Makes this pass's maps the list's, after a pass over a new array: they hold every row it took, by its
-   * position or through the maps, and every item. A row of last pass's it did not take is unsubscribed, or
-   * its signals keep a live reference to a list entry that no longer exists. Found from last pass's rows,
-   * not its array: changed in place (RMD005), the array no longer says what it held.
+   * position or through the maps, and every item. A row the old maps held and the new ones do not is
+   * unsubscribed, or its signals keep a live reference to a list entry that no longer exists.
    */
-  private settle(
-    pass: number,
-    rows: (ItemScope<T> | undefined)[] | undefined,
-    next: Map<T, Ids>,
-    nextScopes: Map<string, ItemScope<T>>,
-  ): void {
+  private settle(next: Map<T, Ids>, nextScopes: Map<string, ItemScope<T>>): void {
     this.unfinished = false;
-    if (rows !== undefined) {
-      for (let i = 0; i < rows.length; i++) {
-        const scope = rows[i];
-        if (scope !== undefined && scope.taken !== pass) this.releaseScope(scope);
-      }
+    for (const [scopeKey, scope] of this.scopes) {
+      if (nextScopes.get(scopeKey) !== scope) this.releaseScope(scope);
     }
     this.ids = next;
     this.scopes = nextScopes;
