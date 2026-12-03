@@ -198,7 +198,9 @@ export function contextToWrite(runtime: Runtime): Context {
 }
 
 /**
- * A component's or hook's prop signals, by prop name — one made the first time a prop is read.
+ * A component's or hook's prop signals, by prop name. A hook's has one for every prop it reads; a
+ * component's has one for a prop only once something besides its own render reads it — a `@compute`, an
+ * effect, a hook's props, a list row — and the store itself is made with the first of them.
  *
  * An instance of a class whose prototype holds nothing, not even `Object.prototype`, rather than a `Map`:
  * a `Map` keeps a hash table of its own, and nearly every component reads one or two props. Measured in

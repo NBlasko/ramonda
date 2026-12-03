@@ -131,8 +131,8 @@ interface ItemScope<T> {
   byPosition: boolean;
   /**
    * The row's item was held ONCE when the row was last taken through the maps, and `scopes` finds the row
-   * under its key. Only such a row is taken by its position — see `build`. Written by `settle`, at the end
-   * of a pass that finished.
+   * under its key. Only such a row is taken by its position — see `build`. Set by `settle`, at the end of a
+   * pass that finished; cleared also by `claimScope`, mid-pass, for a row another item's claim shadows.
    */
   alone: boolean;
   addDep(state: State<unknown>): void;
@@ -505,9 +505,9 @@ export class ListEngine<T> {
      * once (`alone`), so its one id is this row's, and no earlier position took the row this pass — an
      * item copied to an earlier place is found there through the maps, and here it is a second occurrence.
      * An item held twice keeps going through the maps, where which occurrence it is decides which row it
-     * gets. `alone` is written only by `settle`, at the end of a pass that finished: a pass that throws
-     * part-way leaves it as the last finished pass did, and `taken` belongs to a pass number that never
-     * comes again. What that pass's lookups found never reached the maps, so the next pass over a new array
+     * gets. `alone` is set only by `settle`, at the end of a pass that finished: a pass that throws
+     * part-way leaves it as the last finished pass did, or cleared (`claimScope`), and `taken` belongs to
+     * a pass number that never comes again. What that pass's lookups found never reached the maps, so the next pass over a new array
      * takes nothing by its position and makes the maps again (`unfinished`).
      */
     const pass = ++this.passes;
