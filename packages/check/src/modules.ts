@@ -31,6 +31,8 @@ export interface ImportEdge {
 export interface ModuleMap {
   /** On only where `src/modules/` exists: an app opts in by creating the folder. */
   enabled: boolean;
+  /** The project: the folder of the program's `tsconfig`. */
+  root: string;
   placeOf(file: string): Place;
   /** Every import between this project's own files, resolved the way TypeScript resolves it. */
   edges: ImportEdge[];
@@ -67,7 +69,7 @@ export function moduleMap(program: ts.Program): ModuleMap {
 
   const edges: ImportEdge[] = [];
   const files: string[] = [];
-  if (!enabled) return { enabled, placeOf, edges, files };
+  if (!enabled) return { enabled, root, placeOf, edges, files };
 
   const cache = ts.createModuleResolutionCache(root, (name) => name, options);
   const ours = (file: string) =>
@@ -109,7 +111,7 @@ export function moduleMap(program: ts.Program): ModuleMap {
     });
   }
   edges.sort((a, b) => (a.from === b.from ? a.line - b.line : a.from < b.from ? -1 : 1));
-  return { enabled, placeOf, edges, files };
+  return { enabled, root, placeOf, edges, files };
 }
 
 /** An import of a file in another module's subfolder. */

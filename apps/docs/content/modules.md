@@ -149,6 +149,40 @@ one while it is fixed — on the line of the import, or the line above; for a fi
 file's first line. For a cycle, put it on the import that is going: that import leaves the graph, and if
 the rest is still a cycle, that is reported.
 
+## How much a module weighs
+
+A module can later become a package of its own. Whether one should is measured, not guessed:
+
+```text
+npx ramonda-check --modules
+```
+
+Here on a real app of 35 files, its top-level folders weighed as modules:
+
+```text
+[ramonda-check] module weight — "check" is each one's share of the type check's work, counted, not timed:
+
+  module  files  lines  check  imports  imported by
+  pages      17   1910  88.7%        2            0
+  domain      9    800   5.8%        0            1
+  (app)       8    967   5.5%        3            0
+  ui          1    150   0.0%        0            1
+```
+
+- **check** is the module's share of your type check, and it is the number to read first. A module's
+  size says little about it: here `pages` is half the lines and nine tenths of the work. That is where
+  to look first when deciding what to make a package.
+- It is **counted, not timed**: what the type checker creates while it checks the module. The same
+  project gives the same table on every run, on any machine with the same TypeScript, so this week's
+  can be compared with last week's.
+- Each module is checked **after the modules it imports**, so it pays for its own code and not for
+  theirs — what it would cost as a package built after its dependencies.
+- **imports** counts the modules a row imports, the app's included; **imported by** counts the
+  modules that import it. One that many others import is one whose changes reach far.
+
+It costs a full type check, so it runs only when asked. `--json --modules` adds the same rows as a
+`modules` field, with the counts the share is made from.
+
 ## Next
 
 - [Routes by feature](/routing/modules) — a module's own route table, put together by the app.
