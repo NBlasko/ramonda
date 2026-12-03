@@ -83,6 +83,11 @@ describe("the rule catalogue", () => {
       because:
         "`@persist`, which claims the blob whatever the project does, and `@state`, which only crosses under SSR",
     },
+    RMD020: {
+      rules: ["fresh-array-to-list", "function-built-in-the-markup"],
+      because:
+        "an array built on every render handed to `list()`, and a function built in the markup — the two halves of a render that does not give the same value twice",
+    },
     RMD022: {
       rules: ["fresh-object-in-hook-props", "function-built-in-hook-props"],
       because:

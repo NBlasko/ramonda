@@ -766,6 +766,26 @@ describe("a file's stylesheet, with its source map", () => {
     expect(asked({})).toEqual({ devSourcemap: true });
     expect(asked({ css: { devSourcemap: false } })).toBeUndefined();
   });
+
+  /**
+   * Vite 8 deprecated `css.devSourcemap` for `dev.sourcemap.css`, and warned on every start and every
+   * test run of a fresh project — a warning about a setting the project never wrote. Found by the third
+   * trial. `js` is set beside `css` because an object without it is read as `js: false`, and Vite's own
+   * default is `{ js: true }`.
+   */
+  test("on Vite 8 the map is asked for under dev.sourcemap, and the deprecated option is not set", () => {
+    const VITE_8 = { meta: { viteVersion: "8.3.4" } };
+    const asked = (userConfig: unknown) =>
+      ramondaCss().config.call(VITE_8, userConfig, { mode: "development" }) as {
+        css?: unknown;
+        dev?: { sourcemap?: unknown };
+      };
+
+    expect(asked({}).css).toBeUndefined();
+    expect(asked({}).dev).toEqual({ sourcemap: { js: true, css: true } });
+    expect(asked({ dev: { sourcemap: false } }).dev).toBeUndefined();
+    expect(asked({ css: { devSourcemap: false } }).dev).toBeUndefined();
+  });
 });
 
 /**

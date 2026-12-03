@@ -51,7 +51,7 @@ export function agentsFile(mode: Mode, addons: readonly AddOn[]): string {
     "`npx ramonda-check explain RMD020` prints the same page for the version this project installs, with no network, and `npx ramonda-check docs <page>` any page of the docs (`npx ramonda-check docs` lists them). Prefer these to the site, which describes the latest release.",
     "",
     `- A \`ramonda-check\` finding names a rule. The rules are on ${DOCS}/reference/check.`,
-    `- ${has("css") ? "`npx ramonda-check --json`, `npx ramonda-check-bundle <folder> --json` and `npx ramonda-css --json` print" : "`npx ramonda-check --json` and `npx ramonda-check-bundle <folder> --json` print"} the findings as one JSON object, with the rule, the file, the line and the message. Read that rather than the prose.`,
+    `- ${has("css") ? "`npx ramonda-check --json`, `npx ramonda-check-bundle <folder> --json` and `npx ramonda-css --json` print" : "`npx ramonda-check --json` and `npx ramonda-check-bundle <folder> --json` print"} the findings as one JSON object. Each finding has \`code\`, \`severity\`, \`file\`, \`line\`, \`column\`, \`message\` and \`data\`; \`code\` is the rule's id or the diagnostic's. Read that rather than the prose.`,
   ];
   if (has("css")) {
     codes.push(
@@ -68,7 +68,7 @@ export function agentsFile(mode: Mode, addons: readonly AddOn[]): string {
   const rules = [
     `Event names are the DOM's, in lower case: \`onclick\`, \`oninput\`. (${DOCS}/concepts/events)`,
     "Hand over a method, not a function built in the markup: `onclick={this.save}`, not `onclick={() => this.save()}`. Methods are bound. A handler built per item takes `@memoized`. (`RMD020`)",
-    "A helper that returns markup is a method of the class, typed `RamondaNode` and called as `this.columnHead(key)` — not a function built inside `render()`. (`markup-helper-in-render`)",
+    "A helper that returns markup is a method of the class, typed `RamondaNode` and called as `this.columnHead(key)` — not a function built inside `render()`. One exception to the type: a row method handed to `list()` returns one element, typed `VNode`, because a row is exactly one element. (`markup-helper-in-render`)",
     "A hook's props callback does not rebuild a value whose contents stay the same. An object or array built there anew on every run is a changed prop each time: keep it in a `@compute`, a field or a module constant. A function there is a method: `fetch: self.load`. (`RMD022`)",
     `Anything \`render()\` shows that can change is \`@state\`, or a \`@compute\` over state. A plain field does not re-render. (${DOCS}/concepts/state)`,
     "Hooks are built in the order their fields are declared. Declare a hook below every field its callback reads — a field below it is not set yet — and a context consumer below the provider on the same component. (`RMD057`, and `field-read-before-it-is-declared` in `ramonda-check`)",

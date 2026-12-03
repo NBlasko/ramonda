@@ -488,6 +488,13 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
        */
       const devSourcemap = (userConfig as { css?: { devSourcemap?: boolean } } | undefined)?.css?.devSourcemap;
       /**
+       * Vite 8 spells it `dev.sourcemap.css`, and warns on every start about the old option — a warning
+       * about a setting the project never wrote. `js` goes beside `css`: Vite's own default is
+       * `{ js: true }`, and an object without it reads as `js: false`.
+       */
+      const devMaps = (userConfig as { dev?: { sourcemap?: unknown } } | undefined)?.dev?.sourcemap;
+      const mapsSaid = devSourcemap !== undefined || devMaps !== undefined;
+      /**
        * Vite 8 walks the entries with Rolldown, and reads `esbuildOptions` only to translate it, with
        * a warning on every start. So each is handed the scan in its own shape. The version is Vite's
        * own `this.meta.viteVersion`; a caller that sets none is answered as Vite 7 — the same answer,
@@ -533,7 +540,11 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
               },
             };
       return {
-        ...(devSourcemap === undefined ? { css: { devSourcemap: true } } : {}),
+        ...(mapsSaid
+          ? {}
+          : major >= 8
+            ? { dev: { sourcemap: { js: true, css: true } } }
+            : { css: { devSourcemap: true } }),
         optimizeDeps,
       };
     },

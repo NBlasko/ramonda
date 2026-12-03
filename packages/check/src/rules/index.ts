@@ -87,6 +87,7 @@ import { unkeyableMemoizedArgument } from "./unkeyable-memoized-argument";
 import { asyncRender } from "./async-render";
 import { computeTakesNoArguments } from "./compute-takes-no-arguments";
 import { markupHelperInRender } from "./markup-helper-in-render";
+import { freshArrayToList } from "./fresh-array-to-list";
 import { cachedReadOfAPlainField } from "./cached-read-of-a-plain-field";
 import { watchOfAPropThatIsNotThere } from "./watch-of-a-prop-that-is-not-there";
 import { browserUrl } from "./browser-url";
@@ -290,6 +291,7 @@ export { lensPathThroughAGap, type LensPathThroughAGapIssue } from "./lens-path-
 export { unexposedEnvRead, type UnexposedEnvReadIssue } from "./unexposed-env-read";
 export { computeTakesNoArguments, type ComputeTakesNoArgumentsIssue } from "./compute-takes-no-arguments";
 export { markupHelperInRender, type MarkupHelperInRenderIssue } from "./markup-helper-in-render";
+export { freshArrayToList, type FreshArrayToListIssue } from "./fresh-array-to-list";
 export { rowReadsAPlainField, type RowReadsAPlainFieldIssue } from "./row-reads-a-plain-field";
 export {
   rowComparesASharedValue,
@@ -313,6 +315,7 @@ export { rootsIn, treeFor } from "./tree";
  * and the whole arrangement quietly becomes a `Record<string, unknown[]>` that compiles.
  */
 export const CLASS_RULES = [
+  freshArrayToList,
   propsWrittenByTheReceiver,
   computeTakesNoArguments,
   markupHelperInRender,

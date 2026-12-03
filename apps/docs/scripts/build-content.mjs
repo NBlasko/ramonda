@@ -41,6 +41,17 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 const contentDir = join(root, "content");
 const outFile = join(root, "src", "generated", "content.ts");
+
+/**
+ * The release these pages describe: the versions the workspace's packages are at when the site is built.
+ * The scaffolder first — it is what a reader runs, and it pins the rest.
+ */
+const RELEASE = Object.fromEntries(
+  ["create-ramonda", "core", "check"].map((folder) => {
+    const pkg = JSON.parse(readFileSync(join(root, "..", "..", "packages", folder, "package.json"), "utf8"));
+    return [pkg.name, pkg.version];
+  }),
+);
 const demosOut = join(root, "src", "generated", "demo-sources.ts");
 const demosDir = join(root, "src", "demos");
 
@@ -701,7 +712,12 @@ for (const page of texts) {
 const home = pages.find((page) => page.path === "/");
 writeFileSync(
   join(textDir, "llms.txt"),
-  llmsIndex(texts, { name: home.title, summary: home.description, leaveOut: new Set(["Diagnostics", "Rules"]) }),
+  llmsIndex(texts, {
+    name: home.title,
+    summary: home.description,
+    leaveOut: new Set(["Diagnostics", "Rules"]),
+    release: RELEASE,
+  }),
 );
 writeFileSync(join(textDir, "llms-full.txt"), llmsFull(texts));
 

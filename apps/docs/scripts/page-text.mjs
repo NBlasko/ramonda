@@ -88,7 +88,7 @@ export function pageText(body, { title, pages, where }) {
  * hundred and fifty, and each set has an index page listed here that links every one. The
  * whole-site file has them all.
  */
-export function llmsIndex(pages, { name, summary, leaveOut }) {
+export function llmsIndex(pages, { name, summary, leaveOut, release }) {
   const sections = new Map();
   for (const page of pages) {
     if (leaveOut.has(page.section)) continue;
@@ -103,6 +103,14 @@ export function llmsIndex(pages, { name, summary, leaveOut }) {
     `> ${summary}`,
     "",
     `Every page is also plain Markdown: add \`.md\` to its path, as in ${SITE}/concepts/state.md. The whole site in one file is ${SITE}/llms-full.txt. Both describe the latest release.`,
+    "",
+    // Found by the third trial: a deploy behind the packages was invisible, because nothing said which
+    // release the site describes.
+    `This site describes the release ${Object.entries(release)
+      .map(([pkg, version]) => `\`${pkg}\` ${version}`)
+      .join(
+        ", ",
+      )}. For the version a project has installed, \`npx ramonda-check docs <page>\` prints the same pages with no network.`,
     "",
     ...[...sections].flatMap(([heading, lines]) => [`## ${heading}`, "", ...lines, ""]),
   ].join("\n");
