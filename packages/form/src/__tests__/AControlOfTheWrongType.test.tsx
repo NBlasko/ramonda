@@ -145,7 +145,7 @@ test("a box's field through a Select is not reported", async () => {
 });
 
 /** A number field chosen through radios is told the same: a radio hands back its own `value`, as text. */
-test("a number field through radios is told to take the choice as a number", async () => {
+test("a number field through radios is told to hold the choice as text", async () => {
   const schema = anything<{ x?: number | string }>();
   class Page extends Component {
     private f = this.use(Form<typeof schema>, () => ({ schema, defaultValues: { x: 1 }, onSubmit: () => {} }));
@@ -181,7 +181,10 @@ test("a number field through radios is told to take the choice as a number", asy
       two.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const found = records.filter((record) => record.code === "RMF005");
-    expect(found.map((record) => record.message.includes("z.coerce.number()"))).toEqual([true]);
+    expect(
+      found.map((record) => record.message.includes("`z.string()`") && record.message.includes("`string()`")),
+    ).toEqual([true]);
+    expect(found[0]?.message).not.toContain("coerce");
     expect(found[0]?.message).not.toContain('<input type="number">');
   } finally {
     unmount();
@@ -190,9 +193,10 @@ test("a number field through radios is told to take the choice as a number", asy
 
 /**
  * A number field in a `Select` is told what fixes it: a select hands back the chosen option's `value`, and
- * no `<input type="number">` picks from a list — the schema takes the choice as a number.
+ * no `<input type="number">` picks from a list — the schema holds the choice as text (bug list #23: the
+ * advice was `z.coerce.number()`, which does not clear the report).
  */
-test("a number field through a Select is told to take the choice as a number", async () => {
+test("a number field through a Select is told to hold the choice as text", async () => {
   const schema = anything<{ x?: number | string }>();
   class Page extends Component {
     private f = this.use(Form<typeof schema>, () => ({ schema, defaultValues: { x: 1 }, onSubmit: () => {} }));
@@ -214,7 +218,10 @@ test("a number field through a Select is told to take the choice as a number", a
       select.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const found = records.filter((record) => record.code === "RMF005");
-    expect(found.map((record) => record.message.includes("z.coerce.number()"))).toEqual([true]);
+    expect(
+      found.map((record) => record.message.includes("`z.string()`") && record.message.includes("`string()`")),
+    ).toEqual([true]);
+    expect(found[0]?.message).not.toContain("coerce");
     expect(found[0]?.message).not.toContain('<input type="number">');
   } finally {
     unmount();

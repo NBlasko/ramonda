@@ -275,11 +275,13 @@ export class FieldHandle {
             : type === "datetime-local"
               ? "a day and a time"
               : "text";
-    // A select hands back the chosen option's `value`, and a radio its own `value`, and no `type` changes
-    // that: a choice of numbers is a number once the schema takes it as one.
+    // A select hands back the chosen option's `value`, and a radio its own `value`, both as text, and no
+    // `type` changes that. The advice was `z.coerce.number()`, which did not clear this report (bug list
+    // #23): the schema holds the choice as text, and the app turns it into a number or a date where it is
+    // used. The same advice as `ramonda-check` gives.
     const fix =
       type.startsWith("select") || type === "radio"
-        ? `a choice of ${wants === "number" ? "numbers" : "days"} is taken as one by the schema — \`z.coerce.${wants === "number" ? "number" : "date"}()\` in Zod`
+        ? "a choice is text: hold it as text in the schema — `string()` in bguard, `z.string()` in Zod — and turn it into a number or a date where it is used"
         : `it belongs in \`<input type="${wants}">\``;
     report(
       "RMF005",
@@ -470,7 +472,9 @@ function sameIds(a: readonly string[] | undefined, b: readonly string[]): boolea
  * Read from the element's own `type`: the control decides, as an empty field could be waiting for a
  * number or text alike. A number input and a slider hand back a number, and an emptied number input
  * `""` rather than `NaN`, which is a value a schema can report on ("expected a number") instead of one
- * that quietly poisons arithmetic. Any other control hands back its text. Which control a field may sit
+ * that quietly poisons arithmetic. A checkbox hands back true or false, `type="date"` and
+ * `type="datetime-local"` a `Date` or text as the field held, a file input nothing. Any other control
+ * hands back its text. Which control a field may sit
  * in is `ramonda-check`'s to say, from the field's type: `form-value-in-the-wrong-control`.
  *
  * A date input serves two kinds of field — a `Date`, and a date written as text (`"2026-10-29"`, a JSON

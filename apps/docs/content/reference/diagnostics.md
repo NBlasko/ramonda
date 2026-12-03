@@ -1259,7 +1259,8 @@ const schema = object({
 
 A field turns what its control produced back into its value by the control's own `type`:
 `type="number"` and `type="range"` hand back a number, `type="checkbox"` true or false, `type="date"` a
-day to a `Date` and text to a date written as text, and every other control hands back its text.
+day to a `Date` and text to a date written as text, `type="datetime-local"` a day and a time the same
+way, a file input nothing, and every other control hands back its text.
 So a field holding a number, written without `type="number"`, fills the form with text on the first
 keystroke — and the schema reports a value the reader never typed wrong.
 
@@ -1269,8 +1270,11 @@ keystroke — and the schema reports a value the reader never typed wrong.
 ```
 
 A `Select` hands back the chosen option's `value` and a radio its own, both as text, and no control picks a
-number from a list: a number field chosen from one is taken as a number by the schema — `z.coerce.number()` in Zod — which is what
-the report says there.
+number or a day from a list. So the schema holds a choice as text — `string()` in bguard, `z.string()` in
+Zod — and the app turns it into a number or a date where it is used, which is what the report says there.
+A coercing schema is not the answer: the form holds the schema's INPUT side, and coercion makes that
+`unknown` — bguard's `coerceNumber()` and Zod 4's `z.coerce.number()` both do — so the field has no
+`inputValue` to show.
 
 Reported once the field holds a number or a day, naming the `type` to write — and for a field that holds
 text, edited through `type="number"`, `type="range"` or a checkbox, which hand back a number or true or

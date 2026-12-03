@@ -65,10 +65,10 @@ export type InferIn<S extends StandardSchemaV1> = NonNullable<S["~standard"]["ty
 /**
  * What `onSubmit` RECEIVES: coerced, defaulted, narrowed.
  *
- * The split is the point. A number input yields a string, and `coerceNumber().default(1)`
- * makes a property optional going in and present coming out — so the values a form holds
- * and the values it submits are genuinely different types, and conflating them is how a
- * handler ends up doing arithmetic on a string.
+ * The split is the point. A choice from a list is held as text and may be submitted as a number,
+ * and `coerceNumber().default(1)` makes a property optional going in and present coming out — so
+ * the values a form holds and the values it submits are genuinely different types, and conflating
+ * them is how a handler ends up doing arithmetic on a string.
  */
 export type InferOut<S extends StandardSchemaV1> = NonNullable<S["~standard"]["types"]>["output"];
 

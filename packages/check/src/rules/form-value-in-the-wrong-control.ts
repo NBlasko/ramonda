@@ -8,12 +8,25 @@ import { isConstraints, typeAttributeOf, typeLiterals } from "./formTable";
 import type { ElementContext, ElementRule } from "./rule";
 
 /**
+ * A list hands back the chosen option's `value` as text, and no control picks a number or a day from one.
+ * The advice was `z.coerce.number()`, and it did not clear the report (bug list #23, measured with bguard
+ * 0.10 and Zod 4.6): `coerceNumber()` and `z.coerce.number()` take `unknown`, so the field has no
+ * `.inputValue`, and `number()` is reported again. Text in the schema passes in every library. The
+ * runtime's `RMF005` gives the same advice.
+ */
+const CHOICE_AS_TEXT =
+  "hold the choice as text in the schema — `string()` in bguard, `z.string()` in Zod — and turn it into " +
+  "a number or a date where it is used";
+const isAChoice = (control: string): boolean => control === "<Select>" || control === '<input type="radio">';
+
+/**
  * A value a `@ramonda/form` field shows, in a control that hands back another kind.
  *
  * A field writes back what its control produced by the control's own `type`: `type="number"` and
  * `type="range"` hand back a number, `type="checkbox"` true or false, and every other control — a text
  * `<input>`, a `TextArea`, a `Select` — its text. `type="date"` serves a `Date` and a date written as
- * text, and hands each its own: a day to a `Date`, text to text. So a number
+ * text, and hands each its own: a day to a `Date`, text to text — and `type="datetime-local"` a day
+ * and a time the same way. So a number
  * field written without `type="number"` fills the form with text on the first keystroke, a text field in
  * a slider fills it with a number, and the schema reports a value the reader never typed wrong.
  *
@@ -92,28 +105,29 @@ export const formValueInTheWrongControl = {
     heading: (found) => `${found.length} form value(s) in a control that will not hand them back:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
-      issue.kind === "number"
-        ? issue.control === "<Select>"
-          ? `    a number field's value in ${issue.control}, which hands back the chosen option's \`value\` as text — take it as a number in the schema, \`z.coerce.number()\` in Zod.`
-          : `    a number field's value in ${issue.control}, which does not hand back a number — write \`<input type="number">\`.`
-        : issue.kind === "day"
-          ? issue.control === '<input type="datetime-local">'
-            ? `    a date field's \`.inputValue\`, a day, in ${issue.control}, which shows a day and a time — write \`value={field.dateTimeValue}\`.`
-            : `    a date field's value in ${issue.control}, which does not hand back a day — write \`<input type="date">\`.`
-          : issue.kind === "daytime"
-            ? `    a date field's \`.dateTimeValue\` in ${issue.control}, which does not show a day and a time — write \`<input type="datetime-local">\`.`
-            : issue.kind === "no-value"
-              ? `    \`.inputValue\` of a field no control's \`value\` shows, in ${issue.control} — a box is \`<input type="checkbox" checked={field.value === true}>\`.`
-              : issue.kind === "text"
-                ? `    a text field's value in ${issue.control}, which hands back something other than text — write it in a control that hands back text.`
-                : issue.kind === "type-unread"
-                  ? `    a form field's value in ${issue.control}, whose \`type\` cannot be read — write it as a literal.`
-                  : `    \`.inputValue\` in ${issue.control} has a type the check cannot read, so what it belongs in cannot be shown.`,
+      (issue.kind === "number" || issue.kind === "day") && isAChoice(issue.control)
+        ? `    a ${issue.kind === "number" ? "number" : "date"} field's value in ${issue.control}, which hands back the chosen option's \`value\` as text — ${CHOICE_AS_TEXT}.`
+        : issue.kind === "number"
+          ? `    a number field's value in ${issue.control}, which does not hand back a number — write \`<input type="number">\`.`
+          : issue.kind === "day"
+            ? issue.control === '<input type="datetime-local">'
+              ? `    a date field's \`.inputValue\`, a day, in ${issue.control}, which shows a day and a time — write \`value={field.dateTimeValue}\`.`
+              : `    a date field's value in ${issue.control}, which does not hand back a day — write \`<input type="date">\`.`
+            : issue.kind === "daytime"
+              ? `    a date field's \`.dateTimeValue\` in ${issue.control}, which does not show a day and a time — write \`<input type="datetime-local">\`.`
+              : issue.kind === "no-value"
+                ? `    \`.inputValue\` of a field no control's \`value\` shows, in ${issue.control} — a box is \`<input type="checkbox" checked={field.value === true}>\`.`
+                : issue.kind === "text"
+                  ? `    a text field's value in ${issue.control}, which hands back something other than text — write it in a control that hands back text.`
+                  : issue.kind === "type-unread"
+                    ? `    a form field's value in ${issue.control}, whose \`type\` cannot be read — write it as a literal.`
+                    : `    \`.inputValue\` in ${issue.control} has a type the check cannot read, so what it belongs in cannot be shown.`,
     ],
     advice:
       'A form field writes back what its control produced by the control\'s own `type`: `type="number"`\n' +
       'and `type="range"` hand back a number — whatever the field held, as an empty field could be waiting\n' +
-      'for a number or text alike — and `type="date"` a day to a `Date` and text to a date written as text.\n' +
+      'for a number or text alike — and `type="date"` a day to a `Date` and text to a date written as text,\n' +
+      '`type="datetime-local"` a day and a time the same way.\n' +
       "Every other control hands back its text. A number field without its `type` fills the form with text\n" +
       "on the first keystroke, a text field in a slider with a number, and the schema reports a value the\n" +
       "reader never typed wrong.\n\n" +

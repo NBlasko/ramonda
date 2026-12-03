@@ -47,10 +47,24 @@ describe("what the report tells the author", () => {
       .slice(1)
       .join("\n");
 
-  /** A choice from a list has no number input to move to: the schema takes the option's text as a number. */
-  test("a number in a Select is told to take the choice as a number, an input to take its type", () => {
-    expect(line("<Select>")).toContain("z.coerce.number()");
-    expect(line("<Select>")).not.toContain('<input type="number">');
+  /**
+   * Bug list #23: the advice was `z.coerce.number()`, which does not clear the report — measured with
+   * bguard 0.10: `coerceNumber()` takes `unknown`, so the field has no `.inputValue` at all, and
+   * `number()` is reported again. Text in the schema is what passes, in every library.
+   */
+  test("a number or a day chosen from a list is told to hold the choice as text; an input, its type", () => {
+    const told = (kind: "number" | "day", control: string) =>
+      formValueInTheWrongControl.report
+        .lines({ kind, control, file: "app.tsx", line: 1, column: 1 })
+        .slice(1)
+        .join("\n");
+    for (const control of ["<Select>", '<input type="radio">']) {
+      for (const kind of ["number", "day"] as const) {
+        expect(told(kind, control), `${kind} in ${control}`).toContain("`z.string()`");
+        expect(told(kind, control), `${kind} in ${control}`).toContain("`string()`");
+        expect(told(kind, control), `${kind} in ${control}`).not.toMatch(/coerce|<input type="(number|date)">/);
+      }
+    }
     expect(line("<input>")).toContain('<input type="number">');
   });
 
