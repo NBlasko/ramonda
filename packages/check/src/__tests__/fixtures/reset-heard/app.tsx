@@ -40,6 +40,9 @@ class Resets extends Component<{ children?: unknown }> {
   counter = new Counter();
   type(_event: Event) {}
   label = "x";
+  count = 0;
+  maybe: string | number | undefined = undefined;
+  node: unknown = null;
 
   clear(event: Event) {
     // ✓ a declared reset, a hook's, and a field of a hook's through a const
@@ -201,10 +204,17 @@ class Resets extends Component<{ children?: unknown }> {
           <input aria-label="joined field" defaultValue="x" />
           <button type="reset">joined reset</button>
         </form>
-        {/* ✗ a value */}
+        {/* ✓ text, a number, or nothing: none of them can hold a field (bug list #22) */}
         <form>
           {this.label}
+          {this.count}
+          {this.maybe}
           <button type="reset">value reset</button>
+        </form>
+        {/* ✗ a value whose type says nothing */}
+        <form>
+          {this.node}
+          <button type="reset">unknown value reset</button>
         </form>
         {/* ✗ no form, and one naming another form */}
         <button type="reset">loose reset</button>

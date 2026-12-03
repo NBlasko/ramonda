@@ -259,3 +259,17 @@ describe("a read behind a check that it only happens where it works", () => {
     expect(guarded().map((issue) => issue.component)).not.toContain("InheritsTheMarking");
   });
 });
+
+/**
+ * The rule's premise is that `@ramonda/build` replaced Vite's `VITE_` prefix. A Ramonda app on plain
+ * Vite still exposes `VITE_*`, and reported as an error that app could not pass at all. Found by the
+ * other computer's bug list (#24): the advice still said "which is why it is a warning", from before
+ * every rule failed the run. The only file importing the build package is `vite.config.ts`, which a
+ * tsconfig leaves out, so the project's `package.json` is what says the plugin is there.
+ */
+describe("on plain Vite, with no @ramonda/build", () => {
+  test("a VITE_ name is exposed, and nothing is reported", () => {
+    const plain = analyzeProject(join(here, "fixtures", "env-plain-vite", "tsconfig.json"));
+    expect(plain.findings["unexposed-env-read"]).toEqual([]);
+  });
+});

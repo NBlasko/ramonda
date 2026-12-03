@@ -312,4 +312,4 @@ export const rowReadsAPlainField = {
 
     return found;
   },
-} satisfies ModuleRule<RowReadsAPlainFieldIssue>;
+} as const satisfies ModuleRule<RowReadsAPlainFieldIssue>;

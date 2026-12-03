@@ -171,8 +171,8 @@ export const functionBuiltInTheMarkup = {
       "A CALL is never reported, which is why both of those are silent — and neither is a field\n" +
       "holding an arrow, which is one identity per instance rather than per render. `arrow-fields`\n" +
       "reports that one, where it is written.\n\n" +
-      "The page is correct either way, which is why this is a warning: what it costs is work, not\n" +
-      "output. `RMD020` reports the same fault at runtime, in a development build.\n\n",
+      "The page is correct either way: what it costs is work, not output. `RMD020` reports the same\n" +
+      "fault at runtime, in a development build.\n\n",
   },
 
   evenWhenSpreading: true,

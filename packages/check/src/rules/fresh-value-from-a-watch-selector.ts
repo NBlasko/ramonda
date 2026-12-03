@@ -23,7 +23,7 @@ import type { Rule } from "./rule";
  *
  * `q` never changed once.
  *
- * ## Why this is an error where the props rule is a warning
+ * ## Why this is worse than the props rule
  *
  * `fresh-object-in-props` costs work and the page is right either way. This is not that: a
  * `@watchProp` body is where an app refetches, resets a form, cancels a request. Firing it when

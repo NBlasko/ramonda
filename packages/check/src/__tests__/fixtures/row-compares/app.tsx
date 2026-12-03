@@ -1,4 +1,4 @@
-import { Component, compute, createContext, list, persist, state } from "@ramonda/core";
+import { Component, Hook, compute, createContext, list, persist, state } from "@ramonda/core";
 
 interface Row {
   id: number;
@@ -374,5 +374,69 @@ export class OtherCoreCall extends Component {
   }
   render() {
     return <ul>rows</ul>;
+  }
+}
+
+/** A hook's PLAIN field never moves; its `@state` does. Bug list #1: both were reported. */
+class BoxHook extends Hook {
+  current = 0;
+}
+class StateHook extends Hook {
+  @state current = 0;
+}
+export class APlainHookField extends Component {
+  @state rows: Row[] = [];
+  box = this.use(BoxHook);
+  live = this.use(StateHook);
+  row(row: Row) {
+    return (
+      <li data-a={this.box.current === row.id} data-b={this.live.current === row.id}>
+        {row.label}
+      </li>
+    );
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Not a component: a plain class with a `props` field. Bug list #2: it was reported. */
+export class NotAComponent {
+  props = { current: 0 };
+  rows: Row[] = [];
+  row(row: Row) {
+    return <li className={this.props.current === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A component through a base of the app's: still a component. */
+class AppBase extends Component<{ current: number }> {}
+export class ThroughAnAppBase extends AppBase {
+  @state rows: Row[] = [];
+  row(row: Row) {
+    return <li className={this.props.current === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A base and a subclass both list over one inherited row: one comparison, one report. Bug list #5. */
+class ListBase extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+export class ListSub extends ListBase {
+  render() {
+    return <section>{list(this.rows, this.row)}</section>;
   }
 }

@@ -112,6 +112,27 @@ function thisRoot(node: ts.Expression): string | undefined {
   }
 }
 
+/** The member read right after the root — `current` in `this.box.current`. */
+function afterRoot(node: ts.Expression): string | undefined {
+  let at = bare(node);
+  let next: string | undefined;
+  for (;;) {
+    const name = ts.isPropertyAccessExpression(at)
+      ? ts.isIdentifier(at.name)
+        ? at.name.text
+        : undefined
+      : ts.isElementAccessExpression(at) && ts.isStringLiteralLike(at.argumentExpression)
+        ? at.argumentExpression.text
+        : undefined;
+    if (name === undefined || !(ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at)))
+      return undefined;
+    const inner = bare(at.expression);
+    if (inner.kind === ts.SyntaxKind.ThisKeyword) return next;
+    next = name;
+    at = inner;
+  }
+}
+
 type SymbolOf = (node: ts.Node) => ts.Symbol | undefined;
 
 /**
@@ -207,6 +228,10 @@ export const rowComparesASharedValue = {
 
   read(file, context) {
     const found: RowComparesASharedValueIssue[] = [];
+    // One report per comparison, however many `list()` calls hand the same row to it — and however
+    // many classes in this file list over it: a base and its subclass inherit one row, and it was
+    // reported once under each (bug list #5). Under the first class whose list reaches it.
+    const reported = new Set<ts.Node>();
 
     const visitClass = (cls: ts.ClassDeclaration): void => {
       // This class and its bases, nearest first — a base's member is the component's member.
@@ -264,14 +289,64 @@ export const rowComparesASharedValue = {
       /** `this.<chain>` whose first member moves, and in which the row takes no part. */
       const symbolOf: SymbolOf = (node) => context.resolveLocal(node);
 
+      /**
+       * Whether `this.<hook>.<read>` reads a plain field of a hook whose source is here to read.
+       *
+       * A hook's `@state`, `@compute` and props move; a plain field never does, and comparing one is not
+       * a shared value that can change — the advised `Active` over it would never move either, and the
+       * runtime reports that as `RMD027`. Bug list #1. A hook this cannot read — a declaration file, a
+       * `declare class`, core's own `Active` — keeps the answer it had: it may move.
+       */
+      const readsAPlainHookField = (root: string, read: string | undefined): boolean => {
+        if (read === undefined) return false;
+        const member = members.get(root);
+        if (member === undefined || !ts.isPropertyDeclaration(member) || member.initializer === undefined) return false;
+        const value = bare(member.initializer);
+        if (!ts.isCallExpression(value) || value.arguments.length === 0) return false;
+        let target: ts.Expression = value.arguments[0] as ts.Expression;
+        if (ts.isExpressionWithTypeArguments(target)) target = target.expression;
+        const hook = context
+          .resolve(target)
+          ?.declarations?.find((declaration): declaration is ts.ClassDeclaration => ts.isClassDeclaration(declaration));
+        if (hook === undefined) return false;
+        for (const declaring of [hook, ...heritage(hook, context.resolve)]) {
+          if (
+            declaring.getSourceFile().isDeclarationFile ||
+            declaring.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword)
+          ) {
+            return false;
+          }
+          const field = declaring.members.find((candidate) => memberName(candidate) === read);
+          if (field === undefined) continue;
+          if (!ts.isPropertyDeclaration(field)) return false;
+          if (hasDecorator(field, "state", context.resolve) || hasDecorator(field, "compute", context.resolve))
+            return false;
+          if (field.initializer !== undefined) {
+            const held = bare(field.initializer);
+            if (
+              ts.isCallExpression(held) &&
+              ts.isPropertyAccessExpression(held.expression) &&
+              held.expression.name.text === "use"
+            ) {
+              return false;
+            }
+          }
+          return true;
+        }
+        return false;
+      };
+
       const shared = (node: ts.Expression, row: ReadonlySet<ts.Symbol>): boolean => {
         const root = thisRoot(node);
-        return root !== undefined && moves(root) && !namesTheRow(node, row, symbolOf);
+        return (
+          root !== undefined &&
+          moves(root) &&
+          !readsAPlainHookField(root, afterRoot(node)) &&
+          !namesTheRow(node, row, symbolOf)
+        );
       };
 
       const component = cls.name?.text ?? "(anonymous)";
-      // One report per comparison, however many `list()` calls hand the same row to it.
-      const reported = new Set<ts.Node>();
 
       const walk = (
         body: ts.Node,
@@ -389,8 +464,19 @@ export const rowComparesASharedValue = {
       })(cls);
     };
 
+    /**
+     * Only a component: its own `extends`, or a base's, names core's `Component`. A plain class with a
+     * `props` field was reported, with advice that needs `this.use`. Bug list #2.
+     */
+    const isComponent = (cls: ts.ClassDeclaration): boolean =>
+      [cls, ...heritage(cls, context.resolve)].some((declaring) => {
+        const base = declaring.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)
+          ?.types[0]?.expression;
+        return base !== undefined && context.resolve.coreName(base) === "Component";
+      });
+
     (function look(node: ts.Node): void {
-      if (ts.isClassDeclaration(node)) visitClass(node);
+      if (ts.isClassDeclaration(node) && isComponent(node)) visitClass(node);
       ts.forEachChild(node, look);
     })(file);
 

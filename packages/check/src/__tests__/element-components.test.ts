@@ -1,3 +1,4 @@
+import type { Findings } from "../rules";
 import { describe, expect, test } from "vitest";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -5,7 +6,7 @@ import { analyzeProject } from "../analyze";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const run = () => analyzeProject(join(here, "fixtures", "element-components", "tsconfig.json")).findings;
-const lines = (id: string) => (run()[id] ?? []).map((issue) => issue.line);
+const lines = (id: keyof Findings) => (run()[id] as readonly { line: number }[]).map((issue) => issue.line);
 
 /**
  * A COMPONENT that IS an element, and the rules that key on a tag.

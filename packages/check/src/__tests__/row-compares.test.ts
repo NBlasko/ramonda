@@ -39,6 +39,9 @@ describe("a row compares a shared value", () => {
       "TwoListsOneRow.row: this.selected == row.id",
       "ArrowRow.row: this.selected == row.id",
       "FromABase.row: this.selected == row.id",
+      "APlainHookField.row: this.live.current == row.id",
+      "ThroughAnAppBase.row: this.props.current == row.id",
+      "ListBase.row: this.selected == row.id",
     ]);
   });
 

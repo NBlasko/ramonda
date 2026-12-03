@@ -39,7 +39,7 @@ describe("a reset the model does not hear", () => {
       [lineOf('aria-label="braced box"'), "controlled-field"],
       [lineOf("{this.props.children ?? <p>None</p>}"), "unseen-content"],
       [lineOf('<form id="joined">'), "unseen-content"],
-      [lineOf("{this.label}"), "unseen-content"],
+      [lineOf("{this.node}"), "unseen-content"],
       [lineOf("loose reset"), "no-form"],
       [lineOf('form="other"'), "elsewhere"],
     ]);
@@ -56,6 +56,9 @@ describe("a reset the model does not hear", () => {
       "city.reset()",
       'aria-label="constraints beside a reset"',
       "context.reset()",
+      "{this.label}",
+      "{this.count}",
+      "{this.maybe}",
     ]) {
       expect(lines.has(lineOf(text)), text).toBe(false);
     }

@@ -193,6 +193,9 @@ function firstProblem(
         return;
       }
     }
+    // Text, a number or nothing renders no element, so no field hides in it. Bug list #22: a `@state`
+    // count beside a reset button was reported as content that may hold one.
+    if (resolve.holdsOnlyText(written)) return;
     found = { kind: "unseen-content", at: written, detail: `{${written.getText()}}` };
   };
 

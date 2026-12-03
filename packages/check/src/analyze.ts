@@ -767,6 +767,18 @@ export function analyzeProgram(
     coreName: (id: ts.Node) => coreExportName(id, resolveLocal, resolveStep, resolve),
     fromPackage: (id: ts.Node, pkg: string) => importedFromPackage(id, pkg, resolveLocal, resolveStep),
     formValue: (expression: ts.Expression) => formValueOf(checker.getTypeAtLocation(expression)),
+    holdsOnlyText: (expression: ts.Expression) => {
+      const type = checker.getTypeAtLocation(expression);
+      const TEXT =
+        ts.TypeFlags.StringLike |
+        ts.TypeFlags.NumberLike |
+        ts.TypeFlags.BigIntLike |
+        ts.TypeFlags.BooleanLike |
+        ts.TypeFlags.Null |
+        ts.TypeFlags.Undefined |
+        ts.TypeFlags.Void;
+      return (type.isUnion() ? type.types : [type]).every((member) => (member.flags & TEXT) !== 0);
+    },
     propertyNames: (expression: ts.Expression) => propertyNames(checker.getTypeAtLocation(expression), checker),
     hookOptions: (hook: ts.Expression) => hookOptions(checker.getTypeAtLocation(hook), checker),
     rendersOnServer: () => serverRendering.found,
@@ -1182,6 +1194,27 @@ export function analyzeProgram(
             rendersOnServer = serverRendering.found = true;
         }
       }
+    }
+  }
+
+  /**
+   * `@ramonda/build` is imported by `vite.config.ts` and nothing else, and a tsconfig leaves that file
+   * out — so no import says the build plugin is there. The project's own `package.json` does, and
+   * that is the fact `unexposed-env-read` stands on: a Ramonda app on plain Vite still exposes `VITE_*`.
+   * Found by review of a bug list: the rule said it could not ask this, so it called itself a warning
+   * after every rule had become an error.
+   */
+  if (typeof configPath === "string") {
+    const root = packageRootOf(configPath);
+    const raw = root === undefined ? undefined : ts.sys.readFile(`${root}/package.json`);
+    try {
+      const pkg = raw === undefined ? {} : (JSON.parse(raw) as Record<string, unknown>);
+      const declares = ["dependencies", "devDependencies", "peerDependencies"].some(
+        (field) => typeof pkg[field] === "object" && pkg[field] !== null && "@ramonda/build" in (pkg[field] as object),
+      );
+      if (declares) imported.add("@ramonda/build");
+    } catch {
+      // A package.json that does not parse says nothing about the build; the import set stands.
     }
   }
 
