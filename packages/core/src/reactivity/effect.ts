@@ -43,7 +43,7 @@ function isCleanup(value: unknown): value is () => void {
  * each re-render of a component queued one more.
  */
 export function queueComponentEffects(component: BaseComponent<unknown>): void {
-  if (component[GLOBAL_RUNTIME].effects.length === 0) return;
+  if (component[GLOBAL_RUNTIME].lifecycles.effects.length === 0) return;
   queuePostCommit(component, () => runComponentEffects(component));
 }
 
@@ -53,9 +53,10 @@ export function runComponentEffects(component: BaseComponent<unknown>) {
   // long after the server render has yielded and reset that.
   if (component[COMPONENT_RUNTIME].env === "server") return;
 
-  // No check for the array: `effects` is non-optional on `Runtime`, and `createComponentRuntime` — the
-  // only producer of one — assigns a list outside `if (__DEV__)`. See `helpers/lifecycleMenagement.ts`.
-  const effects = component[GLOBAL_RUNTIME].effects;
+  // No check for the array: `effects` is non-optional on `Lifecycles`, and `createComponentRuntime` —
+  // the only producer of a runtime — assigns `lifecycles` outside `if (__DEV__)`. See
+  // `helpers/lifecycleMenagement.ts`.
+  const effects = component[GLOBAL_RUNTIME].lifecycles.effects;
 
   const dirtyEffects: Effect[] = [];
   for (const eff of effects) {

@@ -145,8 +145,11 @@ export interface BlockState {
   readonly template: Template;
   /** The element of each site, in the order of `template.sites`. */
   readonly elements: Element[];
-  /** Per site with `h`: the text node a string or number is written into, while it holds one. */
-  readonly texts: (Text | undefined)[];
+  /**
+   * Per site with `h`: the text node a string or number is written into, while it holds one. Made by the
+   * first one written: a block whose holes write no text — a row of components, an icon — holds none.
+   */
+  texts: (Text | undefined)[] | undefined;
   /**
    * Per child-hole site, set by hydration: the server sent more than the hole adopted, and what is left
    * goes on the next update, through the children diff, whatever the hole's value — as it goes from any
@@ -362,16 +365,21 @@ export function writeChild(
   previous: unknown,
   owner: MaybeComponent,
 ): void {
-  const text = state.texts[siteIndex];
+  const text = state.texts?.[siteIndex];
   if (isText(value) && text !== undefined && text.parentNode === element) {
     if (value !== previous) text.nodeValue = String(value);
     return;
   }
   if (!settle(state, siteIndex) && sameChildren(value, previous)) return;
-  state.texts[siteIndex] = undefined;
+  if (text !== undefined) (state.texts as (Text | undefined)[])[siteIndex] = undefined;
   diffChildrenOf(element, isText(value) ? [String(value)] : (value as unknown[]), owner, false);
   // Back to a lone text node: the next string goes straight into it again.
-  if (isText(value) && loneText(element)) state.texts[siteIndex] = element.firstChild as Text;
+  if (isText(value) && loneText(element)) keepText(state, siteIndex, element.firstChild as Text);
+}
+
+/** Keeps the text node a site writes its strings into, making the block's list of them on the first. */
+function keepText(state: BlockState, siteIndex: number, text: Text): void {
+  (state.texts ??= new Array(state.template.sites.length))[siteIndex] = text;
 }
 
 /** Whether hydration left this site unsettled (see `BlockState.unsettled`) — answered once, then cleared. */
@@ -439,7 +447,7 @@ function stampRoot(root: Element, vnode: BlockVNode, elements: Element[]): Block
   const state: BlockState = {
     template,
     elements,
-    texts: new Array(template.sites.length),
+    texts: undefined,
     values,
     written: false,
     at: 0,
@@ -466,7 +474,6 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
       state.written = true;
       return root;
     }
-    const { texts } = state;
     for (let i = 0; i < sites.length; i++) {
       const site = sites[i];
       const element = resolve(root, site.path);
@@ -480,7 +487,7 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
         // built into an element that holds nothing once that node is gone.
         if (isText(value)) {
           text.nodeValue = String(value);
-          texts[i] = text;
+          keepText(state, i, text);
         } else {
           element.removeChild(text);
           diffChildrenOf(element, value as unknown[], owner, true);
@@ -624,7 +631,6 @@ export function adoptBlock(
   }
 
   const state = stampRoot(root, vnode, elements);
-  const texts = state.texts;
   const left = (i: number): void => {
     state.unsettled ??= new Array(sites.length).fill(false);
     state.unsettled[i] = true;
@@ -642,7 +648,7 @@ export function adoptBlock(
       if (adopt.children(isText(value) ? [String(value)] : (value as unknown[]), element)) left(i);
       // Only while it IS the only child: what the server sent beyond it, left by a mismatch, goes on the
       // first update (`unsettled`).
-      if (isText(value) && loneText(element)) texts[i] = element.firstChild as Text;
+      if (isText(value) && loneText(element)) keepText(state, i, element.firstChild as Text);
     }
     if (site.k !== undefined && adopt.children(values[site.k] as unknown[], element)) left(i);
   }
@@ -723,7 +729,7 @@ export function buildChild(
   const text = element.lastChild as Text;
   if (isText(value)) {
     text.nodeValue = String(value);
-    state.texts[siteIndex] = text;
+    keepText(state, siteIndex, text);
     return;
   }
   element.removeChild(text);

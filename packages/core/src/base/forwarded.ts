@@ -26,17 +26,19 @@ export function given(children: RamondaNode | undefined): ComponentChild[] {
 }
 
 /**
- * Every prop except the ones this component consumes, read so its signal exists.
+ * Every prop except the ones this component consumes, each read through the props proxy.
  *
- * The props proxy has no `ownKeys` trap — deliberately, because a signal is made per KEY as that key
- * is read, and that is what lets a component depend on exactly the props it looked at. The
+ * The props proxy has no `ownKeys` trap — deliberately, because a prop is read per KEY, and a reader that
+ * has to be told of a change (a `@compute`, an effect) gets a signal for exactly the keys it looked at. The
  * consequence is that `{...this.props}` spreads nothing at all, so a wrapper written the obvious way
  * silently drops every attribute its caller wrote.
  *
  * The names are on `rawProps`, which is replaced just before the render that will use it, so at this
- * moment they are this render's. Reading each one back THROUGH the proxy is what makes the wrapper
- * reactive to it — so this component does depend on all of them, which is right for something whose
- * whole job is to pass them on.
+ * moment they are this render's. Each is read back THROUGH the proxy, so a tracked caller — a
+ * `@compute` or an effect that calls this — depends on every one of them that was there when it ran,
+ * which is right for something whose whole job is to pass them on. A prop added later is not among them:
+ * the names come from `rawProps`, which nothing tracks, so call this from `render()`, which a change of
+ * props runs again, and not from a `@compute`.
  *
  * Public for exactly that job — a component that wraps one element and passes the rest on, as
  * `Select` does and as the router's `Link` does:

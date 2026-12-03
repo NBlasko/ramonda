@@ -18,15 +18,8 @@ export interface Runtime {
   context: Context;
   /** Whether `context` is this component's own object rather than its parent's. */
   ownsContext: boolean;
-  mounts: readonly LifecycleEntry[];
-  creates: readonly LifecycleEntry[];
-  destroys: readonly LifecycleEntry[];
-  watchProps: readonly WatchPropEntry[];
-  /**
-   * `@deferHydration` methods, bound. Called only while hydrating; each may
-   * return a promise, and hydration waits for all of them.
-   */
-  deferHydrations: readonly (() => unknown)[];
+  /** What it runs at each point of its life — see `Lifecycles`. */
+  lifecycles: Lifecycles;
   /**
    * DEV only. The component this runtime belongs to, so a diagnostic can name it.
    *
@@ -53,6 +46,20 @@ export interface Runtime {
    * which is the proof the lie was free to remove.
    */
   owner: BaseComponent;
+  reBuild(): void;
+}
+
+/** What a component runs at each point of its life, and what it lets go of: the lists `addTo` adds to. */
+export interface Lifecycles {
+  mounts: readonly LifecycleEntry[];
+  creates: readonly LifecycleEntry[];
+  destroys: readonly LifecycleEntry[];
+  watchProps: readonly WatchPropEntry[];
+  /**
+   * `@deferHydration` methods, bound. Called only while hydrating; each may
+   * return a promise, and hydration waits for all of them.
+   */
+  deferHydrations: readonly (() => unknown)[];
   effects: readonly Effect[];
   /**
    * `@updated` methods, bound. Run after the DOM of an UPDATE is committed —
@@ -64,7 +71,6 @@ export interface Runtime {
    */
   updates: readonly (() => void)[];
   clearReactives: readonly (() => void)[];
-  reBuild(): void;
 }
 
 /** A component's own fields, on the same object as its `Runtime` — see `createComponentRuntime`. */
@@ -86,7 +92,12 @@ export interface ComponentRuntime extends Runtime {
    * one, and dispatched by name so a subclass override wins.
    */
   catchError?: (e: unknown) => unknown;
-  propsSignals: PropSignals;
+  /**
+   * The signals of the props something besides this component's own render reads — a `@compute`, an effect,
+   * a hook's props, a list row. Made with the first of them: a prop read only in render needs none, since a
+   * change of props renders the component again.
+   */
+  propsSignals: PropSignals | undefined;
   /** Whether construction is over — see `finishConstruction`. */
   constructed: boolean;
   parent?: BaseComponent;
@@ -187,7 +198,9 @@ export function contextToWrite(runtime: Runtime): Context {
 }
 
 /**
- * A component's or hook's prop signals, by prop name — one made the first time a prop is read.
+ * A component's or hook's prop signals, by prop name. A hook's has one for every prop it reads; a
+ * component's has one for a prop only once something besides its own render reads it — a `@compute`, an
+ * effect, a hook's props, a list row — and the store itself is made with the first of them.
  *
  * An instance of a class whose prototype holds nothing, not even `Object.prototype`, rather than a `Map`:
  * a `Map` keeps a hash table of its own, and nearly every component reads one or two props. Measured in
@@ -204,6 +217,11 @@ export interface PropSignals {
 class PropSignalStore {}
 Object.setPrototypeOf(PropSignalStore.prototype, null);
 delete (PropSignalStore.prototype as { constructor?: unknown }).constructor;
+
+/** A new, empty store of prop signals. */
+export function newPropSignals(): PropSignals {
+  return new PropSignalStore() as PropSignals;
+}
 
 /** The hooks an owner walks on each update, in `use()` order: each one's update. */
 export type HookWalk = (() => void)[];
@@ -248,6 +266,22 @@ export const CHILD_HOOKS = Symbol("childHooks");
  */
 const NONE: readonly never[] = Object.freeze([]);
 
+/**
+ * The lists every runtime starts with, shared until something is added to one, as each list shares `NONE`.
+ * One field holds all eight lists, most of which a component never writes: 4 B a component, where a field
+ * for each list is 32.
+ */
+const NO_LIFECYCLES: Lifecycles = Object.freeze({
+  mounts: NONE,
+  creates: NONE,
+  destroys: NONE,
+  watchProps: NONE,
+  deferHydrations: NONE,
+  effects: NONE,
+  updates: NONE,
+  clearReactives: NONE,
+});
+
 /** The names of a runtime's lists. */
 type RuntimeList =
   | "mounts"
@@ -268,10 +302,15 @@ type EntryOf<L> = L extends readonly (infer E)[] ? E : never;
  * A loop already walking that list is unaffected either way: a list that was `NONE` when the loop began
  * had nothing to walk, and one that was already its own is pushed onto in place.
  */
-export function addTo<K extends RuntimeList>(runtime: Runtime, key: K, entry: EntryOf<Runtime[K]>): void {
-  const list: unknown = runtime[key];
+export function addTo<K extends RuntimeList>(runtime: Runtime, key: K, entry: EntryOf<Lifecycles[K]>): void {
+  let lists = runtime.lifecycles;
+  if (lists === NO_LIFECYCLES) {
+    lists = { ...NO_LIFECYCLES };
+    runtime.lifecycles = lists;
+  }
+  const list: unknown = lists[key];
   if (list === NONE) {
-    (runtime as unknown as Record<K, unknown[]>)[key] = [entry];
+    (lists as unknown as Record<K, unknown[]>)[key] = [entry];
     return;
   }
   (list as unknown[]).push(entry);
@@ -284,22 +323,15 @@ export function addTo<K extends RuntimeList>(runtime: Runtime, key: K, entry: En
  * components: the `reBuild` closure and the scope it kept were 48 B of the 582 B a component kept.
  */
 class ComponentRuntimeRecord {
-  mounts: readonly LifecycleEntry[] = NONE;
-  effects: readonly Effect[] = NONE;
-  updates: readonly (() => void)[] = NONE;
+  lifecycles: Lifecycles = NO_LIFECYCLES;
   context: Context;
   ownsContext = false;
-  clearReactives: readonly (() => void)[] = NONE;
   id: number = createId();
-  creates: readonly LifecycleEntry[] = NONE;
-  destroys: readonly LifecycleEntry[] = NONE;
-  watchProps: readonly WatchPropEntry[] = NONE;
-  deferHydrations: readonly (() => unknown)[] = NONE;
   owner: BaseComponent;
   holder?: object;
   rawProps: Record<string | symbol, unknown>;
   depth = 1;
-  propsSignals: PropSignals = new PropSignalStore() as PropSignals;
+  propsSignals: PropSignals | undefined = undefined;
   env: RenderEnv = "client";
   constructed = false;
   catchError: ((e: unknown) => unknown) | undefined = undefined;

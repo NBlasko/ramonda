@@ -46,8 +46,8 @@ export function flushSync(): void {
  *
  * `bootstrap` cannot do this — it appends, so calling it twice gives two trees.
  *
- * The update itself is queued, not immediate: the props signals change, which
- * schedules a render like any other change. Call `flushSync` after it.
+ * The update itself is queued, not immediate: the new props queue the component's
+ * render (`addTaskToQueue`), as any change does. Call `flushSync` after it.
  */
 export function rerenderRoot(vnode: ComponentChild, container: HTMLElement): void {
   if (container.firstChild === null) {

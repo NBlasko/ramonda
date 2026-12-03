@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { Component, Hook, bootstrap, list, mounted, state, unmount } from "../index";
+import { Component, Hook, bootstrap, compute, list, mounted, state, unmount } from "../index";
 import { flushSync } from "../testing";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME } from "../core/runtime";
 import { State } from "../reactivity/State";
@@ -96,16 +96,72 @@ describe("a component runtime", () => {
         super(...args);
         page = this;
       }
+      @compute get shout() {
+        return this.props.label.toUpperCase();
+      }
       render() {
-        return <p>{this.props.label}</p>;
+        return <p>{this.shout}</p>;
       }
     }
     mount(<Page label="a" />);
     const runtime = page![GLOBAL_RUNTIME];
     expect(Object.hasOwn(runtime, "reBuild")).toBe(false);
     expect(typeof runtime.reBuild).toBe("function");
-    const signal = page![COMPONENT_RUNTIME].propsSignals.label as unknown as { _listener: unknown };
-    expect(signal._listener).toBe(runtime);
+    // Heard by the runtime and by the compute that read it.
+    const signal = page![COMPONENT_RUNTIME].propsSignals?.label as unknown as {
+      _listeners: Map<number | string, unknown>;
+    };
+    expect(signal._listeners.get(runtime.id)).toBe(runtime);
+  });
+
+  /**
+   * A prop the render alone reads has no signal: a change of props renders the component again, and the
+   * render reads the new value. A `@compute` reading one makes it, since the compute has to be told.
+   */
+  test("makes a prop's signal only for a reader that has to be told", async () => {
+    let page: Page | undefined;
+    class Page extends Component<{ label: string; tone: string }> {
+      constructor(...args: ConstructorParameters<typeof Component<{ label: string; tone: string }>>) {
+        super(...args);
+        page = this;
+      }
+      @compute get loud() {
+        return this.props.tone.toUpperCase();
+      }
+      render() {
+        return (
+          <p>
+            {this.props.label} {this.loud}
+          </p>
+        );
+      }
+    }
+    class Host extends Component {
+      @state label = "a";
+      @state tone = "x";
+      render() {
+        return <Page label={this.label} tone={this.tone} />;
+      }
+    }
+    let host: Host | undefined;
+    class Root extends Host {
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        host = this;
+      }
+    }
+    const root = mount(<Root />);
+    const signals = page![COMPONENT_RUNTIME].propsSignals;
+    expect(signals?.label).toBeUndefined();
+    expect(signals?.tone).toBeInstanceOf(State);
+
+    host!.label = "b";
+    flushSync();
+    expect(root.textContent).toBe("b X");
+    host!.tone = "y";
+    flushSync();
+    expect(root.textContent).toBe("b Y");
+    expect(page![COMPONENT_RUNTIME].propsSignals?.label).toBeUndefined();
   });
 
   test("is one object under both names, and a hook is handed its owner's", () => {
@@ -138,8 +194,9 @@ describe("a component runtime", () => {
   ] as const;
 
   /**
-   * Eight lists, and most components put nothing in any of them: they share one empty list until
-   * something is added. Frozen, so a `push` past `addTo` throws rather than reaching every component.
+   * Eight lists, and most components put nothing in any of them: they share one set of them, and each list
+   * is one empty list, until something is added. Frozen, so a `push` past `addTo` throws rather than reaching
+   * every component, and so does setting a list on the shared set.
    */
   test("shares one empty list until something is added, and that one cannot be pushed onto", () => {
     const made: Component[] = [];
@@ -165,20 +222,26 @@ describe("a component runtime", () => {
     );
     const [a, b, ready] = made;
 
+    const plain = a[GLOBAL_RUNTIME].lifecycles;
+    expect(plain).toBe(b[GLOBAL_RUNTIME].lifecycles);
+    expect(Object.isFrozen(plain)).toBe(true);
     for (const name of LISTS) {
-      expect(a[GLOBAL_RUNTIME][name], name).toBe(b[GLOBAL_RUNTIME][name]);
-      expect(a[GLOBAL_RUNTIME][name], name).toHaveLength(0);
-      expect(Object.isFrozen(a[GLOBAL_RUNTIME][name]), name).toBe(true);
+      expect(plain[name], name).toHaveLength(0);
+      expect(Object.isFrozen(plain[name]), name).toBe(true);
     }
 
     // The one with a `@mounted` has a list of its own for it, and shares the rest.
-    expect(ready[GLOBAL_RUNTIME].mounts).not.toBe(a[GLOBAL_RUNTIME].mounts);
-    expect(ready[GLOBAL_RUNTIME].mounts).toHaveLength(1);
+    const own = ready[GLOBAL_RUNTIME].lifecycles;
+    expect(own).not.toBe(plain);
+    expect(own.mounts).toHaveLength(1);
     for (const name of LISTS.filter((name) => name !== "mounts")) {
-      expect(ready[GLOBAL_RUNTIME][name], name).toBe(a[GLOBAL_RUNTIME][name]);
+      expect(own[name], name).toBe(plain[name]);
     }
 
-    expect(() => (a[GLOBAL_RUNTIME].effects as unknown[]).push(1)).toThrow(TypeError);
+    expect(() => (plain.effects as unknown[]).push(1)).toThrow(TypeError);
+    expect(() => {
+      (plain as { effects: unknown }).effects = [];
+    }).toThrow(TypeError);
   });
 });
 
