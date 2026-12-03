@@ -65,7 +65,12 @@ describe("llms.txt", () => {
       { path: "/concepts/state", title: "State", description: "", section: "Core concepts" },
       { path: "/reference/diagnostics/rmd001", title: "RMD001", description: "x", section: "Diagnostics" },
     ],
-    { name: "Ramonda", summary: "A framework.", leaveOut: new Set(["Diagnostics"]) },
+    {
+      name: "Ramonda",
+      summary: "A framework.",
+      leaveOut: new Set(["Diagnostics"]),
+      release: { "create-ramonda": "0.19.0", "@ramonda/core": "0.30.0" },
+    },
   );
 
   test("says what the site is, groups the pages by section, and leaves out what an index page lists", () => {
@@ -73,6 +78,17 @@ describe("llms.txt", () => {
     expect(index).toContain(`## Overview\n\n- [Home](${SITE}/index.md): What it is.`);
     expect(index).toContain(`## Core concepts\n\n- [State](${SITE}/concepts/state.md)\n`);
     expect(index).not.toContain("RMD001");
+  });
+
+  /**
+   * Found by the third trial: the site had not been deployed for a release, and nothing on it said
+   * which release it described — so the scaffolded AGENTS.md linked a page the site did not have yet,
+   * and the stale deploy was invisible.
+   */
+  test("names the release it describes, and where the installed version's docs are", () => {
+    expect(index).toContain("`create-ramonda` 0.19.0");
+    expect(index).toContain("`@ramonda/core` 0.30.0");
+    expect(index).toContain("npx ramonda-check docs");
   });
 });
 

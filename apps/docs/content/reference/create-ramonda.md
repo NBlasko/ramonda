@@ -86,6 +86,10 @@ says how it renders: baked to a file at build time, cached and refreshed, or ren
 Server rendering is built on the router, so an `ssr` project always has it.
 [Server rendering](/ssr)
 
+**No server, but pages a search engine reads?** Choose `ssr`, mark every route `prerender: true`, and
+deploy with `npm run build:static`: it writes one folder of baked pages for a static host, and nothing
+runs on a server. See [which mode](#which-mode).
+
 ## The add-ons
 
 The word in the first column is what `--add` takes.

@@ -35,6 +35,7 @@ export type {
   ResetTheModelDoesNotHearIssue,
   ComputeTakesNoArgumentsIssue,
   MarkupHelperInRenderIssue,
+  FreshArrayToListIssue,
   ContextIssue,
   DecoratorThatAddsNothingIssue,
   DevGuardAsAnExpressionIssue,

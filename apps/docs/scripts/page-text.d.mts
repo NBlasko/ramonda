@@ -7,6 +7,12 @@ export declare function pageText(
 ): string;
 export declare function llmsIndex(
   pages: readonly { path: string; title: string; description: string; section: string }[],
-  options: { name: string; summary: string; leaveOut: ReadonlySet<string> },
+  options: {
+    name: string;
+    summary: string;
+    leaveOut: ReadonlySet<string>;
+    /** Package name → the version this site describes. */
+    release: Readonly<Record<string, string>>;
+  },
 ): string;
 export declare function llmsFull(pages: readonly { path: string; text: string }[]): string;

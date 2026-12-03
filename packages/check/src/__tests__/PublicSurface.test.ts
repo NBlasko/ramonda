@@ -74,6 +74,7 @@ const EXPECTED_TYPES = [
   "ResetTheModelDoesNotHearIssue",
   "ComputeTakesNoArgumentsIssue",
   "MarkupHelperInRenderIssue",
+  "FreshArrayToListIssue",
   "ContextIssue",
   "DecoratorThatAddsNothingIssue",
   "DevGuardAsAnExpressionIssue",

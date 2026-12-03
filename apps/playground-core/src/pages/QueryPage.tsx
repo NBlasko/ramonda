@@ -301,7 +301,7 @@ export class QueryPage extends Component {
 
   renderCacheRow(entry: QueryEntry) {
     return (
-      <tr>
+      <tr key={JSON.stringify(entry.key)}>
         <td>
           <code>{JSON.stringify(entry.key)}</code>
         </td>
@@ -390,7 +390,9 @@ export class QueryPage extends Component {
                 <th>updated</th>
               </tr>
             </thead>
-            <tbody>{list(entries, this.renderCacheRow)}</tbody>
+            {/* A snapshot built on every render, so `.map` rather than `list()`, which keeps its items and
+                would see a changed list each time (`fresh-array-to-list`). */}
+            <tbody>{entries.map((entry) => this.renderCacheRow(entry))}</tbody>
           </table>
           <p className="muted small">
             Rendered from <code>client.all()</code>, so it is one render behind whatever just happened — it is a
