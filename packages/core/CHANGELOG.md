@@ -1,5 +1,167 @@
 # @ramonda/core
 
+## 0.30.0
+
+### Minor Changes
+
+- 56f2c21: A hook is made while its owner is made, and at no other time. `this.use()` on a component or hook whose
+  construction is over throws in every build, as RMD063 — from a method, `@created`, `@mounted`, a handler
+  or a callback. `ramonda-check` refuses every shape but a field's whole initializer, `name = this.use(…)`,
+  as the new `hook-used-outside-a-field`: a `use()` behind a condition, in a loop or in the constructor
+  body runs during construction and is reported before anything runs. Every owner then makes the same
+  hooks, once, in the same order, and a hook left off its owner's walk in production stays off it.
+- 46e32f5: A node taken out of the page is let go of once. A component's nodes were released when it was dropped and again
+  when they were taken out, and an element's children once by walking the element and again through its record:
+  clearing 1,000 rows of five components visited 23,000 nodes for the 10,000 that went. An element with a record
+  now lets its children go through the record — each child node and each component in it, in order — and then
+  lets go of only what the record does not name, such as a node app code put there; an element that hosts a
+  portal's block is walked as before.
+  
+  `@destroyed` runs in the order components stand on the page — the order they mounted in — each after every
+  component inside it. Before, a component wrapped in an element went ahead of its siblings, so for
+  `<tr><A /><B (holding C) /><td><D /></td><E /></tr>` the order was C, D, A, B, E and is now A, C, B, D, E. Inside
+  an element a `Portal` renders into, the order is as it was. A component's hooks still go in reverse of the order
+  they were made, before the component's own `@destroyed`.
+  
+  An element's ref is cleared after everything inside it is let go of, so every component inside it, at any depth,
+  finds the ref still set in its `@destroyed`. Before, a component standing directly in the element found `null`
+  and one inside a nested element found the element.
+- 1a9f8d9: Beside each template it compiles, `@ramonda/build` writes the code that puts that template's values on the page:
+  each element with a hole found by its place in the template, and each hole written by what it is — a class, an
+  attribute, a listener, a text, children — as the compiler knew it from the name and the tag. A block built that
+  way is updated by the same code, and nothing is read from the template's description on either pass. A field, a
+  media element, and an element with a `ref`, a `style` or a name kept in a property are written through the
+  attribute diff, as before. A block a hydration adopted is updated from the description.
+  
+  `@ramonda/core`'s `jsx-runtime` and `jsx-dev-runtime` export what that code calls: `__attr`, `__on`, `__text`,
+  `__retext`, `__children`, `__rechildren`, `__ruled` and `__reruled`.
+  
+  A listener written this way is added before the one it replaces is taken off, so a value the DOM refuses leaves
+  the old listener in place until an update hands one the DOM accepts.
+  
+  Measured with js-framework-benchmark (Ryzen 5 2500U, Chrome; the median of three runs of fifteen), script, with
+  the code the compiler writes: create 1,000 rows written as a method 26.4 → 18.4 ms, as components 58.7 → 50.4 ms;
+  create 10,000 rows 205.2 → 156.3 ms; append 1,000 rows 32.5 → 26.3 ms; memory after creating 1,000 rows
+  3.53 → 3.14 MB. The benchmark's bundle grows by 1.7 KB minified, 0.4 KB compressed.
+- 8762b91: Compiled blocks: the runtime half of the JSX compiler in `@ramonda/build`, which turns every tree of host
+  elements into a template and the values of its holes. `__template` builds a tree's static part once, from a
+  description, with the DOM's own calls, in an inert document — never parsed from HTML, which rearranges what
+  it is given, and constructing no custom element and loading no image for it; `__block` carries one render's
+  values. A block is imported from the template and updated by comparing each hole with the value it wrote
+  last. A hole is an attribute, written through the attribute rules as any attribute is, an element's one
+  child — text written straight into its text node, markup through the children diff — or an element's
+  children. A block a server rendered is hydrated in place once its markup matches the template — tags, the
+  template's own attributes and text; markup from another template, another route's page, is built instead,
+  and an attribute only the server wrote goes. A template's static parts are not compared again after that:
+  what someone else changes or takes out there stays, as an attribute someone else sets does. Measured on
+  js-framework-benchmark, the idiomatic row compiled beside main, median script time: selecting a row
+  105.7 → 22.8 ms, creating 10,000 rows 389.1 → 194.4 ms.
+- 228dbe0: `Head` sets `data-*` on `<html>`: `this.use(Head, (self) => ({ data: { theme: self.theme } }))` is
+  `<html data-theme="dark">`, by `lang`'s rules — the deeper `Head` wins per key, `undefined` says
+  nothing, and a page that goes away hands back what `<html>` had. `renderPage` and `renderStatic` return
+  `data`, `renderDocument` and `fillDocument` write it, so a theme is in the first paint. A key is
+  written as it follows `data-`; `colorScheme` is refused, because HTML lowercases it and no
+  `[data-color-scheme]` would match. The scaffolded server passes `data` through, and `dom-writes`
+  names it as the answer for a value that belongs on `<html>` — the docs no longer show an ignore for it.
+- aedc318: **Breaking:** `@ShouldUpdateOnPropsChange` is removed, and `RMD040` is retired with it. It took a
+  predicate an app writes, and a predicate can stop a component rendering when it should — silently, and
+  nothing can check it. Nothing in this repository or either trial app used it. A prop that arrives
+  rebuilt with the same contents is declared a value with `@StableProps`, which takes names and does the
+  comparing itself. `duplicate-decorators` no longer names it.
+- a09545a: **Breaking:** `Ref` is exported as a type only. `createRef()` is the one way to make a ref — `new Ref()`
+  was a second way that skipped both the development report for a ref built where it cannot be kept and
+  `ramonda-check`'s `ref-built-where-it-cannot-be-kept`. Replace `new Ref<T>()` with `createRef<T>()`;
+  `Ref<T>` as an annotation is unchanged.
+- 60326f1: **Breaking:** `renderToString` is no longer exported, and `RenderToStringOptions` is `RenderPageOptions`.
+  It returned the body alone, which `renderPage` returns beside the title, the head, `lang`, `data` and the
+  portals — so a page served from it lost all of them, and the docs taught it for serving pages while
+  the scaffold's own server warned against it. Write `const { body } = await renderPage(<App />, opts)`.
+- 0e69255: `Active` answers which row is the active one, as Solid's `createSelector` does:
+  `private selection = this.use(Active, () => ({ value: this.selectedId }))`, then
+  `this.selection.is(item.id)` in the row. A row asking `is` while it is built listens to its own key alone, so a
+  move of the value builds again only the rows that asked about the old key and the new one. The value is read once
+  in the owner's update, after its `@watchProp`s, and the two keys' rows are marked there. Outside a list row `is`
+  is exactly `value === key`. The key's type is the value's, taken from the callback; when the key can hold what
+  the value's type cannot, name a type that holds both — `Active<string>` for a `string` id against a literal
+  union, `Active<number | undefined>` for an optional id against a `number`. In js-framework-benchmark's table of
+  1,000 rows, a click that selects a row takes 9.0 ms of script, against 21.4 ms with
+  `this.selectedId === row.id` written in the row (a Ryzen 5 2500U laptop, Chrome 152). `ramonda-check` reports
+  that comparison as the new `row-compares-a-shared-value`: a strict equality, or a `switch`, between a value the
+  row computes and a `@state`, a `@compute`, a prop, a hook's state or a getter over any of them, followed into a
+  method of the same class. `Active` is used as it is: a class that extends it throws, in every build, as the
+  new `RMD065`.
+
+### Patch Changes
+
+- c144d7a: A list row that did not change is looked for where it stood before the index of keys is built. In a pass over a
+  new array — every tenth row replaced, the rest the same objects — the rows that did not change did not move
+  either, so each is found in one step; only a row that moved builds the index. Updating every tenth of 1,000 rows
+  built the index and looked up 900 keys in it, and now builds none. Measured with js-framework-benchmark (Ryzen 5
+  2500U, Chrome), script, rows written as a method: update every tenth row 13.1 → 9.5 ms, select a row 9.5 → 5.7 ms.
+  
+  A row that did not change takes only the node written from it, so two rows under one key (`RMD002`) each show their
+  own content when they swap, when a row is added after them, or when rows around them move. Before, adding a row
+  after two rows keyed `"a"` showed the second row's text in both.
+- 99b220b: In a production build, a hook whose props can never change — its callback read no signal, or it takes no props
+  — and that has no hook of its own is left off its owner's walk, so an owner's render no longer calls it or builds
+  it an empty props object. What a hook sees is unchanged. A hook that gains a hook of its own later is walked again.
+- 88d3fd4: A level of children built for the first time builds each child in order and records it, with nothing to match
+  it against: no pool of earlier nodes, no index of keys, no search for a slot. A new element whose children hold a
+  component or a list records them and puts their nodes in, in order, without reading its own empty children back
+  from the DOM, reordering them or looking for any to take out. Every later render matches as before.
+  
+  Measured with js-framework-benchmark (Ryzen 5 2500U, Chrome), script: appending 1,000 rows of five components
+  60.4 → 50.8 ms, creating 10,000 of them 520 → 484 ms, creating 1,000 rows written as a method 29.5 → 24.8 ms.
+  Nothing a component or a list does changes, nor the order anything runs in.
+- 661335c: A list handed the same array again takes its rows by position
+  
+  When a list's array is the same one as last render and a row of it was invalidated — every row of a
+  list reading the one value that moved, as selecting a row does — each row's id and scope is where the
+  last render left it. The list now takes them by position, instead of rebuilding the maps that find them
+  by item and by id. Measured on js-framework-benchmark with the row compiled into a template, median
+  script time for selecting a row went from 27.9 to 22.0 ms; creating and updating rows are unchanged.
+- 0a85eed: A list row's scope is a class: it is its own listener, heard through `reBuild`, and carries no function of its own,
+  where each row made two closures. A `@memoized` builder records what it reads into a set made only when it reads
+  something, so a handler factory such as `select(id)` makes no set, tracker or closure for each row. Measured
+  allocating 1,000 rows written as a method: 2,736 → 2,416 bytes a row; memory after creating them 3.61 → 3.51 MB.
+- c5a45a1: A `list()` row whose callback produces nothing keeps one scope, used again on every pass: what it read still
+  brings it back when it changes, and a signal it read no longer gathers one more subscription per pass. While
+  nothing it read moves, the callback is not asked again, and a list handed the same array keeps taking its rows by
+  position with such a row in it.
+- 8248775: `@memoized` keeps calls with more than one argument apart whatever their strings hold: each argument goes into the
+  key with its length in front, so `pick("a|s:b", "c")` and `pick("a", "b|s:c")` no longer share one handler.
+- a3e9f14: `@memoized` finds a handler for one argument by that argument
+  
+  A call with one string, number or boolean — `this.select(row.id)`, once per row per render — is looked
+  up by the value itself; a call with any other arguments keeps its built key, in a table of its own.
+  Measured beside the previous build on js-framework-benchmark, median script time: selecting a row went
+  from 104.6 to 97.4 ms and creating 10,000 rows from 384.3 to 367.4 ms.
+- abace9d: A component instance holds less, and a list row that runs again writes no subscription it already has.
+  All lists a runtime keeps (`@mounted`, `@effect`, `@updated` and the rest) share one frozen empty list
+  until something is added; a component's runtime is one object, every field of it there from
+  construction; every props proxy shares one handler, and a component's or hook's prop signals are kept
+  in a small store whose prototype holds nothing rather than in a `Map`, each made with its listener on
+  and heard by the runtime itself, whose `reBuild` is one method rather than a closure per component; an element's own children are
+  walked by sibling, so no `NodeList` is left cached on it; and a component reads its parent's context
+  object until it provides something, making one of its own only then. A list row whose callback reads
+  the signals it read last time — every row of a list on a select — stays subscribed to them instead of
+  detaching and attaching each one again.
+  
+  A first render makes less to throw away: a level with nothing before it makes no index of previous
+  regions and no map of positions, and puts its nodes in, in order; the arrays a level keeps — its
+  record, its normalized children — are made as long as they will be rather than grown; and the diff's per-component
+  functions write no function inside them, so no call keeps its variables in a context made for it.
+  
+  The work a commit leaves for after the DOM is in is lighter too. A component with no effects queues
+  nothing to run them. The queue is walked with a cursor instead of `shift()`: when every component still
+  queued an entry, creating 10,000 rows of five components queued 50,000, and the same build measured
+  about 800 ms or about 3,900 ms of script from run to run, depending on whether V8 could trim the array
+  from the front. And the bound that stops a flush whose work keeps queueing more counts only what that
+  work queues, so a commit with more than 100,000 entries of its own is no longer stopped as a loop.
+  
+  Measured in Chrome after creating 1,000 rows of five components: about 44 heap objects per component
+  before, about 26 after. Nothing a component or a list does changes, nor the order anything runs in.
+
 ## 0.29.0
 
 ### Minor Changes
