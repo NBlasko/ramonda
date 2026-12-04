@@ -228,7 +228,10 @@ export function modelNames(kind: FieldKind): readonly string[] {
   return [];
 }
 
-/** `this.use(Form, …)` or `this.use(Form<typeof schema>, …)`, with `Form` imported from `@ramonda/form`. */
+/**
+ * `this.use(Form, …)`, `this.use(Form<typeof schema>, …)` or `this.use(rf.Form, …)`, with `Form` imported
+ * from `@ramonda/form` by name or through a namespace.
+ */
 function isFormHook(initializer: ts.Expression | undefined, resolve: Resolver): boolean {
   if (initializer === undefined) return false;
   const call = unwrap(initializer);
@@ -239,8 +242,10 @@ function isFormHook(initializer: ts.Expression | undefined, resolve: Resolver): 
   const first = call.arguments[0];
   if (first === undefined) return false;
   const hook = ts.isExpressionWithTypeArguments(first) ? first.expression : unwrap(first);
-  if (!ts.isIdentifier(hook) || !resolve.fromPackage(hook, "@ramonda/form")) return false;
-  const declared = resolve(hook)?.declarations?.[0];
+  // `Form`, or `rf.Form` through `import * as rf from "@ramonda/form"` (bug list #17).
+  const named = ts.isPropertyAccessExpression(hook) && ts.isIdentifier(hook.expression) ? hook.expression : hook;
+  if (!ts.isIdentifier(named) || !resolve.fromPackage(named, "@ramonda/form")) return false;
+  const declared = resolve(named === hook ? hook : (hook as ts.PropertyAccessExpression).name)?.declarations?.[0];
   return declared !== undefined && ts.isClassDeclaration(declared) && declared.name?.text === "Form";
 }
 
@@ -495,25 +500,79 @@ export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolve
     });
   }
 
-  // Where `this.props.children` sits inside one of those forms.
+  // Where `this.props.children` sits inside one of those forms — or inside a component that places its
+  // children in one, however many wrappers deep: repeated until no new class is found (bug list #17).
   const childrenPass = (node: ts.Node): void => {
-    if (propRead(ts.isExpression(node) ? node : undefined) === "children" && insideAForm(node, false)) {
+    if (propRead(ts.isExpression(node) ? node : undefined) === "children" && insideAForm(node, true)) {
       const owner = enclosingClass(node);
       if (owner !== undefined) childrenInForm.add(owner);
     }
     ts.forEachChild(node, childrenPass);
   };
 
-  /** Whether a form — or a component placing its children in one — encloses this, in the same render. */
-  function insideAForm(node: ts.Node, throughChildren: boolean): boolean {
+  /**
+   * Every read of a local's binding under `scope` — where what it holds is placed. Kept per binding, and
+   * the class's calls per method name below: every field in a `const` or a helper asks, and one walk each
+   * would be one per field.
+   */
+  const readsKept = new Map<ts.Symbol, ts.Identifier[]>();
+  function readsOf(scope: ts.Node, symbol: ts.Symbol): ts.Identifier[] {
+    const kept = readsKept.get(symbol);
+    if (kept !== undefined) return kept;
+    const found: ts.Identifier[] = [];
+    readsKept.set(symbol, found);
+    (function look(at: ts.Node): void {
+      if (ts.isIdentifier(at) && !ts.isVariableDeclaration(at.parent) && resolve(at) === symbol) found.push(at);
+      ts.forEachChild(at, look);
+    })(scope);
+    return found;
+  }
+
+  /** Every `this.name(…)` the class writes — where what that method makes is placed. */
+  const callsKept = new Map<ts.Node, Map<string, ts.CallExpression[]>>();
+  function callsOf(cls: ts.Node, name: string): ts.CallExpression[] {
+    const byName = callsKept.get(cls) ?? new Map<string, ts.CallExpression[]>();
+    callsKept.set(cls, byName);
+    const kept = byName.get(name);
+    if (kept !== undefined) return kept;
+    const found: ts.CallExpression[] = [];
+    byName.set(name, found);
+    (function look(at: ts.Node): void {
+      if (
+        ts.isCallExpression(at) &&
+        ts.isPropertyAccessExpression(at.expression) &&
+        at.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        at.expression.name.text === name
+      )
+        found.push(at);
+      ts.forEachChild(at, look);
+    })(cls);
+    return found;
+  }
+
+  /**
+   * Whether a form — or a component placing its children in one — encloses this, in the same render; or
+   * encloses where it is placed: a `const` holding it, read in a form (`const field = <input …/>; …
+   * {field}`), or a method of the class it is written in, called in one (`{this.renderField()}`) (bug
+   * list #17).
+   */
+  function insideAForm(node: ts.Node, throughChildren: boolean, depth = 0): boolean {
     // A project with no `@ramonda/form` form asks nothing of any ancestor.
-    if (formElements.size === 0) return false;
+    if (formElements.size === 0 || depth > 6) return false;
     // Every element around it in the render that writes it — through a callback's body too,
     // `{items.map((item) => { return <input … />; })}` — up to the class member it is written in.
     // One handed in an attribute — `footer={<input … />}` — is that component's to place: not among the
     // children it puts in its form.
     let attributeOf: ts.Node | undefined;
-    for (let at = node.parent; at !== undefined && !ts.isClassElement(at); at = at.parent) {
+    let at: ts.Node | undefined = node.parent;
+    for (; at !== undefined && !ts.isClassElement(at); at = at.parent) {
+      // Held in a `const`: placed where the name is read.
+      if (ts.isVariableDeclaration(at) && ts.isIdentifier(at.name) && at.initializer !== undefined) {
+        const held = resolve(at.name);
+        const scope = at.parent.parent.parent;
+        if (held !== undefined && readsOf(scope, held).some((read) => insideAForm(read, throughChildren, depth + 1)))
+          return true;
+      }
       if (ts.isJsxAttribute(at)) {
         const opening = at.parent.parent;
         attributeOf = ts.isJsxOpeningElement(opening) ? opening.parent : opening;
@@ -527,9 +586,17 @@ export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolve
         if (target !== undefined && childrenInForm.has(target)) return true;
       }
     }
+    // Written in a method of the class: placed where `this.method()` is called in it.
+    if (at !== undefined && ts.isMethodDeclaration(at) && ts.isIdentifier(at.name)) {
+      const name = at.name.text;
+      if (callsOf(at.parent, name).some((call) => insideAForm(call, throughChildren, depth + 1))) return true;
+    }
     return false;
   }
-  for (const file of sources) childrenPass(file);
+  for (let before = -1; before !== childrenInForm.size; ) {
+    before = childrenInForm.size;
+    for (const file of sources) childrenPass(file);
+  }
 
   // Pass two: fields and component sites.
   const readElement = (element: ts.JsxElement | ts.JsxSelfClosingElement): void => {
