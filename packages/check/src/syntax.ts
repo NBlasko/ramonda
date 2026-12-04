@@ -83,6 +83,20 @@ export function hookNamed(arg: ts.Expression): ts.Expression {
 }
 
 /**
+ * A function's parameters as a caller passes them: without a TypeScript `this` parameter, which is a type
+ * and takes no argument — `function (this: unknown, self: C)` is called with `self` first.
+ */
+export function argumentsOf(
+  fn: ts.SignatureDeclaration | readonly ts.ParameterDeclaration[],
+): readonly ts.ParameterDeclaration[] {
+  const parameters = "parameters" in fn ? fn.parameters : fn;
+  const first = parameters[0];
+  return first !== undefined && ts.isIdentifier(first.name) && first.name.text === "this"
+    ? parameters.slice(1)
+    : parameters;
+}
+
+/**
  * How a hook's props callback names the component it belongs to: `this`, the parameter the docs
  * write it with — `(self: App) => self.tick` — or that parameter destructured, `({ tick }) => tick`.
  *
@@ -120,7 +134,7 @@ export function callbackOwner(
       ts.isFunctionExpression(root) ||
       ts.isFunctionDeclaration(root) ||
       ts.isMethodDeclaration(root))
-      ? root.parameters[0]
+      ? argumentsOf(root)[0]
       : undefined;
   const members = new Map<ts.Node, string>();
   const rests: ts.Node[] = [];

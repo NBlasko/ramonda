@@ -61,12 +61,25 @@ class Cached extends Component {
     return this.tick + this.m();
   }
 
+  /* REPORTED — the owner is the first parameter. */
+  arrowProps = this.use(Takes, (self: Cached) => ({ value: self.rate }));
+  /* REPORTED — a `this` parameter is a type, not an argument: the owner is still `self` (bug list #10). */
+  functionProps = this.use(Takes, function (this: unknown, self: Cached) {
+    return { value: self.rate };
+  });
+  /* REPORTED — the same, through a function declared outside the class. */
+  declaredProps = this.use(Takes, makeProps);
+
   /* Not reported: a `function`'s `this` is its own. */
   @compute get own(): number {
     return [this.tick].map(function (this: { rate: number }, n: number) {
       return n * this.rate;
     }).length;
   }
+}
+
+function makeProps(this: void, self: Cached): { value: unknown } {
+  return { value: self.rate };
 }
 
 export { Fresh, Early, Cached };

@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { memberName, positionOf } from "../syntax";
+import { argumentsOf, memberName, positionOf } from "../syntax";
 import type { ModuleRule } from "./rule";
 import { importedFromCore } from "./core-import";
 import { coreKindOf } from "./core-classes";
@@ -488,11 +488,9 @@ export const rowComparesASharedValue = {
       ): void => {
         const row = new Set<ts.Symbol>();
         // A `this` parameter is a type, not an argument: the row is the first REAL one (bug list #6).
-        params
-          .filter((param) => !(ts.isIdentifier(param.name) && param.name.text === "this"))
-          .forEach((param, at) => {
-            if (rowAt.has(at)) boundNames(param.name, row, symbolOf);
-          });
+        argumentsOf(params).forEach((param, at) => {
+          if (rowAt.has(at)) boundNames(param.name, row, symbolOf);
+        });
         if (row.size === 0) return;
 
         /**

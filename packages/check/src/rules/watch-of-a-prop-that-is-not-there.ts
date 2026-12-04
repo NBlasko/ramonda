@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { coreDecoratorName } from "./core-import";
-import { memberName, positionOf } from "../syntax";
+import { argumentsOf, memberName, positionOf } from "../syntax";
 import type { Rule, RuleContext } from "./rule";
 
 /**
@@ -145,7 +145,7 @@ function propReadBy(selector: ts.Expression, resolve: RuleContext["resolve"], de
 
   if (!ts.isArrowFunction(selector) && !ts.isFunctionExpression(selector)) return undefined;
 
-  const parameter = selector.parameters[0];
+  const parameter = argumentsOf(selector)[0];
   if (parameter === undefined) return undefined;
 
   // `({ userId }) => …` — the binding names ARE the props read. One at a time, which is how the

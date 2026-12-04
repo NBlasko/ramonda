@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { memberName, positionOf } from "../syntax";
+import { argumentsOf, memberName, positionOf } from "../syntax";
 import { coreElementTag } from "./coreElements";
 import { openingOf, says, trueAttr } from "./element";
 import { unwrap } from "./follow-value";
@@ -245,7 +245,7 @@ export const fieldSetByAnEvent = {
       const name = written.text;
       const fn = functionHandedAs(callback);
       if (fn === undefined) continue;
-      const parameter = fn.parameters[0];
+      const parameter = argumentsOf(fn)[0];
       if (parameter !== undefined) callbackOf.set(parameter, [...(callbackOf.get(parameter) ?? []), field]);
       callbackRoots.set(fn, [...(callbackRoots.get(fn) ?? []), `this.${name}`]);
     }
@@ -778,7 +778,7 @@ function eachOfAQuery(declared: ts.Declaration, resolve: Resolver): boolean {
   const list = declared.parent;
   if (ts.isVariableDeclarationList(list) && ts.isForOfStatement(list.parent))
     return isAnElementQuery(list.parent.expression, resolve);
-  if (!ts.isParameter(declared) || declared.parent.parameters[0] !== declared) return false;
+  if (!ts.isParameter(declared) || argumentsOf(declared.parent)[0] !== declared) return false;
   // Through what only passes the callback on: `forEach(((el) => …))`.
   let call: ts.Node = declared.parent.parent;
   while (ts.isParenthesizedExpression(call) || ts.isAsExpression(call) || ts.isSatisfiesExpression(call))

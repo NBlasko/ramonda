@@ -1,5 +1,14 @@
 import ts from "typescript";
-import { callbackOwner, hookNamed, isHandedOver, isLocalRead, isThisUse, memberName, positionOf } from "../syntax";
+import {
+  argumentsOf,
+  callbackOwner,
+  hookNamed,
+  isHandedOver,
+  isLocalRead,
+  isThisUse,
+  memberName,
+  positionOf,
+} from "../syntax";
 import { hasDecorator } from "./render-reach";
 import type { Rule } from "./rule";
 
@@ -95,7 +104,7 @@ export const fieldReadBeforeItIsDeclared = {
 
       const owner = callbackOwner(callback, resolve);
       const reported = new Set<string>();
-      const parameter = callback.parameters[0]?.name;
+      const parameter = argumentsOf(callback)[0]?.name;
       const say = (field: string, at: ts.Node) => {
         const declared = later.get(field);
         if (declared === undefined || reported.has(field)) return;
