@@ -2128,7 +2128,7 @@ interface Item {
 }
 
 class Items extends Component {
-  @state items: Item[] = [];
+  @state items: Item[] = [{ id: 1, label: "Milk" }];
 
   renderItem(item: Item) {
     flushSync();   // ✗ throws: the list is being built

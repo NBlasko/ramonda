@@ -17,7 +17,7 @@ import type { Each, ItemRender } from "../base/list";
 const NO_DEPS: Set<State<unknown>> = new Set();
 /** What a list built again inside its own build throws, in every build — RMD066. */
 export const LIST_BUILT_INSIDE_ITSELF =
-  "[RMD066] A list was built again while it was being built: a row's callback ran the renders — `flushSync()`, in a test. Run them after the render: in the test, after the call that rendered; in an app, from a handler or `@mounted`.";
+  "[RMD066] A list was built again while it was being built: a row's callback ran the renders, which build it. Run them after the render: in a test, after the call that rendered; in an app, from a handler or `@mounted`.";
 
 /** The array a list with no array at all is built from. */
 const NO_ITEMS: readonly never[] = Object.freeze([]);
@@ -507,9 +507,9 @@ export class ListEngine<T> {
       for (let i = 0; i < each.length; i++) {
         // A position holding another item — the array replaced, sorted or reversed in place (RMD005) —
         // has to find its row by the item, so a row's state goes where its item went. Every position holds
-        // a scope, an empty row's included; one with none is a pass that threw part-way.
-        const scope = (byIndex as (ItemScope<T> | undefined)[])[i];
-        if (scope === undefined || scope.item !== each[i]) {
+        // a scope, an empty row's included: `byIndex` is a finished pass's.
+        const scope = (byIndex as ItemScope<T>[])[i];
+        if (scope.item !== each[i]) {
           same = false;
           break;
         }
