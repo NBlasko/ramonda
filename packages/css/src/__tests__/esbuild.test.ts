@@ -685,3 +685,64 @@ test("a container named without its type stops the build", async () => {
   );
   expect(spoken(failed as esbuild.BuildFailure)).toContain("container-without-a-type");
 });
+
+/**
+ * With `@ramonda/build`'s plugin beside it, a file holding a block is JSX-compiled too (bug list #30).
+ *
+ * esbuild hands each file to ONE `onLoad`. The compiler cannot read a block — it is not JavaScript — and
+ * passed the file on; this plugin then loaded it as plain JSX, so every file with a style in it lost the
+ * compile, in either order. Vite chains the two transforms; esbuild cannot, so the build plugin offers
+ * its compile step on its plugin object and this one runs it on what it produced. Measured with the real
+ * plugin, from its source: neither package depends on the other.
+ */
+describe("beside @ramonda/build's plugin", () => {
+  const files = {
+    "index.tsx": `export const styled = <div className={@@( color: red; )}><b>{1}</b></div>;\n`,
+    "plain.tsx": `export const plain = <div><b>{1}</b></div>;\n`,
+  };
+
+  test.each(["build first", "css first"])("a file with a block is compiled as one without, %s", async (order) => {
+    const { ramonda } = await import("../../../build/src/esbuild");
+    const root = project(files);
+    const compiled = async (entry: string, plugins: unknown[]) => {
+      const result = await build(root, {
+        entryPoints: [join(root, entry)],
+        jsx: undefined,
+        format: "esm",
+        plugins: plugins as esbuild.Plugin[],
+        external: ["@ramonda/css", "@ramonda/core"],
+      });
+      return outputs(result).js?.includes("__ramondaTemplate");
+    };
+    const plugins = () => (order === "build first" ? [ramonda(), ramondaCss()] : [ramondaCss(), ramonda()]);
+    expect({ styled: await compiled("index.tsx", plugins()), plain: await compiled("plain.tsx", plugins()) }).toEqual({
+      styled: true,
+      plain: true,
+    });
+
+    // And the style is still the page's: the rule is in the stylesheet, and the compiled markup names it.
+    const styled = outputs(
+      await build(root, {
+        jsx: undefined,
+        format: "esm",
+        plugins: plugins() as esbuild.Plugin[],
+        external: ["@ramonda/css", "@ramonda/core"],
+      }),
+    );
+    const rule = /\.([\w-]+)\s*\{\s*color:\s*red/.exec(styled.css ?? "");
+    expect(rule?.[1]).toBeDefined();
+    expect(styled.js).toContain(rule?.[1]);
+  });
+
+  test("a build plugin told not to compile leaves the block's file to esbuild", async () => {
+    const { ramonda } = await import("../../../build/src/esbuild");
+    const root = project(files);
+    const result = await build(root, {
+      jsx: undefined,
+      format: "esm",
+      plugins: [ramonda({ compile: false }), ramondaCss()] as esbuild.Plugin[],
+      external: ["@ramonda/css", "@ramonda/core"],
+    });
+    expect(outputs(result).js?.includes("__ramondaTemplate")).toBe(false);
+  });
+});
