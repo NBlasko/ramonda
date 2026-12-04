@@ -2,6 +2,7 @@ import ts from "typescript";
 import {
   bindsThis,
   callbackOwner,
+  computedKeyOf,
   contains,
   isHandedOver,
   isLocalRead,
@@ -278,8 +279,12 @@ function readsIn(node: ts.Node, declaring: readonly ts.ClassLikeDeclaration[], r
       if (current !== at) {
         // Built, not run: a function returned, stored or handed over in an object, or an accessor of one.
         if ((ts.isArrowFunction(current) || ts.isFunctionExpression(current)) && !runsNow(current)) return;
-        if (isHandedOver(current)) return;
-        if (ts.isAccessor(current) && ts.isObjectLiteralExpression(current.parent)) return;
+        // Of a method or accessor handed over, the computed key is still read, while the object is built.
+        if (isHandedOver(current) || (ts.isAccessor(current) && ts.isObjectLiteralExpression(current.parent))) {
+          const key = computedKeyOf(current);
+          if (key !== undefined) look(key);
+          return;
+        }
       }
       if (ts.isIdentifier(current)) {
         const destructured = hasThis && isLocalRead(current) ? owner.member(current) : undefined;

@@ -2,6 +2,7 @@ import ts from "typescript";
 import {
   argumentsOf,
   callbackOwner,
+  computedKeyOf,
   hookNamed,
   isHandedOver,
   isLocalRead,
@@ -140,7 +141,12 @@ export const fieldReadBeforeItIsDeclared = {
       })(callback);
 
       (function look(node: ts.Node): void {
-        if (node !== callback && isHandedOver(node)) return;
+        // Of a method handed over, the computed key is still read, while the bag is built.
+        if (node !== callback && isHandedOver(node)) {
+          const key = computedKeyOf(node);
+          if (key !== undefined) look(key);
+          return;
+        }
         if (ts.isPropertyAccessExpression(node) && owner.is(node.expression) && ts.isIdentifier(node.name)) {
           say(node.name.text, node);
         }

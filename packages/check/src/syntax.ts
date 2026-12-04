@@ -171,8 +171,11 @@ export function callbackOwner(
 
 /** Whether a `this` written under `root` is the root's: no `function`, class or object method between. */
 function thisIsTheRoots(self: ts.Node, root: ts.Node): boolean {
-  for (let at = self.parent; at !== undefined && at !== root; at = at.parent) {
-    if (bindsThis(at)) return false;
+  for (let from: ts.Node = self, at = self.parent; at !== undefined && at !== root; from = at, at = at.parent) {
+    // An object literal's computed key is evaluated where the object is written, with the `this` around
+    // it: `{ [this.k]() {…} }` reads the outer `this` (bug list #14).
+    const named = (at as { name?: ts.Node }).name === from;
+    if (bindsThis(at) && !named) return false;
   }
   return true;
 }
@@ -302,6 +305,16 @@ function handedTheThisAround(fn: ts.FunctionExpression): boolean {
   )
     return handed === 1 && isThis(parent.arguments[2]);
   return handed === 0 && TAKES_A_THIS_ARG.has(method) && isThis(parent.arguments[1]);
+}
+
+/**
+ * The computed key of an object literal's method or accessor — `this.k` in `{ [this.k]() {…} }` — which
+ * runs while the object is built, though the body is handed over and runs later (bug list #14).
+ */
+export function computedKeyOf(node: ts.Node): ts.Expression | undefined {
+  if (!(ts.isMethodDeclaration(node) || ts.isAccessor(node)) || !ts.isObjectLiteralExpression(node.parent))
+    return undefined;
+  return ts.isComputedPropertyName(node.name) ? node.name.expression : undefined;
 }
 
 /**

@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { isHandedOver, isThisUse, memberName, positionOf } from "../syntax";
+import { computedKeyOf, isHandedOver, isThisUse, memberName, positionOf } from "../syntax";
 import { walkRenders } from "./render-reach";
 import { reactiveReadIn } from "./fresh-object-in-hook-props";
 import type { Rule } from "./rule";
@@ -137,7 +137,12 @@ export const clockReadWhileRendering = {
        */
       let twice: boolean | undefined;
       (function look(node: ts.Node): void {
-        if (node !== callback && isHandedOver(node)) return;
+        // Of a method handed over, the computed key is still read, while the bag is built.
+        if (node !== callback && isHandedOver(node)) {
+          const key = computedKeyOf(node);
+          if (key !== undefined) look(key);
+          return;
+        }
         const reading = nonDeterministic(node);
         let read = reading?.read;
         if (reading !== undefined && !reading.random) {

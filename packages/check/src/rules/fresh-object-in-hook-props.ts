@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { callbackOwner, hookNamed, isHandedOver, isLocalRead, isThisUse, positionOf } from "../syntax";
+import { callbackOwner, computedKeyOf, hookNamed, isHandedOver, isLocalRead, isThisUse, positionOf } from "../syntax";
 import { hasDecorator, heritage } from "./render-reach";
 import { freshnessOf, shorten } from "./follow-value";
 import { stablePropsOf } from "./fresh-object-in-props";
@@ -120,8 +120,13 @@ export function reactiveReadIn(
     // whenever `id` does, which is the point of it. Only a read elsewhere can run the callback again
     // and rebuild the value with nothing in it changed.
     if (excluded.includes(node)) return;
-    // A function handed over in the bag is not run by the callback, so what it reads is not read here.
-    if (isHandedOver(node)) return;
+    // A function handed over in the bag is not run by the callback, so what it reads is not read here —
+    // but a method's computed key is, while the bag is built.
+    if (isHandedOver(node)) {
+      const key = computedKeyOf(node);
+      if (key !== undefined) look(key);
+      return;
+    }
     const member = ts.isIdentifier(node) && isLocalRead(node) ? owner.member(node) : undefined;
     if (member !== undefined) {
       if (member === "props" || reactive.has(member)) {
