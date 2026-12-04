@@ -104,7 +104,7 @@ export function argumentsOf(
  * declaration it RESOLVES to, never by its text: an inner `(self) => self.rate` is somebody else's
  * `self`, and `[1, 2].map((rate) => rate * 2)` inside `({ rate }) => …` is somebody else's `rate`.
  * `this` is the owner only where it is the root's — a `function` written inside has a `this` of its
- * own (`bindsThis`), on the read side as on the write side.
+ * own unless it is handed the root's (`bindsThis`), on the read side as on the write side.
  *
  * Given a body with no parameter — a method's or a getter's, which a rule follows into — the owner is
  * `this` and nothing else.
@@ -233,16 +233,75 @@ export function isStatic(member: ts.Node): boolean {
 
 /**
  * A node with a `this` of its own: a nested class, a `function`, a method or accessor of an object
- * literal. Only an arrow keeps the `this` around it.
+ * literal. Only an arrow keeps the `this` around it — and a `function` the code around it hands its own
+ * `this` to (`handedTheThisAround`), which runs with that `this` as an arrow would.
  */
 export function bindsThis(node: ts.Node): boolean {
   return (
     ts.isClassDeclaration(node) ||
     ts.isClassExpression(node) ||
     ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
+    (ts.isFunctionExpression(node) && !handedTheThisAround(node)) ||
     ((ts.isMethodDeclaration(node) || ts.isAccessor(node)) && ts.isObjectLiteralExpression(node.parent))
   );
+}
+
+/** The array methods that take a `thisArg` after their callback — `rows.map(fn, this)`. */
+const TAKES_A_THIS_ARG: ReadonlySet<string> = new Set([
+  "every",
+  "filter",
+  "find",
+  "findIndex",
+  "findLast",
+  "findLastIndex",
+  "flatMap",
+  "forEach",
+  "map",
+  "some",
+]);
+
+/**
+ * Whether a `function` is run with the `this` of the code it is written in: handed it as an array method's
+ * `thisArg` (`rows.map(function () {…}, this)`, `Array.from(xs, function () {…}, this)`), or called or
+ * bound with it (`.call(this, …)`, `.apply(this, …)`, `.bind(this)`). Only a written `this` counts — an
+ * alias of it is not followed, and any other object is that object's.
+ */
+function handedTheThisAround(fn: ts.FunctionExpression): boolean {
+  let at: ts.Node = fn;
+  while (
+    ts.isParenthesizedExpression(at.parent) ||
+    ts.isAsExpression(at.parent) ||
+    ts.isSatisfiesExpression(at.parent) ||
+    ts.isNonNullExpression(at.parent)
+  )
+    at = at.parent;
+  const isThis = (arg: ts.Expression | undefined): boolean => {
+    let value = arg;
+    while (value !== undefined && ts.isParenthesizedExpression(value)) value = value.expression;
+    return value?.kind === ts.SyntaxKind.ThisKeyword;
+  };
+  const parent = at.parent;
+  // `(function () {…}).call(this)`, `.apply(this, …)`, `.bind(this)`.
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === at) {
+    const call = parent.parent;
+    return (
+      ["apply", "bind", "call"].includes(parent.name.text) &&
+      ts.isCallExpression(call) &&
+      call.expression === parent &&
+      isThis(call.arguments[0])
+    );
+  }
+  if (!ts.isCallExpression(parent) || !ts.isPropertyAccessExpression(parent.expression)) return false;
+  const handed = parent.arguments.indexOf(at as ts.Expression);
+  const method = parent.expression.name.text;
+  // `Array.from(xs, function () {…}, this)`.
+  if (
+    method === "from" &&
+    ts.isIdentifier(parent.expression.expression) &&
+    parent.expression.expression.text === "Array"
+  )
+    return handed === 1 && isThis(parent.arguments[2]);
+  return handed === 0 && TAKES_A_THIS_ARG.has(method) && isThis(parent.arguments[1]);
 }
 
 /**
@@ -272,10 +331,20 @@ export function writesUnder(root: ts.Node, keepThis: boolean, visit: (target: ts
   })(root);
 }
 
-/** `(() => …)()` — a function called where it is written, through any parentheses TypeScript keeps. */
+/**
+ * `(() => …)()` — a function called where it is written, through any parentheses TypeScript keeps — or
+ * through `.call(…)` / `.apply(…)`, which call it there too.
+ */
 export function invokedOnTheSpot(fn: ts.ArrowFunction | ts.FunctionExpression): boolean {
   let at: ts.Node = fn;
   while (at.parent !== undefined && ts.isParenthesizedExpression(at.parent)) at = at.parent;
+  if (
+    at.parent !== undefined &&
+    ts.isPropertyAccessExpression(at.parent) &&
+    at.parent.expression === at &&
+    (at.parent.name.text === "call" || at.parent.name.text === "apply")
+  )
+    at = at.parent;
   return at.parent !== undefined && ts.isCallExpression(at.parent) && at.parent.expression === at;
 }
 

@@ -97,7 +97,7 @@ export const methodWrittenOver = {
         }
       });
       (function walk(at: ts.Node): void {
-        // Only an arrow keeps the instance's `this` — see `bindsThis`.
+        // Only an arrow keeps the instance's `this`, and a `function` handed it — see `bindsThis`.
         if (at !== member && bindsThis(at)) return;
         // `Object.assign(this, { submit: … })` writes each key of the object it is handed.
         if (

@@ -29,6 +29,7 @@ describe("a hook used outside a field", () => {
       "Spelled.viaBind:a hook",
       "Spelled.viaAlias:a hook",
       "Spelled.viaCast:Counter",
+      "Spelled.viaFunction:Counter",
       "Grows.grow:Counter",
     ]);
   });

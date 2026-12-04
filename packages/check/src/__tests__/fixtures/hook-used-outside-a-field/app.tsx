@@ -93,7 +93,10 @@ class Spelled extends Everywhere {
     (this as Spelled).use(Counter);
   }
   viaFunction(): void {
-    /* Not reported: a `function`'s `this` is its own, even one declared as this class (TODO 184). */
+    /*
+     * REPORTED — a `function`'s `this` is its own, but `forEach` is handed the component as it: measured,
+     * the runtime throws RMD063 here as it does for `this.use(Counter)` (bug list #15).
+     */
     [1].forEach(function (this: Spelled) {
       this.use(Counter);
     }, this);

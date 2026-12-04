@@ -1,5 +1,6 @@
 import ts from "typescript";
 import {
+  bindsThis,
   callbackOwner,
   contains,
   isHandedOver,
@@ -340,9 +341,21 @@ function projectFunction(name: ts.Expression, resolve: Resolver): ts.FunctionLik
     if (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
       const value = declaration.initializer;
       if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
+      // `const read = function () {…}.bind(this)` — the function, bound to the `this` around it.
+      const bound = boundFunction(value);
+      if (bound !== undefined) return bound;
     }
   }
   return undefined;
+}
+
+/** The `function` in `function () {…}.bind(this)` — one `bindsThis` says runs with the `this` around it. */
+function boundFunction(value: ts.Expression): ts.FunctionExpression | undefined {
+  if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return undefined;
+  if (value.expression.name.text !== "bind") return undefined;
+  let fn: ts.Expression = value.expression.expression;
+  while (ts.isParenthesizedExpression(fn)) fn = fn.expression;
+  return ts.isFunctionExpression(fn) && !bindsThis(fn) ? fn : undefined;
 }
 
 /**
@@ -351,7 +364,8 @@ function projectFunction(name: ts.Expression, resolve: Resolver): ts.FunctionLik
  * initializer. An arrow takes `this` from where it is written, never from its caller.
  */
 function arrowSeesTheInstance(fn: ts.FunctionLikeDeclaration, declaring: readonly ts.ClassLikeDeclaration[]): boolean {
-  if (!ts.isArrowFunction(fn)) return false;
+  // A `function` bound to the `this` around it sees what an arrow written there would.
+  if (!ts.isArrowFunction(fn) && !(ts.isFunctionExpression(fn) && !bindsThis(fn))) return false;
   // The class or one of its bases: a base's method runs on this instance too.
   const ownOrInherited = (parent: ts.Node): boolean => declaring.some((one) => one === parent);
   for (let at: ts.Node | undefined = fn.parent; at !== undefined; at = at.parent) {
