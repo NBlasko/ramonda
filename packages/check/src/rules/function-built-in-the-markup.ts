@@ -87,11 +87,11 @@ import type { ElementRule } from "./rule";
  * asymmetry `fresh-object-in-props` records: a spread may supply an attribute that is MISSING, but
  * it cannot un-build one that is plainly there.
  *
- * ## Why a warning
+ * ## What it costs
  *
  * The page is right either way. The listener is removed and re-added and the handler still runs;
  * the child renders again and produces the same output. What it costs is work, and inside a `list`
- * it multiplies by the number of rows.
+ * it multiplies by the number of rows. It fails the run like every rule.
  */
 export interface FunctionBuiltInTheMarkupIssue {
   /** The tag as written — a host element's name, or the component's. */
@@ -171,8 +171,8 @@ export const functionBuiltInTheMarkup = {
       "A CALL is never reported, which is why both of those are silent — and neither is a field\n" +
       "holding an arrow, which is one identity per instance rather than per render. `arrow-fields`\n" +
       "reports that one, where it is written.\n\n" +
-      "The page is correct either way, which is why this is a warning: what it costs is work, not\n" +
-      "output. `RMD020` reports the same fault at runtime, in a development build.\n\n",
+      "The page is correct either way: what it costs is work, not output. `RMD020` reports the same\n" +
+      "fault at runtime, in a development build.\n\n",
   },
 
   evenWhenSpreading: true,

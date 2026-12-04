@@ -236,12 +236,27 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
    *   same either way, and no test in this file fails without it.
    * - **Was anything WRITTEN here?** `recordWrite` removes the key, so a key still in this set when
    *   the reply lands had only READS in the window and is forgotten; a key already gone from it was
-   *   rebuilt, and forgetting it would orphan the entry `bake` just stored. No ordering of the two
-   *   lines around the `await` can answer that on its own — a read and a write leave the same trace in
-   *   a map that records only recency — which is why the answer is a second set rather than a place to
-   *   put an existing line.
+   *   rebuilt, and forgetting it would orphan the entry `bake` just stored. Since `bake` waits for the
+   *   delete of its own key (see `deleting`), a write no longer lands inside the window, and this is
+   *   the second guard rather than the only one: it still holds if a write ever does.
    */
   const leaving = new Set<string>();
+
+  /**
+   * Each in-flight `store.delete`, by key, settled either way — so a write can wait for it.
+   *
+   * A rebake that lands while its own key is being evicted used to WRITE FIRST, and the delete already
+   * in flight then removed the new bake: an entry lost, and a key left in the count with nothing behind
+   * it, so the next insert took a live page too (bug list #29). Compare-and-set in `IsrStore` was the
+   * fix on offer, and most stores cannot give it. It is not needed: this process issued both calls, so
+   * it orders them. `bake` waits for the delete of its own key, and the store receives "delete, then
+   * set" — the order every store applies correctly. Across processes nothing is promised here, as for
+   * the count itself.
+   *
+   * The cost: a COLD request for a page whose eviction is travelling waits that delete's round trip
+   * before its page is stored and sent. Only that page, only in that window.
+   */
+  const deleting = new Map<string, Promise<void>>();
 
   /** A read: recency only. Nothing was stored, so a condemned key stays condemned. */
   const touch = (path: string): void => {
@@ -317,9 +332,18 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
       leaving.add(key);
 
       // A store may have lost it already; `delete` is documented not to mind.
+      // In a promise, so a store that THROWS rather than rejecting is caught below like one that rejects —
+      // `IsrStore` promises a promise, and an app's store can still throw first (found by review).
+      const deleted = new Promise<void>((resolve) => resolve(store.delete(key)));
+      const settled = deleted.then(
+        () => {},
+        () => {},
+      );
+      deleting.set(key, settled);
       try {
-        await store.delete(key);
+        await deleted;
       } catch (error) {
+        settle(key, settled);
         leaving.delete(key);
         // Reported against the page that could not be dropped, which is the one to go and look at.
         onError(key, evicting(key, error));
@@ -346,8 +370,14 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
        * by this very delete — and forgetting the key would leave that entry with nothing in the count
        * pointing at it, which no later trim could reach.
        */
+      settle(key, settled);
       if (leaving.delete(key)) held.delete(key);
     }
+  };
+
+  /** Clears `deleting` once a delete settles, unless a newer one for the key has taken its place. */
+  const settle = (key: string, settled: Promise<void>): void => {
+    if (deleting.get(key) === settled) deleting.delete(key);
   };
 
   /**
@@ -368,6 +398,11 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
 
     const work = render(path)
       .then(async (html) => {
+        // After any delete of this key that is still in flight — see `deleting`. Awaited only when there
+        // is one: an `await` of nothing still yields a turn, and that reordered every bake's write. A
+        // loop, because a delete that failed keeps its key, and a later trim may pick it again while this
+        // waits; nothing can start one between the last check and the `set`, which is the same turn.
+        for (let pending = deleting.get(path); pending !== undefined; pending = deleting.get(path)) await pending;
         await store.set(path, { html, at: now() });
         /**
          * Recorded HERE, beside the write, and that is the fix for an orphan.

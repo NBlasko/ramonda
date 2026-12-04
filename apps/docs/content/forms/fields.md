@@ -94,31 +94,38 @@ recognises — `<form onsubmit={this.form.submit}>` — `@ramonda/check` reports
 
 | the field holds | the control |
 |---|---|
-| `string` | `value={x.inputValue}` — any control but the two that hand back a number, a checkbox and a file input; `type="date"` for a date written as text, which starts at `""` |
+| `string` | `value={x.inputValue}` — any control but the two that hand back a number, a checkbox and a file input; `type="date"` or `type="datetime-local"` for a date written as text, which starts at `""` |
 | `number` | `type="number" value={x.inputValue}` — `""` for an emptied field; or `type="range"`, a slider |
 | `boolean` | `type="checkbox" checked={x.value === true}` — a value not set yet, or cleared by a reset, is an unticked box |
 | `Date` | `type="date" value={x.inputValue}` — the day, as `YYYY-MM-DD`; emptied, it holds nothing (`undefined`), so a date that may be empty takes it — `z.date().nullish()` |
+| `Date`, with its time | `type="datetime-local" value={x.dateTimeValue}` — the day and the time, as `YYYY-MM-DDThh:mm`, in the reader's time zone; emptied, it holds nothing |
 | an object or a list | no control holds one: its `$` has no `oninput`, and writing it is a type error |
 
 `inputValue` is what a control shows of the value (`InputValue<T>`): a date as its `YYYY-MM-DD`. An
 element's `value` takes anything, so a `Date` written there directly — `value={born.value}` — compiles,
 and the field shows nothing: write `inputValue`. A number shows as `FormNumber`, a date as
-`FormDay` and text as `FormText` — a `number` and two `string`s, marked for `ramonda-check`, which
-reads the mark below.
+`FormDay`, a date with its time as `FormDayTime` and text as `FormText` — a `number` and three
+`string`s, marked for `ramonda-check`, which reads the mark below.
 
 The `type` is what turns an edit back into the value: `type="number"` and `type="range"` hand back a
 number — whatever the field held, as an empty field could be waiting for a number or text alike — a
-checkbox true or false, `type="date"` what the next paragraph says, and any other control text. So the control has to match the field: a number field written
+checkbox true or false, `type="date"` and `type="datetime-local"` what the next paragraph says, and any other control text. So the control has to match the field: a number field written
 without its `type` fills the form with text, and a text field in a slider fills it with a number.
 `ramonda-check` reports either before it ships, as [`form-value-in-the-wrong-control`](/reference/check),
 and [`RMF005`](/reference/diagnostics/rmf005) reports them in a running page once the field holds a value.
 
 `type="date"` serves two kinds of field, a `Date` and a date written as text (`"2026-10-29"`, a JSON
 Schema `format: "date"`), and the value the field holds tells them apart: text gets the control's text
-back, and a `Date` or nothing gets a day. So a date written as text starts at `""` — in `defaultValues`,
+back, and a `Date` or nothing gets a day. `type="datetime-local"` does the same with a day and a time. So a date written as text starts at `""` — in `defaultValues`,
 or in the row you `append` — and a `Date` emptied holds nothing rather than `""`. Where it starts is the
 author's to write: neither `ramonda-check` nor `RMF005` can tell a date written as text that starts with
 nothing from a `Date`, and it takes a day on the first pick.
+
+**A date waits for the browser.** A `Date` is shown in the reader's time zone, and a server does not
+know it: a page rendered in UTC would show a reader in Belgrade the day before, until hydration mended
+it. So `inputValue` and `dateTimeValue` give `""` for a `Date` on the server and in the render that
+hydrates the page, and the day once the form is mounted — the next commit, before the browser paints.
+A date written as text is shown as it is, on both sides.
 
 ### A choice lives on `<Select>`
 

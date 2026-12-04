@@ -42,6 +42,9 @@ import { ramondaCss } from "@ramonda/css/esbuild";
 export const plugins = [ramondaCss({ filter: /src\/.*\.tsx?$/ })];
 ```
 
+Beside `ramonda()` from `@ramonda/build/esbuild`, in either order, a file holding a block is compiled
+like any other: the css plugin loads it and runs the compiler on what it produced.
+
 **And in the tests.** Vitest transforms through its own config, so a file holding a block reaches
 it unread unless `vitest.config.ts` takes the plugin too — beside `ramonda()`, which lowers the
 decorators there as it does in the app.

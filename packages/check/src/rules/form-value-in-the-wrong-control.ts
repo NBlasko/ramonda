@@ -8,12 +8,25 @@ import { isConstraints, typeAttributeOf, typeLiterals } from "./formTable";
 import type { ElementContext, ElementRule } from "./rule";
 
 /**
+ * A list hands back the chosen option's `value` as text, and no control picks a number or a day from one.
+ * The advice was `z.coerce.number()`, and it did not clear the report (bug list #23, measured with bguard
+ * 0.10 and Zod 4.6): `coerceNumber()` and `z.coerce.number()` take `unknown`, so the field has no
+ * `.inputValue`, and `number()` is reported again. Text in the schema passes in every library. The
+ * runtime's `RMF005` gives the same advice.
+ */
+const CHOICE_AS_TEXT =
+  "hold the choice as text in the schema — `string()` in bguard, `z.string()` in Zod — and turn it into " +
+  "a number or a date where it is used";
+const isAChoice = (control: string): boolean => control === "<Select>" || control === '<input type="radio">';
+
+/**
  * A value a `@ramonda/form` field shows, in a control that hands back another kind.
  *
  * A field writes back what its control produced by the control's own `type`: `type="number"` and
  * `type="range"` hand back a number, `type="checkbox"` true or false, and every other control — a text
  * `<input>`, a `TextArea`, a `Select` — its text. `type="date"` serves a `Date` and a date written as
- * text, and hands each its own: a day to a `Date`, text to text. So a number
+ * text, and hands each its own: a day to a `Date`, text to text — and `type="datetime-local"` a day
+ * and a time the same way. So a number
  * field written without `type="number"` fills the form with text on the first keystroke, a text field in
  * a slider fills it with a number, and the schema reports a value the reader never typed wrong.
  *
@@ -37,7 +50,7 @@ export interface FormValueInTheWrongControlIssue {
    * `type-unread` — in an `<input>` whose `type` cannot be read;
    * `unreadable` — an `.inputValue` whose type cannot be read.
    */
-  kind: "number" | "day" | "text" | "no-value" | "type-unread" | "unreadable";
+  kind: "number" | "day" | "daytime" | "text" | "no-value" | "type-unread" | "unreadable";
   /** The control as written: `<input type="text">`, `<input>`, `<TextArea>`, `<Select>`. */
   control: string;
   file: string;
@@ -45,7 +58,7 @@ export interface FormValueInTheWrongControlIssue {
   column: number;
 }
 
-type Kind = "number" | "day" | "text";
+type Kind = "number" | "day" | "daytime" | "text";
 
 /**
  * What a control of this `type` hands back, as the form reads it — a date input serves two kinds, a day
@@ -56,6 +69,8 @@ const HANDS_BACK: ReadonlyMap<string, ReadonlySet<Kind>> = new Map([
   ["number", new Set<Kind>(["number"])],
   ["range", new Set<Kind>(["number"])],
   ["date", new Set<Kind>(["day", "text"])],
+  // A `Date` shown as a day and a time, `dateTimeValue`; and text, a date and time written as text.
+  ["datetime-local", new Set<Kind>(["daytime", "text"])],
   ["checkbox", new Set<Kind>()],
   // A file input's `value` cannot be written: core writing one throws.
   ["file", new Set<Kind>()],
@@ -82,31 +97,37 @@ export const formValueInTheWrongControl = {
     severity: "error",
     reportedWhen:
       'a number a `@ramonda/form` field shows sits in a control that is not `<input type="number">` or ' +
-      '`type="range"`, a day in one that is not `type="date"`, or text in a number control or a checkbox ' +
+      '`type="range"`, a day in one that is not `type="date"`, a day and a time in one that is not ' +
+      '`type="datetime-local"`, or text in a number control or a checkbox ' +
       '(an input nobody edits, such as `type="hidden"`, keeps any), or any of them in an `<input>` whose ' +
       "`type` cannot be read — or a field's `.inputValue` has a type the check cannot read, or is one no " +
       "control's `value` shows (a boolean, which a box shows as `checked`)",
     heading: (found) => `${found.length} form value(s) in a control that will not hand them back:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
-      issue.kind === "number"
-        ? issue.control === "<Select>"
-          ? `    a number field's value in ${issue.control}, which hands back the chosen option's \`value\` as text — take it as a number in the schema, \`z.coerce.number()\` in Zod.`
-          : `    a number field's value in ${issue.control}, which does not hand back a number — write \`<input type="number">\`.`
-        : issue.kind === "day"
-          ? `    a date field's value in ${issue.control}, which does not hand back a day — write \`<input type="date">\`.`
-          : issue.kind === "no-value"
-            ? `    \`.inputValue\` of a field no control's \`value\` shows, in ${issue.control} — a box is \`<input type="checkbox" checked={field.value === true}>\`.`
-            : issue.kind === "text"
-              ? `    a text field's value in ${issue.control}, which hands back something other than text — write it in a control that hands back text.`
-              : issue.kind === "type-unread"
-                ? `    a form field's value in ${issue.control}, whose \`type\` cannot be read — write it as a literal.`
-                : `    \`.inputValue\` in ${issue.control} has a type the check cannot read, so what it belongs in cannot be shown.`,
+      (issue.kind === "number" || issue.kind === "day") && isAChoice(issue.control)
+        ? `    a ${issue.kind === "number" ? "number" : "date"} field's value in ${issue.control}, which hands back the chosen option's \`value\` as text — ${CHOICE_AS_TEXT}.`
+        : issue.kind === "number"
+          ? `    a number field's value in ${issue.control}, which does not hand back a number — write \`<input type="number">\`.`
+          : issue.kind === "day"
+            ? issue.control === '<input type="datetime-local">'
+              ? `    a date field's \`.inputValue\`, a day, in ${issue.control}, which shows a day and a time — write \`value={field.dateTimeValue}\`.`
+              : `    a date field's value in ${issue.control}, which does not hand back a day — write \`<input type="date">\`.`
+            : issue.kind === "daytime"
+              ? `    a date field's \`.dateTimeValue\` in ${issue.control}, which does not show a day and a time — write \`<input type="datetime-local">\`.`
+              : issue.kind === "no-value"
+                ? `    \`.inputValue\` of a field no control's \`value\` shows, in ${issue.control} — a box is \`<input type="checkbox" checked={field.value === true}>\`.`
+                : issue.kind === "text"
+                  ? `    a text field's value in ${issue.control}, which hands back something other than text — write it in a control that hands back text.`
+                  : issue.kind === "type-unread"
+                    ? `    a form field's value in ${issue.control}, whose \`type\` cannot be read — write it as a literal.`
+                    : `    \`.inputValue\` in ${issue.control} has a type the check cannot read, so what it belongs in cannot be shown.`,
     ],
     advice:
       'A form field writes back what its control produced by the control\'s own `type`: `type="number"`\n' +
       'and `type="range"` hand back a number — whatever the field held, as an empty field could be waiting\n' +
-      'for a number or text alike — and `type="date"` a day to a `Date` and text to a date written as text.\n' +
+      'for a number or text alike — and `type="date"` a day to a `Date` and text to a date written as text,\n' +
+      '`type="datetime-local"` a day and a time the same way.\n' +
       "Every other control hands back its text. A number field without its `type` fills the form with text\n" +
       "on the first keystroke, a text field in a slider with a number, and the schema reports a value the\n" +
       "reader never typed wrong.\n\n" +
@@ -121,8 +142,10 @@ export const formValueInTheWrongControl = {
   /**
    * The schema's constraints spread, `{...html(path)}`, is the one spread this reads through, in any
    * order beside the field's attributes: the only `type` it carries comes from a text field's `format`
-   * (email, url, date, time, datetime-local), each a control that hands that field its text back — so it
-   * never makes a pair this reports, nor unmakes one. See `isConstraints`. Any other spread may carry
+   * (email, url, date, time, datetime-local). It is not read as the control's `type`: a `format:
+   * "date-time"` is a text field's in one schema library and a `Date`'s in another (bguard's `date()`),
+   * so a `type` the constraints carry cannot settle which value fits — the field writes its own. See
+   * `isConstraints`. Any other spread may carry
    * the `type`, and the element is not asked.
    */
   evenWhenSpreading: true,

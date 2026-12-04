@@ -81,13 +81,12 @@ jobs:
           # Lets the action record a GitHub deployment, so the Environments tab shows
           # what is live and when it went out.
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          # `pages deploy` will not create a missing project non-interactively, so
-          # ensure it exists first. On the first run this creates it (with main as
-          # the production branch); on every later run the create fails with
-          # "already exists", which `|| true` swallows. A real auth/permission
-          # problem still surfaces on the deploy command below.
-          preCommands: |
-            wrangler pages project create ramonda --production-branch=main || true
+          # The Cloudflare project `ramonda` exists, with `main` as its production
+          # branch. A step here used to create it on every run, so every later run
+          # printed a red "already exists" ERROR that `|| true` swallowed — and that
+          # read as a failure in a deploy that had worked. If the project is ever
+          # deleted, `pages deploy` fails saying so; create it once by hand:
+          #   wrangler pages project create ramonda --production-branch=main
           # `--branch` decides production vs preview: Cloudflare treats a deploy on
           # the project's production branch as production. This workflow only ever
           # runs on `main`, so `github.ref_name` is that branch and every deploy from

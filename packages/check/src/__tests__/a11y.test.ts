@@ -1,3 +1,4 @@
+import type { Findings } from "../rules";
 import { describe, expect, test } from "vitest";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -406,7 +407,8 @@ describe("a name on a role that takes none", () => {
  */
 describe("an accessibility fault beside a spread", () => {
   const spread = () => analyzeProject(join(here, "fixtures", "spread-a11y", "tsconfig.json")).findings;
-  const lines = (id: string) => (spread()[id] ?? []).map((issue) => issue.line).sort((a, b) => a - b);
+  const lines = (id: keyof Findings) =>
+    (spread()[id] as readonly { line: number }[]).map((issue) => issue.line).sort((a, b) => a - b);
 
   test("a misspelled NAME is reported on either side of a spread", () => {
     // 21 spread first, 22 spread last, 35 the control. A name is a name whichever side it is on.
@@ -448,7 +450,8 @@ describe("an accessibility fault beside a spread", () => {
  */
 describe("the rest of the element family beside a spread", () => {
   const sweep = () => analyzeProject(join(here, "fixtures", "spread-sweep", "tsconfig.json")).findings;
-  const lines = (id: string) => (sweep()[id] ?? []).map((issue) => issue.line).sort((a, b) => a - b);
+  const lines = (id: keyof Findings) =>
+    (sweep()[id] as readonly { line: number }[]).map((issue) => issue.line).sort((a, b) => a - b);
 
   test("a rule about what was WRITTEN reports on either side of a spread", () => {
     // `class` where `className` was meant: 21 spread first, 22 spread last, 23 the control. The

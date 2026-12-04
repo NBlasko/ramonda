@@ -28,6 +28,8 @@ function host(initial: unknown) {
       errors.set(pathKey(path), messages);
     },
     read: (path: Path) => readAt(values, path),
+    // A host with no server and no mount to wait for: a date is shown at once.
+    mayShowDate: () => true,
     write: (path: Path, next: unknown) => {
       writes.push(`${pathKey(path)}=${JSON.stringify(next)}`);
       values = writeAt(values, path, next);

@@ -94,7 +94,7 @@ export interface RenderReach {
  * wherever the member is written down. See `one-provider-per-component`,
  * `context-consumed-above-its-provider` and `interval-with-no-cleanup`.
  */
-export function heritage(cls: ts.ClassDeclaration, resolve: Resolver): ts.ClassLikeDeclaration[] {
+export function heritage(cls: ts.ClassLikeDeclaration, resolve: Resolver): ts.ClassLikeDeclaration[] {
   const chain: ts.ClassLikeDeclaration[] = [];
   let at: ts.ClassLikeDeclaration | undefined = cls;
 

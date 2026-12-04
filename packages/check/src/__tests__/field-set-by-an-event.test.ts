@@ -80,3 +80,17 @@ describe("a field set by an event while a commit runs", () => {
     }
   });
 });
+
+/**
+ * A line a base class writes is one fault, however many classes inherit it. Bug list #21: it was
+ * reported once under the base and once under each subclass. Every class rule is asked per class, so
+ * the analyzer keeps a finding identical but for the component's name once, under the first class.
+ */
+describe("one line a base writes", () => {
+  test("is reported once, not once per subclass", () => {
+    const once = analyzeProject(join(here, "fixtures", "field-set-once", "tsconfig.json")).findings[
+      "field-set-by-an-event"
+    ];
+    expect(once.map((issue) => `${issue.component}:${issue.line}`)).toEqual(["RBase:8"]);
+  });
+});

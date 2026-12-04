@@ -1,3 +1,4 @@
+import type { Findings } from "../rules";
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -99,7 +100,8 @@ describe("media with no captions", () => {
  */
 describe("what an attribute says, not that it is there", () => {
   const found = () => analyzeProject(join(here, "fixtures", "media-and-placeholder", "tsconfig.json")).findings;
-  const lines = (id: string) => (found()[id] ?? []).map((issue) => issue.line).sort((a, b) => a - b);
+  const lines = (id: keyof Findings) =>
+    (found()[id] as readonly { line: number }[]).map((issue) => issue.line).sort((a, b) => a - b);
 
   /**
    * `muted={false}` is a `<video>` saying out loud that it has sound.

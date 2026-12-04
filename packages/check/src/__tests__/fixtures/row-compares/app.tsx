@@ -1,4 +1,4 @@
-import { Component, compute, createContext, list, persist, state } from "@ramonda/core";
+import { Component, ErrorBoundary, Hook, Listener, compute, createContext, list, persist, state } from "@ramonda/core";
 
 interface Row {
   id: number;
@@ -35,12 +35,23 @@ export class EveryEquality extends Component {
   @state editing = 0;
   row(row: Row) {
     return (
-      <li
-        data-a={row.id === this.editing}
-        data-b={this.editing !== row.id}
-        data-c={this.editing == row.id}
-        data-d={row.id != this.editing}
-      >
+      <li data-a={row.id === this.editing} data-b={this.editing !== row.id}>
+        {row.label}
+      </li>
+    );
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A loose equality is another question, and `Active` does not answer it: silent. */
+export class LooseEquality extends Component {
+  @state rows: Row[] = [];
+  @state editing = 0;
+  row(row: Row) {
+    return (
+      <li data-c={this.editing == row.id} data-d={row.id != this.editing}>
         {row.label}
       </li>
     );
@@ -374,5 +385,321 @@ export class OtherCoreCall extends Component {
   }
   render() {
     return <ul>rows</ul>;
+  }
+}
+
+/** A hook's PLAIN field never moves; its `@state` does. Bug list #1: both were reported. */
+class BoxHook extends Hook {
+  current = 0;
+}
+class StateHook extends Hook {
+  @state current = 0;
+}
+export class APlainHookField extends Component {
+  @state rows: Row[] = [];
+  box = this.use(BoxHook);
+  live = this.use(StateHook);
+  row(row: Row) {
+    return (
+      <li data-a={this.box.current === row.id} data-b={this.live.current === row.id}>
+        {row.label}
+      </li>
+    );
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Not a component: a plain class with a `props` field. Bug list #2: it was reported. */
+export class NotAComponent {
+  props = { current: 0 };
+  rows: Row[] = [];
+  row(row: Row) {
+    return <li className={this.props.current === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A component through a base of the app's: still a component. */
+class AppBase extends Component<{ current: number }> {}
+export class ThroughAnAppBase extends AppBase {
+  @state rows: Row[] = [];
+  row(row: Row) {
+    return <li className={this.props.current === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A base and a subclass both list over one inherited row: one comparison, one report. Bug list #5. */
+class ListBase extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+export class ListSub extends ListBase {
+  render() {
+    return <section>{list(this.rows, this.row)}</section>;
+  }
+}
+
+/** A component through another of core's components: still a component. Found by review. */
+export class ThroughErrorBoundary extends ErrorBoundary {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A `@state` made by a call to a class with plain fields: the state moves, whatever the class holds. Found by review. */
+class Pointer {
+  id = 0;
+}
+function make(of: typeof Pointer): Pointer {
+  return new of();
+}
+export class AStateFromACall extends Component {
+  @state rows: Row[] = [];
+  @state picked = make(Pointer);
+  row(row: Row) {
+    return <li className={this.picked.id === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** A hook through one of core's hooks: not a component, and not read. Found by review. */
+export class ThroughListener extends Listener {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Bug list #3: a class declared inside a method lists over ITS row, not the outer class's. */
+export class NestedOuter extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  make() {
+    class Inner extends Component {
+      @state rows: Row[] = [];
+      row(row: Row) {
+        return <li>{row.label}</li>;
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    return Inner;
+  }
+  render() {
+    return <p>{this.rows.length}</p>;
+  }
+}
+
+/** Bug list #4: `list` calls a row as a plain function, so a `function` row's `this` is not the component. */
+export class FunctionRow extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  render() {
+    return (
+      <ul>
+        {list(this.rows, function (row: Row) {
+          return <li className={(this as unknown as FunctionRow).selected === row.id ? "on" : ""}>{row.label}</li>;
+        })}
+      </ul>
+    );
+  }
+}
+
+/** Bug list #6: the value read through a local, destructured or named. */
+export class LocalDestructure extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    const { selected } = this;
+    return <li className={selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+export class LocalAlias extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    const sel = this.selected;
+    return <li className={sel === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Bug list #6: a comparison in a callback the row runs while it is built — and a handler, which it does not. */
+interface Tagged {
+  id: number;
+  tags: number[];
+}
+export class InArrayCallback extends Component {
+  @state rows: Tagged[] = [];
+  @state selected = 0;
+  row(row: Tagged) {
+    return (
+      <li
+        className={row.tags.some((tag) => tag === this.selected) ? "on" : ""}
+        onclick={() => row.tags.some((tag) => tag === this.selected)}
+      >
+        {row.id}
+      </li>
+    );
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Bug list #6: the row handed over bound, or through a bracket. */
+export class Bound extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row.bind(this))}</ul>;
+  }
+}
+export class Bracket extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this["row"])}</ul>;
+  }
+}
+
+/** Bug list #6: a `this` parameter is not the row. */
+export class ThisParam extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(this: ThisParam, row: Row) {
+    return <li className={this.selected === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Bug list #6: an overloaded helper, and one reached through `super`. */
+export class Overloaded extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  isSel(id: number): boolean;
+  isSel(id: string): boolean;
+  isSel(id: number | string): boolean {
+    return this.selected === id;
+  }
+  row(row: Row) {
+    return <li className={this.isSel(row.id) ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+class SelBase extends Component {
+  @state rows: Row[] = [];
+  @state picked = 0;
+  isPicked(id: number) {
+    return this.picked === id;
+  }
+}
+export class SuperCall extends SelBase {
+  override isPicked(id: number) {
+    return super.isPicked(id);
+  }
+  row(row: Row) {
+    return <li className={this.isPicked(row.id) ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Found by review: a destructure from a value of the component, not only from `this`. */
+export class LocalFromProps extends Component<{ current: number }> {
+  @state rows: Row[] = [];
+  row(row: Row) {
+    const { current: picked } = this.props;
+    return <li className={picked === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** Found by review: a destructured hook's plain field never moves, as when it is read in place (bug list #1). */
+export class LocalFromAPlainHook extends Component {
+  @state rows: Row[] = [];
+  box = this.use(BoxHook);
+  row(row: Row) {
+    const { current } = this.box;
+    return <li className={current === row.id ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/**
+ * A row that reads the value some other way too: `Active` would not stop the row reading it, so the
+ * advice gains nothing and nothing is reported. Found when the docs site's own sidebar was reported.
+ */
+export class AlsoShown extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  row(row: Row) {
+    return (
+      <li className={this.selected === row.id ? "on" : ""}>
+        {row.label} of {this.selected}
+      </li>
+    );
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+export class AlsoAPrefix extends Component {
+  @state rows: Row[] = [];
+  @state path = "/";
+  row(row: Row) {
+    const here = this.path;
+    return <li className={here === row.label || here.startsWith(`${row.label}/`) ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
   }
 }

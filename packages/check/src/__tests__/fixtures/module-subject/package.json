@@ -1,0 +1,8 @@
+{
+  "name": "module-subject",
+  "private": true,
+  "devDependencies": {
+    "@ramonda/build": "*",
+    "@ramonda/core": "*"
+  }
+}

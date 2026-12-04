@@ -145,7 +145,7 @@ test("a box's field through a Select is not reported", async () => {
 });
 
 /** A number field chosen through radios is told the same: a radio hands back its own `value`, as text. */
-test("a number field through radios is told to take the choice as a number", async () => {
+test("a number field through radios is told to hold the choice as text", async () => {
   const schema = anything<{ x?: number | string }>();
   class Page extends Component {
     private f = this.use(Form<typeof schema>, () => ({ schema, defaultValues: { x: 1 }, onSubmit: () => {} }));
@@ -181,7 +181,10 @@ test("a number field through radios is told to take the choice as a number", asy
       two.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const found = records.filter((record) => record.code === "RMF005");
-    expect(found.map((record) => record.message.includes("z.coerce.number()"))).toEqual([true]);
+    expect(
+      found.map((record) => record.message.includes("`z.string()`") && record.message.includes("`string()`")),
+    ).toEqual([true]);
+    expect(found[0]?.message).not.toContain("coerce");
     expect(found[0]?.message).not.toContain('<input type="number">');
   } finally {
     unmount();
@@ -190,9 +193,10 @@ test("a number field through radios is told to take the choice as a number", asy
 
 /**
  * A number field in a `Select` is told what fixes it: a select hands back the chosen option's `value`, and
- * no `<input type="number">` picks from a list — the schema takes the choice as a number.
+ * no `<input type="number">` picks from a list — the schema holds the choice as text (bug list #23: the
+ * advice was `z.coerce.number()`, which does not clear the report).
  */
-test("a number field through a Select is told to take the choice as a number", async () => {
+test("a number field through a Select is told to hold the choice as text", async () => {
   const schema = anything<{ x?: number | string }>();
   class Page extends Component {
     private f = this.use(Form<typeof schema>, () => ({ schema, defaultValues: { x: 1 }, onSubmit: () => {} }));
@@ -214,8 +218,46 @@ test("a number field through a Select is told to take the choice as a number", a
       select.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const found = records.filter((record) => record.code === "RMF005");
-    expect(found.map((record) => record.message.includes("z.coerce.number()"))).toEqual([true]);
+    expect(
+      found.map((record) => record.message.includes("`z.string()`") && record.message.includes("`string()`")),
+    ).toEqual([true]);
+    expect(found[0]?.message).not.toContain("coerce");
     expect(found[0]?.message).not.toContain('<input type="number">');
+  } finally {
+    unmount();
+  }
+});
+
+/**
+ * A file input hands the form nothing it can hold: its `value` is `C:\fakepath\…`, a name the browser
+ * made up, and the field stored that as text. Bug list #28. `ramonda-check` already said a file input
+ * hands back nothing; the form agrees now — the field keeps what it held, and RMF005 names where the
+ * files are.
+ */
+test("a field in a file input keeps what it held, and is told where the files are", async () => {
+  const schema = anything<{ x?: string }>();
+  class Page extends Component {
+    private f = this.use(Form<typeof schema>, () => ({ schema, defaultValues: { x: "kept" }, onSubmit: () => {} }));
+    render(): RamondaNode {
+      const x = this.f.fields.x.$;
+      return (
+        <div>
+          <input type="file" aria-label="X" name={x.name} oninput={x.oninput} />
+          <output>{String(this.f.values.x)}</output>
+        </div>
+      );
+    }
+  }
+  const { container, unmount } = render((<Page />) as never);
+  try {
+    const field = container.querySelector("input") as HTMLInputElement;
+    await act(async () => {
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelector("output")?.textContent).toBe("kept");
+    const found = records.filter((record) => record.code === "RMF005");
+    expect(found.length).toBe(1);
+    expect(found[0]?.message).toContain("event.currentTarget.files");
   } finally {
     unmount();
   }

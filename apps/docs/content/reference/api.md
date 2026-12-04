@@ -270,16 +270,17 @@ Every field is reached by property access and its API sits behind `$`:
 | `FormState` | A **hook**, for a component that watches the FORM rather than a field — `this.use(FormState)`, no props. `isValid` · `isDirty` · `isSubmitting` · `submitCount` · `formErrors` · `submit(event?)` · `reset()`. Wakes only when a fact it reads actually MOVED, so a save button sleeps through typing that does not change the answer. The form publishes itself on the context, so it works at any depth. [A button that watches the form](/forms/fields#a-button-that-watches-the-form) |
 
 Types: `FieldNode` · `FieldTarget` · `LeafNode` · `ObjectNode` · `ArrayNode` · `FormProps` · `ValidateOn` ·
-`InputValue` · `FormNumber` · `FormDay` · `FormText` · `Collision` ·
+`InputValue` · `DateTimeValue` · `FormNumber` · `FormDay` · `FormDayTime` · `FormText` · `Collision` ·
 `InferIn` · `InferOut` · `StandardSchemaV1` · `StandardResult` · `StandardIssue`
 
 `StandardSchemaV1` is the [Standard Schema](https://standardschema.dev) interface, vendored so
 the package depends on no validator. Anything implementing it works unchanged — bguard, zod,
 valibot, arktype. [Validation](/forms/validation)
 
-`FormNumber`, `FormDay` and `FormText` are what `inputValue` shows for a number, a date and text — a
-`number` and two `string`s to TypeScript, marked, so `ramonda-check` tells them from any other and
-reports one in a control that hands back another kind. [Writing a control](/forms/fields#writing-a-control)
+`FormNumber`, `FormDay` and `FormText` are what `inputValue` shows for a number, a date and text, and
+`FormDayTime` what `dateTimeValue` shows for a date with its time — a `number` and three `string`s to
+TypeScript, marked, so `ramonda-check` tells them from any other and reports one in a control that
+hands back another kind. [Writing a control](/forms/fields#writing-a-control)
 
 ---
 
@@ -487,25 +488,25 @@ Every rule publishes its own issue shape, named for the rule: `AccessKeyIssue`,
 `AriaValueIssue`, `AriaWithNoSubjectIssue`, `ArrowFieldIssue`, `AsyncRenderIssue`,
 `AttributeThatDoesNothingIssue`, `AutocompleteThatFillsNothingIssue`, `BrowserUrlIssue`,
 `CachedReadOfAPlainFieldIssue`, `ClassInsteadOfClassNameIssue`, `ClickWithNoKeyboardPathIssue`,
-`ClientOnlyRequestReadIssue`, `ClockReadWhileRenderingIssue`, `ComputeTakesNoArgumentsIssue`,
-`ContextConsumedAboveItsProviderIssue`, `ControlWithNoLabelIssue`, `DecoratorThatAddsNothingIssue`,
-`DevGuardAsAnExpressionIssue`, `DomWriteIssue`, `DuplicateDecoratorIssue`, `DuplicateIdIssue`,
-`DuplicateKeyAmongSiblingsIssue`, `ElementHtmlRemovedIssue`, `EmptyHeadingOrLinkIssue`,
-`FalseOnABooleanAttributeIssue`, `FieldReadBeforeItIsDeclaredIssue`, `FieldSetByAnEventIssue`,
-`FieldTheUserCannotChangeIssue`, `FormFieldWithoutWhatTheFormNeedsIssue`,
-`FormValueInTheWrongControlIssue`, `FragmentLinkToNowhereIssue`, `FreshArrayToListIssue`,
-`FreshObjectInHookPropsIssue`, `FreshObjectInPropsIssue`, `FreshValueFromAWatchSelectorIssue`,
-`FunctionBuiltInHookPropsIssue`, `FunctionBuiltInTheMarkupIssue`, `FunctionUsedAsATagIssue`,
-`HalfBuiltKeyboardPathIssue`, `HeadTagsCollideIssue`, `HeadingSkipsALevelIssue`,
-`HookUsedOutsideAFieldIssue`, `IndexAsKeyIssue`, `InteractiveInsideInteractiveIssue`,
-`IntervalWithNoCleanupIssue`, `LabelThatNamesNothingIssue`, `LandmarksThatCannotBeToldApartIssue`,
-`LateRequestReadIssue`, `LazyImportsThatCollideIssue`, `LensPathThroughAGapIssue`,
-`LinkWithoutADestinationIssue`, `ListenerAddedByHandIssue`, `LiveRegionThatContradictsItsRoleIssue`,
-`MarkupHelperInRenderIssue`, `MediaWithNoCaptionsIssue`, `MethodWrittenOverIssue`,
-`MisspelledElementPropertyIssue`, `MoreThanOneMainIssue`, `NamedOnlyByAPlaceholderIssue`,
-`ObjectAmongTheChildrenIssue`, `OneProviderPerComponentIssue`, `OptionThatCannotChooseIssue`,
-`ParentWithAForeignChildIssue`, `PersistOfALossyValueIssue`, `PositiveTabIndexIssue`,
-`PresentationRoleOnFocusableIssue`, `PropsWrittenByTheReceiverIssue`,
+`ClientOnlyRequestReadIssue`, `ClockReadWhileRenderingIssue`, `ComponentWithoutANameIssue`,
+`ComputeTakesNoArgumentsIssue`, `ContextConsumedAboveItsProviderIssue`, `ControlWithNoLabelIssue`,
+`DecoratorThatAddsNothingIssue`, `DevGuardAsAnExpressionIssue`, `DomWriteIssue`,
+`DuplicateDecoratorIssue`, `DuplicateIdIssue`, `DuplicateKeyAmongSiblingsIssue`,
+`ElementHtmlRemovedIssue`, `EmptyHeadingOrLinkIssue`, `FalseOnABooleanAttributeIssue`,
+`FieldReadBeforeItIsDeclaredIssue`, `FieldSetByAnEventIssue`, `FieldTheUserCannotChangeIssue`,
+`FormFieldWithoutWhatTheFormNeedsIssue`, `FormValueInTheWrongControlIssue`,
+`FragmentLinkToNowhereIssue`, `FreshArrayToListIssue`, `FreshObjectInHookPropsIssue`,
+`FreshObjectInPropsIssue`, `FreshValueFromAWatchSelectorIssue`, `FunctionBuiltInHookPropsIssue`,
+`FunctionBuiltInTheMarkupIssue`, `FunctionUsedAsATagIssue`, `HalfBuiltKeyboardPathIssue`,
+`HeadTagsCollideIssue`, `HeadingSkipsALevelIssue`, `HookUsedOutsideAFieldIssue`, `IndexAsKeyIssue`,
+`InteractiveInsideInteractiveIssue`, `IntervalWithNoCleanupIssue`, `LabelThatNamesNothingIssue`,
+`LandmarksThatCannotBeToldApartIssue`, `LateRequestReadIssue`, `LazyImportsThatCollideIssue`,
+`LensPathThroughAGapIssue`, `LinkWithoutADestinationIssue`, `ListenerAddedByHandIssue`,
+`LiveRegionThatContradictsItsRoleIssue`, `MarkupHelperInRenderIssue`, `MediaWithNoCaptionsIssue`,
+`MethodWrittenOverIssue`, `MisspelledElementPropertyIssue`, `MoreThanOneMainIssue`,
+`NamedOnlyByAPlaceholderIssue`, `ObjectAmongTheChildrenIssue`, `OneProviderPerComponentIssue`,
+`OptionThatCannotChooseIssue`, `ParentWithAForeignChildIssue`, `PersistOfALossyValueIssue`,
+`PositiveTabIndexIssue`, `PresentationRoleOnFocusableIssue`, `PropsWrittenByTheReceiverIssue`,
 `RefBuiltWhereItCannotBeKeptIssue`, `ReferenceToAnIdThatIsNotThereIssue`, `RegionWithNoNameIssue`,
 `ResetTheModelDoesNotHearIssue`, `RoleMissingRequiredAriaIssue`, `RoleTakesNoNameIssue`,
 `RoleThatFightsTheTagIssue`, `RowComparesASharedValueIssue`, `RowReadsAPlainFieldIssue`,
