@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeProject } from "../analyze";
 import { rowComparesASharedValue } from "../rules";
-import { CORE_COMPONENTS } from "../rules/row-compares-a-shared-value";
+import { CORE_COMPONENTS } from "../rules/core-classes";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const run = () => analyzeProject(join(here, "fixtures", "row-compares", "tsconfig.json"));

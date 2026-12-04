@@ -2,6 +2,7 @@ import ts from "typescript";
 import { memberName, positionOf } from "../syntax";
 import type { ModuleRule } from "./rule";
 import { importedFromCore } from "./core-import";
+import { coreKindOf } from "./core-classes";
 import { hasDecorator, heritage } from "./render-reach";
 
 /**
@@ -138,20 +139,6 @@ function afterRoot(node: ts.Expression): string | undefined {
     at = inner;
   }
 }
-
-/**
- * The components core exports for an app to extend. A walk up the bases stops at core's declaration
- * files, so a class extending `ErrorBoundary` is known to be a component only by the name. Not "any of
- * core's classes but `Hook`": `Listener`, `Interval` and the rest are hooks (both found by review). A
- * test compares this with core's source, so a component core adds is not missed.
- */
-export const CORE_COMPONENTS: ReadonlySet<string> = new Set([
-  "AsyncLoad",
-  "Component",
-  "ErrorBoundary",
-  "Select",
-  "TextArea",
-]);
 
 type SymbolOf = (node: ts.Node) => ts.Symbol | undefined;
 
@@ -730,16 +717,10 @@ export const rowComparesASharedValue = {
     };
 
     /**
-     * Only a component: its own `extends`, or a base's, names one of `CORE_COMPONENTS`. A plain class
-     * with a `props` field was reported, with advice that needs `this.use`. Bug list #2.
+     * Only a component — see `coreKindOf`. A plain class with a `props` field was reported, with advice
+     * that needs `this.use`. Bug list #2.
      */
-    const isComponent = (cls: ts.ClassDeclaration): boolean =>
-      [cls, ...heritage(cls, context.resolve)].some((declaring) => {
-        const base = declaring.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)
-          ?.types[0]?.expression;
-        const core = base === undefined ? undefined : context.resolve.coreName(base);
-        return core !== undefined && CORE_COMPONENTS.has(core);
-      });
+    const isComponent = (cls: ts.ClassDeclaration): boolean => coreKindOf(cls, context.resolve) === "component";
 
     (function look(node: ts.Node): void {
       if (ts.isClassDeclaration(node) && isComponent(node)) visitClass(node);

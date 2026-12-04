@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readdirSync, statSync } from "node:fs";
 import { analyzeProject } from "../analyze";
-import { CORE_HOOKS } from "../rules/component-without-a-name";
+import { CORE_HOOKS } from "../rules/core-classes";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, "fixtures", "component-without-a-name");

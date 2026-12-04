@@ -1,8 +1,7 @@
 import ts from "typescript";
 import { positionOf } from "../syntax";
-import { heritage } from "./render-reach";
 import type { ModuleRule } from "./rule";
-import { CORE_COMPONENTS } from "./row-compares-a-shared-value";
+import { coreKindOf } from "./core-classes";
 
 /**
  * A component or a hook written as a class with no declaration of its own — `const Card = class extends
@@ -25,22 +24,6 @@ import { CORE_COMPONENTS } from "./row-compares-a-shared-value";
  * `Listener` — directly or through bases of the app's own. Any other class written as an expression is
  * not asked.
  */
-/**
- * The hooks core exports for an app to extend. Not "any of core's classes but a component": core also
- * exports `ServerRedirect`, `Ref` and `State`, and a class extending one is neither (found by review).
- * A test compares this with core's source, as `CORE_COMPONENTS` is.
- */
-export const CORE_HOOKS: ReadonlySet<string> = new Set([
-  "Active",
-  "Armed",
-  "Head",
-  "Hook",
-  "Interval",
-  "Listener",
-  "Portal",
-  "Timeout",
-]);
-
 export interface ComponentWithoutANameIssue {
   /** What core makes of it: a component, or a hook. */
   kind: "component" | "hook";
@@ -79,20 +62,6 @@ export const componentWithoutAName = {
   read(file, context) {
     const found: ComponentWithoutANameIssue[] = [];
 
-    /** What the class is to core, through its own `extends` or a base of the app's. */
-    const kindOf = (cls: ts.ClassLikeDeclaration): ComponentWithoutANameIssue["kind"] | undefined => {
-      let kind: ComponentWithoutANameIssue["kind"] | undefined;
-      for (const declaring of [cls, ...heritage(cls, context.resolve)]) {
-        const base = declaring.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)
-          ?.types[0]?.expression;
-        const core = base === undefined ? undefined : context.resolve.coreName(base);
-        if (core === undefined) continue;
-        kind = CORE_COMPONENTS.has(core) ? "component" : CORE_HOOKS.has(core) ? "hook" : undefined;
-        break;
-      }
-      return kind;
-    };
-
     (function look(node: ts.Node): void {
       const shape = ts.isClassExpression(node)
         ? "class-expression"
@@ -100,7 +69,7 @@ export const componentWithoutAName = {
           ? "anonymous-default"
           : undefined;
       if (shape !== undefined) {
-        const kind = kindOf(node as ts.ClassLikeDeclaration);
+        const kind = coreKindOf(node as ts.ClassLikeDeclaration, context.resolve);
         if (kind !== undefined) found.push({ kind, shape, ...positionOf(node) });
       }
       ts.forEachChild(node, look);
