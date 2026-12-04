@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { isStatic, memberName, writesUnder } from "../syntax";
+import { contains, isStatic, memberName, writesUnder } from "../syntax";
 import { hasDecorator, heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
@@ -139,8 +139,9 @@ export function fieldWrites(
         // An instance field's initializer writes this instance before its first render — the constructor's
         // time, which `writesAfterTheFirstRender` does not count either.
         if (fn === undefined || ts.isPropertyDeclaration(fn)) return;
-        // The early member's own writes are its time; only a function written inside it runs later.
-        if (early && fn === own) return;
+        // The early member's own writes are its time; only a function written inside it runs later — and
+        // an `async @created`'s own write after an `await`, which lands once the first render is done.
+        if (early && fn === own && !afterAnAwait(target, own)) return;
         const list = writes.get(field) ?? [];
         list.push({ writer, fn });
         writes.set(field, list);
@@ -148,6 +149,52 @@ export function fieldWrites(
     }
   }
   return writes;
+}
+
+/**
+ * Whether a write in `fn`'s own body can run after one of its `await`s: an `await` written before it (or
+ * in its value, `this.rate = await load()`), a `for await` around it, or an `await` sharing a loop with
+ * it, which comes first on the loop's next turn. An `async` method returns at its first `await` and the
+ * first render does not wait for the rest. An `await` in another branch counts too — that errs on the side
+ * of reporting. A nested function's `await` is its own.
+ *
+ * Measured: a `@created async load() { this.rate = await later() }` beside `@compute get total()` reading
+ * `rate` — the first render in the browser, `renderToString` and `renderPage` all showed the value from
+ * before the `await`, and the browser still showed it 30 ms after the write.
+ */
+function afterAnAwait(target: ts.Expression, fn: ts.Node): boolean {
+  // The write itself — the assignment, the `++`, or the `for … of` loop that assigns it — so an `await`
+  // in its value counts and one after it, in the statement around it, does not.
+  let write: ts.Node = target;
+  while (write.parent !== fn && !isAWrite(write)) write = write.parent;
+  let found = false;
+  (function look(at: ts.Node): void {
+    if (found || (at !== fn && ts.isFunctionLike(at))) return;
+    const awaits = ts.isAwaitExpression(at) || (ts.isForOfStatement(at) && at.awaitModifier !== undefined);
+    if (awaits && (at.getStart() < write.end || sharesALoop(at, write, fn))) found = true;
+    ts.forEachChild(at, look);
+  })(fn);
+  return found;
+}
+
+/** Whether this node is what writes: an assignment, a `++`/`--`, or a `for … of` / `for … in` loop. */
+function isAWrite(node: ts.Node): boolean {
+  if (ts.isBinaryExpression(node)) {
+    const kind = node.operatorToken.kind;
+    return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+  }
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
+    return node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken;
+  }
+  return ts.isForOfStatement(node) || ts.isForInStatement(node);
+}
+
+/** Whether `a` and `b` lie inside one loop that lies inside `fn`. */
+function sharesALoop(a: ts.Node, b: ts.Node, fn: ts.Node): boolean {
+  for (let at = a.parent; at !== undefined && at !== fn; at = at.parent) {
+    if (ts.isIterationStatement(at, false) && contains(at, b)) return true;
+  }
+  return false;
 }
 
 /**
@@ -167,9 +214,10 @@ export function runsByTheFirstRender(member: ts.ClassElement, resolve: Resolver)
 /**
  * Whether a write inside this member can leave a cached reader stale.
  *
- * `false` for everything that runs before the first render — the constructor, `@created` — and for
- * the renders themselves, where a write is the memo pattern rather than a change. `@destroyed` runs
- * after the last render, so nothing is left to be stale.
+ * `false` for everything that runs before the first render — the constructor, `@created` (up to its
+ * first `await`, which `fieldWrites` asks about) — and for the renders themselves, where a write is the
+ * memo pattern rather than a change. `@destroyed` runs after the last render, so nothing is left to be
+ * stale.
  */
 export function writesAfterTheFirstRender(member: ts.ClassElement, resolve: Resolver): boolean {
   if (ts.isConstructorDeclaration(member)) return false;

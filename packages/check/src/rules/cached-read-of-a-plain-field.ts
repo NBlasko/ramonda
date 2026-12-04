@@ -59,7 +59,8 @@ import type { Resolver, Rule } from "./rule";
  * WRITE is required, and writes in the constructor, in a field initializer and in `@created` do not
  * count: all three run before the first render, so the first computed value already has the final
  * one. Their own writes, that is: a function written INSIDE one of them — a listener the constructor
- * adds, a timer `@created` starts — runs later, and its writes count (see `runsByTheFirstRender`).
+ * adds, a timer `@created` starts — runs later, and its writes count (see `runsByTheFirstRender`). So
+ * does an `async @created`'s own write after an `await`: nothing waits for it (see `afterAnAwait`).
  * Anywhere else, any function holding a write is a later place, even one invoked on the spot: which
  * functions run when is not followed.
  *
@@ -424,7 +425,7 @@ export const cachedReadOfAPlainField = {
       "A field nothing writes after the first render is NOT reported — a constant a compute reads\n" +
       "can never go stale, and neither can one the constructor or `@created` writes itself. A function\n" +
       "written in one of them — a listener, a timer, a handler `render()` hands an element — runs later,\n" +
-      "and its write is named for the member it is written in.\n\n",
+      "and so does an `async @created`'s write after an `await`: each is named for the member it is in.\n\n",
   },
 
   read(cls, { self, resolve }) {
