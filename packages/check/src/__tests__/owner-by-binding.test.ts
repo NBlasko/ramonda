@@ -30,7 +30,15 @@ describe("a callback's owner, by binding", () => {
   test("cached-read-of-a-plain-field: an arrow's `this.rate`, not a function's; a `this` parameter is not the owner", () => {
     expect(
       findings["cached-read-of-a-plain-field"].map((one) => `${one.named}:${one.field}:${one.writtenBy}`).sort(),
-    ).toEqual(["arrow:rate:bump", "arrowProps:rate:bump", "declaredProps:rate:bump", "functionProps:rate:bump"]);
+    ).toEqual([
+      "arrow:rate:bump",
+      "arrowInner:rate:bump",
+      "arrowProps:rate:bump",
+      "declaredProps:rate:bump",
+      "functionHelper:rate:bump",
+      "functionInner:rate:bump",
+      "functionProps:rate:bump",
+    ]);
   });
 
   test("the fixture is a program TypeScript accepts, as the analyzer builds it", () => {

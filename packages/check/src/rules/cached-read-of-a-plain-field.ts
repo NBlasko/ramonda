@@ -310,10 +310,12 @@ function readsIn(node: ts.Node, declaring: readonly ts.ClassLikeDeclaration[], r
       }
       if (ts.isCallExpression(current) && ts.isIdentifier(current.expression)) {
         const fn = projectFunction(current.expression, resolve);
-        // An arrow's `this` is the one where it is WRITTEN, whoever calls it: an arrow written in a member
-        // of this class keeps the instance's — `const price = (n) => n * this.rate` in a compute, called a
-        // line later, or from a nested `function`. A `function`, or an arrow written anywhere else, has none.
-        if (fn?.body !== undefined) walk(fn.body, depth + 1, arrowSeesTheInstance(fn, declaring));
+        // A function written INSIDE the reader sees the reader's owner: `self` in `function (self) { const
+        // read = () => self.rate; … }` (bug list #12), and `this` as far as `owner.is` allows — an arrow
+        // keeps the reader's, a `function` has its own (`bindsThis`). One written elsewhere sees the
+        // instance only as an arrow written in a member of this class does — `const price = (n) => n *
+        // this.rate` in a compute, called a line later — or a `function` there bound to it, `.bind(this)`.
+        if (fn?.body !== undefined) walk(fn.body, depth + 1, contains(node, fn) || arrowSeesTheInstance(fn, declaring));
       }
       ts.forEachChild(current, look);
     })(at);

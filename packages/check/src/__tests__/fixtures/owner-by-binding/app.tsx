@@ -69,6 +69,30 @@ class Cached extends Component {
   });
   /* REPORTED — the same, through a function declared outside the class. */
   declaredProps = this.use(Takes, makeProps);
+  /* REPORTED — the owner read by an arrow the callback calls. */
+  arrowInner = this.use(Takes, (self: Cached) => {
+    const read = () => self.rate;
+    return { value: read() };
+  });
+  /* REPORTED — the same in a `function` callback (bug list #12). */
+  functionInner = this.use(Takes, function (self: Cached) {
+    const read = () => self.rate;
+    return { value: read() };
+  });
+  /* REPORTED — and through a `function` it declares. */
+  functionHelper = this.use(Takes, function (self: Cached) {
+    function read(): number {
+      return self.rate;
+    }
+    return { value: read() };
+  });
+  /* Not reported: the helper is followed, and its `this` is its own, not the component. */
+  helperThis = this.use(Takes, function (self: Cached) {
+    function read(this: any): number {
+      return this?.rate ?? 0;
+    }
+    return { value: read() + self.tick };
+  });
 
   /* Not reported: a `function`'s `this` is its own. */
   @compute get own(): number {
