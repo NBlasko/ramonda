@@ -5,29 +5,17 @@ import { State } from "../reactivity/State";
 import { stampIdentity } from "../helpers/itemIdentity";
 
 /**
- * Two items under one identity, and the scope one of them leaves behind.
+ * Two items under one identity.
  *
- * Each item gets a reactive scope, stored under its key. When two items produce
- * the SAME key, the second one's scope overwrites the first in the map being
- * built for this pass — but the first had already subscribed to everything its
- * mapper read. It was then in neither map: not in the previous pass's scopes,
- * and no longer in this pass's, so the cleanup loop at the end of the build,
- * which detaches exactly the scopes that did not carry over, never saw it.
+ * Each row is found by its item's id, and an id is carried on the item — onto a copy made with a spread, onto a
+ * new object a refetch hands over — so two items of one array can answer the same id. One id is one row in a
+ * pass: the second item gets an id of its own, and so a row of its own, which listens to what its callback read.
  *
- * A live subscription with no owner. Every change to a signal that shadowed
- * mapper had read went on calling `host.reBuild()` for the life of the page,
- * re-rendering the list's owner for an item that no longer exists — and marking
- * the engine dirty, which defeats the whole-list skip along the way.
+ * Under one key, the second item's row took the first's place in the map, and the first — shown, and
+ * subscribed to everything its callback read — was let go: a row on the page that heard nothing.
  *
- * There is no longer a way to ASK for this. Identity is minted from a
- * process-wide counter and carried on the item, so two items cannot answer the
- * same thing through any API — the `key` callback that could is gone. So the
- * collision is forced here, by stamping one item with another's identity.
- *
- * The guard is kept, and tested, because the cost of being wrong is a listener
- * that is never detached and an engine that is permanently dirty — and because
- * identity now travels between lists, which is a great deal more surface than
- * "one region mints its own ids" ever had.
+ * The collision is forced here by stamping one identity on both items; a spread copy beside its original
+ * does the same.
  *
  * The signal is a raw `State` rather than the component's own `@state` on
  * purpose: a component subscribes its own state at construction, so writing to it
@@ -37,15 +25,13 @@ describe("a list with two items under one key", () => {
   beforeEach(() => vi.spyOn(console, "log").mockImplementation(() => {}));
   afterEach(() => vi.restoreAllMocks());
 
-  test("does not leave the shadowed item's scope subscribed", async () => {
-    const hidden = new State(0);
+  test("gives each item a row that hears what it read, and lets it go when the item leaves", async () => {
+    const first = new State(0);
+    const second = new State(0);
     let ownerRenders = 0;
 
     type Row = { id: number };
 
-    // Forced: both items carry the identity `f-same`, so the second's scope
-    // lands on the first's key and shadows it. Nothing an app can write does
-    // this — see the note above.
     const rows: Row[] = [{ id: 1 }, { id: 2 }];
     for (const row of rows) stampIdentity(row, "f-same");
 
@@ -56,12 +42,11 @@ describe("a list with two items under one key", () => {
         ownerRenders++;
         return (
           <ul>
-            {list(this.rows, (r: Row) => {
-              // Only the FIRST item reads it, and the first item is the one whose
-              // scope gets shadowed.
-              if (r.id === 1) hidden.get();
-              return <li>{r.id}</li>;
-            })}
+            {list(this.rows, (r: Row) => (
+              <li>
+                {r.id}:{r.id === 1 ? first.get() : second.get()}
+              </li>
+            ))}
           </ul>
         );
       }
@@ -69,17 +54,23 @@ describe("a list with two items under one key", () => {
 
     const app = await getDOM<L>(<L />);
     await app.settle();
+    expect(app.container.textContent).toBe("1:02:0");
 
     ownerRenders = 0;
-    hidden.set(1);
+    first.set(1);
+    await app.settle();
+    second.set(2);
     await app.settle();
 
-    expect(ownerRenders).toBe(0);
+    expect({ ownerRenders, text: app.container.textContent }).toEqual({ ownerRenders: 2, text: "1:12:2" });
 
-    // And it stays gone, rather than being detached by the next pass.
-    hidden.set(2);
+    // The first item leaves, and its row with it: nothing on the page reads `first` now.
+    app.instance.rows = [rows[1]];
     await app.settle();
-    expect(ownerRenders).toBe(0);
+    ownerRenders = 0;
+    first.set(2);
+    await app.settle();
+    expect({ ownerRenders, text: app.container.textContent }).toEqual({ ownerRenders: 0, text: "2:2" });
   });
 
   test("a signal the surviving item reads still re-renders the list", async () => {

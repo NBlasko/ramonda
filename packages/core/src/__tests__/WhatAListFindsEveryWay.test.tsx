@@ -499,10 +499,9 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
       "text b a a d | rows 2,1,3,4 | created 0 destroyed 0 rendered 0 | listeners 4 ids 3 scopes 4",
     "one replaced by a different entity":
       "text a n5 a d | rows 1,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 3 scopes 4",
-    // WRONG on main too, pinned as it is: a row subscribed to nothing — both copies of `a` carry its
-    // identity, and the second shadows the first's scope. In the TODO.
+    // Both copies of `a` carry one identity: the first takes the row it names, the second gets one of its own.
     "a refetch of the same data":
-      "text a b a d | rows 5,2,6,4 | created 2 destroyed 2 rendered 6 | listeners 3 ids 4 scopes 3",
+      "text a b a d | rows 3,2,5,4 | created 1 destroyed 1 rendered 4 | listeners 4 ids 4 scopes 4",
     "a page of other entities": "text n6 n7 | rows 5,6 | created 2 destroyed 4 rendered 2 | listeners 2 ids 2 scopes 2",
     emptied: "text  | rows  | created 0 destroyed 4 rendered 0 | listeners 0 ids 0 scopes 0",
     "a copy of the first added at the end":
@@ -512,18 +511,15 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
       "text b a d | rows 2,1,4 | created 0 destroyed 1 rendered 0 | listeners 3 ids 3 scopes 3",
     "a refetch, then the first removed":
       "text b a d | rows 2,5,4 | created 1 destroyed 2 rendered 4 | listeners 3 ids 3 scopes 3",
-    // WRONG on main too, pinned as it is: a row subscribed to nothing — both copies of `a` carry its
-    // identity, and the second shadows the first's scope. In the TODO.
+    // Both copies of `a` carry one identity: the first takes the row it names, the second gets one of its own.
     "a refetch, then reversed":
-      "text d a b a | rows 4,6,2,7 | created 3 destroyed 3 rendered 7 | listeners 3 ids 4 scopes 3",
-    // WRONG on main too, pinned as it is: a row subscribed to nothing — both copies of `a` carry its
-    // identity, and the second shadows the first's scope. In the TODO.
+      "text d a b a | rows 4,5,2,3 | created 1 destroyed 1 rendered 4 | listeners 4 ids 4 scopes 4",
+    // Both copies of `a` carry one identity: the first takes the row it names, the second gets one of its own.
     "a refetch, then the first put in once more at the end":
-      "text a b a d a | rows 6,2,8,4,7 | created 4 destroyed 3 rendered 9 | listeners 4 ids 4 scopes 4",
-    // WRONG on main too, pinned as it is: a row subscribed to nothing — both copies of `a` carry its
-    // identity, and the second shadows the first's scope. In the TODO.
+      "text a b a d a | rows 3,2,5,4,6 | created 2 destroyed 1 rendered 5 | listeners 5 ids 4 scopes 5",
+    // Both copies of `a` carry one identity: the first takes the row it names, the second gets one of its own.
     "a refetch, then the third put in front":
-      "text a a b a d | rows 6,8,2,7,4 | created 4 destroyed 3 rendered 8 | listeners 4 ids 4 scopes 4",
+      "text a a b a d | rows 5,3,2,6,4 | created 2 destroyed 1 rendered 5 | listeners 5 ids 4 scopes 5",
     "a nested list changed in one row":
       "text at b a d | rows 5,2,1,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 4 scopes 4",
   },
@@ -863,7 +859,7 @@ describe("a pass of the list inside another", () => {
  * What the position rule is for: in a new array where one row changed, a row that did not move goes into
  * this pass's maps as it is, and last pass's maps are not read to find it. Counted as map reads, writes and
  * deletes made while the engine builds, per row, as the difference between a list of 1,000 rows and one of
- * 10: four for a row that stayed where it was, against seven for a row looked up — every row of a reversed
+ * 10: three for a row that stayed where it was, against seven for a row looked up — every row of a reversed
  * list.
  *
  * Keyed rows, as js-framework-benchmark's. A list whose rows carry no key also aligns the old array with
@@ -913,6 +909,6 @@ describe("the rows that did not move", () => {
     };
     const reversed = (items: Item[]) => [...items].reverse();
     const perRow = (edit: (items: Item[]) => Item[]) => (mapWork(1000, edit) - mapWork(10, edit)) / 990;
-    expect({ stayed: perRow(oneEdited), looked: perRow(reversed) }).toEqual({ stayed: 4, looked: 7 });
+    expect({ stayed: perRow(oneEdited), looked: perRow(reversed) }).toEqual({ stayed: 3, looked: 7 });
   });
 });
