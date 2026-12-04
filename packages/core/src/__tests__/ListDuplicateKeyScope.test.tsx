@@ -7,15 +7,13 @@ import { stampIdentity } from "../helpers/itemIdentity";
 /**
  * Two items under one identity.
  *
- * Each row is found by its item's id, and an id is carried on the item — onto a copy made with a spread, onto a
- * new object a refetch hands over — so two items of one array can answer the same id. One id is one row in a
- * pass: the second item gets an id of its own, and so a row of its own, which listens to what its callback read.
+ * Each row is found by its item's id, and an id travels on the item: a refetch, in this list or another,
+ * carries it onto the new object that replaces the item. So two items of one array can answer the same id —
+ * two objects a refetch carried one identity onto, or an item and an object carrying its identity from another
+ * list. One id is one row in a pass: the second item gets an id of its own, and so a row of its own, which
+ * listens to what its callback read and is let go when the item leaves.
  *
- * Under one key, the second item's row took the first's place in the map, and the first — shown, and
- * subscribed to everything its callback read — was let go: a row on the page that heard nothing.
- *
- * The collision is forced here by stamping one identity on both items; a spread copy beside its original
- * does the same.
+ * The collision is forced here by stamping one identity on both items.
  *
  * The signal is a raw `State` rather than the component's own `@state` on
  * purpose: a component subscribes its own state at construction, so writing to it

@@ -566,10 +566,11 @@ describe("a list row that runs again", () => {
   });
 
   /**
-   * A row whose callback throws is left subscribed to nothing — what it read last time is released,
-   * and what it read before throwing is not taken up.
+   * A row whose callback throws keeps listening: what it read last time stays attached, and what it read
+   * before throwing is taken up, so a change to either runs it again. Here it reads the same two signals as
+   * last time, so nothing is attached or released.
    */
-  test("that throws is released from everything it read", () => {
+  test("that throws keeps listening to what it read", () => {
     let table: Table | undefined;
     class Table extends Component {
       @state rows = items(1, 3);
@@ -596,7 +597,7 @@ describe("a list row that runs again", () => {
       expect(() => flushSync()).toThrow("row 2 broke");
     });
     expect(counts.attached).toBe(0);
-    expect(counts.detached).toBe(2);
+    expect(counts.detached).toBe(0);
   });
 });
 
