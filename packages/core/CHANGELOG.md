@@ -1,5 +1,35 @@
 # @ramonda/core
 
+## 0.30.1
+
+### Patch Changes
+
+- a4d41b0: A component keeps fewer objects alive. A prop has a signal only once something besides the component's own render
+  reads it — a `@compute`, an effect, a hook's props, a list row — and the store of a component's prop signals is made
+  with the first of them: a change of props renders the component again, so a prop its render alone reads needs none.
+  A compiled block makes its list of text nodes when its first string is written, so a block whose holes write no text
+  — a row of components, an icon — keeps none. A component's runtime holds its lifecycle lists (`@mounted`,
+  `@effect`, `@updated` and the rest) in one field that every component shares until something is added to one of
+  them, where it held each list in a field of its own.
+  
+  Measured in headless Chrome (Ryzen 5 2500U) after creating 1,000 rows of five components: 123,826 → 108,819 live
+  objects, 3,044 → 2,563 KB. The sixth create of 1,000 rows on a fresh page — the one js-framework-benchmark measures
+  after five warm-ups — went from 40.0 to 33.8 ms (median of 20 loads, no CPU slowdown): the young-generation
+  collection inside it from 10.9 to 5.7 ms.
+- b5d93f9: A list handed a new array takes the rows that did not move by position
+  
+  An edit of a few rows hands a list a new array in which every other item is the same object, in the same
+  place, as last render. Each such row is now taken by its position: it goes into the maps that find rows by
+  item and by id as it is, without a lookup in last render's maps, and only the rest is looked up. An item the
+  list holds more than once still goes through the lookup, where which occurrence it is decides its row.
+  Counted per row of a keyed list: four map reads and writes for a row that stayed, seven for one looked up.
+  
+  Measured on 1,000 keyed rows (Ryzen 5 2500U). In headless Chrome, js-framework-benchmark's update of every
+  10th row: the update's script time went from 1.91 to 1.81 ms (median of six runs each). In the engine alone
+  (Node, median of 200 passes, run twice), an edit that moves every row — a reverse, a shuffle, removing the
+  first row — takes 3 to 8% longer, about 0.01 to 0.02 ms a pass, because each pass also walks its new maps
+  to mark which rows hold their item once.
+
 ## 0.30.0
 
 ### Minor Changes

@@ -1,5 +1,12 @@
 # create-ramonda
 
+## 0.19.1
+
+### Patch Changes
+
+- c566df7: `AGENTS.md` names the keys of a `--json` finding (`code`, `severity`, `file`, `line`, `column`, `message`,
+  `data`), and says a row method handed to `list()` returns one element, typed `VNode`.
+
 ## 0.19.0
 
 ### Minor Changes
