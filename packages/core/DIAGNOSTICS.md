@@ -92,6 +92,7 @@ so a component that misuses the same property on every render reports once.
 | `RMD062` | warning | A field read its model while a commit ran |
 | `RMD063` | error | A hook used after its owner was constructed |
 | `RMD065` | error | A class extends Active |
+| `RMD066` | error | The renders run from inside a list row |
 
 ### RMD052 — A component among JSX children, where an element was meant
 
@@ -334,6 +335,19 @@ class Selection extends Active {} // ✗ throws when it is used
 props for it, so `this.props` in a subclass holds the value of its first read and nothing after. What
 a subclass would add belongs in the owner: a `@compute` for a value derived from the selection, a
 method for what a row asks.
+
+### RMD066 — The renders run from inside a list row
+
+```tsx
+row(item: Item) {
+  flushSync(); // ✗ throws: the list is being built
+  return <li>{item.label}</li>;
+}
+```
+
+**It THROWS**, in every build. A row's callback runs while its list is being built, so renders run from
+it at once would build the same list again inside its own build. Run them after the render: in a test,
+after the call that rendered; in an app, from a handler or `@mounted`.
 
 ### RMD057 — A context consumed above the provider on the same component
 

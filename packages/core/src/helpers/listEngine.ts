@@ -15,6 +15,10 @@ import type { Each, ItemRender } from "../base/list";
  * a run records into a set of its own (see `buildItem`).
  */
 const NO_DEPS: Set<State<unknown>> = new Set();
+/** What a list built again inside its own build throws, in every build — RMD066. */
+export const LIST_BUILT_INSIDE_ITSELF =
+  "[RMD066] A list was built again while it was being built: a row's callback ran the renders — `flushSync()`, in a test. Run them after the render: in the test, after the call that rendered; in an app, from a handler or `@mounted`.";
+
 /** The array a list with no array at all is built from. */
 const NO_ITEMS: readonly never[] = Object.freeze([]);
 
@@ -127,10 +131,7 @@ interface ItemScope<T> {
   engine: ListEngine<unknown>;
   /** The id the row is keyed by in this engine — what `scopes` holds it under. */
   key?: string;
-  /**
-   * The pass of `build` that last took this row, by its position or through the maps — or built a row of its
-   * own under its key, the row being another running pass's.
-   */
+  /** The pass of `build` that last took this row, by its position or through the maps. */
   taken: number;
   /**
    * The row's item was held ONCE in the last pass that finished, and `scopes` finds the row under its key.
@@ -390,52 +391,29 @@ export class ListEngine<T> {
    * skip taken: the rows may hold that pass's items now, and listen for them.
    */
   private unfinished = false;
-  /** How many passes of this list are running: more than one while a row callback flushes the queue. */
-  private depth = 0;
-  /** The number of the outermost pass running: a row taken under it or a later one is a running pass's. */
-  private began = 0;
-  /**
-   * Every map of rows a pass made since the outermost running pass began, and every map a pass that
-   * finished took the place of. When the outermost pass ends, finished or not, each row these hold and
-   * `scopes` does not is let go — see `sweep`.
-   */
-  private retired: Map<string, ItemScope<T>>[] = [];
-  /** Rows a pass built of its own under a key a running pass's row holds — see `own` in `build`. */
-  private strays: ItemScope<T>[] = [];
-  /** `dispose` ran while a pass of this list was running; see `build`. */
+  /** A pass of this list is running. */
+  private running = false;
+  /** `dispose` ran while a pass of this list was running — a row callback unmounted the list; see `build`. */
   private disposed = false;
 
   build(descriptor: ListDescriptor<T>, host: ListHost, owner: unknown): ListNode {
-    if (this.depth++ === 0) this.began = this.passes + 1;
+    // One pass at a time (RMD066): a pass of this list inside one of its own, from a row callback that
+    // flushed the queue, would hand rows the running pass holds to items of its own.
+    if (this.running) {
+      if (__DEV__) diagnose("RMD066", "list");
+      throw new Error(LIST_BUILT_INSIDE_ITSELF);
+    }
+    this.running = true;
     try {
       return this.buildPass(descriptor, host, owner);
     } finally {
-      if (--this.depth === 0) {
-        this.sweep();
-        // Disposed while a pass ran — a row callback flushed the queue and the list's region went — and that
-        // pass went on to keep rows of its own: they are let go now.
-        if (this.disposed) {
-          this.disposed = false;
-          this.dispose();
-        }
+      this.running = false;
+      // Disposed while the pass ran, which went on to keep rows of its own: they are let go now.
+      if (this.disposed) {
+        this.disposed = false;
+        this.dispose();
       }
     }
-  }
-
-  /**
-   * Lets go of every row the list does not hold now. Run when the outermost pass ends and no other runs, so
-   * no row is let go that a pass still running has taken: a pass inside another finishes first, and the
-   * rows it does not keep may be the outer pass's.
-   */
-  private sweep(): void {
-    const kept = this.scopes;
-    for (const scopes of this.retired) {
-      if (scopes === kept) continue;
-      for (const [scopeKey, scope] of scopes) if (kept.get(scopeKey) !== scope) this.releaseScope(scope);
-    }
-    this.retired.length = 0;
-    for (const scope of this.strays) if (kept.get(scope.key as string) !== scope) this.releaseScope(scope);
-    this.strays.length = 0;
   }
 
   private buildPass(descriptor: ListDescriptor<T>, host: ListHost, owner: unknown): ListNode {
@@ -463,15 +441,13 @@ export class ListEngine<T> {
     // subtle half: this returns the cached node without calling the callback at all, so a fresh
     // closure would never run and the stale capture would survive every render.
     //
-    // Not after a pass over a new array threw: its rows may hold its items now, and listen for them. Nor in a
-    // pass inside another, from a row callback: the outer pass has rows built that `lastNode` does not show.
+    // Not after a pass over a new array threw: its rows may hold its items now, and listen for them.
     if (
       each === this.lastEach &&
       !this.anyDirty &&
       !builderChanged &&
       this.lastNode !== undefined &&
-      !this.unfinished &&
-      this.depth === 1
+      !this.unfinished
     ) {
       return this.lastNode;
     }
@@ -547,9 +523,7 @@ export class ListEngine<T> {
      * once (`alone`), so its one id is this row's, and no earlier position took the row this pass — an
      * item copied to an earlier place is found there through the maps, and here it is a second occurrence.
      * An item held twice keeps going through the maps, where which occurrence it is decides which row it
-     * gets. After a pass over a new array threw part-way, nothing is taken by its position (`unfinished`); nor
-     * once a pass of this list ran inside this one — a row callback that flushes the queue — which marked the
-     * rows it took with its own number, so `taken` no longer says which of them this pass took.
+     * gets. After a pass over a new array threw part-way, nothing is taken by its position (`unfinished`).
      */
     const pass = ++this.passes;
     const whole = !same && this.unfinished;
@@ -558,14 +532,10 @@ export class ListEngine<T> {
     const clean: boolean[] = [];
     const rowScopes: RowScope[] = [];
     const nextScopes = same ? this.scopes : new Map<string, ItemScope<T>>();
-    // Let go of, when the outermost pass ends, unless it is the list's then: a pass that throws leaves it.
-    if (!same) this.retired.push(nextScopes);
-    let nextByIndex: (ItemScope<T> | undefined)[] = same
+    const nextByIndex: (ItemScope<T> | undefined)[] = same
       ? (byIndex as (ItemScope<T> | undefined)[])
       : new Array(each.length);
 
-    /** A row this pass built of its own, under a key a running pass's row holds — see `own` below. */
-    let moved = false;
     let i = 0;
     try {
       for (; i < each.length; i++) {
@@ -577,16 +547,7 @@ export class ListEngine<T> {
         if (same) {
           existing = (byIndex as ItemScope<T>[])[i];
           key = existing.key as string;
-          // Taken all the same, though the maps stay as they are, so a pass inside this one does not build it for
-          // an item of its own — unless a running pass took it first, and it is that pass's (see `own` below).
-          if (existing.taken < this.began) existing.taken = pass;
-        } else if (
-          held !== undefined &&
-          held.alone &&
-          held.item === item &&
-          held.taken !== pass &&
-          this.passes === pass
-        ) {
+        } else if (held !== undefined && held.alone && held.item === item && held.taken !== pass) {
           existing = held;
           key = held.key as string;
           held.taken = pass;
@@ -672,25 +633,7 @@ export class ListEngine<T> {
           continue;
         }
 
-        // A row another pass of the ones running now took, or whose callback is running — this pass runs inside
-        // another, from a row callback, or one ran inside this one — is that pass's: built here for this pass's
-        // item, it would hold another item than the one that pass showed it for, and listen for that one. This
-        // pass builds a row of its own under the same key, and the one the list does not keep is let go.
-        const own =
-          existing !== undefined && !existing.building && (existing.taken < this.began || existing.taken === pass)
-            ? existing
-            : undefined;
-        // The key is this pass's all the same, so no later position of it takes that row by its position.
-        if (existing !== undefined && own === undefined) {
-          existing.taken = pass;
-          // A pass over the same array writes its rows into last pass's positions, each the row already there;
-          // this one is another, so the positions are copied first, and a pass that throws leaves them as they were.
-          if (same && !moved) nextByIndex = nextByIndex.slice();
-          moved = true;
-        }
-        const vnode = this.buildItem(item, i, own, render, host);
-        // A pass over the same array keeps no map to hold it in: the sweep finds it here.
-        if (own === undefined && existing !== undefined) this.strays.push(this.lastScope as ItemScope<T>);
+        const vnode = this.buildItem(item, i, existing, render, host);
 
         // Guards production too: skipping a null keeps the list intact instead of
         // crashing on `.attributes` below.
@@ -771,12 +714,15 @@ export class ListEngine<T> {
         const ran = nextByIndex[j];
         if (ran !== undefined) ran.dirty = true;
       }
-      // And the row built last, which the throw may have left before its position was written: a diagnostic
-      // or the key written onto its element threw after its callback finished.
+      // And the row whose callback finished last, which the throw may have left before its position was
+      // written: a diagnostic or the key written onto its element threw after the callback.
       if (this.lastScope !== undefined) this.lastScope.dirty = true;
-      // Its lookups had handed rows to other items. Here, and not at the start of the pass and cleared at its
-      // end: a pass of this list that ran inside this one — a row callback flushing the queue — finishes first.
-      if (!same) this.unfinished = true;
+      if (!same) {
+        // The rows it made for items of its own are let go: the list keeps the maps it had.
+        for (const [scopeKey, scope] of nextScopes) if (this.scopes.get(scopeKey) !== scope) this.releaseScope(scope);
+        // Its lookups had handed rows to other items.
+        this.unfinished = true;
+      }
       throw error;
     }
 
@@ -785,9 +731,6 @@ export class ListEngine<T> {
     this.byIndex = nextByIndex;
 
     if (!same) this.settle(next, nextScopes);
-    // A pass over the same array keeps the maps as they are — unless a pass of this list ran inside it and put
-    // its own in their place, or it built a row of its own: then they are made again from its rows.
-    else if (this.passes !== pass || moved) this.settleRows(each, nextByIndex as ItemScope<T>[]);
     this.lastEach = each;
     this.lastBuilder = render;
     // Every row of this pass is where the array says, over a new array or the one it had.
@@ -799,11 +742,12 @@ export class ListEngine<T> {
   /**
    * Makes this pass's maps the list's, after a pass over a new array: they hold every row it took, by its
    * position or through the maps, and every item. A row the old maps held and the new ones do not is
-   * let go when the outermost pass ends — see `sweep` — or its signals keep a live reference to a list
-   * entry that no longer exists.
+   * unsubscribed, or its signals keep a live reference to a list entry that no longer exists.
    */
   private settle(next: Map<T, Ids>, nextScopes: Map<string, ItemScope<T>>): void {
-    this.retired.push(this.scopes);
+    for (const [scopeKey, scope] of this.scopes) {
+      if (nextScopes.get(scopeKey) !== scope) this.releaseScope(scope);
+    }
     this.ids = next;
     this.scopes = nextScopes;
     for (const scope of nextScopes.values()) scope.alone = true;
@@ -811,25 +755,6 @@ export class ListEngine<T> {
       // Held more than once: which occurrence it is decides its row, so none of its rows is taken by position.
       if (typeof ids !== "string") for (const id of ids) (nextScopes.get(id) as ItemScope<T>).alone = false;
     }
-  }
-
-  /**
-   * Makes the maps again from the rows of a pass over the same array, each under its key and each item's ids
-   * in the order the array holds it, and makes them the list's.
-   */
-  private settleRows(each: readonly T[], rows: ItemScope<T>[]): void {
-    const ids = new Map<T, Ids>();
-    const scopes = new Map<string, ItemScope<T>>();
-    for (let i = 0; i < each.length; i++) {
-      const key = rows[i].key as string;
-      const carried = ids.get(each[i]);
-      if (carried === undefined) ids.set(each[i], key);
-      else if (typeof carried === "string") ids.set(each[i], [carried, key]);
-      else carried.push(key);
-      scopes.set(key, rows[i]);
-    }
-    this.retired.push(scopes);
-    this.settle(ids, scopes);
   }
 
   /**
@@ -868,9 +793,7 @@ export class ListEngine<T> {
   }
 
   /**
-   * Unsubscribes a scope from every signal its mapper read. A row let go is taken by its position no more:
-   * it may still stand in `byIndex` — a pass of this list over another array ran inside a pass over the
-   * same one, which keeps `byIndex` as it was — and a lookup finds it a row that listens.
+   * Unsubscribes a scope from every signal its mapper read. A row let go is taken by its position no more.
    */
   private releaseScope(scope: ItemScope<T>): void {
     for (const dep of scope.deps) dep[detach](scope.id);
@@ -909,6 +832,8 @@ export class ListEngine<T> {
     render: ItemRender<T>,
     host: ListHost,
   ): VNode | null | undefined {
+    // Set again when the callback finishes: a pass that throws marks the row it names — see `build`.
+    this.lastScope = undefined;
     const scope = existing ?? this.newScope(item, index);
     scope.host = host;
 
@@ -1009,7 +934,7 @@ export class ListEngine<T> {
    * DiffAndMerge, which is the only thing that can reach it.
    */
   dispose(): void {
-    if (this.depth > 0) this.disposed = true;
+    if (this.running) this.disposed = true;
     for (const scope of this.scopes.values()) {
       for (const dep of scope.deps) dep[detach](scope.id);
       scope.deps.clear();
@@ -1023,6 +948,9 @@ export class ListEngine<T> {
     this.parent = undefined;
     this.lastEach = undefined;
     this.lastBuilder = undefined;
+    // The last row built and every item, which would keep their subtrees alive as `lastNode` would.
+    this.lastScope = undefined;
+    this.ids.clear();
   }
 }
 

@@ -2,16 +2,19 @@ import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { ListEngine } from "../helpers/listEngine";
 import { State } from "../reactivity/State";
 import { identityOf, stampIdentity } from "../helpers/itemIdentity";
+import { Component, bootstrap, list, state, unmount } from "../index";
+import { flushSync } from "../testing";
 
 /**
  * What a list holds after every pass that finished, whatever came before it: edits, copies, an item held
  * twice, a pass whose callback threw, the same array handed back, no array at all, a row whose signal
- * moved, and a pass of the same list run from inside a row callback over an array of its own.
+ * moved, and a row callback that builds the same list again — which throws (RMD066), and so is a pass that
+ * threw too.
  *
  * - It shows the array it was handed: a row for every item, in order.
  * - `ids` holds the items it shows, and nothing else.
  * - Every row it shows listens to what its callback read, once; nothing else listens — no row of an
- *   earlier pass, of a pass that threw, or of a pass that ran inside another.
+ *   earlier pass, or of a pass that threw.
  * - Rows without a key of their own have keys no two of them share.
  *
  * Seeded, so a failure names the seed and the step that broke it.
@@ -34,13 +37,6 @@ interface Node {
 const listening = (signal: State<number>) => {
   const held = signal as unknown as { _listener?: unknown; _listeners?: Map<unknown, unknown> };
   return held._listeners?.size ?? (held._listener === undefined ? 0 : 1);
-};
-
-/** Whether `row` — a scope, which listens under its own id — is among the signal's listeners. */
-const hears = (signal: State<number>, row: unknown) => {
-  const held = signal as unknown as { _listenerId?: unknown; _listeners?: Map<unknown, unknown> };
-  const id = (row as { id: unknown }).id;
-  return held._listeners?.has(id) ?? held._listenerId === id;
 };
 
 function random(seed: number) {
@@ -112,7 +108,7 @@ function run(seed: number): string | undefined {
       } else if (choice < 0.68) {
         each = undefined;
       } else if (choice < 0.76) {
-        // The array the last pass inside another was handed, handed again.
+        // The array a build refused inside another was handed, handed again.
         if (lastInner !== undefined) each = lastInner;
       } else if (choice < 0.84) {
         shared.set(step);
@@ -138,7 +134,7 @@ function run(seed: number): string | undefined {
                   ? base.map((item) => (next() < 0.5 ? { ...item } : item))
                   : [];
       nest = { at: pick(shown), each: inner };
-      // Its callback has to run in this pass for the nested pass to happen.
+      // Its callback has to run in this pass for the build inside it to be tried.
       signalOf(nest.at).set(step + 1000);
     }
 
@@ -323,82 +319,6 @@ describe("a list whose row threw over the array it had", () => {
   });
 });
 
-describe("a pass inside another", () => {
-  const host = { reBuild() {}, name: "Table" };
-  const make = (id: number): Item => ({ id, title: `t${id}` });
-
-  test("over the array of the last pass that finished, looks at its rows", () => {
-    const [a, b] = [make(1), make(2)];
-    const signal = new State(0);
-    const engine = new ListEngine<Item>();
-    const each = [a, b];
-    let inside = false;
-    let innerNode: unknown;
-    const builder = (item: Item) => {
-      signal.get();
-      if (inside && item === b) {
-        inside = false;
-        innerNode = engine.build({ each, builder }, host, undefined);
-      }
-      return <li>{item.title}</li>;
-    };
-    const first = engine.build({ each, builder }, host, undefined);
-    inside = true;
-    signal.set(1);
-    engine.build({ each, builder }, host, undefined);
-    expect(innerNode).not.toBe(first);
-  });
-
-  test("over the same array, lets go of the row it built of its own", () => {
-    const [a, b] = [make(1), make(2)];
-    const signals = new Map([a, b].map((item) => [item, new State(0)]));
-    const engine = new ListEngine<Item>();
-    const each = [a, b];
-    let inside = false;
-    const builder = (item: Item) => {
-      (signals.get(item) as State<number>).get();
-      if (inside && item === a) {
-        inside = false;
-        // `a`'s callback is running: the inner pass builds a row of its own for `a`.
-        engine.build({ each, builder }, host, undefined);
-      }
-      return <li>{item.title}</li>;
-    };
-    engine.build({ each, builder }, host, undefined);
-    inside = true;
-    (signals.get(a) as State<number>).set(1);
-    engine.build({ each, builder }, host, undefined);
-    expect(listening(signals.get(a) as State<number>)).toBe(1);
-    engine.dispose();
-    expect(listening(signals.get(a) as State<number>)).toBe(0);
-  });
-
-  test("over copies, leaves the outer pass the rows it took", () => {
-    const [a, b] = [make(1), make(2)];
-    const signals = new Map([a, b].map((item) => [item, new State(0)]));
-    const engine = new ListEngine<Item>();
-    let inside = false;
-    const builder = (item: Item) => {
-      signals.get(item)?.get();
-      if (inside && item === a) {
-        inside = false;
-        // The copy carries `b`'s identity, so the inner pass finds `b`'s row.
-        engine.build({ each: [{ ...b }], builder }, host, undefined);
-      }
-      return <li>{item.title}</li>;
-    };
-    const each = [a, b];
-    engine.build({ each, builder }, host, undefined);
-    inside = true;
-    (signals.get(a) as State<number>).set(1);
-    (signals.get(b) as State<number>).set(1);
-    const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
-    expect(node.rows.map((row) => row.item)).toEqual(each);
-    engine.build({ each: [a], builder }, host, undefined);
-    expect(listening(signals.get(b) as State<number>)).toBe(0);
-  });
-});
-
 describe("an item and a copy of it carrying its identity", () => {
   test("leaves the row to the item it was built for, wherever the copy stands", () => {
     const host = { reBuild() {}, name: "Table" };
@@ -412,89 +332,6 @@ describe("an item and a copy of it carrying its identity", () => {
     stampIdentity(copy, identityOf(a) as string);
     const node = engine.build({ each: [copy, a], builder }, host, undefined) as unknown as Node;
     expect(node.rows[1]).toBe(row);
-  });
-});
-
-describe("a pass over the same array, inside another over it", () => {
-  const host = { reBuild() {}, name: "Table" };
-  const make = (id: number): Item => ({ id, title: `t${id}` });
-
-  /**
-   * `a`'s callback runs while the outer pass builds `a`'s row, and runs the list again over the same array: the
-   * inner pass builds a row of its own for `a`. `throws` says which pass meets a throwing `b`.
-   */
-  function nested(throws: "inner" | "outer") {
-    const [a, b] = [make(1), make(2)];
-    const signals = new Map([a, b].map((item) => [item, new State(0)]));
-    const engine = new ListEngine<Item>();
-    const each = [a, b];
-    let inside = false;
-    let depth = 0;
-    let boom = false;
-    const builder = (item: Item) => {
-      (signals.get(item) as State<number>).get();
-      if (inside && item === a) {
-        inside = false;
-        depth++;
-        try {
-          engine.build({ each, builder }, host, undefined);
-        } finally {
-          depth--;
-        }
-        // `b`'s row, which the inner pass built, has to run again in the outer one.
-        if (throws === "outer") (signals.get(b) as State<number>).set(5);
-      }
-      if (boom && item === b && depth > 0 === (throws === "inner")) throw new Error("boom");
-      return <li>{item.title}</li>;
-    };
-    engine.build({ each, builder }, host, undefined);
-    inside = true;
-    boom = true;
-    (signals.get(a) as State<number>).set(1);
-    (signals.get(b) as State<number>).set(1);
-    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("boom");
-    boom = false;
-    (signals.get(a) as State<number>).set(2);
-    const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
-    // The rows on the page are the ones that listen, each to what it read, and nothing else does.
-    const heard = node.rows.map((row) => {
-      const signal = signals.get(row.item as Item) as State<number>;
-      return hears(signal, row) && listening(signal) === 1;
-    });
-    return { node, each, heard };
-  }
-
-  test("that throws, leaves the outer pass's rows where they were", () => {
-    const { node, each, heard } = nested("inner");
-    expect({ items: node.rows.map((row) => row.item), heard }).toEqual({ items: each, heard: [true, true] });
-  });
-
-  test("that finishes, before the outer one throws, leaves the list its rows", () => {
-    const { node, each, heard } = nested("outer");
-    expect({ items: node.rows.map((row) => row.item), heard }).toEqual({ items: each, heard: [true, true] });
-  });
-
-  test("gives an item it holds twice two rows, though the outer pass is building one of them", () => {
-    const [x, y] = [make(1), make(2)];
-    const signal = new State(0);
-    const engine = new ListEngine<Item>();
-    let inside = false;
-    let inner: Node | undefined;
-    const builder = (item: Item) => {
-      signal.get();
-      if (inside && item === x) {
-        inside = false;
-        inner = engine.build({ each: [x, x], builder }, host, undefined) as unknown as Node;
-      }
-      return <li>{item.title}</li>;
-    };
-    const each = [y, x];
-    engine.build({ each, builder }, host, undefined);
-    inside = true;
-    signal.set(1);
-    engine.build({ each, builder }, host, undefined);
-    const keys = (inner as Node).rows.map((row) => row.key);
-    expect(new Set(keys).size).toBe(2);
   });
 });
 
@@ -581,5 +418,89 @@ describe("a list disposed while its pass runs", () => {
     dispose = true;
     engine.build({ each: [b, a], builder }, host, undefined);
     expect(listening(signal)).toBe(0);
+  });
+});
+
+describe("a row callback that throws", () => {
+  test("marks no row but the ones of its pass", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [a, x] = [
+      { id: 1, title: "a" },
+      { id: 2, title: "x" },
+    ];
+    const builder = (item: Item) => {
+      if (item === x) throw new Error("boom");
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [a], builder }, host, undefined);
+    const row = (engine as unknown as { byIndex: { dirty: boolean }[] }).byIndex[0];
+    expect(() => engine.build({ each: [x], builder }, host, undefined)).toThrow("boom");
+    expect(row.dirty).toBe(false);
+  });
+});
+
+describe("a disposed list", () => {
+  test("holds no item and no row", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [{ id: 1, title: "a" }], builder: (item: Item) => <li>{item.title}</li> }, host, undefined);
+    engine.dispose();
+    const held = engine as unknown as { ids: Map<unknown, unknown>; lastScope: unknown };
+    expect({ items: held.ids.size, row: held.lastScope }).toEqual({ items: 0, row: undefined });
+  });
+});
+
+describe("a list built again inside its own build", () => {
+  test("throws RMD066, and is left as the last pass that finished left it", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [a, b] = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const signal = new State(0);
+    const engine = new ListEngine<Item>();
+    let inside = false;
+    const builder = (item: Item) => {
+      signal.get();
+      if (inside && item === a) {
+        inside = false;
+        engine.build({ each: [b], builder }, host, undefined);
+      }
+      return <li>{item.title}</li>;
+    };
+    const each = [a, b];
+    engine.build({ each, builder }, host, undefined);
+    inside = true;
+    signal.set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow(/^\[RMD066\]/);
+    const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
+    expect({ items: node.rows.map((row) => row.item), listening: listening(signal) }).toEqual({
+      items: each,
+      listening: 2,
+    });
+  });
+});
+
+describe("flushSync from a row's callback", () => {
+  test("throws RMD066", () => {
+    class Table extends Component {
+      @state rows = [1, 2];
+      row(n: number) {
+        flushSync();
+        return <li>{n}</li>;
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    try {
+      expect(() => bootstrap(<Table />, container)).toThrow(/^\[RMD066\] flushSync\(\) was called from a list row/);
+    } finally {
+      unmount(container);
+      container.remove();
+    }
   });
 });

@@ -20,6 +20,8 @@
  */
 
 import { drainSync } from "./core/Task";
+import { buildingRow } from "./helpers/listEngine";
+import { diagnose } from "./debug/diagnostics";
 import { componentAt, componentsIn, rerenderRoot as reconcileRoot } from "./core/DiffAndMerge";
 import type { BaseComponent, ComponentChild } from "./types/vdom";
 
@@ -32,6 +34,13 @@ import type { BaseComponent, ComponentChild } from "./types/vdom";
  * either the update queue or the post-commit queue.
  */
 export function flushSync(): void {
+  // From a list row's callback the renders would build that list again inside its own build (RMD066).
+  if (buildingRow.current !== undefined) {
+    if (__DEV__) diagnose("RMD066", "flushSync");
+    throw new Error(
+      "[RMD066] flushSync() was called from a list row's callback, which runs while its list is being built. Call it after the render: in the test, after the call that rendered.",
+    );
+  }
   drainSync();
 }
 

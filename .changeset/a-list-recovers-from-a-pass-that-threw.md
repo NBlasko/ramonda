@@ -1,8 +1,8 @@
 ---
-"@ramonda/core": patch
+"@ramonda/core": minor
 ---
 
-A list holds what it shows after a pass that threw, a pass inside another, and two items under one identity
+A list holds what it shows after a pass that threw and two items under one identity, and refuses a pass inside its own
 
 - A pass whose row callback throws leaves the list as the last pass that finished left it, and the rows it
   made are let go. Its array and its callback are remembered only once a pass over them finishes, so handing
@@ -11,10 +11,10 @@ A list holds what it shows after a pass that threw, a pass inside another, and t
   then it runs again, with every row that pass ran before it.
 - `each` given as `undefined`, `null` or `false` (`cond && rows`) is a list of no items: its rows are let go,
   and nothing is held for them.
-- A pass of a list that runs inside a pass of the same list — a row callback that flushes the queue — lets
-  go of no row until the outermost pass ends, and builds a row of its own where the outer pass took a row or
-  is running its callback. Every row the list shows listens to what it read, once. A list disposed while a
-  pass of it runs lets go of every row when that pass ends.
+- A list built while it is being built throws `[RMD066]`, in every build. That pass is the renders run
+  from a row callback: `flushSync()` called there throws `[RMD066]` before it runs anything. Run the renders
+  after the render instead: in a test, after the call that rendered; in an app, from a handler or
+  `@mounted`. A list unmounted from a row callback lets go of every row when its pass ends.
 - One id is one row in a pass. An item whose carried identity a row of the pass already holds — an object
   carrying another's identity from a refetch elsewhere, shown beside it; two objects a refetch carried one
   identity onto — gets an id and a row of its own, and listens to what its callback read. The item a row was
