@@ -1,5 +1,50 @@
 # @ramonda/check
 
+## 0.20.0
+
+### Minor Changes
+
+- c13bb35: New rule, `component-without-a-name`: a component or a hook written as a class expression
+  (`const Card = class extends Component {…}`) or as an `export default class` with no name is refused.
+  No rule about a class read either shape, so a component written that way passed the whole check in
+  silence. Declare it — `export class Card extends Component`; a class a function makes is declared inside
+  it and returned.
+- cf52a1d: A `Date` field works in `<input type="datetime-local">`: `field.dateTimeValue` shows it as
+  `yyyy-mm-ddThh:mm` in the reader's time zone, and a pick is held as a `Date`, emptied as nothing. That is
+  the control bguard's `date()` gets from `htmlConstraints`, where the field showed nothing and stored the
+  control's text. `ramonda-check` knows the new `FormDayTime`: a day and a time belongs in
+  `type="datetime-local"`, and a day there is told to use `dateTimeValue`.
+- c566df7: A new rule, `fresh-array-to-list`: `list()` handed an array built on every render — a literal, `.filter()`,
+  `.map()`, a `?? []` fallback, a local one line up — reported before anything runs, in `render()` and in a
+  row method alike. The runtime reports the same as `RMD020`, on the first render that runs twice. Silent in
+  a `@compute` or a `@memoized` member, where the array is built once.
+
+### Patch Changes
+
+- 9485b56: A number or a day chosen from a `<Select>` or radios is now told to hold the choice as text in the
+  schema — `string()` in bguard, `z.string()` in Zod — and to turn it into a number or a date where it is used. The
+  advice was `z.coerce.number()`, which did not clear the report: a coercing schema's input side is
+  `unknown` in bguard and Zod 4, so the field had no `inputValue`. `ramonda-check` gives the same advice
+  for a day as for a number, instead of `<input type="date">`.
+- ad959b6: `row-compares-a-shared-value` reads more of how a row is written: a value read through a local
+  (`const sel = this.selected`, `const { selected } = this`, `const { current } = this.props`), a
+  comparison in a callback handed to an array's own method (`row.tags.some((tag) => tag === this.selected)`),
+  a row handed as `this.row.bind(this)` or `this["row"]`, a `this` parameter, an overloaded helper and one
+  reached through `super`. It no longer reports the outer class's row for a class declared inside a
+  method, nor a `function` row, whose `this` is not the component.
+  
+  It also no longer reports a row that reads the value some other way too — shows it, or asks
+  `here.startsWith(…)` — since that row goes on reading it with `Active`, and the advice gains nothing.
+- 84da9c0: `unexposed-env-read` is asked only of a project whose `package.json` lists `@ramonda/build`: that plugin
+  is what replaces Vite's `VITE_` prefix, so a Ramonda app on plain Vite is no longer failed for reading
+  `VITE_*`. Four rules' advice no longer calls them warnings — every rule fails the run.
+  
+  `row-compares-a-shared-value` no longer reports a hook's plain field, which never moves; a class that is
+  not a component; or one comparison twice when a base and its subclass both list over the inherited row.
+  `reset-the-model-does-not-hear` no longer reports text or a number beside a reset button as content
+  that may hold a field.
+  A line a base class writes is reported once, not once under the base and again under every subclass.
+
 ## 0.19.0
 
 ### Minor Changes
