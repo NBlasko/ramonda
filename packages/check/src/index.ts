@@ -112,6 +112,7 @@ export type {
   UnexposedEnvReadIssue,
   RowReadsAPlainFieldIssue,
   RowComparesASharedValueIssue,
+  ComponentWithoutANameIssue,
   UnserializableStateIssue,
   UnsplittableImportIssue,
   UnwatchedFieldIssue,

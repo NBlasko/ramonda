@@ -93,7 +93,9 @@ compiler — the way to tell whether something that misbehaves is the compiler's
 With esbuild the compiler reads each `.tsx` and `.jsx` file in its `onLoad` step, and esbuild hands a
 file to the first plugin that loads it. A plugin of yours that loads those files too — to instrument
 them for coverage, say — goes before `ramonda()` in `plugins`, and the files it loads are then
-compiled the ordinary way.
+compiled the ordinary way. `@ramonda/css`'s plugin is the one that does not need to: it loads a file
+holding a style block, which the compiler cannot read, and runs the compiler on what it produced — in
+either order.
 
 With Vite the compiler is a plugin of its own, `ramonda:compile`, which `ramonda()` returns beside its
 settings, so `plugins: [ramonda()]` holds both. It compiles each module as Vite read it — a file outside

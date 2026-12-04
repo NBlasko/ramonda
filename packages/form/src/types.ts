@@ -65,10 +65,10 @@ export type InferIn<S extends StandardSchemaV1> = NonNullable<S["~standard"]["ty
 /**
  * What `onSubmit` RECEIVES: coerced, defaulted, narrowed.
  *
- * The split is the point. A number input yields a string, and `coerceNumber().default(1)`
- * makes a property optional going in and present coming out — so the values a form holds
- * and the values it submits are genuinely different types, and conflating them is how a
- * handler ends up doing arithmetic on a string.
+ * The split is the point. A choice from a list is held as text and may be submitted as a number,
+ * and `coerceNumber().default(1)` makes a property optional going in and present coming out — so
+ * the values a form holds and the values it submits are genuinely different types, and conflating
+ * them is how a handler ends up doing arithmetic on a string.
  */
 export type InferOut<S extends StandardSchemaV1> = NonNullable<S["~standard"]["types"]>["output"];
 
@@ -148,7 +148,9 @@ export interface FieldApi<T> {
 
 /**
  * What a control's `value` attribute takes for a field of `T`: a date as `yyyy-mm-dd`, a number as
- * itself — `""` for either one with nothing in it yet, or emptied — and text as text. A checkbox takes `checked={field.value === true}`.
+ * itself — `""` for either one with nothing in it yet, or emptied — and text as text. A `Date` is `""`
+ * on a server and in the render that hydrates, too: it is shown in the reader's time zone, once the
+ * form is mounted in the browser. A checkbox takes `checked={field.value === true}`.
  */
 export type InputValue<T> = InputValueOf<NonNullable<T>>;
 
@@ -175,6 +177,19 @@ export type FormNumber = number & { readonly "@ramonda/form:number": true };
 
 /** A day a form's date field shows, `yyyy-mm-dd`: a string, marked as `FormNumber` is, for `type="date"`. */
 export type FormDay = string & { readonly "@ramonda/form:day": true };
+
+/**
+ * A day and a time a form's date field shows, `yyyy-mm-ddThh:mm`, in the reader's time zone: a string,
+ * marked as `FormNumber` is, for `type="datetime-local"`.
+ */
+export type FormDayTime = string & { readonly "@ramonda/form:daytime": true };
+
+/**
+ * What `<input type="datetime-local">`'s `value` takes for a field of `T`: a `Date` as a day and a time,
+ * `""` with nothing in it — and on a server and in the render that hydrates, like `InputValue`. Only a
+ * date field has one; text is shown as text, by `inputValue`.
+ */
+export type DateTimeValue<T> = NonNullable<T> extends Date ? FormDayTime | "" : never;
 
 /**
  * The text a form's text field shows: a string, marked as `FormNumber` is — for any control but the ones
@@ -205,6 +220,8 @@ export type FormText = string & { readonly "@ramonda/form:text": true };
 export interface LeafApi<T> extends FieldApi<T> {
   /** The value as the control shows it — see `InputValue`. */
   readonly inputValue: InputValue<T>;
+  /** A date field's value as `<input type="datetime-local">` shows it — see `DateTimeValue`. */
+  readonly dateTimeValue: DateTimeValue<T>;
   /** `true` while the field has a message, and no value otherwise: the control's `aria-invalid`. */
   readonly invalid: true | undefined;
   /** The control's own `oninput`, which writes what it produced into the form. */

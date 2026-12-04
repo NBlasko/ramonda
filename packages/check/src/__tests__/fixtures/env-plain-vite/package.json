@@ -1,0 +1,8 @@
+{
+  "name": "env-plain-vite",
+  "private": true,
+  "devDependencies": {
+    "@ramonda/core": "*",
+    "vite": "*"
+  }
+}

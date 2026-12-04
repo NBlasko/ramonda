@@ -92,20 +92,14 @@ function envReadName(node: ts.Node, resolve: ModuleContext["resolve"]): { name: 
 
 export const unexposedEnvRead = {
   id: "unexposed-env-read",
+  /**
+   * The premise: `@ramonda/build`'s Vite plugin is what replaces Vite's `VITE_` prefix, so on plain
+   * Vite every report here would be wrong. Only `vite.config.ts` imports that package, and a tsconfig
+   * leaves it out — the analyzer counts the project's `package.json` declaring it as the import.
+   */
+  needs: "@ramonda/build",
 
   report: {
-    /**
-     * A WARNING, and the reason is a premise this rule cannot verify.
-     *
-     * It is true that the name is never exposed — IF the project uses `@ramonda/build`'s Vite plugin,
-     * which is what replaces Vite's `VITE_` prefix. A Ramonda app on plain Vite still exposes `VITE_*`,
-     * and for that app every report here would be wrong.
-     *
-     * `needs: "@ramonda/build"` is the gate for exactly this and cannot be used: `needs` is decided from
-     * what the program imports, and the only file importing that package is `vite.config.ts`, which both
-     * scaffolded tsconfigs leave out of `include`. So the premise is stated in the message instead of
-     * being enforced, and the run is not failed over it.
-     */
     severity: "error",
     reportedWhen:
       "`import.meta.env` is read for a name `@ramonda/build` does not expose, so the value reads `undefined`",
@@ -128,9 +122,8 @@ export const unexposedEnvRead = {
       "`dev`. Rename the variable, or read it on the server and pass the value down.\n\n" +
       "The bundler's own names — `DEV`, `PROD`, `MODE`, `SSR`, `BASE_URL` — are always available and\n" +
       "are never reported.\n\n" +
-      "This assumes you are using `@ramonda/build`'s Vite plugin, which is what replaces Vite's own\n" +
-      "`VITE_` prefix. If you configure Vite yourself and left `envPrefix` alone, `VITE_*` still works\n" +
-      "and this report does not apply to you — which is why it is a warning and not a failure.",
+      "Only asked of a project whose `package.json` lists `@ramonda/build`: its Vite plugin is what\n" +
+      "replaces Vite's own `VITE_` prefix. On plain Vite, `VITE_*` still works and nothing is reported.",
   },
 
   read(file, context) {

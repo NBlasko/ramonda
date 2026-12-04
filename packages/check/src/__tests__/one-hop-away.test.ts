@@ -56,8 +56,8 @@ describe("a value written one hop from where the rule looks", () => {
   test("the rules added since read a value through the same walk", () => {
     const findings = run().findings;
 
-    for (const rule of ["region-with-no-name", "false-on-a-boolean-attribute", "half-built-keyboard-path"]) {
-      const lines = findings[rule].map((issue) => issue.line);
+    for (const rule of ["region-with-no-name", "false-on-a-boolean-attribute", "half-built-keyboard-path"] as const) {
+      const lines = (findings[rule] as readonly { line: number }[]).map((issue) => issue.line);
       expect(lines, rule).toHaveLength(2);
       expect(new Set(lines).size, `${rule}: the direct site and the hop are different lines`).toBe(2);
     }

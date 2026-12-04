@@ -25,8 +25,9 @@ import type { ElementRule, TextEdit } from "./rule";
  *   the case the rule used to skip on purpose, with "what it does with it is its own business" —
  *   which was wrong twice over, because the component never receives it to do anything with.
  *
- * Otherwise the cost is that the source does not say what the element gets, which is worth a
- * warning and is not worth an error.
+ * Otherwise the cost is that the source does not say what the element gets. It fails the run like
+ * every rule: the fix is one word, and a deliberate exception is written down with
+ * `ramonda-check-ignore`.
  *
  * The framework reports it at runtime as `RMD039` — but only for markup that renders. This is the
  * same fault found in a branch nobody has opened.
@@ -68,8 +69,7 @@ export const classInsteadOfClassName = {
       "are not. An element carrying `className` as well keeps that one and drops this `class`\n" +
       "silently. And a COMPONENT is renamed just the same — `<Panel class=…>` arrives as\n" +
       "`className`, so a `class` prop that component declared reads `undefined` on every render.\n\n" +
-      "A warning rather than an error, and it stays one: the common case renders exactly what was\n" +
-      "meant, and only the source is misleading.",
+      "In the common case the page renders exactly what was meant, and only the source misleads.",
   },
 
   /**

@@ -127,6 +127,7 @@ const EXPECTED_TYPES = [
   "RoleTakesNoNameIssue",
   "RowReadsAPlainFieldIssue",
   "RowComparesASharedValueIssue",
+  "ComponentWithoutANameIssue",
   "RowWithoutAKeyIssue",
   "ServerEnvInSharedCodeIssue",
   "RuleSummary",

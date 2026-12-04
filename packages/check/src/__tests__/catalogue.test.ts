@@ -11,6 +11,18 @@ describe("the rule catalogue", () => {
     expect(ruleCatalogue().map((rule) => rule.id)).toEqual(RULES.map((rule) => rule.id));
   });
 
+  /**
+   * A rule written `} satisfies Rule<…>` without `as const` has an id typed `string`, and `Findings`
+   * gains a string-keyed member: every `findings["…"]` read is then a union of rules. Harmless with
+   * one such rule; a second broke a test's types once. Checked by `tsc` over this file: the line
+   * below does not compile while any rule's id is wider than its literal.
+   */
+  test("every rule's id is its literal, not a string", () => {
+    type Ids = (typeof RULES)[number]["id"];
+    const widened: string extends Ids ? true : false = false;
+    expect(widened).toBe(false);
+  });
+
   test("no two rules share an id", () => {
     const ids = ruleCatalogue().map((rule) => rule.id);
     expect(new Set(ids).size).toBe(ids.length);
@@ -34,6 +46,21 @@ describe("the rule catalogue", () => {
   test("it is a clause, not a sentence", () => {
     for (const rule of ruleCatalogue()) {
       expect(rule.reportedWhen.endsWith("."), rule.id).toBe(false);
+    }
+  });
+
+  /**
+   * The advice is printed under the report and is a rule's page on the site, so it must not say the
+   * report is a warning when it fails the run. Every rule is an error now; three still said "which is
+   * why this is a warning", written before that, and a reader was told the opposite of what happened.
+   * Any mention of a warning, not three phrasings of one: a fourth, "A warning rather than an error, and
+   * it stays one", passed the first version of this test (found by review). Only "rather than a
+   * warning" — which says it is not one — is allowed.
+   */
+  test("the advice does not call an error a warning", () => {
+    for (const rule of ruleCatalogue()) {
+      if (rule.severity !== "error") continue;
+      expect(rule.advice.replace(/rather than a warning/gi, ""), rule.id).not.toMatch(/warning/i);
     }
   });
 

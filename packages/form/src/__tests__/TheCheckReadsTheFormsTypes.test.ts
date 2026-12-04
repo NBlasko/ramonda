@@ -5,10 +5,14 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), "check-fixture");
-const lineOf = (label: string) =>
-  readFileSync(join(fixture, "app.tsx"), "utf8")
-    .split("\n")
-    .findIndex((line) => line.includes(`aria-label="${label}"`)) + 1;
+/** The line the element carrying this label opens on — a report is where the tag is, and the formatter
+ * moves a long element's attributes onto lines of their own. */
+const lineOf = (label: string) => {
+  const lines = readFileSync(join(fixture, "app.tsx"), "utf8").split("\n");
+  let at = lines.findIndex((line) => line.includes(`aria-label="${label}"`));
+  while (at > 0 && !(lines[at] ?? "").includes("<")) at--;
+  return at + 1;
+};
 const lineWith = (text: string) =>
   readFileSync(join(fixture, "app.tsx"), "utf8")
     .split("\n")
@@ -27,6 +31,11 @@ test("the check reads a number, a day and text off the form's real types", () =>
   expect(found.map((issue) => [issue.line, issue.kind])).toEqual([
     [lineOf("age as text"), "number"],
     [lineOf("born as text"), "day"],
+    // The constraints' `type` is not read: a date field writes its own.
+    [lineOf("born, its type from the constraints"), "day"],
+    // Bug list #27: a day in a day-and-time control, and a day and time in a day control.
+    [lineOf("born, a day in a day and time"), "day"],
+    [lineOf("born, a day and time in a day"), "daytime"],
     [lineOf("name on a slider"), "text"],
     [lineOf("age, its type left off or number"), "number"],
   ]);

@@ -26,11 +26,12 @@ import type { ElementRule, ElementContext } from "./rule";
  * So it is the literal and nothing else. This is the props side of `arrow-fields`, which is the
  * same fault one level in: a value rebuilt per render that comparison can never match.
  *
- * ## Why it is a warning rather than an error
+ * ## What it costs
  *
  * The page is right either way — the child renders again and produces the same output, and the diff
  * writes nothing to the DOM. What it costs is work, and it multiplies: a list of a thousand rows is
- * a thousand children that cannot be skipped.
+ * a thousand children that cannot be skipped. It fails the run like every rule: the fix is always
+ * open, and a deliberate exception is written down with `ramonda-check-ignore`.
  *
  * ## Inside a list
  *
@@ -271,9 +272,8 @@ export const freshObjectInProps = {
       "Children and a single node as a prop are compared by content already; an object or array\n" +
       "holding them is yours, and only the child can say it is never changed in place:\n" +
       '`@StableProps("slots")`.\n\n' +
-      "The page is correct either way, which is why this is a warning: what it costs is work, not\n" +
-      "output. `<div style={{…}}>` is NOT reported — a host element hands nothing to a component,\n" +
-      "so there is nothing to compare.\n\n",
+      "The page is correct either way: what it costs is work, not output. `<div style={{…}}>` is\n" +
+      "NOT reported — a host element hands nothing to a component, so there is nothing to compare.\n\n",
   },
 
   evenWhenSpreading: true,

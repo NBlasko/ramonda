@@ -533,6 +533,12 @@ export interface Resolver {
    */
   formValue(expression: ts.Expression): FormValue;
   /**
+   * Whether every value this expression's TYPE allows is text, a number, a boolean or nothing — what
+   * renders as text or not at all, and so can hold no element. `false` for `any` and `unknown`, which
+   * may be anything.
+   */
+  holdsOnlyText(expression: ts.Expression): boolean;
+  /**
    * The strings this expression can be, read off its TYPE: `this.props.type` typed `"text" | "email"`
    * is those two. `undefined` when its type is not a union of string literals — `string` included. A
    * member that is `undefined` or `null` leaves the attribute off, which reads as `absentAs` where the
@@ -601,7 +607,7 @@ export interface Resolver {
 export type FormType = "form" | "unread" | "other";
 
 /** What a form shows in a control's `value` — see `Resolver.formValue`. */
-export type FormValue = "number" | "day" | "text" | "none" | "other" | "unread";
+export type FormValue = "number" | "day" | "daytime" | "text" | "none" | "other" | "unread";
 
 /**
  * Whether a finding carries a written reason, and the recording of it.

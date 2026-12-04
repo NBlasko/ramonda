@@ -32,6 +32,33 @@ interface EsbuildPluginLike {
 }
 
 /**
+ * Where this plugin offers its compile step to another plugin: `@ramonda/css`'s, which loads a file
+ * holding a style block itself (bug list #30).
+ *
+ * esbuild hands each file to ONE `onLoad`. A block is not JavaScript, so the compiler cannot parse its
+ * file and passes it on; the css plugin then loaded it as plain JSX, and every file with a style in it
+ * lost the compile, in either order. Vite chains the two transforms; esbuild cannot, so the css plugin
+ * looks for this key on the plugins of the same build and runs the compile on what it produced.
+ *
+ * `Symbol.for` and not an export, so neither package depends on the other and neither names the other's
+ * API. The css package spells the same key, and its test runs the two plugins together.
+ */
+const COMPILE_HANDOFF = Symbol.for("@ramonda/build:compile-jsx");
+
+/** Compiles one file's JSX for esbuild, with its map inline. `undefined` when there is nothing to compile. */
+async function compiledForEsbuild(code: string, path: string): Promise<OnLoadResultLike | undefined> {
+  // Here, on the first file it reads: a build with `compile: false` never loads the parser.
+  const { compileJsx } = await import("./compile");
+  const compiled = compileJsx(code, path);
+  if (compiled === undefined) return undefined;
+  const map = Buffer.from(JSON.stringify(compiled.map)).toString("base64");
+  return {
+    contents: `${compiled.code}\n//# sourceMappingURL=data:application/json;base64,${map}\n`,
+    loader: path.endsWith(".tsx") ? "tsx" : "jsx",
+  };
+}
+
+/**
  * The three settings, ready to spread into a build.
  *
  * ```ts
@@ -92,7 +119,7 @@ export function ramondaDefine(own: Record<string, string> = {}): Record<string, 
  * is filled in rather than left alone.
  */
 export function ramonda(settings: RamondaOptions = {}): EsbuildPluginLike {
-  return {
+  const plugin: EsbuildPluginLike = {
     name: "ramonda",
     setup(build) {
       const options = build.initialOptions;
@@ -121,18 +148,11 @@ export function ramonda(settings: RamondaOptions = {}): EsbuildPluginLike {
         // Files only — a module another plugin made up has no path to read — and never a package's.
         build.onLoad({ filter: /\.[jt]sx$/, namespace: "file" }, async (args) => {
           if (/[\\/]node_modules[\\/]/.test(args.path)) return undefined;
-          const code = await readFile(args.path, "utf8");
-          // Here, on the first file it reads: a build with `compile: false` never loads the parser.
-          const { compileJsx } = await import("./compile");
-          const compiled = compileJsx(code, args.path);
-          if (compiled === undefined) return undefined;
-          const map = Buffer.from(JSON.stringify(compiled.map)).toString("base64");
-          return {
-            contents: `${compiled.code}\n//# sourceMappingURL=data:application/json;base64,${map}\n`,
-            loader: args.path.endsWith(".tsx") ? "tsx" : "jsx",
-          };
+          return compiledForEsbuild(await readFile(args.path, "utf8"), args.path);
         });
       }
     },
   };
+  // Offered only when this plugin compiles: `compile: false` is a build that wants esbuild's own JSX.
+  return settings.compile === false ? plugin : Object.assign(plugin, { [COMPILE_HANDOFF]: compiledForEsbuild });
 }

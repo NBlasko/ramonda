@@ -1,0 +1,8 @@
+{
+  "name": "env-reads",
+  "private": true,
+  "devDependencies": {
+    "@ramonda/build": "*",
+    "@ramonda/core": "*"
+  }
+}

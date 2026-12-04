@@ -83,12 +83,14 @@ const SPECS: Record<FormCode, Spec> = __DEV__
         fix:
           "A field turns what its control produced back into its value by the control's own `type`: " +
           '`type="number"` and `type="range"` hand back a number, `type="date"` a day to a `Date` and text ' +
-          'to a date written as text, `type="checkbox"` true or false, and any other control its text — ' +
+          'to a date written as text, `type="datetime-local"` a day and a time the same way, `type="checkbox"` true or false, and any other control its text — ' +
           'so a number field written without `type="number"` fills the form with text, a text field in a ' +
           "slider fills it with a number, and the schema reports a value the reader never typed wrong. Put " +
           "the field in a control that hands back what it holds. A `Select` hands back the chosen option's " +
-          "`value` and a radio its own, both as text, and no control picks a number from a list: there the schema takes the choice as a number — " +
-          "`z.coerce.number()` in Zod. `ramonda-check` reports the same before it ships, as " +
+          "`value` and a radio its own, both as text, and no control picks a number or a day from a list: there the schema holds the choice as " +
+          "text — `string()` in bguard, `z.string()` in Zod — and the app turns it into a number or a date where it is used. A file input hands a form nothing it can hold, so the field keeps its " +
+          "value and the files are read in a handler of your own, from `event.currentTarget.files`. " +
+          "`ramonda-check` reports the same before it ships, as " +
           "`form-value-in-the-wrong-control`.",
       },
     }

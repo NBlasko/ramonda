@@ -72,11 +72,13 @@ export interface EsbuildLike {
     minify?: boolean;
     /** `{ "process.env.NODE_ENV": '"production"' }` — the unambiguous way to say which build this is. */
     define?: Record<string, string>;
+    /** Read for `@ramonda/build`'s compile step — see `COMPILE_HANDOFF`. */
+    plugins?: readonly unknown[];
   };
   onResolve(options: { filter: RegExp }, callback: (args: { path: string }) => Resolved | undefined): void;
   onLoad(
     options: { filter: RegExp; namespace?: string },
-    callback: (args: { path: string }) => Loaded | undefined,
+    callback: (args: { path: string }) => Loaded | undefined | Promise<Loaded | undefined>,
   ): void;
   onEnd(callback: (result: BuildOutput) => void): void;
 }
@@ -131,6 +133,31 @@ const TAG = "[ramonda-css]";
 const NAMESPACE = "ramonda-css";
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
+
+/**
+ * Where `@ramonda/build`'s esbuild plugin offers its JSX compile step (bug list #30).
+ *
+ * esbuild hands each file to ONE `onLoad`, and a file holding a block is loaded here: the compiler
+ * cannot parse a block and passes the file on. So the compile that Vite runs after this transform was
+ * skipped for every file with a style in it, in either plugin order. The build plugin puts its compile
+ * step on its plugin object under this key, and this plugin runs it on the code it produced.
+ *
+ * `Symbol.for` rather than an import, so neither package depends on the other. The build package spells
+ * the same key; the test runs the two plugins together.
+ */
+const COMPILE_HANDOFF = Symbol.for("@ramonda/build:compile-jsx");
+
+type CompileStep = (code: string, path: string) => Promise<{ contents: string; loader: "tsx" | "jsx" } | undefined>;
+
+/** The build plugin's compile step, when one of the build's plugins offers it. */
+function compileStepIn(plugins: readonly unknown[] | undefined): CompileStep | undefined {
+  for (const plugin of plugins ?? []) {
+    if (typeof plugin !== "object" || plugin === null) continue;
+    const step = (plugin as Record<symbol, unknown>)[COMPILE_HANDOFF];
+    if (typeof step === "function") return step as CompileStep;
+  }
+  return undefined;
+}
 
 /** What esbuild is told a transformed file is. See the note above about `.js`. */
 export function loaderFor(path: string): "tsx" | "ts" | "jsx" {
@@ -238,7 +265,9 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         };
       });
 
-      build.onLoad({ filter: options.filter ?? SOURCE }, (args) => {
+      const compileStep = compileStepIn(build.initialOptions?.plugins);
+
+      build.onLoad({ filter: options.filter ?? SOURCE }, async (args) => {
         // The regex above is esbuild's own coarse filter; this is the question every consumer asks.
         if (!fileMayHoldABlock(args.path) || args.path.includes("node_modules")) return undefined;
 
@@ -298,7 +327,10 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
               `${declared === undefined ? "" : `import ${JSON.stringify(declared)};\n`}` +
               `import ${JSON.stringify(args.path + SUFFIX)};\n`;
 
-        return { contents, loader: loaderFor(args.path) };
+        // The JSX compile `@ramonda/build` would have run, had it been able to read the file — see
+        // `COMPILE_HANDOFF`. `undefined` when it has nothing to compile; the code stands as it is.
+        const compiled = await compileStep?.(contents, args.path);
+        return compiled ?? { contents, loader: loaderFor(args.path) };
       });
 
       /**
