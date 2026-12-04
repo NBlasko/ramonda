@@ -111,6 +111,7 @@ import { oneProviderPerComponent } from "./one-provider-per-component";
 import { lensPathThroughAGap } from "./lens-path-through-a-gap";
 import { unexposedEnvRead } from "./unexposed-env-read";
 import { rowReadsAPlainField } from "./row-reads-a-plain-field";
+import { componentWithoutAName } from "./component-without-a-name";
 import { rowComparesASharedValue } from "./row-compares-a-shared-value";
 import { serverEnvInSharedCode } from "./server-env-in-shared-code";
 
@@ -293,6 +294,7 @@ export { computeTakesNoArguments, type ComputeTakesNoArgumentsIssue } from "./co
 export { markupHelperInRender, type MarkupHelperInRenderIssue } from "./markup-helper-in-render";
 export { freshArrayToList, type FreshArrayToListIssue } from "./fresh-array-to-list";
 export { rowReadsAPlainField, type RowReadsAPlainFieldIssue } from "./row-reads-a-plain-field";
+export { componentWithoutAName, type ComponentWithoutANameIssue } from "./component-without-a-name";
 export {
   rowComparesASharedValue,
   type RowComparesASharedValueIssue,
@@ -361,6 +363,7 @@ export const MODULE_RULES = [
   unexposedEnvRead,
   rowReadsAPlainField,
   rowComparesASharedValue,
+  componentWithoutAName,
   devGuardAsAnExpression,
   lensPathThroughAGap,
 ] as const;
