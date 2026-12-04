@@ -38,7 +38,7 @@ export function flushSync(): void {
   if (buildingRow.current !== undefined) {
     if (__DEV__) diagnose("RMD066", "flushSync");
     throw new Error(
-      "[RMD066] flushSync() was called from a list row's callback, which runs while its list is being built. Call it after the render: in the test, after the call that rendered.",
+      "[RMD066] flushSync() ran from a list row's callback, which runs while its list is being built — act() and fireEvent call it too. Run it after the render: in the test, after the call that rendered.",
     );
   }
   drainSync();

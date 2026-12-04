@@ -400,7 +400,7 @@ export class ListEngine<T> {
     // One pass at a time (RMD066): a pass of this list inside one of its own, from a row callback that
     // flushed the queue, would hand rows the running pass holds to items of its own.
     if (this.running) {
-      if (__DEV__) diagnose("RMD066", "list");
+      if (__DEV__) diagnose("RMD066", host.name);
       throw new Error(LIST_BUILT_INSIDE_ITSELF);
     }
     this.running = true;
@@ -569,6 +569,9 @@ export class ListEngine<T> {
 
           // Reuse the id this occurrence had last render, or mint a new one.
           let id: string | undefined = idAt(had, occurrence);
+          /** The identity the item carries — `read` once it was looked at. */
+          let worn: string | undefined;
+          let read = false;
 
           // The reference missed, so this object is new HERE — but it may be a row
           // that already exists, handed over as a fresh object by a refetch. Align
@@ -579,7 +582,8 @@ export class ListEngine<T> {
               carryIdentity(before, each, host.name);
               aligned = true;
             }
-            id = identityOf(item);
+            id = worn = identityOf(item);
+            read = true;
             // The row that identity names was built for another object, and that object is in this array too:
             // the row is that object's, found by the object itself, and this one gets an id of its own.
             if (id !== undefined) {
@@ -600,9 +604,11 @@ export class ListEngine<T> {
             // row — one key on two rows, and the diff hands one row's node to the
             // other. A global id cannot collide with one carried in from anywhere.
             id = `f${createId()}`;
-            // Written onto the item, so the array that replaces this one can carry
-            // it across — see `carryIdentity`.
-            stampIdentity(item, id);
+            // Written onto an item that carries none, so the array that replaces this one can carry it
+            // across — see `carryIdentity`, which writes by the same rule. One it carries is its row in
+            // another list, which a refetch there finds by it.
+            if (!read) worn = identityOf(item);
+            if (worn === undefined) stampIdentity(item, id);
           }
           if (carried === undefined) next.set(item, id);
           else if (typeof carried === "string") next.set(item, [carried, id]);
@@ -716,8 +722,9 @@ export class ListEngine<T> {
         if (!same) this.claimScope(nextScopes, scopeKey, this.lastScope!);
       }
     } catch (error) {
-      // What the rows this pass ran before the one that threw built never reached the page, so each runs
-      // again on the next pass that runs: one left as it is would be handed over as unchanged.
+      // What this pass did with the rows before the one that threw never reached the page, so each runs again
+      // on the next pass that runs. A row it ran would be handed over as unchanged; one it took as it was had
+      // what it holds below marked as seen (`dirtyBelow`), and a list inside it would be left as it is.
       for (let j = 0; j < i; j++) {
         const ran = nextByIndex[j];
         if (ran !== undefined) ran.dirty = true;

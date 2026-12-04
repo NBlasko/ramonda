@@ -388,6 +388,28 @@ describe("an item and a copy of it carrying its identity", () => {
   });
 });
 
+describe("an object shown in two lists", () => {
+  test("keeps the identity its row in one list carries when the other gives it an id of its own", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const builder = (item: Item) => <li>{item.title}</li>;
+    const a = { id: 1, title: "a" };
+    const x = new ListEngine<Item>();
+    const y = new ListEngine<Item>();
+    x.build({ each: [a], builder }, host, undefined);
+    const row = (x as unknown as { byIndex: unknown[] }).byIndex[0];
+    // A refetch in `x`: the equal object carries `a`'s row there.
+    const fetched = { ...a };
+    x.build({ each: [fetched], builder }, host, undefined);
+    expect((x as unknown as { byIndex: unknown[] }).byIndex[0]).toBe(row);
+    // `y` shows both: `a` keeps its row there, and `fetched` gets one of its own.
+    y.build({ each: [a], builder }, host, undefined);
+    y.build({ each: [fetched, a], builder }, host, undefined);
+    // The next refetch in `x` still finds the row.
+    const node = x.build({ each: [{ ...fetched }], builder }, host, undefined) as unknown as Node;
+    expect(node.rows[0]).toBe(row);
+  });
+});
+
 describe("a refetch after a pass that threw", () => {
   test("is matched against the array the page shows, and keeps its rows", () => {
     const host = { reBuild() {}, name: "Table" };
@@ -641,7 +663,7 @@ describe("flushSync from a row's callback", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     try {
-      expect(() => bootstrap(<Table />, container)).toThrow(/^\[RMD066\] flushSync\(\) was called from a list row/);
+      expect(() => bootstrap(<Table />, container)).toThrow(/^\[RMD066\] flushSync\(\) ran from a list row/);
     } finally {
       unmount(container);
       container.remove();

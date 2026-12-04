@@ -346,8 +346,9 @@ row(item: Item) {
 ```
 
 **It THROWS**, in every build. A row's callback runs while its list is being built, so renders run from
-it at once would build the same list again inside its own build. Run them after the render: in a test,
-after the call that rendered; in an app, from a handler or `@mounted`.
+it at once would build the same list again inside its own build. `act()` and `fireEvent` from
+`@ramonda/testing-library` run them too. Run them after the render: in a test, after the call that
+rendered; in an app, from a handler or `@mounted`.
 
 ### RMD057 — A context consumed above the provider on the same component
 

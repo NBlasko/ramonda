@@ -35,7 +35,7 @@ test("flushSync from a row's callback throws in production", () => {
       return <ul>{list(this.rows, this.row)}</ul>;
     }
   }
-  expect(() => bootstrap(<Table />, container())).toThrow(/^\[RMD066\] flushSync\(\) was called from a list row/);
+  expect(() => bootstrap(<Table />, container())).toThrow(/^\[RMD066\] flushSync\(\) ran from a list row/);
 });
 
 test("a list built inside its own build throws in production", () => {
