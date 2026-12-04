@@ -46,6 +46,15 @@ describe("a row compares a shared value", () => {
       "ListBase.row: this.selected == row.id",
       "ThroughErrorBoundary.row: this.selected == row.id",
       "AStateFromACall.row: this.picked.id == row.id",
+      "LocalDestructure.row: this.selected == row.id",
+      "LocalAlias.row: this.selected == row.id",
+      "InArrayCallback.row: this.selected == tag",
+      "Bound.row: this.selected == row.id",
+      "Bracket.row: this.selected == row.id",
+      "ThisParam.row: this.selected == row.id",
+      "Overloaded.isSel: this.selected == id",
+      "SuperCall.isPicked: this.picked == id",
+      "LocalFromProps.row: this.props.current == row.id",
     ]);
   });
 
