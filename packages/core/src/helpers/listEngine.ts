@@ -384,7 +384,7 @@ export class ListEngine<T> {
   /** How many passes `build` has made: the number a row is taken under. See `ItemScope.taken`. */
   private passes = 0;
   /**
-   * Whether a pass over a new array threw part-way since the last such pass finished. Its lookups had already
+   * Whether a pass over a new array threw part-way since the last pass finished. Its lookups had already
    * handed rows to other items, and `alone` says what the last pass that finished held, so the next pass
    * over a new array takes nothing by position: it looks every row up through the maps. Nor is the whole-list
    * skip taken: the rows may hold that pass's items now, and listen for them.
@@ -402,13 +402,23 @@ export class ListEngine<T> {
   private retired: Map<string, ItemScope<T>>[] = [];
   /** Rows a pass built of its own under a key a running pass's row holds — see `own` in `build`. */
   private strays: ItemScope<T>[] = [];
+  /** `dispose` ran while a pass of this list was running; see `build`. */
+  private disposed = false;
 
   build(descriptor: ListDescriptor<T>, host: ListHost, owner: unknown): ListNode {
     if (this.depth++ === 0) this.began = this.passes + 1;
     try {
       return this.buildPass(descriptor, host, owner);
     } finally {
-      if (--this.depth === 0) this.sweep();
+      if (--this.depth === 0) {
+        this.sweep();
+        // Disposed while a pass ran — a row callback flushed the queue and the list's region went — and that
+        // pass went on to keep rows of its own: they are let go now.
+        if (this.disposed) {
+          this.disposed = false;
+          this.dispose();
+        }
+      }
     }
   }
 
@@ -429,9 +439,10 @@ export class ListEngine<T> {
   }
 
   private buildPass(descriptor: ListDescriptor<T>, host: ListHost, owner: unknown): ListNode {
-    // No array at all — `undefined` while data is loading, or a conditional that has gone away — is a
-    // list of no items, built as any other array: its rows are let go, and `ids` holds nothing.
-    const each = descriptor.each ?? NO_ITEMS;
+    // No array at all — `undefined` while data is loading, or a conditional that has gone away, `false` from
+    // `cond && rows` included — is a list of no items, built as any other array: its rows are let go, and
+    // `ids` holds nothing.
+    const each = descriptor.each || NO_ITEMS;
     const render = descriptor.builder;
     this.parent = enclosingRow.current;
 
@@ -536,9 +547,9 @@ export class ListEngine<T> {
      * once (`alone`), so its one id is this row's, and no earlier position took the row this pass — an
      * item copied to an earlier place is found there through the maps, and here it is a second occurrence.
      * An item held twice keeps going through the maps, where which occurrence it is decides which row it
-     * gets. After a pass over a new array threw part-way, nothing is taken by its position (`unfinished`); nor once a
-     * pass of this list ran inside this one — a row callback that flushes the queue — which marked the rows
-     * it took with its own number, so `taken` no longer says which of them this pass took.
+     * gets. After a pass over a new array threw part-way, nothing is taken by its position (`unfinished`); nor
+     * once a pass of this list ran inside this one — a row callback that flushes the queue — which marked the
+     * rows it took with its own number, so `taken` no longer says which of them this pass took.
      */
     const pass = ++this.passes;
     const whole = !same && this.unfinished;
@@ -760,6 +771,9 @@ export class ListEngine<T> {
         const ran = nextByIndex[j];
         if (ran !== undefined) ran.dirty = true;
       }
+      // And the row built last, which the throw may have left before its position was written: a diagnostic
+      // or the key written onto its element threw after its callback finished.
+      if (this.lastScope !== undefined) this.lastScope.dirty = true;
       // Its lookups had handed rows to other items. Here, and not at the start of the pass and cleared at its
       // end: a pass of this list that ran inside this one — a row callback flushing the queue — finishes first.
       if (!same) this.unfinished = true;
@@ -776,6 +790,8 @@ export class ListEngine<T> {
     else if (this.passes !== pass || moved) this.settleRows(each, nextByIndex as ItemScope<T>[]);
     this.lastEach = each;
     this.lastBuilder = render;
+    // Every row of this pass is where the array says, over a new array or the one it had.
+    this.unfinished = false;
 
     return this.wrap(owner, out, clean, rowScopes);
   }
@@ -787,7 +803,6 @@ export class ListEngine<T> {
    * entry that no longer exists.
    */
   private settle(next: Map<T, Ids>, nextScopes: Map<string, ItemScope<T>>): void {
-    this.unfinished = false;
     this.retired.push(this.scopes);
     this.ids = next;
     this.scopes = nextScopes;
@@ -994,6 +1009,7 @@ export class ListEngine<T> {
    * DiffAndMerge, which is the only thing that can reach it.
    */
   dispose(): void {
+    if (this.depth > 0) this.disposed = true;
     for (const scope of this.scopes.values()) {
       for (const dep of scope.deps) dep[detach](scope.id);
       scope.deps.clear();

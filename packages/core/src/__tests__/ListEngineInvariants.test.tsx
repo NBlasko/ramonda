@@ -497,3 +497,89 @@ describe("a pass over the same array, inside another over it", () => {
     expect(new Set(keys).size).toBe(2);
   });
 });
+
+describe("a list after a pass over a new array threw", () => {
+  test("takes the whole-list skip again once a pass over the array it had finishes", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [a, b, c] = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+      { id: 3, title: "c" },
+    ];
+    const builder = (item: Item) => {
+      if (item === c) throw new Error("boom");
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [a, b];
+    engine.build({ each, builder }, host, undefined);
+    expect(() => engine.build({ each: [a, b, c], builder }, host, undefined)).toThrow("boom");
+    const back = engine.build({ each, builder }, host, undefined);
+    expect(engine.build({ each, builder }, host, undefined)).toBe(back);
+  });
+});
+
+describe("a list handed something falsy for its array", () => {
+  test.each([[false], [0], [""], [null]])("handed %j, shows nothing, and its rows when they come back", (none) => {
+    const host = { reBuild() {}, name: "Table" };
+    const a = { id: 1, title: "a" };
+    const builder = (item: Item) => <li>{item.title}</li>;
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [a], builder }, host, undefined);
+    const empty = engine.build({ each: none as unknown as Item[], builder }, host, undefined) as unknown as Node;
+    const back = engine.build({ each: [a], builder }, host, undefined) as unknown as Node;
+    expect({ empty: empty.rows.length, back: back.rows.map((row) => row.item) }).toEqual({ empty: 0, back: [a] });
+  });
+});
+
+describe("a pass that throws after a row's callback finished", () => {
+  test("runs that row again on the next pass", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const a = { id: 1, title: "a" };
+    const built: Item[] = [];
+    let frozen = false;
+    const builder = (item: Item) => {
+      built.push(item);
+      const vnode = <li>{item.title}</li>;
+      // The key is written onto the element after the callback returns, and a frozen one refuses it.
+      if (frozen) Object.freeze((vnode as unknown as { attributes: object }).attributes);
+      return vnode;
+    };
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [a], builder }, host, undefined);
+    frozen = true;
+    // A copy, so the key is written onto the element again: the same object would keep last pass's.
+    const copy = { ...a };
+    expect(() => engine.build({ each: [copy], builder }, host, undefined)).toThrow();
+    frozen = false;
+    built.length = 0;
+    engine.build({ each: [copy, { id: 2, title: "b" }], builder }, host, undefined);
+    expect(built).toContain(copy);
+  });
+});
+
+describe("a list disposed while its pass runs", () => {
+  test("lets go of every row once the pass ends", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [a, b] = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const signal = new State(0);
+    const engine = new ListEngine<Item>();
+    let dispose = false;
+    const builder = (item: Item) => {
+      signal.get();
+      // `b` is new to the list, so its callback runs.
+      if (dispose && item === b) {
+        dispose = false;
+        engine.dispose();
+      }
+      return <li>{item.title}</li>;
+    };
+    engine.build({ each: [a], builder }, host, undefined);
+    dispose = true;
+    engine.build({ each: [b, a], builder }, host, undefined);
+    expect(listening(signal)).toBe(0);
+  });
+});
