@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { contains, isStatic, memberName, writesUnder } from "../syntax";
+import { contains, isStatic, memberName, thisMemberWritten, writesUnder } from "../syntax";
 import { hasDecorator, heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
@@ -89,6 +89,24 @@ function thisIsTheInstance(
 }
 
 /**
+ * Where a member's writes to the instance are read from: the member — or, for a field holding a
+ * `function`, that function, which writes the instance when it is called through the owner
+ * (`this.onDone()`) and is not skipped for having a `this` of its own; unless its `this` is declared as
+ * another type, `function (this: HTMLInputElement)`, which says whose it is. Both rules that ask what a
+ * member writes — the cached readers' and `method-written-over` — read it here (bug list #16).
+ */
+export function writingRoot(
+  member: ts.ClassElement,
+  declaring: readonly ts.ClassLikeDeclaration[],
+  resolve: Resolver,
+): ts.Node {
+  const value = ts.isPropertyDeclaration(member) ? member.initializer : undefined;
+  return value !== undefined && ts.isFunctionExpression(value) && thisIsTheInstance(value, declaring, resolve)
+    ? value
+    : member;
+}
+
+/**
  * The writes to this class's ordinary fields that can come after the first render, by field — the
  * judgement both cached-reader rules ask, with where each write runs. A static member's `this` is the
  * class, and a nested `function`'s is its own: neither writes an instance field. A `function` HELD in a
@@ -120,21 +138,9 @@ export function fieldWrites(
       const held = ts.isPropertyDeclaration(member) ? member.initializer : undefined;
       const own = held !== undefined && (ts.isArrowFunction(held) || ts.isFunctionExpression(held)) ? held : member;
       const writer = ts.isConstructorDeclaration(member) ? "constructor" : (memberName(member) ?? "a method");
-      // A field holding a `function` writes the instance when it is called through the owner,
-      // `this.onDone()`, so its body is read as the member's own — not skipped for having a `this` of its own.
-      const value = ts.isPropertyDeclaration(member) ? member.initializer : undefined;
-      const root =
-        value !== undefined && ts.isFunctionExpression(value) && thisIsTheInstance(value, declaring, resolve)
-          ? value
-          : member;
-      writesUnder(root, true, (target) => {
-        if (
-          !ts.isPropertyAccessExpression(target) ||
-          target.expression.kind !== ts.SyntaxKind.ThisKeyword ||
-          !plain.has(target.name.text)
-        )
-          return;
-        const field = target.name.text;
+      writesUnder(writingRoot(member, declaring, resolve), true, (target) => {
+        const field = thisMemberWritten(target);
+        if (field === undefined || !plain.has(field)) return;
         const fn = runsIn(target);
         // An instance field's initializer writes this instance before its first render — the constructor's
         // time, which `writesAfterTheFirstRender` does not count either.

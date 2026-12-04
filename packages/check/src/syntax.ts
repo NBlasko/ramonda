@@ -207,11 +207,26 @@ export function isHandedOver(node: ts.Node): boolean {
 }
 
 /**
- * Every identifier or property access an assignment's left side writes, through any destructuring —
- * `[a, this.b] = list`, `({ a, c: this.c } = cfg)`, `[a = 1] = list`.
+ * The member of `this` a write target names — `this.rate`, or `this["rate"]` with a key written as a
+ * string — or `undefined` for anything else (bug list #16).
+ */
+export function thisMemberWritten(target: ts.Expression): string | undefined {
+  if (ts.isPropertyAccessExpression(target) && target.expression.kind === ts.SyntaxKind.ThisKeyword)
+    return ts.isIdentifier(target.name) ? target.name.text : undefined;
+  if (ts.isElementAccessExpression(target) && target.expression.kind === ts.SyntaxKind.ThisKeyword) {
+    const key = target.argumentExpression;
+    return ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key) ? key.text : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Every identifier, property access or element access an assignment's left side writes, through any
+ * destructuring — `[a, this.b] = list`, `({ a, c: this.c } = cfg)`, `[a = 1] = list`, `this["b"] = 1`.
  */
 export function targetsOf(left: ts.Node, into: ts.Expression[]): void {
-  if (ts.isIdentifier(left) || ts.isPropertyAccessExpression(left)) into.push(left);
+  if (ts.isIdentifier(left) || ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left))
+    into.push(left);
   else if (ts.isParenthesizedExpression(left)) targetsOf(left.expression, into);
   else if (ts.isArrayLiteralExpression(left)) for (const one of left.elements) targetsOf(one, into);
   else if (ts.isObjectLiteralExpression(left)) {

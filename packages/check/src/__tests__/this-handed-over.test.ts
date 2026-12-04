@@ -34,8 +34,9 @@ describe("a `function` handed the component as its `this`", () => {
     expect(
       findings["cached-read-of-a-plain-field"]
         .filter((one) => one.component === "Writes")
-        .map((one) => `${one.named}:${one.field}:${one.writtenBy}`),
-    ).toEqual(["total:rate:bump"]);
+        .map((one) => `${one.named}:${one.field}:${one.writtenBy}`)
+        .sort(),
+    ).toEqual(["total:keyed:bumpKeyed", "total:rate:bump"]);
     expect(findings["method-written-over"].map((one) => `${one.component}.${one.method}:${one.writtenIn}`)).toEqual([
       "Writes.submit:redo",
     ]);

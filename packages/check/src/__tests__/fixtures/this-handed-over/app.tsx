@@ -123,6 +123,13 @@ class Writes extends Component {
   /* REPORTED, by `cached-read-of-a-plain-field` — written through a `function` handed the component. */
   rate = 1;
 
+  /* REPORTED — written through element access. */
+  keyed = 1;
+
+  bumpKeyed(): void {
+    this["keyed"] = 2;
+  }
+
   bump(): void {
     [1].forEach(function (this: Writes) {
       this.rate = 2;
@@ -139,7 +146,7 @@ class Writes extends Component {
   submit(): void {}
 
   @compute get total(): number {
-    return this.tick * this.rate;
+    return this.tick * this.rate * this.keyed;
   }
 }
 

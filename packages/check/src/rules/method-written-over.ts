@@ -1,6 +1,7 @@
 import ts from "typescript";
-import { bindsThis, isStatic, memberName, positionOf, writesUnder } from "../syntax";
+import { bindsThis, isStatic, memberName, positionOf, thisMemberWritten, writesUnder } from "../syntax";
 import { heritage } from "./render-reach";
+import { writingRoot } from "./stale-field";
 import type { Rule } from "./rule";
 
 /**
@@ -76,7 +77,8 @@ export const methodWrittenOver = {
   },
 
   read(cls, { self, resolve }) {
-    const methods = methodsOf([cls, ...heritage(cls, resolve)]);
+    const declaring = [cls, ...heritage(cls, resolve)];
+    const methods = methodsOf(declaring);
     if (methods.size === 0) return [];
 
     const found: MethodWrittenOverIssue[] = [];
@@ -86,19 +88,18 @@ export const methodWrittenOver = {
       const writtenIn = ts.isConstructorDeclaration(member) ? "constructor" : (memberName(member) ?? "a member");
       // Every target an assignment writes, through any pattern — `[this.submit] = [this.send]` too — with
       // only an arrow keeping the instance's `this` (see `writesUnder`, shared with the cached-read rule).
-      writesUnder(member, true, (target) => {
-        if (
-          ts.isPropertyAccessExpression(target) &&
-          target.expression.kind === ts.SyntaxKind.ThisKeyword &&
-          ts.isIdentifier(target.name) &&
-          methods.has(target.name.text)
-        ) {
-          found.push({ component: self.name, method: target.name.text, writtenIn, ...positionOf(target) });
+      // A field holding a `function` writes the instance when called through it — the same root the
+      // cached readers read a member's writes from (`writingRoot`).
+      const root = writingRoot(member, declaring, resolve);
+      writesUnder(root, true, (target) => {
+        const method = thisMemberWritten(target);
+        if (method !== undefined && methods.has(method)) {
+          found.push({ component: self.name, method, writtenIn, ...positionOf(target) });
         }
       });
       (function walk(at: ts.Node): void {
         // Only an arrow keeps the instance's `this`, and a `function` handed it — see `bindsThis`.
-        if (at !== member && bindsThis(at)) return;
+        if (at !== root && bindsThis(at)) return;
         // `Object.assign(this, { submit: … })` writes each key of the object it is handed.
         if (
           ts.isCallExpression(at) &&
@@ -118,7 +119,7 @@ export const methodWrittenOver = {
           }
         }
         ts.forEachChild(at, walk);
-      })(member);
+      })(root);
     }
     return found;
   },
