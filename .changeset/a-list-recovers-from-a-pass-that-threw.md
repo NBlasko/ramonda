@@ -8,7 +8,8 @@ A list holds what it shows after a pass that threw and two items under one ident
   made are let go. Its array and its callback are remembered only once a pass over them finishes, so handing
   a new array or callback back builds it. Over the array the list already had, the list settles where it was:
   no callback runs until something a row read moves. The row that threw keeps listening to what it read, and
-  then it runs again, with every row that pass ran before it.
+  then it runs again, with every row that pass ran before it. A row it built for an object carrying another
+  object's identity goes back to the object the page shows in it, and listens to what that object read.
 - `each` given as `undefined`, `null` or `false` (`cond && rows`) is a list of no items: its rows are let go,
   and nothing is held for them.
 - A list built while it is being built throws `[RMD066]`, in every build. That pass is the renders run

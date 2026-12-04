@@ -408,7 +408,7 @@ export class ListEngine<T> {
       return this.buildPass(descriptor, host, owner);
     } finally {
       this.running = false;
-      // Disposed while the pass ran, which went on to keep rows of its own: they are let go now.
+      // Disposed while the pass ran: see `dispose`.
       if (this.disposed) {
         this.disposed = false;
         this.dispose();
@@ -469,6 +469,11 @@ export class ListEngine<T> {
     let aligned = false;
     /** The items of `each`, made only when an identity carried onto an object names another object's row. */
     let present: Set<T> | undefined;
+    /**
+     * The rows this pass builds for another object than the one they show — an identity a refetch carried onto
+     * it — each with that object and what its callback read. A pass that throws hands them back; see the catch.
+     */
+    let lent: { scope: ItemScope<T>; item: T; deps: Set<State<unknown>> }[] | undefined;
 
     /**
      * How many rows carried a key of their own, out of how many there were.
@@ -633,6 +638,9 @@ export class ListEngine<T> {
           continue;
         }
 
+        if (existing !== undefined && existing.item !== item) {
+          (lent ??= []).push({ scope: existing, item: existing.item, deps: new Set(existing.deps) });
+        }
         const vnode = this.buildItem(item, i, existing, render, host);
 
         // Guards production too: skipping a null keeps the list intact instead of
@@ -718,8 +726,24 @@ export class ListEngine<T> {
       // written: a diagnostic or the key written onto its element threw after the callback.
       if (this.lastScope !== undefined) this.lastScope.dirty = true;
       if (!same) {
-        // The rows it made for items of its own are let go: the list keeps the maps it had.
-        for (const [scopeKey, scope] of nextScopes) if (this.scopes.get(scopeKey) !== scope) this.releaseScope(scope);
+        // A row it built for another object goes back to the object the page shows in it, and listens to what
+        // that object's callback read as well as what this pass's did: either moving brings the next pass.
+        if (lent !== undefined) {
+          for (const { scope, item, deps } of lent) {
+            scope.item = item;
+            for (const dep of deps) {
+              if (!scope.deps.has(dep)) {
+                dep[attach](scope);
+                scope.deps.add(dep);
+              }
+            }
+          }
+        }
+        // The rows it made are let go, the last one too when what followed its callback threw before the pass
+        // held it: the list keeps the maps it had.
+        const kept = new Set(this.scopes.values());
+        for (const scope of nextScopes.values()) if (!kept.has(scope)) this.releaseScope(scope);
+        if (this.lastScope !== undefined && !kept.has(this.lastScope)) this.releaseScope(this.lastScope);
         // Its lookups had handed rows to other items.
         this.unfinished = true;
       }
@@ -872,9 +896,10 @@ export class ListEngine<T> {
         for (const dep of reading) if (!previous.has(dep)) dep[attach](scope);
         for (const dep of previous) if (!reading.has(dep)) dep[detach](scope.id);
       } else {
-        // A run that threw is marked: what the row shows is not what its callback gives now, so the next pass
-        // that runs runs it again. A row the list holds listens to what it read last time and this time, so a
-        // change to either brings that pass; a row made for this run is held by nothing, and listens to nothing.
+        // A row the list holds listens to what it read last time and this time, so a change to either brings
+        // the next pass; a row made for this run is held by nothing, and listens to nothing. That pass runs
+        // the row again for what ran it now, which a throw leaves as it was: the row is still dirty, its item
+        // still another (or given back — see `build`), or the callback still new.
         if (existing === undefined) {
           for (const dep of previous) dep[detach](scope.id);
           reading.clear();
@@ -882,7 +907,6 @@ export class ListEngine<T> {
           for (const dep of reading) if (!previous.has(dep)) dep[attach](scope);
           for (const dep of previous) reading.add(dep);
         }
-        scope.dirty = true;
       }
       previous.clear();
     }
@@ -934,7 +958,11 @@ export class ListEngine<T> {
    * DiffAndMerge, which is the only thing that can reach it.
    */
   dispose(): void {
-    if (this.running) this.disposed = true;
+    // Disposed once the pass ends, with what it holds then: rows it builds after this listen until it does.
+    if (this.running) {
+      this.disposed = true;
+      return;
+    }
     for (const scope of this.scopes.values()) {
       for (const dep of scope.deps) dep[detach](scope.id);
       scope.deps.clear();

@@ -760,11 +760,6 @@ describe("a pass that throws part-way", () => {
 });
 
 /**
- * A row callback that flushes the queue can run a pass of the same list inside the one that called it. The
- * inner pass marks the rows it takes with its own number; the outer one still keeps its rows subscribed,
- * and still gives an item it holds twice two rows.
- */
-/**
  * What the position rule is for: in a new array where one row changed, a row that did not move goes into
  * this pass's maps as it is, and last pass's maps are not read to find it. Counted as map reads, writes and
  * deletes made while the engine builds, per row, as the difference between a list of 1,000 rows and one of
