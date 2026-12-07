@@ -1,6 +1,7 @@
 import { Component } from "@ramonda/core";
 import { guarded, settings } from "@acme/lib";
 import { settings as reachedByPath } from "./lib/src/index";
+import { esmSettings } from "./esm/settings";
 import { ownSettings } from "./own";
 
 class Row extends Component<{ conf: { dense: boolean } }> {
@@ -21,6 +22,8 @@ export class Table extends Component {
         <Row conf={guarded()} />
         {/* REPORTED — the project's own helper is read, as it always was. */}
         <Row conf={ownSettings()} />
+        {/* REPORTED — a package.json with no name is a folder's settings, not another package. */}
+        <Row conf={esmSettings()} />
       </div>
     );
   }

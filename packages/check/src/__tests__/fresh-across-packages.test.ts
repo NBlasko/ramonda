@@ -19,6 +19,9 @@ const said = (line: number) => source[line - 2]?.match(/\{\/\* (?:REPORTED — )
  */
 describe("a prop built by another package's function", () => {
   test("is not followed into that package; the project's own helper still is", () => {
-    expect(found.map((one) => said(one.line))).toEqual(["the project's own helper is read, as it always was."]);
+    expect(found.map((one) => said(one.line))).toEqual([
+      "the project's own helper is read, as it always was.",
+      "a package.json with no name is a folder's settings, not another package.",
+    ]);
   });
 });
