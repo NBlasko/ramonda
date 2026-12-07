@@ -15,8 +15,10 @@ import { resetDiagnostics } from "../debug/diagnostics";
  * throw, after the owner renders for another reason, and after the row is fixed and every value moves; and how
  * many values are still listened to once the list is unmounted.
  *
- * One rule answers every cell but the first pass: the row that threw shows what it showed, and runs again once
- * what it read moves; the list draws every other row on the next render — over a new array, the rows it had.
+ * One rule answers every cell but the first pass, over the array the list had and over a new one: the row that
+ * threw shows what it showed — nothing, if it is new — and runs again once what it read moves; the list draws
+ * every other row of the array on the next render. Reading a refetched object that throws, the list carries no
+ * identity across, and draws the array.
  */
 const EXPECTED: Record<string, string> = {
   "same callback boundary": "errors 1 | after 1:0,2:0,3:1 | next 1:0,2:0,3:1 | fixed 1:10,2:11,3:11 | heard 0",
@@ -24,13 +26,13 @@ const EXPECTED: Record<string, string> = {
   "same after boundary": "errors 1 | after 1:0,2:0,3:1 | next 1:0,2:0,3:1 | fixed 1:10,2:11,3:11 | heard 0",
   "same after none": "errors 1 | after 1:0,2:0,3:0 | next 1:0,2:0,3:1 | fixed 1:10,2:11,3:11 | heard 0",
   "new, a row it had callback boundary":
-    "errors 1 | after 1:0,2:0,3:1 | next 1:0,2:0,3:1 | fixed 1:10,2:11,3:11,4:0 | heard 0",
+    "errors 1 | after 1:0,2:0,3:1,4:0 | next 1:0,2:0,3:1,4:0 | fixed 1:10,2:11,3:11,4:10 | heard 0",
   "new, a row it had callback none":
-    "errors 1 | after 1:0,2:0,3:0 | next 1:0,2:0,3:1 | fixed 1:10,2:11,3:11,4:0 | heard 0",
+    "errors 1 | after 1:0,2:0,3:0 | next 1:0,2:0,3:1,4:0 | fixed 1:10,2:11,3:11,4:10 | heard 0",
   "new, a row it had after boundary":
-    "errors 1 | after 1:0,2:0,3:1 | next 1:0,2:0,3:1 | fixed 1:10,2:11,3:11,4:0 | heard 0",
+    "errors 1 | after 1:0,2:0,3:1,4:0 | next 1:0,2:0,3:1,4:0 | fixed 1:10,2:11,3:11,4:10 | heard 0",
   "new, a row it had after none":
-    "errors 1 | after 1:0,2:0,3:0 | next 1:0,2:0,3:1 | fixed 1:10,2:11,3:11,4:0 | heard 0",
+    "errors 1 | after 1:0,2:0,3:0 | next 1:0,2:0,3:1,4:0 | fixed 1:10,2:11,3:11,4:10 | heard 0",
   "new, a new row callback boundary":
     "errors 1 | after 1:0,2:0,3:1 | next 1:0,2:0,3:1 | fixed 1:10,2:10,3:11,4:10 | heard 0",
   "new, a new row callback none":
@@ -39,9 +41,9 @@ const EXPECTED: Record<string, string> = {
     "errors 1 | after 1:0,2:0,3:1 | next 1:0,2:0,3:1 | fixed 1:10,2:10,3:11,4:10 | heard 0",
   "new, a new row after none": "errors 1 | after 1:0,2:0,3:0 | next 1:0,2:0,3:1 | fixed 1:10,2:10,3:11,4:10 | heard 0",
   "new, before any row callback boundary":
-    "errors 1 | after 1:0,2:0,3:1 | next 1:0,2:0,3:1 | fixed 1:10,2:10,3:11,4:0 | heard 0",
+    "errors 1 | after 1:0,2:0,3:1,4:0 | next 1:0,2:0,3:1,4:0 | fixed 1:10,2:10,3:11,4:10 | heard 0",
   "new, before any row callback none":
-    "errors 1 | after 1:0,2:0,3:0 | next 1:0,2:0,3:1 | fixed 1:10,2:10,3:11,4:0 | heard 0",
+    "errors 1 | after 1:0,2:0,3:0 | next 1:0,2:0,3:1,4:0 | fixed 1:10,2:10,3:11,4:10 | heard 0",
   // A list whose first build throws is not kept: each render of its owner builds a new one, which throws again —
   // this owner gives up at its 61st error — and an owner whose first render threw renders no more.
   "first callback boundary": "errors 63 | after  | next  | fixed  | heard 0",

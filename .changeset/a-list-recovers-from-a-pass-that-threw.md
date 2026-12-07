@@ -5,16 +5,13 @@
 A list holds what it shows after a pass that threw and two items under one identity, and refuses a pass inside its own
 
 - A pass in which a row throws — in its callback, or after it: a diagnostic, or the key written onto its
-  element — never reaches the page. The row that threw shows what it showed, listens to what it read, and
-  runs again once that moves, so an owner rendering the list from its `@catchError` settles after one error —
-  a list whose callback stays the same function and that has finished a pass before.
-  - Over the array the list had, the pass goes on past a row that threw, and throws the first error once it
-    ends. The next render draws every other row, and each row that threw shows what it showed.
-  - Over a new array, the list shows the rows it had, and the rows the pass made are let go. Handed that array
-    again, it shows them still, drawn again while one of them has a change to show — a value it read moved with
-    the array; it builds the array once something it holds moves — what the row that threw read among it — or
-    when another array or callback comes. A row the pass built for an object carrying
-    another object's identity goes back to the object the page shows in it.
+  element — goes on past that row, over the array the list had and over a new one alike, and throws the first
+  error once it ends. That pass never reaches the page; the next render draws every row of its array but the
+  ones that threw. A row that threw shows what it showed — nothing, if it is new to the list — listens to what
+  it read, and runs again once that moves, so an owner rendering the list from its `@catchError` settles after
+  one error — a list whose callback stays the same function and that has finished a pass before. When a refetched
+  object throws as the list reads it to find its row, the list carries no identity onto that array: each new
+  object gets a row of its own, and the error is thrown once the pass ends.
 - `each` given as `undefined` or `null`, or any other value that is not an array and is falsy, is a list of
   no items: its rows are let go, and nothing is held for them.
 - A list built while it is being built throws `[RMD066]`, in every build. That pass is the renders run

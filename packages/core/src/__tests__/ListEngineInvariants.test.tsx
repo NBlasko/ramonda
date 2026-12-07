@@ -6,20 +6,20 @@ import { Component, bootstrap, catchError, list, state, unmount } from "../index
 import { flushSync } from "../testing";
 
 /**
- * What a list holds after every pass that finished, whatever came before it: edits, copies, an item held
- * twice, a pass whose callback threw, a pass that threw after a callback finished, the same array handed back,
- * no array at all, a row whose signal moved, and a row callback that builds the same list again — which throws
- * (RMD066), and so is a pass that threw too.
+ * What a list holds after every pass, whatever came before it: edits, copies, an item held twice, a pass whose
+ * callback threw, a pass that threw after a callback finished, the same array handed back, no array at all, a
+ * row whose signal moved, and a row callback that builds the same list again — which throws (RMD066), and so
+ * is a pass that threw too.
  *
- * - It shows the array it was handed: a row for every item, in order.
- * - `ids` holds the items it shows, and nothing else.
- * - Every row it shows listens to what its callback read, once; nothing else listens — no row of an
- *   earlier pass, or of a pass that threw.
- * - Rows without a key of their own have keys no two of them share.
+ * - Every position of the array it was handed has a row, which holds the item there.
+ * - `ids` holds the items of that array, and nothing else.
+ * - It draws every row but an empty one, in order; only a row whose item threw is empty.
+ * - Every row listens to what its callback read; nothing else listens — no row of an earlier pass. Only a row
+ *   whose item threw listens to more: what it read for the item it showed before.
+ * - No two rows share a key.
  *
- * After a pass that threw, the rows of the last pass that finished — the ones the page shows — each hold the
- * item they show and listen to what it read, and no item outside the arrays handed since is listened to. A
- * list disposed from a row callback leaves nothing listening once its pass ends.
+ * A list whose first pass threw, or that was disposed from a row callback, leaves nothing listening once its
+ * pass ends.
  *
  * Seeded, so a failure names the seed and the step that broke it.
  */
@@ -28,9 +28,15 @@ interface Item {
   readonly title: string;
 }
 
+interface Row {
+  item: Item;
+  key?: string;
+  empty: boolean;
+}
+
 interface Engine {
   ids: Map<Item, unknown>;
-  byIndex: ({ item: Item; key?: string } | undefined)[] | undefined;
+  byIndex: (Row | undefined)[] | undefined;
 }
 
 interface Node {
@@ -41,6 +47,13 @@ interface Node {
 const listening = (signal: State<number>) => {
   const held = signal as unknown as { _listener?: unknown; _listeners?: Map<unknown, unknown> };
   return held._listeners?.size ?? (held._listener === undefined ? 0 : 1);
+};
+
+/** Who listens to a signal: a row's listener is the row itself. */
+const listenersOf = (signal: State<number>): unknown[] => {
+  const held = signal as unknown as { _listener?: unknown; _listeners?: Map<unknown, unknown> };
+  if (held._listeners !== undefined) return [...held._listeners.values()];
+  return held._listener === undefined ? [] : [held._listener];
 };
 
 function random(seed: number) {
@@ -65,6 +78,8 @@ function run(seed: number): string | undefined {
     return signal;
   };
   let boom: Item | undefined;
+  /** Every item whose callback threw, or after whose callback the pass threw, in this run. */
+  const threw = new Set<Item>();
   /** Its callback finishes, and the key written onto its element after it throws. */
   let late: Item | undefined;
   /** Its callback unmounts the list. */
@@ -80,26 +95,33 @@ function run(seed: number): string | undefined {
       const inner = nest.each;
       nest = undefined;
       lastInner = inner;
-      engine.build({ each: inner, builder }, host, undefined);
+      try {
+        engine.build({ each: inner, builder }, host, undefined);
+      } catch (error) {
+        threw.add(item);
+        throw error;
+      }
     }
-    if (item === boom) throw new Error("boom");
+    if (item === boom) {
+      threw.add(item);
+      throw new Error("boom");
+    }
     if (item === doom) {
       doom = undefined;
       disposed = true;
       engine.dispose();
     }
     const vnode = keyed ? <li key={item.id}>{item.title}</li> : <li>{item.title}</li>;
-    if (item === late) Object.freeze((vnode as unknown as { attributes: object }).attributes);
+    if (item === late) {
+      threw.add(item);
+      Object.freeze((vnode as unknown as { attributes: object }).attributes);
+    }
     return vnode;
   };
   let lastInner: Item[] | undefined;
+  /** The node of the last pass that finished, and its array. */
   let last: Node | undefined;
-  let lastShown: Item[] = [];
-  /** The array of the last pass that finished, and the one a pass threw on since. */
   let lastEach: Item[] | undefined;
-  let threwOn: Item[] | undefined;
-  /** The items of every array a pass threw on since the last that finished. */
-  const tried = new Set<Item>();
   let each: Item[] | undefined = Array.from({ length: 1 + Math.floor(next() * 5) }, fresh);
   const pick = (from: Item[]) => from[Math.floor(next() * from.length)];
 
@@ -185,64 +207,63 @@ function run(seed: number): string | undefined {
       const heard = [shared, ...own.values()].filter((signal) => listening(signal) > 0).length;
       return heard === 0 ? undefined : `${where}: disposed, and ${heard} signals still listened to`;
     }
-    const items = node?.rows.map((row) => row.item);
-    const hadRows =
-      node !== undefined &&
-      each === threwOn &&
-      (items as Item[]).length === lastShown.length &&
-      (items as Item[]).every((item, i) => item === lastShown[i]);
-    if (node === undefined || (hadRows && each !== lastEach)) {
-      // Threw, or handed the array it threw on again: the rows it had, drawn again while one of them was dirty.
-      if (node === undefined) threwOn = each;
-      else last = node;
-      for (const item of shown) tried.add(item);
-      if (last === undefined) continue;
-      const rows = last.rows;
-      if (rows.some((row, i) => row.item !== lastShown[i]))
-        return `${where}: threw, and a shown row holds another item`;
-      if (listening(shared) < new Set(rows).size) return `${where}: threw, and a shown row stopped listening`;
-      for (const [item, signal] of own) {
-        const showing = new Set(rows.filter((row) => row.item === item)).size;
-        if (listening(signal) < showing) return `${where}: threw, and item ${item.id}'s row stopped listening`;
-        if (showing === 0 && !tried.has(item) && listening(signal) > 0) {
-          return `${where}: threw, and item ${item.id}, in no array since, is listened to`;
-        }
-      }
+    const signals = [shared, ...own.values()];
+    if (node === undefined && last === undefined) {
+      // Its first pass threw: its caller drops it.
+      const heard = signals.filter((signal) => listening(signal) > 0).length;
+      if (heard > 0) return `${where}: its first pass threw, and ${heard} signals are still listened to`;
       continue;
     }
-    if (node === last && each !== lastEach) return `${where}: shows the rows it had for another array`;
-    last = node;
-    lastShown = shown;
-    lastEach = each;
-    threwOn = undefined;
-    tried.clear();
+    if (node !== undefined) {
+      if (node === last && each !== lastEach) return `${where}: shows the rows it had for another array`;
+      last = node;
+      lastEach = each;
+    }
+    const state = node === undefined ? `${where}, threw` : where;
 
     const maps = engine as unknown as Engine;
-    const rowItems = items as Item[];
-    if (rowItems.length !== shown.length || rowItems.some((item, i) => item !== shown[i])) {
-      return `${where}: shows ${rowItems.length} rows for ${shown.length} items`;
+    const rows = maps.byIndex ?? [];
+    if (rows.length !== shown.length || rows.some((row, i) => row === undefined || row.item !== shown[i])) {
+      return `${state}: holds ${rows.length} rows for ${shown.length} items, or a row of another item`;
     }
     const held = new Set(maps.ids.keys());
     if (held.size !== new Set(shown).size || shown.some((item) => !held.has(item))) {
-      return `${where}: ids holds ${held.size} items for ${new Set(shown).size}`;
+      return `${state}: ids holds ${held.size} items for ${new Set(shown).size}`;
     }
-    const rows = new Set(node.rows);
-    if (listening(shared) !== rows.size) return `${where}: ${listening(shared)} rows listen, ${rows.size} shown`;
-    for (const [item, signal] of own) {
-      const expected = new Set(node.rows.filter((row) => row.item === item)).size;
-      if (listening(signal) !== expected) {
-        return `${where}: item ${item.id} has ${listening(signal)} listening for ${expected} rows`;
+    const current = new Set(rows as Row[]);
+    const keys = [...current].map((row) => row.key);
+    if (new Set(keys).size !== keys.length) return `${state}: two rows share a key`;
+    for (const row of current) {
+      if (row.empty && !threw.has(row.item)) return `${state}: item ${row.item.id}'s row is empty, and never threw`;
+    }
+    if (node !== undefined) {
+      const drawn = (rows as Row[]).filter((row) => !row.empty);
+      if (node.rows.length !== drawn.length || node.rows.some((row, i) => row !== drawn[i])) {
+        return `${state}: draws ${node.rows.length} rows for ${drawn.length}`;
       }
     }
-    if (!keyed) {
-      const keys = node.rows.map((row) => row.key);
-      if (new Set(keys).size !== keys.length) return `${where}: two rows share a key`;
+    for (const signal of signals) {
+      if (listenersOf(signal).some((listener) => !current.has(listener as Row))) {
+        return `${state}: a row it does not hold listens`;
+      }
+    }
+    for (const row of current) {
+      if (!listenersOf(shared).includes(row)) return `${state}: item ${row.item.id}'s row stopped listening`;
+      if (!listenersOf(signalOf(row.item)).includes(row)) {
+        return `${state}: item ${row.item.id}'s row stopped listening to its value`;
+      }
+      if (threw.has(row.item)) continue;
+      for (const [item, signal] of own) {
+        if (item !== row.item && listenersOf(signal).includes(row)) {
+          return `${state}: item ${row.item.id}'s row listens to item ${item.id}'s value`;
+        }
+      }
     }
   }
   return undefined;
 }
 
-describe("a list after every pass that finished", () => {
+describe("a list after every pass", () => {
   beforeEach(() => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -265,7 +286,7 @@ describe("a list after a pass that threw", () => {
   const make = (id: number): Item => ({ id, title: `t${id}` });
   const items = (node: unknown) => (node as Node).rows.map((row) => row.item);
 
-  test("handed the array it threw on again, shows the rows it had until what the row that threw read moves", () => {
+  test("handed the array it threw on again, draws every row but the one that threw until what it read moves", () => {
     const fixed = new State(0);
     const [a, b, c] = [make(1), make(2), make(3)];
     const engine = new ListEngine<Item>();
@@ -278,21 +299,21 @@ describe("a list after a pass that threw", () => {
     engine.build({ each: [a], builder }, host, undefined);
     const each = [a, b, c];
     expect(() => engine.build({ each, builder }, host, undefined)).toThrow("boom");
-    // As an owner rendering the list from its `@catchError` renders it: the pass would throw where it threw.
+    // As an owner rendering the list from its `@catchError` renders it: `c` is new, and shows nothing.
     const again = items(engine.build({ each, builder }, host, undefined));
     boom = undefined;
     fixed.set(1);
     expect({ again, moved: items(engine.build({ each, builder }, host, undefined)) }).toEqual({
-      again: [a],
+      again: [a, b],
       moved: each,
     });
   });
 
-  test("builds every row with the callback it threw on once what the row that threw read moves", () => {
+  test("draws the other rows with the callback it threw on, and the row that threw once what it read moves", () => {
     const [a, b, c] = [make(1), make(2), make(3)];
     const engine = new ListEngine<Item>();
     const each = [a, b, c];
-    engine.build({ each, builder: (item: Item) => <li>a:{item.title}</li> }, host, undefined);
+    const first = engine.build({ each, builder: (item: Item) => <li>a:{item.title}</li> }, host, undefined);
     const fixed = new State(0);
     let boom: Item | undefined = b;
     const built: Item[] = [];
@@ -303,17 +324,17 @@ describe("a list after a pass that threw", () => {
       return <li>b:{item.title}</li>;
     };
     expect(() => engine.build({ each, builder: next }, host, undefined)).toThrow("boom");
-    built.length = 0;
-    engine.build({ each, builder: next }, host, undefined);
-    const again = [...built];
+    const again = engine.build({ each, builder: next }, host, undefined);
+    // `b` shows what the first callback drew; the others what this one did.
+    const shows = again.vnodes.map((vnode) => (vnode === first.vnodes[1] ? "old" : "new"));
     boom = undefined;
     built.length = 0;
     fixed.set(1);
     engine.build({ each, builder: next }, host, undefined);
-    expect({ again, built }).toEqual({ again: [], built: each });
+    expect({ shows, built }).toEqual({ shows: ["new", "old", "new"], built: [b] });
   });
 
-  test("leaves no row of it listening but the one that threw", () => {
+  test("leaves every row of its array listening, the one that threw too", () => {
     const signal = new State(0);
     const [a, b, c] = [make(1), make(2), make(3)];
     const engine = new ListEngine<Item>();
@@ -324,8 +345,8 @@ describe("a list after a pass that threw", () => {
     };
     engine.build({ each: [a], builder }, host, undefined);
     expect(() => engine.build({ each: [a, b, c], builder }, host, undefined)).toThrow("boom");
-    // `a`'s row, and `c`'s: what it read moving brings the next pass.
-    expect(listening(signal)).toBe(2);
+    // `c`'s among them: what it read moving brings the next pass.
+    expect(listening(signal)).toBe(3);
   });
 
   test("runs a row that threw on an item new to it again, though nothing it read moved", () => {
@@ -447,7 +468,7 @@ describe("an object shown in two lists", () => {
 });
 
 describe("a refetch after a pass that threw", () => {
-  test("is matched against the array the page shows, and keeps its rows", () => {
+  test("is matched against the array of that pass, and keeps its rows", () => {
     const host = { reBuild() {}, name: "Table" };
     const x = { id: 1, title: "x" };
     const n = { id: 9, title: "n" };
@@ -458,16 +479,17 @@ describe("a refetch after a pass that threw", () => {
     const engine = new ListEngine<Item>();
     engine.build({ each: [x], builder }, host, undefined);
     const row = (engine as unknown as { byIndex: unknown[] }).byIndex[0];
-    // Shares no field with `x`, so nothing is carried from `x` onto it.
-    expect(() => engine.build({ each: [n], builder }, host, undefined)).toThrow("boom");
-    // `x` fetched again: an equal object, matched with `x` on the page, not with `n`.
-    const node = engine.build({ each: [{ ...x }], builder }, host, undefined) as unknown as Node;
-    expect(node.rows[0]).toBe(row);
+    // `x` fetched again, beside a new item that throws: the refetched object takes `x`'s row.
+    const refetched = { ...x };
+    expect(() => engine.build({ each: [refetched, n], builder }, host, undefined)).toThrow("boom");
+    // And again: an equal object, matched with the one that pass held. `n` waits, and throws no more.
+    const node = engine.build({ each: [{ ...refetched }, n], builder }, host, undefined) as unknown as Node;
+    expect(node.rows).toEqual([row]);
   });
 });
 
 describe("a list after a pass over a new array threw", () => {
-  test("takes the whole-list skip again once a pass over the array it had finishes", () => {
+  test("takes the whole-list skip again once a pass finishes", () => {
     const host = { reBuild() {}, name: "Table" };
     const [a, b, c] = [
       { id: 1, title: "a" },
@@ -551,7 +573,7 @@ describe("a pass that throws after a row's callback finished", () => {
 });
 
 describe("a pass that threw after building a row for an object carrying its identity", () => {
-  test("gives the row back to the item the page shows in it", () => {
+  test("leaves the row to that object, listening to what it read", () => {
     const host = { reBuild() {}, name: "Table" };
     const [x, z] = [
       { id: 1, title: "x" },
@@ -570,12 +592,16 @@ describe("a pass that threw after building a row for an object carrying its iden
     // As a refetch in another list that showed `x` leaves it on the object that replaced `x` there.
     stampIdentity(y, identityOf(x) as string);
     expect(() => engine.build({ each: [y, z], builder }, host, undefined)).toThrow("boom");
-    // The page still shows `x` in it, so it holds `x`, and a change to `x` still reaches it.
-    expect(row.item).toBe(x);
-    expect(listening(signals.get(x) as State<number>)).toBe(1);
-    // And `x` keeps it once `y` stands beside it.
+    // The row is `y`'s, as the pass left it, and hears what `y`'s callback read.
+    const heard = () => [x, y].map((item) => listening(signals.get(item) as State<number>));
+    const threw = { item: row.item, heard: heard() };
+    // `y` keeps it once `x` stands beside it, which gets a row of its own.
     const node = engine.build({ each: [y, x], builder }, host, undefined) as unknown as Node;
-    expect(node.rows[1]).toBe(row);
+    expect({ threw, kept: node.rows[0] === row, later: heard() }).toEqual({
+      threw: { item: y, heard: [0, 1] },
+      kept: true,
+      later: [1, 1],
+    });
   });
 });
 
@@ -631,32 +657,37 @@ describe("a list disposed while its pass runs", () => {
   });
 });
 
-describe("a pass that throws before it builds a row", () => {
-  test("marks no row of the pass before it", () => {
+describe("a pass that throws before an item has a row", () => {
+  test("hands that item no row of another position", () => {
     const host = { reBuild() {}, name: "Table" };
     const [a, b] = [
       { id: 1, title: "a" },
       { id: 2, title: "b" },
     ];
-    const built: Item[] = [];
+    const signal = new State(0);
     const builder = (item: Item) => {
-      built.push(item);
+      if (item === b) signal.get();
       return <li>{item.title}</li>;
     };
     const engine = new ListEngine<Item>();
-    const each = [a, b];
-    engine.build({ each, builder }, host, undefined);
-    // A refetch whose object throws as the list reads it, before any row is built.
-    const unreadable = Object.defineProperty({ id: 1 }, "title", {
-      enumerable: true,
+    engine.build({ each: [a, b], builder }, host, undefined);
+    // `b`'s row runs in the next pass, just before the list reads an object that throws as it is read.
+    signal.set(1);
+    const unreadable = new Proxy({} as Item, {
       get() {
         throw new Error("unreadable");
       },
-    }) as Item;
-    expect(() => engine.build({ each: [unreadable], builder }, host, undefined)).toThrow("unreadable");
-    built.length = 0;
-    engine.build({ each, builder }, host, undefined);
-    expect(built).toEqual([]);
+    });
+    const each = [a, b, unreadable];
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("unreadable");
+    const rows = (engine as unknown as Engine).byIndex as (Row | undefined)[];
+    // Handed that array again, it reads that object again.
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("unreadable");
+    const node = engine.build({ each: [a, b], builder }, host, undefined) as unknown as Node;
+    expect({ held: rows.map((row) => row?.item), shown: node.rows.map((row) => row.item) }).toEqual({
+      held: [a, b, undefined],
+      shown: [a, b],
+    });
   });
 });
 
@@ -931,21 +962,25 @@ describe("a row that threw over the array it had", () => {
 
 describe("a list whose pass over a new array threw, once a pass finishes", () => {
   test("holds nothing of the row it made for the item it threw on", () => {
+    const signal = new State(0);
     const host = { reBuild() {}, name: "Table" };
     const [a, c] = [
       { id: 1, title: "a" },
       { id: 3, title: "c" },
     ];
     const builder = (item: Item) => {
-      if (item === c) throw new Error("boom");
+      if (item === c) {
+        signal.get();
+        throw new Error("boom");
+      }
       return <li>{item.title}</li>;
     };
     const engine = new ListEngine<Item>();
     engine.build({ each: [a], builder }, host, undefined);
     expect(() => engine.build({ each: [a, c], builder }, host, undefined)).toThrow("boom");
-    engine.build({ each: [a], builder }, host, undefined);
-    const fields = engine as unknown as { thrown: unknown; waiting: unknown };
-    expect([fields.thrown, fields.waiting]).toEqual([undefined, undefined]);
+    engine.build({ each: [], builder }, host, undefined);
+    const fields = engine as unknown as { thrown: unknown; lastScope: unknown };
+    expect([fields.thrown, fields.lastScope, listening(signal)]).toEqual([undefined, undefined, 0]);
   });
 });
 
@@ -992,7 +1027,7 @@ describe("a pass over the array the list had, whose rows throw twice", () => {
 });
 
 describe("a row the page shows, whose read moved with a new array that threw", () => {
-  test("is drawn on the next render, and then the list shows the rows it had", () => {
+  test("is drawn on the next render, with every row of that array but the one that threw", () => {
     const host = { reBuild() {}, name: "Table" };
     const [a, b, x] = [
       { id: 1, title: "a" },
@@ -1017,7 +1052,7 @@ describe("a row the page shows, whose read moved with a new array that threw", (
     const drawn = engine.build({ each: failed, builder }, host, undefined) as unknown as Node;
     const ran = [...built];
     const again = engine.build({ each: failed, builder }, host, undefined);
-    // What the row that threw read moves: the array it threw on is built.
+    // What the row that threw read moves: it is drawn too.
     fixed.set(1);
     const moved = engine.build({ each: failed, builder }, host, undefined) as unknown as Node;
     expect({
@@ -1164,5 +1199,162 @@ describe("flushSync from a row's callback", () => {
       unmount(container);
       container.remove();
     }
+  });
+});
+
+describe("a list handed a new array on every render, whose new row throws", () => {
+  test("settles under an owner that renders it from its @catchError, and draws its other rows", () => {
+    type Row = { id: number; shown: boolean };
+    const broken = new State(true);
+    const held = { caught: 0, table: undefined as unknown as Table };
+    class Table extends Component {
+      @state rows: Row[] = [
+        { id: 1, shown: true },
+        { id: 2, shown: true },
+        { id: 3, shown: false },
+      ];
+      @state all = false;
+      @state failures = 0;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.table = this;
+      }
+      @catchError caught(): boolean {
+        held.caught++;
+        if (held.caught > 20) return false;
+        this.failures++;
+        return true;
+      }
+      row(row: Row) {
+        if (row.id === 3 && broken.get()) throw new Error("row");
+        return <li>{row.id}</li>;
+      }
+      render() {
+        return (
+          <div>
+            <b>{this.failures}</b>
+            <ul>{list(this.visible(), this.row)}</ul>
+          </div>
+        );
+      }
+      visible() {
+        return this.rows.filter((row) => row.shown || this.all);
+      }
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const shown = () => Array.from(container.querySelectorAll("li"), (li) => li.textContent);
+    bootstrap(<Table />, container);
+    held.table.all = true;
+    flushSync();
+    const threw = { caught: held.caught, shown: shown() };
+    broken.set(false);
+    flushSync();
+    const after = shown();
+    unmount(container);
+    container.remove();
+    expect({ threw, after }).toEqual({ threw: { caught: 1, shown: ["1", "2"] }, after: ["1", "2", "3"] });
+  });
+});
+
+describe("a row a pass over a new array built for an object carrying its identity, whose callback threw", () => {
+  test("is that object's, and runs once what either object's callback read moves", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const x = { id: 1, title: "x" };
+    const y = { ...x, title: "y" };
+    const signals = new Map([x, y].map((item) => [item, new State(0)]));
+    const builder = (item: Item) => {
+      const read = (signals.get(item) as State<number>).get();
+      if (item === y && read === 0) throw new Error("boom");
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [x];
+    engine.build({ each, builder }, host, undefined);
+    const row = (engine as unknown as Engine).byIndex?.[0];
+    stampIdentity(y, identityOf(x) as string);
+    expect(() => engine.build({ each: [y], builder }, host, undefined)).toThrow("boom");
+    const waits = engine.build({ each: [y], builder }, host, undefined) as unknown as Node;
+    (signals.get(y) as State<number>).set(1);
+    const ran = engine.build({ each: [y], builder }, host, undefined) as unknown as Node;
+    expect({
+      waits: waits.rows[0] === row && row?.item === y,
+      heard: listening(signals.get(x) as State<number>),
+      ran: ran.rows[0] === row,
+    }).toEqual({ waits: true, heard: 0, ran: true });
+  });
+});
+
+describe("a row that produced nothing, in a pass over a new array that threw", () => {
+  test("comes back once what it read moves", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [a, b, x] = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+      { id: 9, title: "x" },
+    ];
+    const open = new State(false);
+    const builder = (item: Item) => {
+      if (item === a && !open.get()) return null as unknown as JSX.Element;
+      if (item === x) throw new Error("x");
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [a, b], builder }, host, undefined);
+    expect(() => engine.build({ each: [a, b, x], builder }, host, undefined)).toThrow("x");
+    open.set(true);
+    const node = engine.build({ each: [a, b, x], builder }, host, undefined) as unknown as Node;
+    expect(node.rows.map((row) => row.item)).toEqual([a, b]);
+  });
+});
+
+describe("an array changed in place, whose new item throws", () => {
+  test("draws its other rows on the next pass", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [a, b, x] = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+      { id: 9, title: "x" },
+    ];
+    const signal = new State(0);
+    const builder = (item: Item) => {
+      if (item === a) signal.get();
+      if (item === x) throw new Error("x");
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [a, b];
+    engine.build({ each, builder }, host, undefined);
+    // RMD005: the array the list holds, pushed onto, and a row's read moved.
+    each.push(x);
+    signal.set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("x");
+    const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
+    expect(node.rows.map((row) => row.item)).toEqual([a, b]);
+  });
+});
+
+describe("a refetch holding an object that throws as the list reads it to find its row", () => {
+  test("reads it once in the pass, and gives every object of the array a row", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const shown = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const builder = (item: Item) => <li>{item.id}</li>;
+    const engine = new ListEngine<Item>();
+    engine.build({ each: shown, builder }, host, undefined);
+    let reads = 0;
+    const unreadable = Object.defineProperty({ id: 3 }, "title", {
+      enumerable: true,
+      get() {
+        reads++;
+        throw new Error("unreadable");
+      },
+    }) as Item;
+    const fetched = [...shown.map((item) => ({ ...item })), unreadable];
+    expect(() => engine.build({ each: fetched, builder }, host, undefined)).toThrow("unreadable");
+    const held = ((engine as unknown as Engine).byIndex as (Row | undefined)[]).map((row) => row?.item);
+    expect({ reads, held }).toEqual({ reads: 1, held: fetched });
   });
 });

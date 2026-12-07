@@ -653,18 +653,19 @@ describe("a pass that throws part-way", () => {
   test("leaves an item held twice to the maps, and on the list", () => {
     const x = make(1, "x");
     const y = make(2, "y");
-    let boom = false;
+    // Read by the row that throws: its moving runs that row again.
+    const boom = new State(false);
     const engine = new ListEngine<Item>();
     const host = { reBuild() {}, name: "Table" };
     const builder = (item: Item) => {
-      if (boom && item === y) throw new Error("boom");
+      if (boom.get() && item === y) throw new Error("boom");
       return <li>{item.title}</li>;
     };
     const ids = () => (engine as unknown as Engine).ids;
     engine.build({ each: [x, x], builder }, host, undefined);
-    boom = true;
+    boom.set(true);
     expect(() => engine.build({ each: [x, x, y], builder }, host, undefined)).toThrow("boom");
-    boom = false;
+    boom.set(false);
     const node = engine.build({ each: [x, y], builder }, host, undefined) as unknown as { vnodes: unknown[] };
     expect({ rows: node.vnodes.length, holdsX: ids().has(x), holdsY: ids().has(y) }).toEqual({
       rows: 2,
