@@ -38,7 +38,13 @@ export class SlotsPage extends Component {
    * `plainRows` changes, which is what comparison needs.
    */
   @compute get plainSlots() {
-    return { body: this.plainRows.map((label) => <li className="chip">{label}</li>) };
+    return {
+      body: this.plainRows.map((label) => (
+        <li key={label} className="chip">
+          {label}
+        </li>
+      )),
+    };
   }
 
   // Case 5: text as a slot, and the panel's own chrome around it.

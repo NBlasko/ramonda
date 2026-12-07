@@ -33,11 +33,19 @@ describe("a core decorator imported under another name", () => {
       "Plain",
       "Aliased",
       "ThroughABarrel",
+      "ThroughABarrelNamespace",
+      "ThroughANamedNamespace",
+      "ThroughALocalNamespace",
+      "ExtendsThroughANamespace",
     ]);
     expect(findings["state-written-while-rendering"].map((issue) => issue.component)).toEqual([
       "Plain",
       "Aliased",
       "ThroughABarrel",
+      "ThroughABarrelNamespace",
+      "ThroughANamedNamespace",
+      "ThroughALocalNamespace",
+      "ExtendsThroughANamespace",
     ]);
   });
 
@@ -56,6 +64,23 @@ describe("a core decorator imported under another name", () => {
     expect(found).toContain("ThroughABarrel");
   });
 
+  /**
+   * A lifecycle decorator through a star barrel, by name or through its namespace. `lifecycle-env`
+   * kept its own lookup, without the step that answers a star re-export, so every rule asking when a
+   * member runs — `unguarded-async-lifecycle`, `field-set-by-an-event`, `client-only-request-read`,
+   * `decorator-that-adds-nothing` — went quiet on both.
+   */
+  test("a lifecycle decorator through a barrel is core's too", () => {
+    const found = run().findings["unguarded-async-lifecycle"].map((issue) => issue.component);
+    expect(found).toEqual(["LoadsDirectly", "LoadsThroughABarrel", "LoadsThroughABarrelNamespace"]);
+  });
+
+  /** A core FUNCTION the same three ways: `list` by name, through a star barrel, and `ui.list`. */
+  test("core's list through a barrel is core's list", () => {
+    const found = run().findings["fresh-array-to-list"].map((issue) => issue.component);
+    expect(found).toEqual(["ListsDirectly", "ListsThroughABarrel", "ListsThroughABarrelNamespace"]);
+  });
+
   /** The two are the same component written twice, so they earn the same findings. */
   test("the aliased component is judged on every rule the plain one is", () => {
     const everything = Object.entries(run().findings).flatMap(([id, issues]) =>
@@ -67,6 +92,15 @@ describe("a core decorator imported under another name", () => {
     }
     expect(everything.filter((one) => one.endsWith(":Aliased"))).toHaveLength(2);
     expect(everything.filter((one) => one.endsWith(":ThroughABarrel"))).toHaveLength(2);
+    // `import * as ui from "./barrel"` — a namespace of the app's own module, which names core's
+    // export on the property and nowhere else (the gap #19 closed for the router's `Link`).
+    expect(everything.filter((one) => one.endsWith(":ThroughABarrelNamespace"))).toHaveLength(2);
+    expect(everything.filter((one) => one.endsWith(":ThroughANamedNamespace"))).toHaveLength(2);
+    expect(everything.filter((one) => one.endsWith(":ThroughALocalNamespace"))).toHaveLength(2);
+    // `extends ui.Component` — the base, which `core-classes` already answered: the control.
+    expect(everything.filter((one) => one.endsWith(":ExtendsThroughANamespace"))).toHaveLength(2);
+    // The app's own `state`, through a namespace: it is not core's, so there is no `@state` to judge.
+    expect(everything.filter((one) => one.endsWith(":ThroughAnOwnNamespace"))).toEqual([]);
   });
 });
 

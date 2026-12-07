@@ -71,7 +71,7 @@ export const freshArrayToList = {
         if (
           inFunction &&
           ts.isCallExpression(node) &&
-          ts.isIdentifier(node.expression) &&
+          // A name or a namespace's property — `core.list`, `ui.list` — which `importedFromCore` reads.
           importedFromCore(node.expression, resolveLocal, resolveStep, "list")
         ) {
           const items = node.arguments[0];

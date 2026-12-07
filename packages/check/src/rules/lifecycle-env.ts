@@ -1,5 +1,4 @@
 import ts from "typescript";
-import { coreExportName } from "./core-import";
 import type { RuleContext } from "./rule";
 
 /**
@@ -85,8 +84,10 @@ export function coreDecorators(
      * went quiet about the member.
      */
     // `@core.created()` — a namespace import keeps the export's own name on the property, and
-    // `coreExportName` reads that itself. It was patched here first; the copy is gone.
-    const name = coreExportName(expression, context.resolveLocal, context.resolveStep);
+    // `coreName` reads that itself. It was patched here first; the copy is gone. Through
+    // `resolve.coreName`, the one every other rule asks: called here without its last step, a star
+    // re-export — `@created` from an app's own `ui` barrel, or `@ui.created` — was nobody's.
+    const name = context.resolve.coreName(expression);
     if (name !== undefined) found.push({ decorator, name });
   }
   return found;
