@@ -82,6 +82,7 @@ describe("a field set by an event while a commit runs", () => {
       "MountsInABaseWrittenOver",
       "DispatchesAtAnAppsArray",
       "EditsInAStaticField",
+      "ClicksInAFunctionHandedAnother",
     ]) {
       expect(components.has(allowed), allowed).toBe(false);
     }

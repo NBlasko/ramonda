@@ -516,7 +516,38 @@ class EditsInAFieldInitializer extends Component {
   }
 }
 
+/** A `function` handed the component's `this` runs with it, as an arrow would (#11's `bindsThis`). */
+class ClicksInAFunctionHandedThis extends Component {
+  @state on = false;
+  box = createRef<HTMLInputElement>();
+  @mounted
+  start() {
+    [1].forEach(function (this: ClicksInAFunctionHandedThis) {
+      this.box.current?.click(); // REPORT a function handed this
+    }, this);
+  }
+  render() {
+    return <input type="checkbox" aria-label="handed" ref={this.box} checked={this.on} onchange={() => {}} />;
+  }
+}
+
 /* ---- Not reported ---- */
+
+/** A `function` handed another object as its `this`: what it clicks is that object's. */
+class ClicksInAFunctionHandedAnother extends Component {
+  @state on = false;
+  box = createRef<HTMLInputElement>();
+  other = { box: createRef<HTMLInputElement>() };
+  @mounted
+  start() {
+    [1].forEach(function (this: { box: { current: HTMLInputElement | null } }) {
+      this.box.current?.click();
+    }, this.other);
+  }
+  render() {
+    return <input type="checkbox" aria-label="another" ref={this.box} checked={this.on} onchange={() => {}} />;
+  }
+}
 
 /** A kept element that is a button: a click on it edits no field (bug list #20). */
 class ClicksAKeptButton extends Component {

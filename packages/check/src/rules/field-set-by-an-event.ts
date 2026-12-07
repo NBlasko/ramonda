@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { argumentsOf, memberName, positionOf } from "../syntax";
+import { argumentsOf, bindsThis, memberName, positionOf } from "../syntax";
 import { coreElementTag } from "./coreElements";
 import { openingOf, says, trueAttr } from "./element";
 import { unwrap } from "./follow-value";
@@ -809,19 +809,15 @@ function passedOn(value: ts.Node): ts.Node {
 /**
  * Whether `this` here is the component: written in its class, not inside a `function` — whose `this` is
  * whatever calls it, `forEach(function () { … }, other)`, unless the class keeps it in a field as one of
- * its own — nor in an object's method. An arrow keeps the `this` around it.
+ * its own, or the code around it hands it the component's (`forEach(function () { … }, this)`, `.call(this)`)
+ * — nor in an object's method. An arrow keeps the `this` around it. `bindsThis` is the shared answer.
  */
 function isTheComponent(self: ts.Node): boolean {
   for (let at = self.parent; at !== undefined; at = at.parent) {
     if (ts.isClassLike(at)) return true;
     // A `function` kept in a field — `attach = function () { … }` — is called as the class's own method.
-    if (ts.isFunctionDeclaration(at) || (ts.isFunctionExpression(at) && !ts.isPropertyDeclaration(passedOn(at).parent)))
-      return false;
-    if (
-      (ts.isMethodDeclaration(at) || ts.isGetAccessorDeclaration(at) || ts.isSetAccessorDeclaration(at)) &&
-      ts.isObjectLiteralExpression(at.parent)
-    )
-      return false;
+    if (ts.isFunctionExpression(at) && ts.isPropertyDeclaration(passedOn(at).parent)) continue;
+    if (bindsThis(at)) return false;
   }
   return false;
 }
