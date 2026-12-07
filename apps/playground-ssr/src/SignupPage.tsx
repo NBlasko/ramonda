@@ -286,7 +286,7 @@ export class SignupPage extends Component {
             */}
             <ul id="tags">
               {list(f.tags.$.rows, (row) => (
-                <li>
+                <li key={row.id}>
                   <input
                     aria-label={`Tag ${row.index + 1}`}
                     className="tag"
@@ -312,7 +312,7 @@ export class SignupPage extends Component {
             <legend>Contacts — an array of objects</legend>
             <ul>
               {list(f.contacts.$.rows, (row) => (
-                <li className="pair">
+                <li key={row.id} className="pair">
                   <input
                     aria-label={`Contact kind ${row.index + 1}`}
                     name={row.field.kind.$.name}

@@ -16,3 +16,4 @@ export declare function Host(tag: string, props?: unknown): (ctor: unknown) => v
 export declare function bootstrap(vnode: unknown, el: unknown): void;
 export declare function state(value: unknown, context: unknown): void;
 export declare function created(value: unknown, context?: unknown): unknown;
+export declare function list<T>(each: T[], render: (item: T) => unknown): unknown;

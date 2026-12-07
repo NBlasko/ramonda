@@ -157,6 +157,8 @@ function runsItNow(callee: ts.Expression, context: RuleContext): boolean {
   if (ts.isIdentifier(callee))
     return callee.text === "list" || importedFromCore(callee, context.resolveLocal, context.resolveStep, "list");
   if (!ts.isPropertyAccessExpression(callee)) return false;
+  // `core.list`, or `ui.list` through an app's own barrel.
+  if (importedFromCore(callee, context.resolveLocal, context.resolveStep, "list")) return true;
   const name = callee.name.text;
   if (name === "from") return ts.isIdentifier(callee.expression) && callee.expression.text === "Array";
   return RUNS_NOW.has(name);

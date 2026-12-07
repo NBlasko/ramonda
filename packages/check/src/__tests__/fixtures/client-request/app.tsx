@@ -1,3 +1,4 @@
+import * as core from "@ramonda/core";
 import { Component, bootstrap, state } from "@ramonda/core";
 import {
   created,
@@ -17,7 +18,21 @@ const publicRole = requestKey<string>("publicRole", { exposeToClient: true });
 /** Written as `false`, which is a decided answer rather than an unknown one. */
 const secret = requestKey<string>("secret", { exposeToClient: false });
 
+/** Not exposed either, declared through a namespace: `core.requestKey` is the same function. */
+const namespacedUser = core.requestKey<string>("namespacedUser");
+
 declare function track(what: unknown): void;
+
+/** ✗ The same read, of a key declared through `core.requestKey`. */
+export class NamespacedKeyRead extends Component {
+  @onWindow("click")
+  onClick() {
+    track(requestContext().get(namespacedUser));
+  }
+  render() {
+    return <button type="button">click</button>;
+  }
+}
 
 /** ✗ A key that cannot travel, read from an effect-backed listener. */
 export class ListenerRead extends Component {

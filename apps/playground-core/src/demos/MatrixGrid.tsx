@@ -67,13 +67,17 @@ export class MatrixGrid extends Component {
         {/* List #1: column headers */}
         <div className="matrix" style={this.gridStyle}>
           {list(this.cols, (c: Col) => (
-            <div className="mcell head">{c.label}</div>
+            <div key={c.key} className="mcell head">
+              {c.label}
+            </div>
           ))}
         </div>
         {/* List #2: body cells over @compute(rows × cols) */}
         <div className="matrix" style={this.gridStyle}>
           {list(this.grid, (cell: { id: string; value: string }) => (
-            <div className="mcell">{cell.value}</div>
+            <div key={cell.id} className="mcell">
+              {cell.value}
+            </div>
           ))}
         </div>
         <p className="muted small">

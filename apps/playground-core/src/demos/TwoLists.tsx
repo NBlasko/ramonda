@@ -69,7 +69,7 @@ export class TwoLists extends Component {
           </div>
           <ul className="tasks">
             {list(this.todo, (t: Task) => (
-              <li className="task">
+              <li key={t.id} className="task">
                 <span>{t.title}</span>
                 <button onclick={this.finish(t.id)}>done →</button>
               </li>
@@ -80,7 +80,7 @@ export class TwoLists extends Component {
           <h3>Done ({this.done.length})</h3>
           <ul className="tasks">
             {list(this.done, (t: Task) => (
-              <li className="task done">
+              <li key={t.id} className="task done">
                 <button onclick={this.reopen(t.id)}>← undo</button>
                 <span>{t.title}</span>
               </li>

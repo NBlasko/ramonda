@@ -279,8 +279,8 @@ function keyIsExposed(argument: ts.Expression, context: RuleContext): boolean | 
   if (initializer === undefined || !ts.isCallExpression(initializer)) return undefined;
 
   const callee = initializer.expression;
-  // By the name the MODULE exports, so `import { requestKey as key }` and a re-export both reach.
-  if (!ts.isIdentifier(callee)) return undefined;
+  // By the name the MODULE exports, so `import { requestKey as key }`, a re-export and a namespace's
+  // property (`core.requestKey`) all reach.
   if (!importedFromCore(callee, context.resolveLocal, context.resolveStep, "requestKey")) return undefined;
 
   const options = initializer.arguments[1];
@@ -352,15 +352,11 @@ export const clientOnlyRequestRead = {
     const isRequestContextCall = (node: ts.Node): node is ts.CallExpression => {
       if (!ts.isCallExpression(node)) return false;
       const callee = node.expression;
-      const id = ts.isIdentifier(callee) ? callee : ts.isPropertyAccessExpression(callee) ? callee.name : undefined;
-      if (!id) return false;
+      if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return false;
       // The name the MODULE exports it under, not the one this file gave it — see `core-import.ts`.
-      if (ts.isPropertyAccessExpression(callee)) {
-        return (
-          id.text === "requestContext" && importedFromCore(callee.expression, context.resolveLocal, context.resolveStep)
-        );
-      }
-      return importedFromCore(id, context.resolveLocal, context.resolveStep, "requestContext");
+      // A namespace's property too — `core.requestContext()`, or `ui.requestContext()` through an app's
+      // own barrel — which `importedFromCore` reads.
+      return importedFromCore(callee, context.resolveLocal, context.resolveStep, "requestContext");
     };
 
     /**
