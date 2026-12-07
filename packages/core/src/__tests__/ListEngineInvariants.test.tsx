@@ -501,7 +501,7 @@ describe("a list handed something falsy for its array", () => {
 });
 
 describe("a pass that throws after a row's callback finished", () => {
-  test("runs that row again on the next pass", () => {
+  test("shows what that row showed, and runs it again once what it read moves", () => {
     const host = { reBuild() {}, name: "Table" };
     const a = { id: 1, title: "a" };
     const signal = new State(0);
@@ -516,15 +516,23 @@ describe("a pass that throws after a row's callback finished", () => {
       return vnode;
     };
     const engine = new ListEngine<Item>();
-    engine.build({ each: [a], builder }, host, undefined);
+    const each = [a];
+    const first = engine.build({ each, builder }, host, undefined) as unknown as { vnodes: unknown[] };
     frozen = true;
     // What `a`'s row read moved, so its callback runs again, and finishes, in the pass that throws.
     signal.set(1);
-    expect(() => engine.build({ each: [a], builder }, host, undefined)).toThrow();
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow();
     frozen = false;
     built.length = 0;
-    engine.build({ each: [a, { id: 2, title: "b" }], builder }, host, undefined);
-    expect(built).toContain(a);
+    const next = engine.build({ each, builder }, host, undefined) as unknown as { vnodes: unknown[] };
+    const waited = [...built];
+    signal.set(2);
+    engine.build({ each, builder }, host, undefined);
+    expect({ waited, shows: next.vnodes[0] === first.vnodes[0], built }).toEqual({
+      waited: [],
+      shows: true,
+      built: [a],
+    });
   });
 
   test("lets go of a row it made for an item new to the list", () => {
@@ -711,7 +719,8 @@ describe("a row that threw over the array it had, and moved since", () => {
     late = undefined;
     built.length = 0;
     engine.build({ each, builder }, host, undefined);
-    expect(built).toEqual([a, b]);
+    // `a` waits for what it read; `b`, whose row that pass built, is drawn.
+    expect(built).toEqual([b]);
   });
 });
 

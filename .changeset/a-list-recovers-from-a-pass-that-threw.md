@@ -4,7 +4,8 @@
 
 A list holds what it shows after a pass that threw and two items under one identity, and refuses a pass inside its own
 
-- A pass whose row callback throws never reaches the page. The row that threw listens to what it read, and
+- A pass in which a row throws — in its callback, or after it: a diagnostic, or the key written onto its
+  element — never reaches the page. The row that threw shows what it showed, listens to what it read, and
   runs again once that moves, so an owner rendering the list from its `@catchError` settles after one error —
   a list whose callback stays the same function and that has finished a pass before.
   - Over the array the list had, the pass goes on past a row that threw, and throws the first error once it
