@@ -2142,8 +2142,8 @@ class Items extends Component {
 ```
 
 A row's callback runs while its list is being built. The renders run from there would build that
-same list again, inside its own build, so it throws, in every build. `act()` and `fireEvent` from
-`@ramonda/testing-library` run them too.
+same list again, inside its own build, so it throws, in every build. `fireEvent` and a synchronous `act()` from
+`@ramonda/testing-library` run them too, after the event or the callback has run.
 
 Run the renders after the render: in a test, call `flushSync()` after the call that rendered; in an
 app, the updates run on their own, and work that needs the page drawn goes in a handler or

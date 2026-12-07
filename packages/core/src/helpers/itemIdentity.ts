@@ -132,8 +132,15 @@ export function stampIdentity(item: unknown, id: string): void {
  * edited at once — a `.map` adding a cell to each — so every row rebuilt and
  * every cell inside it lost its state. Removing it changed nothing about
  * pagination, which was never carried by the anchors.
+ *
+ * `idAt` answers, for a position of `before`, the id the list gave the row there.
  */
-export function carryIdentity(before: readonly unknown[], next: readonly unknown[], owner = "list"): void {
+export function carryIdentity(
+  before: readonly unknown[],
+  next: readonly unknown[],
+  idAt: (index: number) => string | undefined,
+  owner = "list",
+): void {
   if (before.length === 0 || next.length === 0) return;
 
   /** For each index in `next`, the index in `before` it was paired with. */
@@ -268,10 +275,9 @@ export function carryIdentity(before: readonly unknown[], next: readonly unknown
   for (let i = 0; i < next.length; i++) {
     const from = pairedTo[i];
     if (from === -1) continue;
-    const id = identityOf(before[from]);
-    // Only an identity the engine actually minted travels. An old item that was
-    // never rendered has none, and inventing one here would hand the new item an
-    // id no region knows.
+    // The id the list gave the row at that position — not the one the old object carries, which may name its
+    // row in another list.
+    const id = idAt(from);
     if (id !== undefined && identityOf(next[i]) === undefined) stampIdentity(next[i], id);
   }
 }

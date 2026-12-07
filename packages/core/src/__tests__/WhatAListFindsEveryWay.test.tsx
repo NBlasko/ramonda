@@ -499,10 +499,8 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
       "text b a a d | rows 2,1,3,4 | created 0 destroyed 0 rendered 0 | listeners 4 ids 3 scopes 4",
     "one replaced by a different entity":
       "text a n5 a d | rows 1,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 3 scopes 4",
-    // Both copies of `a` carry one identity, its first row's — a list writes one only onto an object that carries
-    // none: the first copy takes that row, the second gets one of its own.
     "a refetch of the same data":
-      "text a b a d | rows 1,2,5,4 | created 1 destroyed 1 rendered 4 | listeners 4 ids 4 scopes 4",
+      "text a b a d | rows 1,2,3,4 | created 0 destroyed 0 rendered 4 | listeners 4 ids 4 scopes 4",
     "a page of other entities": "text n6 n7 | rows 5,6 | created 2 destroyed 4 rendered 2 | listeners 2 ids 2 scopes 2",
     emptied: "text  | rows  | created 0 destroyed 4 rendered 0 | listeners 0 ids 0 scopes 0",
     "a copy of the first added at the end":
@@ -511,19 +509,13 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
     "the first removed in place":
       "text b a d | rows 2,1,4 | created 0 destroyed 1 rendered 0 | listeners 3 ids 3 scopes 3",
     "a refetch, then the first removed":
-      "text b a d | rows 2,5,4 | created 1 destroyed 2 rendered 4 | listeners 3 ids 3 scopes 3",
-    // Both copies of `a` carry one identity, its first row's — a list writes one only onto an object that carries
-    // none: the first copy takes that row, the second gets one of its own.
+      "text b a d | rows 2,3,4 | created 0 destroyed 1 rendered 4 | listeners 3 ids 3 scopes 3",
     "a refetch, then reversed":
-      "text d a b a | rows 4,5,2,1 | created 1 destroyed 1 rendered 4 | listeners 4 ids 4 scopes 4",
-    // Both copies of `a` carry one identity, its first row's — a list writes one only onto an object that carries
-    // none: the first copy takes that row, the second gets one of its own.
+      "text d a b a | rows 4,3,2,1 | created 0 destroyed 0 rendered 4 | listeners 4 ids 4 scopes 4",
     "a refetch, then the first put in once more at the end":
-      "text a b a d a | rows 1,2,5,4,6 | created 2 destroyed 1 rendered 5 | listeners 5 ids 4 scopes 5",
-    // Both copies of `a` carry one identity, its first row's — a list writes one only onto an object that carries
-    // none: the first copy takes that row, the second gets one of its own.
+      "text a b a d a | rows 1,2,3,4,5 | created 1 destroyed 0 rendered 5 | listeners 5 ids 4 scopes 5",
     "a refetch, then the third put in front":
-      "text a a b a d | rows 5,1,2,6,4 | created 2 destroyed 1 rendered 5 | listeners 5 ids 4 scopes 5",
+      "text a a b a d | rows 3,1,2,5,4 | created 1 destroyed 0 rendered 5 | listeners 5 ids 4 scopes 5",
     "a nested list changed in one row":
       "text at b a d | rows 5,2,1,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 4 scopes 4",
   },

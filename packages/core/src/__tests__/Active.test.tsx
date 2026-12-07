@@ -2167,19 +2167,23 @@ describe("Active", () => {
     test.each([
       ["asks", true],
       ["compares", false],
-    ])("an unreadable value and an owner that renders for its own reasons settle after one error (%s)", (_, asks) => {
-      const { held, Table } = countingTable(asks);
-      mount(<Table />);
-      held.caught = 0;
-      held.built = 0;
-      held.table.pick = Object.defineProperty({}, "id", { get: failingRead }) as { id: number };
-      flushSync();
-      // The boundary's own write renders the owner again; no source of the value moved, so no row is built.
-      expect([held.caught, held.built]).toEqual([1, 1]);
-      held.table.other = 1;
-      flushSync();
-      expect([held.caught, held.built]).toEqual([1, 1]);
-    });
+    ])(
+      "an unreadable value and an owner that renders for its own reasons settle after one error a row (%s)",
+      (_, asks) => {
+        const { held, Table } = countingTable(asks);
+        mount(<Table />);
+        held.caught = 0;
+        held.built = 0;
+        held.table.pick = Object.defineProperty({}, "id", { get: failingRead }) as { id: number };
+        flushSync();
+        // Each of the four rows reads it and throws once: the boundary's own write renders the owner again, and the
+        // rows the throw kept from the page run then. No source of the value moved, so no row that threw runs again.
+        expect([held.caught, held.built]).toEqual([4, 4]);
+        held.table.other = 1;
+        flushSync();
+        expect([held.caught, held.built]).toEqual([4, 4]);
+      },
+    );
 
     test.each([
       ["asks", true],
