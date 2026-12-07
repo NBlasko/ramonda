@@ -64,6 +64,23 @@ describe("a core decorator imported under another name", () => {
     expect(found).toContain("ThroughABarrel");
   });
 
+  /**
+   * A lifecycle decorator through a star barrel, by name or through its namespace. `lifecycle-env`
+   * kept its own lookup, without the step that answers a star re-export, so every rule asking when a
+   * member runs — `unguarded-async-lifecycle`, `field-set-by-an-event`, `client-only-request-read`,
+   * `decorator-that-adds-nothing` — went quiet on both.
+   */
+  test("a lifecycle decorator through a barrel is core's too", () => {
+    const found = run().findings["unguarded-async-lifecycle"].map((issue) => issue.component);
+    expect(found).toEqual(["LoadsDirectly", "LoadsThroughABarrel", "LoadsThroughABarrelNamespace"]);
+  });
+
+  /** A core FUNCTION the same three ways: `list` by name, through a star barrel, and `ui.list`. */
+  test("core's list through a barrel is core's list", () => {
+    const found = run().findings["fresh-array-to-list"].map((issue) => issue.component);
+    expect(found).toEqual(["ListsDirectly", "ListsThroughABarrel", "ListsThroughABarrelNamespace"]);
+  });
+
   /** The two are the same component written twice, so they earn the same findings. */
   test("the aliased component is judged on every rule the plain one is", () => {
     const everything = Object.entries(run().findings).flatMap(([id, issues]) =>

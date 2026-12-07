@@ -39,7 +39,11 @@ export function importedFromCore(
   resolveStep?: (node: ts.Node) => ts.Symbol | undefined,
   exportedAs?: string,
 ): boolean {
-  return importedFromPackage(id, "@ramonda/core", resolveLocal, resolveStep, exportedAs);
+  if (importedFromPackage(id, "@ramonda/core", resolveLocal, resolveStep, exportedAs)) return true;
+  // A star re-export — `list` from an app's own `ui` barrel — and a namespace of one, `ui.list`: the
+  // specifier chain ends on core's own declaration, which names no module. `coreExportName` answers
+  // both, so a caller asking for a NAME is told what every decorator rule is told.
+  return exportedAs !== undefined && coreExportName(id, resolveLocal, resolveStep) === exportedAs;
 }
 
 /**
@@ -130,7 +134,7 @@ function declaredInsideCore(symbol: ts.Symbol | undefined): string | undefined {
   for (const declaration of symbol?.declarations ?? []) {
     // A `.d.ts` inside core's package IS core — this is a question about identity, not about a body
     // to walk, and a published package is exactly where a star re-export lands.
-    if (!packageIsCore(declaration.getSourceFile().fileName)) continue;
+    if (!fileIsCore(declaration.getSourceFile())) continue;
 
     const named = (declaration as { name?: ts.Node }).name;
     if (named !== undefined && ts.isIdentifier(named)) return named.text;
@@ -139,15 +143,28 @@ function declaredInsideCore(symbol: ts.Symbol | undefined): string | undefined {
 }
 
 /**
+ * `packageIsCore`, kept per `SourceFile` — which dies with its program, so no answer outlives the run
+ * it was read in. Needed since `importedFromCore` asks this on every call it is shown that is not
+ * core's by its specifier chain: uncached, that was a `package.json` read per call expression, and
+ * `apps/docs` went from 4.43 s to 4.79 s.
+ */
+const coreFiles = new WeakMap<ts.SourceFile, boolean>();
+function fileIsCore(file: ts.SourceFile): boolean {
+  let answer = coreFiles.get(file);
+  if (answer === undefined) {
+    answer = packageIsCore(file.fileName);
+    coreFiles.set(file, answer);
+  }
+  return answer;
+}
+
+/**
  * Whether a file belongs to the package called `@ramonda/core`.
  *
- * NOT cached, and that is a measurement rather than an oversight. A cache keyed on the directory
- * path never invalidates — unlike `row-callback.ts`'s `WeakMap`, which hangs on a `SourceFile` and
- * dies with the program — so it would carry one run's answer into the next for as long as the
- * process lives. Weighed against that: with the cache `apps/docs` runs in 1.26 s and
- * `packages/core` in 0.68 s; without it, 1.28 s and 0.71 s. Inside the noise, because this is
- * reached only where the specifier chain has already failed, which is core's own source and a star
- * re-export and nothing else.
+ * Not cached by directory: a cache keyed on a path never invalidates, so it would carry one run's
+ * answer into the next for as long as the process lives. It is cached per `SourceFile` instead, in
+ * `fileIsCore`, which dies with the program. Uncached was inside the noise while only core's own
+ * source and a star re-export reached here; once `importedFromCore` asked on every miss, it was not.
  */
 function packageIsCore(fileName: string): boolean {
   const root = packageRootOf(fileName);
@@ -179,7 +196,9 @@ function nameAtCore(
     const deeper = named === undefined ? undefined : nameAtCore(resolveStep(named), resolveStep, hop + 1);
     if (deeper !== undefined) return deeper;
   }
-  return undefined;
+  // A declaration rather than a specifier — what `export *` hands on, and what a namespace's property
+  // names: core's own, if it lives in core's package.
+  return declaredInsideCore(symbol);
 }
 
 /**

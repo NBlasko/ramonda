@@ -1,3 +1,4 @@
+import * as core from "@ramonda/core";
 import { bootstrap, Component, Head, Head as PageHead } from "@ramonda/core";
 import { OwnHead } from "./own-head";
 import { PAGE_HEAD, ROBOTS } from "./meta";
@@ -10,6 +11,17 @@ export class ThroughAnAlias extends Component {
   }));
   render() {
     return <p>aliased</p>;
+  }
+}
+
+/** ✗ Through a namespace: `core.Head` names the framework's `Head` on the property. */
+export class ThroughANamespace extends Component {
+  head = this.use(core.Head, () => ({
+    description: "the shorthand",
+    meta: [{ name: "description", content: "the list" }],
+  }));
+  render() {
+    return <p>namespaced</p>;
   }
 }
 

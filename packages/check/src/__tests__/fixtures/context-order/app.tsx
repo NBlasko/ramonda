@@ -237,3 +237,18 @@ export class App extends Component {
 }
 
 bootstrap(<App />, null);
+
+// Written last, so that no line above it moves: two tests name lines in this file.
+import * as core from "@ramonda/core";
+
+/** A pair built through `core.createContext`, a namespace's property, is a pair too. */
+const [NsProvider, NsConsumer] = core.createContext({ n: 0 }, { label: "Namespaced" });
+
+/** ✗ The consumer resolves before this component's own provider exists. */
+export class NamespacedPair extends Component {
+  reads = this.use(NsConsumer);
+  writes = this.use(NsProvider, () => ({ n: 1 }));
+  render() {
+    return <p>namespaced pair</p>;
+  }
+}

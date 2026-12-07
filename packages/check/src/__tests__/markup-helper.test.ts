@@ -28,6 +28,8 @@ describe("a markup helper built inside render()", () => {
       "Immediately: cell",
       "OtherRunners: cell",
       "OtherRunners: tag",
+      // `core.list` — a namespace's property, which only a name was asked about before.
+      "OtherRunners: mark",
     ]);
   });
 
@@ -43,6 +45,6 @@ describe("a markup helper built inside render()", () => {
   });
 
   test("each is placed at its own declaration", () => {
-    expect(found().map((issue) => issue.line)).toEqual([9, 24, 28, 46, 114, 160, 174, 178]);
+    expect(found().map((issue) => issue.line)).toEqual([9, 24, 28, 46, 114, 160, 174, 178, 182]);
   });
 });

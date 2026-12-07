@@ -1,11 +1,11 @@
-import { Component, bootstrap, created, state } from "@ramonda/core";
+import { Component, bootstrap, created, list, state } from "@ramonda/core";
 import { created as onCreate, state as reactive } from "@ramonda/core";
 import * as ui from "./barrel";
 import * as named from "./named";
 import * as own from "./own";
 
 const kit = ui;
-import { state as barrelState } from "./barrel";
+import { created as barrelCreated, list as barrelList, state as barrelState } from "./barrel";
 
 /** Written the ordinary way — every rule here reports something. */
 class Plain extends Component {
@@ -177,3 +177,83 @@ bootstrap(<ThroughANamedNamespace />, null);
 bootstrap(<ThroughAnOwnNamespace />, null);
 bootstrap(<ThroughALocalNamespace />, null);
 bootstrap(<ExtendsThroughANamespace />, null);
+
+/**
+ * A lifecycle decorator, three ways: `lifecycle-env` looks a decorator up by core's name for the rules
+ * that ask WHEN a member runs, and asked without the step that answers a star re-export.
+ */
+declare function load(): Promise<void>;
+class LoadsDirectly extends Component {
+  @created
+  async start() {
+    await load();
+  }
+  render() {
+    return <div />;
+  }
+}
+class LoadsThroughABarrel extends Component {
+  @barrelCreated
+  async start() {
+    await load();
+  }
+  render() {
+    return <div />;
+  }
+}
+class LoadsThroughABarrelNamespace extends Component {
+  @ui.created
+  async start() {
+    await load();
+  }
+  render() {
+    return <div />;
+  }
+}
+bootstrap(<LoadsDirectly />, null);
+bootstrap(<LoadsThroughABarrel />, null);
+bootstrap(<LoadsThroughABarrelNamespace />, null);
+
+/**
+ * `list` three ways, asked through `importedFromCore` — the identity question for a FUNCTION, which
+ * stopped at a star re-export as the decorator one did, and was asked of a plain name only.
+ */
+class ListsDirectly extends Component {
+  @state items: string[] = [];
+  render() {
+    return (
+      <ul>
+        {list(this.items.filter(Boolean), (x) => (
+          <li key={x}>{x}</li>
+        ))}
+      </ul>
+    );
+  }
+}
+class ListsThroughABarrel extends Component {
+  @barrelState items: string[] = [];
+  render() {
+    return (
+      <ul>
+        {barrelList(this.items.filter(Boolean), (x) => (
+          <li key={x}>{x}</li>
+        ))}
+      </ul>
+    );
+  }
+}
+class ListsThroughABarrelNamespace extends Component {
+  @ui.state items: string[] = [];
+  render() {
+    return (
+      <ul>
+        {ui.list(this.items.filter(Boolean), (x) => (
+          <li key={x}>{x}</li>
+        ))}
+      </ul>
+    );
+  }
+}
+bootstrap(<ListsDirectly />, null);
+bootstrap(<ListsThroughABarrel />, null);
+bootstrap(<ListsThroughABarrelNamespace />, null);

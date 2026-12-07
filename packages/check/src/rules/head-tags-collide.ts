@@ -307,8 +307,7 @@ export const headTagsCollide = {
         const hook = node.arguments[0];
         // By the name the MODULE exports, so `import { Head as PageHead }` and an app's own module
         // re-exporting it both reach — while an app's OWN hook called `Head` still does not.
-        const isHead =
-          hook !== undefined && ts.isIdentifier(hook) && importedFromCore(hook, resolveLocal, resolveStep, "Head");
+        const isHead = hook !== undefined && importedFromCore(hook, resolveLocal, resolveStep, "Head");
         if (isHead) {
           const options = optionsOf(node.arguments[1], resolve);
           if (options !== undefined) judge(options);

@@ -90,8 +90,8 @@ export function contextHalfOf(name: ts.Expression, context: RuleContext): Contex
   // of its own called that, and reporting it would be reporting the reader's own code.
   // By the name the MODULE exports, so an alias and a re-export both reach — while an app's own
   // function called `createContext` still resolves to itself and is still left alone.
+  // A name or a namespace's property — `core.createContext` — which `importedFromCore` reads.
   const callee = initializer.expression;
-  if (!ts.isIdentifier(callee)) return undefined;
   if (!importedFromCore(callee, context.resolveLocal, context.resolveStep, "createContext")) return undefined;
 
   const index = pattern.elements.indexOf(declaration);

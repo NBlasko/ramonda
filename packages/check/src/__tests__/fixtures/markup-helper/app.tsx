@@ -178,7 +178,14 @@ export class OtherRunners extends Component {
           const tag = (text: string) => <b>{text}</b>;
           return <li>{tag(column)}</li>;
         })}
+        {core.list(COLUMNS, (column) => {
+          const mark = (text: string) => <i>{text}</i>;
+          return <li>{mark(column)}</li>;
+        })}
       </div>
     );
   }
 }
+
+// Written last, so that no line a test names moves: `core.list` is core's `list` too.
+import * as core from "@ramonda/core";

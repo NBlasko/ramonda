@@ -124,20 +124,16 @@ export const lateRequestRead = {
     const isRequestContextCall = (node: ts.Node): node is ts.CallExpression => {
       if (!ts.isCallExpression(node)) return false;
       const callee = node.expression;
-      const id = ts.isIdentifier(callee) ? callee : ts.isPropertyAccessExpression(callee) ? callee.name : undefined;
-      if (!id) return false;
+      if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return false;
       /**
        * The name the MODULE exports it under, not the one this file gave it.
        *
        * `import { requestContext as rc }` and an app's own `ui` module re-exporting it both rename
        * the binding, and testing the LOCAL name before asking about the module went quiet on both.
-       * A namespace call — `core.requestContext()` — keeps its own name on the property, which is
-       * what the second branch reads.
+       * A namespace call — `core.requestContext()`, or `ui.requestContext()` through a barrel — is
+       * read by the same question.
        */
-      if (ts.isPropertyAccessExpression(callee)) {
-        return id.text === "requestContext" && importedFromCore(callee.expression, resolveLocal, resolveStep);
-      }
-      return importedFromCore(id, resolveLocal, resolveStep, "requestContext");
+      return importedFromCore(callee, resolveLocal, resolveStep, "requestContext");
     };
 
     /**

@@ -23,6 +23,8 @@ describe("two head tags that are one tag", () => {
       // Source order, and the three that read through a name are written at the top of the fixture.
       // `ThroughAnAlias` uses `Head as PageHead`: identity is the name the MODULE exports.
       'ThroughAnAlias: name="description"',
+      // And `core.Head`, through a namespace — which only an identifier was asked about before.
+      'ThroughANamespace: name="description"',
       'OptionsAName: name="description"',
       'IdentityAName: name="robots"',
       'TwoOfTheSameName: name="robots"',

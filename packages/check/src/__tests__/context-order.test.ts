@@ -33,6 +33,9 @@ describe("a context consumed above its provider", () => {
       "RenamedBindings: Theme",
       "ProvidesUnderIt: Theme",
       "ConsumerFirstOnTheBase: Theme",
+      // And through `core.createContext` — a namespace's property, which only a name was asked about.
+      // Written last in the fixture, so no line the other tests name moves.
+      "NamespacedPair: Namespaced",
     ]);
   });
 

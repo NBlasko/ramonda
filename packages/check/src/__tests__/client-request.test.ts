@@ -24,6 +24,8 @@ const found = () =>
 describe("a request read that only ever runs in the browser", () => {
   test("every read that can never find a value is reported, with what it read", () => {
     expect(found().map((issue) => `${issue.component}.${issue.member}: ${issue.read}`)).toEqual([
+      // A key declared through `core.requestKey` — only a plain name was asked about before.
+      "NamespacedKeyRead.onClick: requestContext().get(namespacedUser)",
       "ListenerRead.onClick: requestContext().get(currentUser)",
       "CookieInAnInterval.poll: requestContext().cookies.get(…)",
       "CookieHasOnWindow.onResize: requestContext().cookies.has(…)",
