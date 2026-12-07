@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { memberName, positionOf } from "../syntax";
+import { argumentsOf, bindsThis, memberName, positionOf } from "../syntax";
 import { coreElementTag } from "./coreElements";
 import { openingOf, says, trueAttr } from "./element";
 import { unwrap } from "./follow-value";
@@ -27,8 +27,10 @@ import type { Resolver, Rule, RuleContext } from "./rule";
  * there is a value set by an event: what the field should show is state, `this.on = true`.
  *
  * What is an edit: dispatching `input`, `change`, `beforeinput` or a composition event at a field this
- * class renders — held by a ref, or handed to a ref's callback — or at an element a query finds, or a
- * form's `elements` hands, which may be one; a `click` on a checkbox, a radio or a `<label>` of one
+ * class renders — held by a ref, handed to a ref's callback, kept in a field from either, or handed to a
+ * function of the class's — or at an element a query finds, or a form's `elements` hands, which may be
+ * one, an array made of what it found included, `Array.from(…)` or `[...…]`, and each element handed to
+ * a callback of `forEach`, `map`, `filter` and the like; a `click` on a checkbox, a radio or a `<label>` of one
  * that this class renders, by method or as a dispatched event; writing `.value` or `.checked` on a
  * field it renders with that model; `document.execCommand`, which edits the focused field. An event
  * whose type cannot be read is reported as one, and an `<input>` whose `type` cannot be read as a box
@@ -37,9 +39,11 @@ import type { Resolver, Rule, RuleContext } from "./rule";
  * is dispatched at it; and an element the class is handed rather than renders is not read here:
  * `RMD062` reports what reaches it.
  *
- * How far it looks: every method of the class the commit's work calls — its own or one it inherits from
- * a class of the project's; `this.method()`, `super.method()`, through `.call`, `.apply` or
- * `.bind(…)()` — every accessor it reads or writes, and every function written there that runs now — a
+ * How far it looks: the commit's work the class writes and the work it inherits — a base's constructor,
+ * its field initializers and its `@mounted start`, which runs the nearest class's own `start` — and every
+ * method of the class that work calls, its own or one it inherits from a class of the project's;
+ * `this.method()`, `super.method()`, through `.call`, `.apply`, `.bind(…)()` or a `const` holding
+ * `this.method.bind(this)` — every accessor it reads or writes, and every function written there that runs now — a
  * callback to `forEach`, `map` or any call this cannot name as later. One handed to `queueMicrotask`,
  * `setTimeout`, `requestAnimationFrame`, a promise's `then` or `addEventListener` runs after the
  * commit. An `async` method is read whole: whether a statement runs before an `await` or after it
@@ -245,7 +249,7 @@ export const fieldSetByAnEvent = {
       const name = written.text;
       const fn = functionHandedAs(callback);
       if (fn === undefined) continue;
-      const parameter = fn.parameters[0];
+      const parameter = argumentsOf(fn)[0];
       if (parameter !== undefined) callbackOf.set(parameter, [...(callbackOf.get(parameter) ?? []), field]);
       callbackRoots.set(fn, [...(callbackRoots.get(fn) ?? []), `this.${name}`]);
     }
@@ -274,6 +278,12 @@ export const fieldSetByAnEvent = {
           const held = fields.flatMap((field) => refs().get(field) ?? []);
           return held.length === 0 ? undefined : { name: at.text, held: held.reduce(either) };
         }
+        // A parameter of the class's own function: what any call of it hands there (bug list #20).
+        const given = declared !== undefined && ts.isParameter(declared) ? handed().get(declared) : undefined;
+        if (given !== undefined) {
+          const held = given.flatMap((argument) => heldBy(argument, hops + 1)?.held ?? []);
+          return held.length === 0 ? undefined : { name: at.text, held: held.reduce(either) };
+        }
         if (
           declared !== undefined &&
           ts.isVariableDeclaration(declared) &&
@@ -283,6 +293,16 @@ export const fieldSetByAnEvent = {
           return heldBy(declared.initializer, hops + 1);
         }
         return undefined;
+      }
+      // A field the class keeps an element in: `this.el = node` in a ref's callback (bug list #20).
+      if (
+        ts.isPropertyAccessExpression(at) &&
+        at.name.text !== "current" &&
+        at.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        isTheComponent(at.expression)
+      ) {
+        const held = kept().get(fieldKey(at.name, at));
+        return held === undefined ? undefined : { name: `this.${at.name.text}`, held };
       }
       if (!ts.isPropertyAccessExpression(at) || at.name.text !== "current") return undefined;
       const owner = unwrap(at.expression);
@@ -307,6 +327,14 @@ export const fieldSetByAnEvent = {
       if (ts.isIdentifier(at) && hops < 4) {
         const declared = resolve(at)?.declarations?.[0];
         if (declared !== undefined && eachOfAQuery(declared, resolve)) return true;
+        if (
+          declared !== undefined &&
+          ts.isParameter(declared) &&
+          handed()
+            .get(declared)
+            ?.some((argument) => reachesAField(argument, heldBy(argument), hops + 1))
+        )
+          return true;
         return (
           declared !== undefined &&
           ts.isVariableDeclaration(declared) &&
@@ -318,8 +346,121 @@ export const fieldSetByAnEvent = {
       return isAnElementQuery(at, resolve);
     };
 
+    // `this.tick`, and `super.tick`, which names the inherited one: the functions it is looked up among.
+    const functionsNamedBy = (at: ts.PropertyAccessExpression): Functions | undefined =>
+      !isTheComponent(at.expression)
+        ? undefined
+        : ts.isPrivateIdentifier(at.name)
+          ? at.expression.kind === ts.SyntaxKind.ThisKeyword
+            ? privateIn(at)
+            : undefined
+          : at.expression.kind === ts.SyntaxKind.ThisKeyword
+            ? own
+            : at.expression.kind === ts.SyntaxKind.SuperKeyword
+              ? inheritedBy(at)
+              : undefined;
+    /**
+     * The class's function a local `const` holds: `this.go.bind(this)`, bound to the component, or
+     * `this.go` when that is an arrow field, which keeps the component's `this` wherever it is called. A
+     * method taken unbound is called with no `this`, and does not reach the component.
+     */
+    const methodHeldBy = (name: ts.Identifier): ts.Node | undefined => {
+      const declared = resolve(name)?.declarations?.[0];
+      if (
+        declared === undefined ||
+        !ts.isVariableDeclaration(declared) ||
+        declared.initializer === undefined ||
+        (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0
+      )
+        return undefined;
+      const initializer = unwrap(declared.initializer);
+      // `this.go.bind(this)`: what is bound, to the component.
+      const binds =
+        ts.isCallExpression(initializer) &&
+        ts.isPropertyAccessExpression(initializer.expression) &&
+        initializer.expression.name.text === "bind" &&
+        initializer.arguments[0] !== undefined &&
+        unwrap(initializer.arguments[0]).kind === ts.SyntaxKind.ThisKeyword &&
+        isTheComponent(unwrap(initializer.arguments[0]))
+          ? initializer.expression
+          : undefined;
+      const bound = binds !== undefined;
+      const held = unwrap(binds === undefined ? initializer : binds.expression);
+      if (!ts.isPropertyAccessExpression(held)) return undefined;
+      const fn = functionsNamedBy(held)?.members.get(held.name.text);
+      return fn !== undefined && (bound || ts.isArrowFunction(fn)) ? fn : undefined;
+    };
+
+    /**
+     * The fields the class keeps an element of its refs in — `this.el = node` in a ref's callback, or
+     * `this.el = this.box.current` — by field, holding what any element written there is (bug list #20).
+     * Read across the class before any is walked; one field kept from another is read as far as the
+     * first one is known, which ends the reading.
+     */
+    let keptRead: Map<string, Held> | undefined;
+    const kept = (): Map<string, Held> => {
+      if (keptRead !== undefined) return keptRead;
+      const found = new Map<string, Held>();
+      keptRead = found;
+      const visit = (node: ts.Node): void => {
+        if (ts.isClassLike(node) && !chain.includes(node)) return;
+        if (
+          ts.isBinaryExpression(node) &&
+          node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(node.left) &&
+          node.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          isTheComponent(node.left.expression)
+        ) {
+          const held = heldBy(node.right)?.held;
+          const key = fieldKey(node.left.name, node.left);
+          const before = found.get(key);
+          if (held !== undefined) found.set(key, before === undefined ? held : either(before, held));
+        }
+        ts.forEachChild(node, visit);
+      };
+      for (const written of chain) visit(written);
+      return found;
+    };
+
+    /**
+     * What each of the class's functions is handed, by parameter: every call written in the class that
+     * names one — `this.press(this.box.current!)`, a local function, a `const` holding a bound method —
+     * read before any is walked, so the order the calls are reached in does not matter (bug list #20). A
+     * class written inside it is its own, and not read.
+     */
+    let handedRead: Map<ts.ParameterDeclaration, ts.Expression[]> | undefined;
+    const handed = (): Map<ts.ParameterDeclaration, ts.Expression[]> => {
+      if (handedRead !== undefined) return handedRead;
+      const given = new Map<ts.ParameterDeclaration, ts.Expression[]>();
+      const visit = (node: ts.Node): void => {
+        if (ts.isClassLike(node) && !chain.includes(node)) return;
+        if (ts.isCallExpression(node)) {
+          const callee = unwrap(node.expression);
+          const fn = ts.isPropertyAccessExpression(callee)
+            ? functionsNamedBy(callee)?.members.get(callee.name.text)
+            : ts.isIdentifier(callee)
+              ? (localFunction(callee, resolve) ?? methodHeldBy(callee))
+              : undefined;
+          if (fn !== undefined && ts.isFunctionLike(fn)) {
+            for (const [index, parameter] of argumentsOf(fn).entries()) {
+              const argument = node.arguments[index];
+              if (argument === undefined || ts.isSpreadElement(argument) || parameter.dotDotDotToken !== undefined)
+                break;
+              given.set(parameter, [...(given.get(parameter) ?? []), argument]);
+            }
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      for (const written of chain) visit(written);
+      handedRead = given;
+      return given;
+    };
+
     const visited = new Set<ts.Node>();
-    const walk = (node: ts.Node, from: string): void => {
+    // A function is entered and its body read; an expression — a field's initializer — is read as it is,
+    // where a function written is only kept, see `look`.
+    const walk = (node: ts.Node, from: string, expression = false): void => {
       const report = (at: ts.Node, kind: FieldSetByAnEventIssue["kind"], detail: string) =>
         found.push({ component: self.name, kind, detail, from, ...positionOf(at) });
 
@@ -345,20 +486,11 @@ export const fieldSetByAnEvent = {
         if (ts.isIdentifier(at) && whenItRuns(at, resolve) === "now") {
           const local = localFunction(at, resolve);
           if (local !== undefined) enter(local);
+          // `const go = this.go.bind(this); go()` — the class's own, held in a `const` (bug list #20).
+          const held = methodHeldBy(at);
+          if (held !== undefined) enter(held);
         }
-        // `this.tick()`, and `super.tick()`, which names the inherited one.
-        const functions =
-          !ts.isPropertyAccessExpression(at) || !isTheComponent(at.expression)
-            ? undefined
-            : ts.isPrivateIdentifier(at.name)
-              ? at.expression.kind === ts.SyntaxKind.ThisKeyword
-                ? privateIn(at)
-                : undefined
-              : at.expression.kind === ts.SyntaxKind.ThisKeyword
-                ? own
-                : at.expression.kind === ts.SyntaxKind.SuperKeyword
-                  ? inheritedBy(at)
-                  : undefined;
+        const functions = ts.isPropertyAccessExpression(at) ? functionsNamedBy(at) : undefined;
         if (functions !== undefined && ts.isPropertyAccessExpression(at)) {
           const fn = functions.members.get(at.name.text);
           if (fn !== undefined && whenItRuns(at, resolve) === "now") enter(fn);
@@ -450,20 +582,31 @@ export const fieldSetByAnEvent = {
         }
       };
 
-      enter(node);
+      if (expression) look(node);
+      else enter(node);
     };
 
-    for (const member of cls.members) {
-      if (ts.isConstructorDeclaration(member) && member.body !== undefined) {
-        walk(member, "the constructor");
-        continue;
-      }
-      const name = memberName(member);
-      if (name === undefined || name === "render") continue;
-      for (const { name: decorator } of coreDecorators(member, context)) {
-        if (!COMMIT_DECORATORS.has(decorator)) continue;
-        const fn = members.get(name);
-        if (fn !== undefined) walk(fn, `@${decorator} ${name}`);
+    // The class's own commit work, then what it inherits (bug list #20): a base's constructor and field
+    // initializers run as the component is made, and a base's `@mounted start` runs for it — calling
+    // `this.start`, which is the nearest class's own `start` if it writes one.
+    for (const written of chain) {
+      for (const member of written.members) {
+        if (ts.isConstructorDeclaration(member) && member.body !== undefined) {
+          walk(member, "the constructor");
+          continue;
+        }
+        const name = memberName(member);
+        // A field's initializer runs as the component is made — `static` ones as the class is defined.
+        if (ts.isPropertyDeclaration(member) && member.initializer !== undefined && !isStatic(member)) {
+          walk(member.initializer, `the field ${name ?? member.name.getText()}`, true);
+          continue;
+        }
+        if (name === undefined || name === "render") continue;
+        for (const { name: decorator } of coreDecorators(member, context)) {
+          if (!COMMIT_DECORATORS.has(decorator)) continue;
+          const fn = members.get(name);
+          if (fn !== undefined) walk(fn, `@${decorator} ${name}`);
+        }
       }
     }
     // `render() {}`, `render = () => …`, or the render it inherits — what its commit renders with.
@@ -666,19 +809,15 @@ function passedOn(value: ts.Node): ts.Node {
 /**
  * Whether `this` here is the component: written in its class, not inside a `function` — whose `this` is
  * whatever calls it, `forEach(function () { … }, other)`, unless the class keeps it in a field as one of
- * its own — nor in an object's method. An arrow keeps the `this` around it.
+ * its own, or the code around it hands it the component's (`forEach(function () { … }, this)`, `.call(this)`)
+ * — nor in an object's method. An arrow keeps the `this` around it. `bindsThis` is the shared answer.
  */
 function isTheComponent(self: ts.Node): boolean {
   for (let at = self.parent; at !== undefined; at = at.parent) {
     if (ts.isClassLike(at)) return true;
     // A `function` kept in a field — `attach = function () { … }` — is called as the class's own method.
-    if (ts.isFunctionDeclaration(at) || (ts.isFunctionExpression(at) && !ts.isPropertyDeclaration(passedOn(at).parent)))
-      return false;
-    if (
-      (ts.isMethodDeclaration(at) || ts.isGetAccessorDeclaration(at) || ts.isSetAccessorDeclaration(at)) &&
-      ts.isObjectLiteralExpression(at.parent)
-    )
-      return false;
+    if (ts.isFunctionExpression(at) && ts.isPropertyDeclaration(passedOn(at).parent)) continue;
+    if (bindsThis(at)) return false;
   }
   return false;
 }
@@ -746,39 +885,85 @@ const ELEMENT_QUERIES = new Set([
   "closest",
 ]);
 
+/** What a list of elements is iterated with, each callback handed one of them first (bug list #20). */
+const EACH_OF_A_LIST = new Set([
+  "forEach",
+  "map",
+  "filter",
+  "flatMap",
+  "some",
+  "every",
+  "find",
+  "findLast",
+  "findIndex",
+]);
+
+/** What keeps a list of elements a list of them, or takes one of them: `filter(…)`, `slice()`, `find(…)`. */
+const STILL_THE_LIST = new Set(["filter", "slice", "find", "findLast", "at", "toReversed", "toSorted"]);
+
 /**
  * A query for elements, or one taken from what it found — `querySelectorAll("input")[0]`, `.item(0)` — and
  * a form's own list of its fields, `form.elements`, with one taken from it: `.elements[0]`,
- * `.elements.email`, `.elements.namedItem("email")`.
+ * `.elements.email`, `.elements.namedItem("email")`. And what still holds what a query found: an array
+ * made of it — `Array.from(…)`, `[...…]` — what `filter`, `slice` or `find` take from that, and a `const`
+ * one name away holding any of these (bug list #20).
  */
-function isAnElementQuery(expression: ts.Expression, resolve: Resolver): boolean {
+function isAnElementQuery(expression: ts.Expression, resolve: Resolver, hops = 0): boolean {
   const at = unwrap(expression);
+  if (ts.isIdentifier(at)) {
+    const declared = resolve(at)?.declarations?.[0];
+    return (
+      hops < 4 &&
+      declared !== undefined &&
+      ts.isVariableDeclaration(declared) &&
+      declared.initializer !== undefined &&
+      (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0 &&
+      isAnElementQuery(declared.initializer, resolve, hops + 1)
+    );
+  }
+  // `[...root.querySelectorAll("input")]`: an array of what it found, and of nothing else.
+  if (ts.isArrayLiteralExpression(at))
+    return (
+      at.elements.length > 0 &&
+      at.elements.every((element) => ts.isSpreadElement(element) && isAnElementQuery(element.expression, resolve, hops))
+    );
   // A form's `elements`, by the type of what it is taken from: a store's `elements` is no form's.
   const formsElements = (list: ts.Expression) => {
     const read = unwrap(list);
     return ts.isPropertyAccessExpression(read) && read.name.text === "elements" && resolve.mayBeAForm(read.expression);
   };
   if (formsElements(at)) return true;
-  if (ts.isElementAccessExpression(at)) return isAnElementQuery(at.expression, resolve);
+  if (ts.isElementAccessExpression(at)) return isAnElementQuery(at.expression, resolve, hops);
   if (ts.isPropertyAccessExpression(at)) return formsElements(at.expression);
   if (!ts.isCallExpression(at)) return false;
   const callee = unwrap(at.expression);
+  // `Array.from(root.querySelectorAll("input"))` — the platform's `Array`, not an app's own.
+  if (
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === "from" &&
+    ts.isIdentifier(callee.expression) &&
+    callee.expression.text === "Array" &&
+    namesThePlatform(callee.expression, resolve) &&
+    at.arguments[0] !== undefined
+  )
+    return isAnElementQuery(at.arguments[0], resolve, hops);
   if (!ts.isPropertyAccessExpression(callee)) return false;
-  if (callee.name.text === "item" || callee.name.text === "namedItem")
-    return isAnElementQuery(callee.expression, resolve);
+  if (callee.name.text === "item" || callee.name.text === "namedItem" || STILL_THE_LIST.has(callee.name.text))
+    return isAnElementQuery(callee.expression, resolve, hops);
   // A query the DOM answers: `closest` on an app's own graph finds no element.
   return ELEMENT_QUERIES.has(callee.name.text) && resolve.mayBeFromTheDom(callee.expression);
 }
 
 /**
  * Whether a name is each element of a query's list: `for (const el of root.querySelectorAll("input"))`,
- * or the first parameter of a callback handed to its `forEach`.
+ * or the first parameter of a callback handed to its `forEach`, `map`, `filter` and the rest of
+ * `EACH_OF_A_LIST`.
  */
 function eachOfAQuery(declared: ts.Declaration, resolve: Resolver): boolean {
   const list = declared.parent;
   if (ts.isVariableDeclarationList(list) && ts.isForOfStatement(list.parent))
     return isAnElementQuery(list.parent.expression, resolve);
-  if (!ts.isParameter(declared) || declared.parent.parameters[0] !== declared) return false;
+  if (!ts.isParameter(declared) || argumentsOf(declared.parent)[0] !== declared) return false;
   // Through what only passes the callback on: `forEach(((el) => …))`.
   let call: ts.Node = declared.parent.parent;
   while (ts.isParenthesizedExpression(call) || ts.isAsExpression(call) || ts.isSatisfiesExpression(call))
@@ -787,7 +972,7 @@ function eachOfAQuery(declared: ts.Declaration, resolve: Resolver): boolean {
   const callee = unwrap(call.expression);
   return (
     ts.isPropertyAccessExpression(callee) &&
-    callee.name.text === "forEach" &&
+    EACH_OF_A_LIST.has(callee.name.text) &&
     isAnElementQuery(callee.expression, resolve)
   );
 }

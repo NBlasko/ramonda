@@ -41,7 +41,7 @@ async function withUnitsAsNumbers(name) {
   return theme;
 }
 
-export const highlighter = await createHighlighter({
+const made = await createHighlighter({
   themes: [await withUnitsAsNumbers("github-light"), await withUnitsAsNumbers("github-dark")],
   langs: [
     "tsx",
@@ -80,3 +80,25 @@ export const highlighter = await createHighlighter({
     },
   ],
 });
+
+/**
+ * No time limit on a line, whatever a caller passes (bug list #33).
+ *
+ * shiki stops tokenising a line after 500 ms by default and colours what is left as it stands. A cold
+ * highlighter on a loaded machine reaches that: `display` in a block came out `#6F42C1` rather than
+ * the CSS fence's `#005CC5`, first seen in `highlight.test.ts` under the full gate, and the same call
+ * builds the pages — so a build on a busy machine would ship the wrong colours, and nothing would
+ * say so. Reproduced on purpose with a 1 ms limit on a first call, which gives that colour every
+ * time; `highlight-limit.test.ts` and `highlight-limit-tokens.test.ts` hold it. Zero is
+ * `vscode-textmate`'s own default, the editor's.
+ */
+const unlimited = (options) => ({ ...options, tokenizeTimeLimit: 0 });
+
+export const highlighter = {
+  ...made,
+  codeToHast: (code, options) => made.codeToHast(code, unlimited(options)),
+  codeToHtml: (code, options) => made.codeToHtml(code, unlimited(options)),
+  codeToTokens: (code, options) => made.codeToTokens(code, unlimited(options)),
+  codeToTokensBase: (code, options) => made.codeToTokensBase(code, unlimited(options)),
+  codeToTokensWithThemes: (code, options) => made.codeToTokensWithThemes(code, unlimited(options)),
+};

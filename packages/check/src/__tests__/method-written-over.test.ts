@@ -16,8 +16,10 @@ describe("a method written over", () => {
     const found = run().findings["method-written-over"];
     expect(found.map((one) => `${one.component}.${one.writtenIn}:${one.method}`)).toEqual([
       "Editor.constructor:submit",
+      "Editor.onDone:submit",
       "Editor.swap:submit",
       "Editor.swap:save",
+      "Editor.swap:submit",
       "Editor.swap:submit",
       "Editor.swap:submit",
       "Editor.swap:submit",

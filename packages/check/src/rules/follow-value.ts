@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { inAnotherPackage } from "./package-boundary";
 import { hasDecorator } from "./render-reach";
 import type { ElementContext } from "./rule";
 
@@ -408,8 +409,8 @@ export function follow<T>(
       if (!how.throughMemoizedCalls && hasDecorator(called, "memoized", resolve)) return undefined;
     }
 
-    const file = called.getSourceFile();
-    if (file.isDeclarationFile || file.fileName.includes("node_modules")) return undefined;
+    // Another package's function is read as its declaration, as it is when installed (bug list #26).
+    if (inAnotherPackage(called, named)) return undefined;
     if (called.body === undefined) return undefined;
 
     // A concise arrow has no block: its body IS what it returns.

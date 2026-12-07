@@ -105,6 +105,13 @@ export interface SpreadBag extends Where {
    * one. A handler is taken away under its own spelling only: `"on:input": undefined` leaves `oninput`.
    */
   overridable: readonly string[];
+  /**
+   * The field's other spreads, in the order written, each before or after this one — by the owner's prop
+   * it spreads, or with no prop for one that is not a prop, which may carry anything — and what the field
+   * writes after each: what a use hands in them is read with this one's, and each key has the last word
+   * of whoever writes it last (bug list #18).
+   */
+  siblings: readonly { prop: string | undefined; after: boolean; shadowed: readonly string[] }[];
 }
 
 export interface FormFacts {
@@ -228,7 +235,10 @@ export function modelNames(kind: FieldKind): readonly string[] {
   return [];
 }
 
-/** `this.use(Form, …)` or `this.use(Form<typeof schema>, …)`, with `Form` imported from `@ramonda/form`. */
+/**
+ * `this.use(Form, …)`, `this.use(Form<typeof schema>, …)` or `this.use(rf.Form, …)`, with `Form` imported
+ * from `@ramonda/form` by name or through a namespace.
+ */
 function isFormHook(initializer: ts.Expression | undefined, resolve: Resolver): boolean {
   if (initializer === undefined) return false;
   const call = unwrap(initializer);
@@ -239,8 +249,10 @@ function isFormHook(initializer: ts.Expression | undefined, resolve: Resolver): 
   const first = call.arguments[0];
   if (first === undefined) return false;
   const hook = ts.isExpressionWithTypeArguments(first) ? first.expression : unwrap(first);
-  if (!ts.isIdentifier(hook) || !resolve.fromPackage(hook, "@ramonda/form")) return false;
-  const declared = resolve(hook)?.declarations?.[0];
+  // `Form`, or `rf.Form` through `import * as rf from "@ramonda/form"` (bug list #17).
+  const named = ts.isPropertyAccessExpression(hook) && ts.isIdentifier(hook.expression) ? hook.expression : hook;
+  if (!ts.isIdentifier(named) || !resolve.fromPackage(named, "@ramonda/form")) return false;
+  const declared = resolve(named === hook ? hook : (hook as ts.PropertyAccessExpression).name)?.declarations?.[0];
   return declared !== undefined && ts.isClassDeclaration(declared) && declared.name?.text === "Form";
 }
 
@@ -426,6 +438,9 @@ function classOf(declaration: ts.Declaration | undefined): ts.ClassLikeDeclarati
   return held !== undefined && (ts.isClassDeclaration(held) || ts.isClassExpression(held)) ? held : undefined;
 }
 
+/** What `@ramonda/router` exports that renders no field of its own: see `passesThrough`. */
+const PASS_THROUGH = ["Link", "HashLevel"];
+
 export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolver): FormFacts {
   const fields: FormField[] = [];
   const sites: ComponentSite[] = [];
@@ -495,25 +510,79 @@ export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolve
     });
   }
 
-  // Where `this.props.children` sits inside one of those forms.
+  // Where `this.props.children` sits inside one of those forms — or inside a component that places its
+  // children in one, however many wrappers deep: repeated until no new class is found (bug list #17).
   const childrenPass = (node: ts.Node): void => {
-    if (propRead(ts.isExpression(node) ? node : undefined) === "children" && insideAForm(node, false)) {
+    if (propRead(ts.isExpression(node) ? node : undefined) === "children" && insideAForm(node, true)) {
       const owner = enclosingClass(node);
       if (owner !== undefined) childrenInForm.add(owner);
     }
     ts.forEachChild(node, childrenPass);
   };
 
-  /** Whether a form — or a component placing its children in one — encloses this, in the same render. */
-  function insideAForm(node: ts.Node, throughChildren: boolean): boolean {
+  /**
+   * Every read of a local's binding under `scope` — where what it holds is placed. Kept per binding, and
+   * the class's calls per method name below: every field in a `const` or a helper asks, and one walk each
+   * would be one per field.
+   */
+  const readsKept = new Map<ts.Symbol, ts.Identifier[]>();
+  function readsOf(scope: ts.Node, symbol: ts.Symbol): ts.Identifier[] {
+    const kept = readsKept.get(symbol);
+    if (kept !== undefined) return kept;
+    const found: ts.Identifier[] = [];
+    readsKept.set(symbol, found);
+    (function look(at: ts.Node): void {
+      if (ts.isIdentifier(at) && !ts.isVariableDeclaration(at.parent) && resolve(at) === symbol) found.push(at);
+      ts.forEachChild(at, look);
+    })(scope);
+    return found;
+  }
+
+  /** Every `this.name(…)` the class writes — where what that method makes is placed. */
+  const callsKept = new Map<ts.Node, Map<string, ts.CallExpression[]>>();
+  function callsOf(cls: ts.Node, name: string): ts.CallExpression[] {
+    const byName = callsKept.get(cls) ?? new Map<string, ts.CallExpression[]>();
+    callsKept.set(cls, byName);
+    const kept = byName.get(name);
+    if (kept !== undefined) return kept;
+    const found: ts.CallExpression[] = [];
+    byName.set(name, found);
+    (function look(at: ts.Node): void {
+      if (
+        ts.isCallExpression(at) &&
+        ts.isPropertyAccessExpression(at.expression) &&
+        at.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        at.expression.name.text === name
+      )
+        found.push(at);
+      ts.forEachChild(at, look);
+    })(cls);
+    return found;
+  }
+
+  /**
+   * Whether a form — or a component placing its children in one — encloses this, in the same render; or
+   * encloses where it is placed: a `const` holding it, read in a form (`const field = <input …/>; …
+   * {field}`), or a method of the class it is written in, called in one (`{this.renderField()}`) (bug
+   * list #17).
+   */
+  function insideAForm(node: ts.Node, throughChildren: boolean, depth = 0): boolean {
     // A project with no `@ramonda/form` form asks nothing of any ancestor.
-    if (formElements.size === 0) return false;
+    if (formElements.size === 0 || depth > 6) return false;
     // Every element around it in the render that writes it — through a callback's body too,
     // `{items.map((item) => { return <input … />; })}` — up to the class member it is written in.
     // One handed in an attribute — `footer={<input … />}` — is that component's to place: not among the
     // children it puts in its form.
     let attributeOf: ts.Node | undefined;
-    for (let at = node.parent; at !== undefined && !ts.isClassElement(at); at = at.parent) {
+    let at: ts.Node | undefined = node.parent;
+    for (; at !== undefined && !ts.isClassElement(at); at = at.parent) {
+      // Held in a `const`: placed where the name is read.
+      if (ts.isVariableDeclaration(at) && ts.isIdentifier(at.name) && at.initializer !== undefined) {
+        const held = resolve(at.name);
+        const scope = at.parent.parent.parent;
+        if (held !== undefined && readsOf(scope, held).some((read) => insideAForm(read, throughChildren, depth + 1)))
+          return true;
+      }
       if (ts.isJsxAttribute(at)) {
         const opening = at.parent.parent;
         attributeOf = ts.isJsxOpeningElement(opening) ? opening.parent : opening;
@@ -527,9 +596,30 @@ export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolve
         if (target !== undefined && childrenInForm.has(target)) return true;
       }
     }
+    // Written in a method of the class: placed where `this.method()` is called in it.
+    if (at !== undefined && ts.isMethodDeclaration(at) && ts.isIdentifier(at.name)) {
+      const name = at.name.text;
+      if (callsOf(at.parent, name).some((call) => insideAForm(call, throughChildren, depth + 1))) return true;
+    }
     return false;
   }
-  for (const file of sources) childrenPass(file);
+  for (let before = -1; before !== childrenInForm.size; ) {
+    before = childrenInForm.size;
+    for (const file of sources) childrenPass(file);
+  }
+
+  /**
+   * The router's components that render no field of their own — a link renders an anchor around its
+   * children, a hash level its children where they stand — known by the name the package exports, through
+   * an alias, a re-export or a namespace. Its outlet and the router itself render pages, which are not
+   * among them. A namespace takes two questions: `router.Link`, the package's own, is known by the
+   * namespace, and `nav.Link`, from an app's module that hands it on, only by the member's export chain.
+   */
+  const passesThrough = (tag: ts.JsxTagNameExpression): boolean =>
+    ts.isPropertyAccessExpression(tag)
+      ? (PASS_THROUGH.includes(tag.name.text) && resolve.fromPackage(tag.expression, "@ramonda/router")) ||
+        PASS_THROUGH.some((name) => resolve.fromPackage(tag.name, "@ramonda/router", name))
+      : PASS_THROUGH.some((name) => resolve.fromPackage(tag, "@ramonda/router", name));
 
   // Pass two: fields and component sites.
   const readElement = (element: ts.JsxElement | ts.JsxSelfClosingElement): void => {
@@ -542,8 +632,9 @@ export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolve
       readField(element, fieldTag);
       return;
     }
-    // A component — core's own render their children where they stand, and hold no field of theirs.
-    if (host !== undefined || resolve.coreName(opening.tagName) !== undefined) return;
+    // A component — core's own render their children where they stand, and hold no field of theirs; so do
+    // the router's link and hash level (bug list #19).
+    if (host !== undefined || resolve.coreName(opening.tagName) !== undefined || passesThrough(opening.tagName)) return;
 
     const props = new Map<string, ts.Expression | undefined>();
     let spreadMayHand: Set<string> | undefined = new Set<string>();
@@ -598,18 +689,29 @@ export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolve
     // `value` too, which tells a radio from the others in its group.
     const formAttributes = ["name", "value", ...(box ? ["checked"] : []), ...writes, "onblur", "aria-invalid"];
     const properties = opening.attributes.properties;
-    properties.forEach((attribute, index) => {
-      if (!ts.isJsxSpreadAttribute(attribute)) return;
-      // The spread written last: one a later spread may override is not read alone.
-      if (properties.slice(index + 1).some(ts.isJsxSpreadAttribute)) return;
-      const prop = propRead(attribute.expression);
-      if (prop === undefined) return;
-      const handled = writes.some((name) => said(name));
-      // What is written AFTER the spread wins over it: the spread cannot override those.
-      const shadowed = properties
+    // Every spread of the owner's props, each read with the others: a later one may set again what an
+    // earlier one set, and the handler for one's value may come in another.
+    const spreadProps = properties.map((attribute) =>
+      ts.isJsxSpreadAttribute(attribute) ? propRead(attribute.expression) : undefined,
+    );
+    // What is written AFTER a spread wins over it: the spread cannot override those.
+    const writtenAfter = (index: number) =>
+      properties
         .slice(index + 1)
         .filter((later): later is ts.JsxAttribute => ts.isJsxAttribute(later))
         .map((later) => later.name.getText());
+    properties.forEach((attribute, index) => {
+      if (!ts.isJsxSpreadAttribute(attribute)) return;
+      const prop = spreadProps[index];
+      if (prop === undefined) return;
+      // A spread that is not one of the owner's props is a sibling too, with no prop: it may carry anything.
+      const siblings = properties.flatMap((other, at) =>
+        !ts.isJsxSpreadAttribute(other) || at === index
+          ? []
+          : [{ prop: spreadProps[at], after: at > index, shadowed: writtenAfter(at) }],
+      );
+      const handled = writes.some((name) => said(name));
+      const shadowed = writtenAfter(index);
       const overridable = properties
         .slice(0, index)
         .filter((earlier): earlier is ts.JsxAttribute => ts.isJsxAttribute(earlier))
@@ -625,6 +727,7 @@ export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolve
         changes: said("onchange") || said("on:change"),
         shadowed,
         overridable,
+        siblings,
         ...positionOf(opening),
       });
     });

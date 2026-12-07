@@ -16,10 +16,18 @@ describe("a field written later by a function an early member writes", () => {
   test("is reported, named for the member; the members' own writes are not", () => {
     const found = analyzeProject(fixture).findings["cached-read-of-a-plain-field"];
     expect(found.map((one) => `${one.named}:${one.field}:${one.writtenBy}`).sort()).toEqual([
+      "sum:later:load",
+      "sum:looped:poll",
+      "sum:other:load",
       "total:rate:render",
       "total:speed:start",
       "total:width:constructor",
     ]);
+  });
+
+  test("a row asks the same question, and an `async @created`'s write after an `await` is counted", () => {
+    const found = analyzeProject(fixture).findings["row-reads-a-plain-field"];
+    expect(found.map((one) => `${one.component}:${one.name}`)).toEqual(["LoadedRows:label"]);
   });
 
   test("the fixture is a program TypeScript accepts, as the analyzer builds it", () => {

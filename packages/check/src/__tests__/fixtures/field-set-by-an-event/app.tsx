@@ -422,7 +422,238 @@ class HandsACallbackToSomethingUnknown extends Component {
   }
 }
 
+/** An element a ref's callback keeps in a field, clicked once the component mounts (bug list #20). */
+class ClicksAKeptElement extends Component {
+  @state on = false;
+  el: HTMLInputElement | null = null;
+  box = createRef<HTMLInputElement>((node) => {
+    this.el = node;
+  });
+  @mounted
+  start() {
+    this.el!.click(); // REPORT a kept element
+  }
+  render() {
+    return <input type="checkbox" aria-label="kept" ref={this.box} checked={this.on} onchange={() => {}} />;
+  }
+}
+
+/** A ref's element handed to a method that clicks it (bug list #20). */
+class ClicksAHandedElement extends Component {
+  @state on = false;
+  box = createRef<HTMLInputElement>();
+  @mounted
+  start() {
+    this.press(this.box.current!);
+  }
+  press(el: HTMLInputElement) {
+    el.click(); // REPORT a handed element
+  }
+  render() {
+    return <input type="checkbox" aria-label="handed" ref={this.box} checked={this.on} onchange={() => {}} />;
+  }
+}
+
+/** A bound method held in a `const`, called at once (bug list #20). */
+class CallsABoundConst extends Component {
+  @state on = false;
+  box = createRef<HTMLInputElement>();
+  @mounted
+  start() {
+    const go = this.go.bind(this);
+    go();
+  }
+  go() {
+    this.box.current?.click(); // REPORT a bound const
+  }
+  render() {
+    return <input type="checkbox" aria-label="bound" ref={this.box} checked={this.on} onchange={() => {}} />;
+  }
+}
+
+/** A commit method a base declares, clicking a box the class extending it renders (bug list #20). */
+class MountsInTheBase extends Component {
+  box = createRef<HTMLInputElement>();
+  @mounted
+  start() {
+    this.box.current?.click(); // REPORT an inherited mount
+  }
+}
+class RendersForTheBase extends MountsInTheBase {
+  @state on = false;
+  render() {
+    return <input type="checkbox" aria-label="inherited" ref={this.box} checked={this.on} onchange={() => {}} />;
+  }
+}
+
+/** A query's elements taken as an array before each is sent an edit (bug list #20). */
+class DispatchesAtAQueryArray extends Component {
+  root = createRef<HTMLDivElement>();
+  @mounted
+  start() {
+    const root = this.root.current!;
+    for (const each of Array.from(root.querySelectorAll("input"))) {
+      each.dispatchEvent(new Event("input")); // REPORT Array.from of a query
+    }
+    for (const each of [...root.querySelectorAll("input")]) {
+      each.dispatchEvent(new Event("input")); // REPORT a spread of a query
+    }
+    [...root.querySelectorAll("input")].map((each) => each.dispatchEvent(new Event("input"))); // REPORT map
+    Array.from(root.querySelectorAll("input"))
+      .filter((each) => each.name !== "")
+      .forEach((each) => each.dispatchEvent(new Event("input"))); // REPORT filter, then forEach
+  }
+  render() {
+    return <div ref={this.root} />;
+  }
+}
+
+/** An edit in a field's initializer, which runs as the component is made (bug list #20). */
+class EditsInAFieldInitializer extends Component {
+  done = document.execCommand("insertText", false, "x"); // REPORT a field initializer
+  render() {
+    return <input aria-label="init" />;
+  }
+}
+
+/** A `function` handed the component's `this` runs with it, as an arrow would (#11's `bindsThis`). */
+class ClicksInAFunctionHandedThis extends Component {
+  @state on = false;
+  box = createRef<HTMLInputElement>();
+  @mounted
+  start() {
+    [1].forEach(function (this: ClicksInAFunctionHandedThis) {
+      this.box.current?.click(); // REPORT a function handed this
+    }, this);
+  }
+  render() {
+    return <input type="checkbox" aria-label="handed" ref={this.box} checked={this.on} onchange={() => {}} />;
+  }
+}
+
 /* ---- Not reported ---- */
+
+/** A `function` handed another object as its `this`: what it clicks is that object's. */
+class ClicksInAFunctionHandedAnother extends Component {
+  @state on = false;
+  box = createRef<HTMLInputElement>();
+  other = { box: createRef<HTMLInputElement>() };
+  @mounted
+  start() {
+    [1].forEach(function (this: { box: { current: HTMLInputElement | null } }) {
+      this.box.current?.click();
+    }, this.other);
+  }
+  render() {
+    return <input type="checkbox" aria-label="another" ref={this.box} checked={this.on} onchange={() => {}} />;
+  }
+}
+
+/** A kept element that is a button: a click on it edits no field (bug list #20). */
+class ClicksAKeptButton extends Component {
+  el: HTMLButtonElement | null = null;
+  button = createRef<HTMLButtonElement>((node) => {
+    this.el = node;
+  });
+  @mounted
+  start() {
+    this.el?.click();
+  }
+  render() {
+    return <button type="button" ref={this.button} />;
+  }
+}
+
+/** A button handed to a method that clicks it, and a box handed only from a handler (bug list #20). */
+class HandsAButtonAndABoxLater extends Component {
+  @state on = false;
+  button = createRef<HTMLButtonElement>();
+  box = createRef<HTMLInputElement>();
+  @mounted
+  start() {
+    this.press(this.button.current!);
+  }
+  press(el: HTMLElement) {
+    el.click();
+  }
+  toggle(el: HTMLInputElement) {
+    el.click();
+  }
+  render() {
+    return (
+      <div>
+        <button type="button" ref={this.button} />
+        <input
+          type="checkbox"
+          aria-label="later"
+          ref={this.box}
+          checked={this.on}
+          onchange={() => this.toggle(this.box.current!)}
+        />
+      </div>
+    );
+  }
+}
+
+/** A method taken unbound, or bound to something else: it does not reach the component (bug list #20). */
+class HoldsAnUnboundMethod extends Component {
+  @state on = false;
+  box = createRef<HTMLInputElement>();
+  @mounted
+  start() {
+    const go = this.go;
+    const other = this.go.bind({});
+    try {
+      go();
+      other();
+    } catch {}
+  }
+  go() {
+    this.box.current?.click();
+  }
+  render() {
+    return <input type="checkbox" aria-label="unbound" ref={this.box} checked={this.on} onchange={() => {}} />;
+  }
+}
+
+/** A base's `@mounted start` that the class extending it writes over: the base's never runs (bug list #20). */
+class MountsInABaseWrittenOver extends Component {
+  box = createRef<HTMLInputElement>();
+  @mounted
+  start() {
+    this.box.current?.click();
+  }
+}
+class WritesTheMountOver extends MountsInABaseWrittenOver {
+  @state on = false;
+  start() {}
+  render() {
+    return <input type="checkbox" aria-label="over" ref={this.box} checked={this.on} onchange={() => {}} />;
+  }
+}
+
+/** An array that is no query's, and an app's own `Array` (bug list #20). */
+class DispatchesAtAnAppsArray extends Component {
+  targets: EventTarget[] = [];
+  @mounted
+  start() {
+    for (const each of Array.from(this.targets)) each.dispatchEvent(new Event("input"));
+    [...this.targets].map((each) => each.dispatchEvent(new Event("input")));
+    const Array = { from: (list: NodeListOf<HTMLInputElement>) => [] as EventTarget[] };
+    for (const each of Array.from(document.querySelectorAll("input"))) each.dispatchEvent(new Event("input"));
+  }
+  render() {
+    return <div />;
+  }
+}
+
+/** A `static` field's initializer runs as the class is defined, in no commit (bug list #20). */
+class EditsInAStaticField extends Component {
+  static done = document.execCommand("insertText", false, "x");
+  render() {
+    return <input aria-label="static" />;
+  }
+}
 
 class ClicksFromAHandler extends Component {
   @state on = false;
@@ -641,7 +872,7 @@ class CallsALocalFunctionNow extends Component {
     const toggle = () => this.box.current?.click(); // REPORT local function called
     toggle();
     function tick(box: HTMLInputElement | null) {
-      box?.dispatchEvent(new Event("change"));
+      box?.dispatchEvent(new Event("change")); // REPORT a local function handed the box
     }
     tick(this.box.current);
     document.querySelector("input")?.dispatchEvent(new Event("input")); // REPORT query

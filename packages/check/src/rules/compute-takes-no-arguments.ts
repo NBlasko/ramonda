@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { memberName, positionOf } from "../syntax";
+import { argumentsOf, memberName, positionOf } from "../syntax";
 import { hasDecorator } from "./render-reach";
 import type { Rule } from "./rule";
 
@@ -90,17 +90,19 @@ export const computeTakesNoArguments = {
     for (const member of cls.members) {
       if (!ts.isMethodDeclaration(member)) continue;
       if (!hasDecorator(member, "compute", resolve)) continue;
-      if (member.parameters.length === 0) continue;
+      // A `this` parameter is a type and takes no argument.
+      const taken = argumentsOf(member);
+      if (taken.length === 0) continue;
 
       const name = memberName(member);
-      const first = member.parameters[0];
+      const first = taken[0];
       if (name === undefined || first === undefined) continue;
 
       found.push({
         component: self.name,
         member: name,
         parameter: first.name.getText(),
-        count: member.parameters.length,
+        count: taken.length,
         ...positionOf(first),
       });
     }

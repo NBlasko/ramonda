@@ -1,6 +1,8 @@
 import ts from "typescript";
 import {
+  bindsThis,
   callbackOwner,
+  computedKeyOf,
   contains,
   isHandedOver,
   isLocalRead,
@@ -59,7 +61,8 @@ import type { Resolver, Rule } from "./rule";
  * WRITE is required, and writes in the constructor, in a field initializer and in `@created` do not
  * count: all three run before the first render, so the first computed value already has the final
  * one. Their own writes, that is: a function written INSIDE one of them — a listener the constructor
- * adds, a timer `@created` starts — runs later, and its writes count (see `runsByTheFirstRender`).
+ * adds, a timer `@created` starts — runs later, and its writes count (see `runsByTheFirstRender`). So
+ * does an `async @created`'s own write after an `await`: nothing waits for it (see `afterAnAwait`).
  * Anywhere else, any function holding a write is a later place, even one invoked on the spot: which
  * functions run when is not followed.
  *
@@ -276,8 +279,12 @@ function readsIn(node: ts.Node, declaring: readonly ts.ClassLikeDeclaration[], r
       if (current !== at) {
         // Built, not run: a function returned, stored or handed over in an object, or an accessor of one.
         if ((ts.isArrowFunction(current) || ts.isFunctionExpression(current)) && !runsNow(current)) return;
-        if (isHandedOver(current)) return;
-        if (ts.isAccessor(current) && ts.isObjectLiteralExpression(current.parent)) return;
+        // Of a method or accessor handed over, the computed key is still read, while the object is built.
+        if (isHandedOver(current) || (ts.isAccessor(current) && ts.isObjectLiteralExpression(current.parent))) {
+          const key = computedKeyOf(current);
+          if (key !== undefined) look(key);
+          return;
+        }
       }
       if (ts.isIdentifier(current)) {
         const destructured = hasThis && isLocalRead(current) ? owner.member(current) : undefined;
@@ -308,10 +315,12 @@ function readsIn(node: ts.Node, declaring: readonly ts.ClassLikeDeclaration[], r
       }
       if (ts.isCallExpression(current) && ts.isIdentifier(current.expression)) {
         const fn = projectFunction(current.expression, resolve);
-        // An arrow's `this` is the one where it is WRITTEN, whoever calls it: an arrow written in a member
-        // of this class keeps the instance's — `const price = (n) => n * this.rate` in a compute, called a
-        // line later, or from a nested `function`. A `function`, or an arrow written anywhere else, has none.
-        if (fn?.body !== undefined) walk(fn.body, depth + 1, arrowSeesTheInstance(fn, declaring));
+        // A function written INSIDE the reader sees the reader's owner: `self` in `function (self) { const
+        // read = () => self.rate; … }` (bug list #12), and `this` as far as `owner.is` allows — an arrow
+        // keeps the reader's, a `function` has its own (`bindsThis`). One written elsewhere sees the
+        // instance only as an arrow written in a member of this class does — `const price = (n) => n *
+        // this.rate` in a compute, called a line later — or a `function` there bound to it, `.bind(this)`.
+        if (fn?.body !== undefined) walk(fn.body, depth + 1, contains(node, fn) || arrowSeesTheInstance(fn, declaring));
       }
       ts.forEachChild(current, look);
     })(at);
@@ -339,9 +348,21 @@ function projectFunction(name: ts.Expression, resolve: Resolver): ts.FunctionLik
     if (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
       const value = declaration.initializer;
       if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
+      // `const read = function () {…}.bind(this)` — the function, bound to the `this` around it.
+      const bound = boundFunction(value);
+      if (bound !== undefined) return bound;
     }
   }
   return undefined;
+}
+
+/** The `function` in `function () {…}.bind(this)` — one `bindsThis` says runs with the `this` around it. */
+function boundFunction(value: ts.Expression): ts.FunctionExpression | undefined {
+  if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return undefined;
+  if (value.expression.name.text !== "bind") return undefined;
+  let fn: ts.Expression = value.expression.expression;
+  while (ts.isParenthesizedExpression(fn)) fn = fn.expression;
+  return ts.isFunctionExpression(fn) && !bindsThis(fn) ? fn : undefined;
 }
 
 /**
@@ -350,7 +371,8 @@ function projectFunction(name: ts.Expression, resolve: Resolver): ts.FunctionLik
  * initializer. An arrow takes `this` from where it is written, never from its caller.
  */
 function arrowSeesTheInstance(fn: ts.FunctionLikeDeclaration, declaring: readonly ts.ClassLikeDeclaration[]): boolean {
-  if (!ts.isArrowFunction(fn)) return false;
+  // A `function` bound to the `this` around it sees what an arrow written there would.
+  if (!ts.isArrowFunction(fn) && !(ts.isFunctionExpression(fn) && !bindsThis(fn))) return false;
   // The class or one of its bases: a base's method runs on this instance too.
   const ownOrInherited = (parent: ts.Node): boolean => declaring.some((one) => one === parent);
   for (let at: ts.Node | undefined = fn.parent; at !== undefined; at = at.parent) {
@@ -424,7 +446,7 @@ export const cachedReadOfAPlainField = {
       "A field nothing writes after the first render is NOT reported — a constant a compute reads\n" +
       "can never go stale, and neither can one the constructor or `@created` writes itself. A function\n" +
       "written in one of them — a listener, a timer, a handler `render()` hands an element — runs later,\n" +
-      "and its write is named for the member it is written in.\n\n",
+      "and so does an `async @created`'s write after an `await`: each is named for the member it is in.\n\n",
   },
 
   read(cls, { self, resolve }) {
