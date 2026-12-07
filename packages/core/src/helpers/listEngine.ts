@@ -813,9 +813,15 @@ export class ListEngine<T> {
         // something it holds moves — the row made for the item it threw on among them — or another array comes.
         this.failedEach = each;
         this.failedBuilder = render;
-        if (thrown !== undefined && !kept.has(thrown)) this.waiting = thrown;
+        // A list that has finished no pass has no rows to show meanwhile, and its caller drops it: the row is let
+        // go now.
+        if (thrown !== undefined && !kept.has(thrown)) {
+          if (this.lastNode !== undefined) this.waiting = thrown;
+          else this.releaseScope(thrown);
+        }
       }
-      throw error;
+      // The first error of the pass: a row's callback threw before this, over the array the list had.
+      throw same && failed ? failure : error;
     }
     if (failed) {
       this.withhold(rowScopes, clean);

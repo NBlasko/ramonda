@@ -936,6 +936,48 @@ describe("a list whose pass over a new array threw, once a pass finishes", () =>
   });
 });
 
+describe("a list whose first pass throws", () => {
+  test("leaves no row of it listening", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const signal = new State(0);
+    const a = { id: 1, title: "a" };
+    const builder = (item: Item) => {
+      signal.get();
+      throw new Error(item.title);
+    };
+    // As DiffAndMerge drops a list whose first build threw.
+    expect(() => new ListEngine<Item>().build({ each: [a], builder }, host, undefined)).toThrow("a");
+    expect(listening(signal)).toBe(0);
+  });
+});
+
+describe("a pass over the array the list had, whose rows throw twice", () => {
+  test("throws the first error", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [a, b] = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const signals = new Map([a, b].map((item) => [item, new State(0)]));
+    let broken = false;
+    const builder = (item: Item) => {
+      (signals.get(item) as State<number>).get();
+      if (broken && item === a) throw new Error("first");
+      const vnode = <li>{item.title}</li>;
+      // The key written onto it after the callback throws.
+      if (broken && item === b) Object.freeze((vnode as unknown as { attributes: object }).attributes);
+      return vnode;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [a, b];
+    engine.build({ each, builder }, host, undefined);
+    broken = true;
+    (signals.get(a) as State<number>).set(1);
+    (signals.get(b) as State<number>).set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("first");
+  });
+});
+
 describe("a row callback that throws", () => {
   test("marks no row but the ones of its pass", () => {
     const host = { reBuild() {}, name: "Table" };
