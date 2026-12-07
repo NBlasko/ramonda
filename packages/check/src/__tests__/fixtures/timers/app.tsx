@@ -156,3 +156,42 @@ bootstrap(<Ticker />, null);
 bootstrap(<Once />, null);
 bootstrap(<StartsBelow />, null);
 bootstrap(<ClearsAbove />, null);
+
+/**
+ * The id through a cast — `setInterval` returns a `Timeout` in Node's types and a `number` in the
+ * browser's, so `as unknown as number` is how a project typed for both writes it. A cast is not
+ * where an id goes: it goes where the cast goes.
+ */
+class CastsTheId extends Component {
+  @state n = 0;
+  private cast = 0;
+  private castLost = 0;
+  private wrapped = 0;
+  private clearedThroughACast = 0;
+
+  @mounted start() {
+    /* Not reported: cleared through a cast and a `!` on the other side. */
+    this.clearedThroughACast = setInterval(() => this.n++, 1000);
+
+    /* Not reported: a property `@destroyed` clears, written through a cast. */
+    this.cast = setInterval(() => this.n++, 1000) as unknown as number;
+
+    /* Not reported: the same, in parentheses and through a `!`. */
+    this.wrapped = (setInterval(() => this.n++, 1000) as unknown as number)!;
+
+    /* REPORTED — a property nothing clears, through a cast: named as the property, not as nowhere. */
+    this.castLost = setInterval(() => this.n++, 1000) as unknown as number;
+  }
+
+  @destroyed stop() {
+    clearInterval(this.cast);
+    clearInterval(this.wrapped);
+    clearInterval((this.clearedThroughACast as unknown as number)!);
+  }
+
+  render() {
+    return <p>{this.n}</p>;
+  }
+}
+
+bootstrap(<CastsTheId />, null);

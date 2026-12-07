@@ -24,6 +24,8 @@ describe("an interval nothing clears", () => {
       "a property:id",
       // The fifth is the abstract base's LOCAL — see the chain tests at the bottom.
       "a local:local",
+      // The sixth is `CastsTheId`'s, through a cast.
+      "a property:castLost",
     ]);
   });
 
@@ -48,11 +50,19 @@ describe("an interval nothing clears", () => {
     expect(mine.map((issue) => `${issue.kept}:${issue.named ?? "-"}`)).toEqual(["a local:local"]);
   });
 
+  /** A cast, parentheses and a `!` around the call: the id goes where they go. */
+  test("an id written through a cast is kept where the cast is kept", () => {
+    const found = run().findings["interval-with-no-cleanup"];
+    const mine = found.filter((issue) => issue.component === "CastsTheId");
+    expect(mine.map((issue) => `${issue.kept}:${issue.named ?? "-"}`)).toEqual(["a property:castLost"]);
+  });
+
   /** The documented shape — a property `@destroyed` clears — must never be reported. */
   test("a property something clears, and the decorator, are both silent", () => {
     const found = run().findings["interval-with-no-cleanup"];
     expect(found.some((issue) => issue.named === "kept")).toBe(false);
-    expect(found).toHaveLength(5);
+    // The five above, and `CastsTheId`'s one.
+    expect(found).toHaveLength(6);
   });
 
   /**

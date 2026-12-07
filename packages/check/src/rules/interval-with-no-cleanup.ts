@@ -1,5 +1,6 @@
 import ts from "typescript";
 import { memberName, positionOf } from "../syntax";
+import { unwrap } from "./follow-value";
 import { namesThePlatform } from "./platform";
 import { heritage } from "./render-reach";
 import type { Rule, RuleContext } from "./rule";
@@ -101,7 +102,9 @@ function clearedNames(classes: readonly ts.ClassLikeDeclaration[]): {
       // Either clear counts: an id is an id, and somebody clearing an interval with `clearTimeout`
       // has written something odd that nonetheless works.
       if (name === "clearInterval" || name === "clearTimeout") {
-        for (const argument of node.arguments) {
+        for (const written of node.arguments) {
+          // Through a cast, parentheses or `!`, as the id is read where it is made (see `keptIn`).
+          const argument = unwrap(written);
           if (
             ts.isPropertyAccessExpression(argument) &&
             argument.expression.kind === ts.SyntaxKind.ThisKeyword &&
@@ -158,7 +161,21 @@ function handedToAProperty(local: string, within: ts.Node): string | undefined {
 
 /** Where the id of this call goes, read from what encloses it. */
 function keptIn(call: ts.CallExpression): { kept: IntervalWithNoCleanupIssue["kept"]; named: string | undefined } {
-  const parent = call.parent;
+  // Through what changes the type and not the value: `setInterval(…) as unknown as number`, which a
+  // project typed for both Node and the browser writes, and parentheses, `!` and `satisfies` — the
+  // wrappers `unwrap` peels, walked outward from the call rather than inward to it. Read at
+  // the call, a cast was where the id went, and a component clearing it was reported (measured in
+  // `apps/playground-core`).
+  let value: ts.Expression = call;
+  while (
+    ts.isAsExpression(value.parent) ||
+    ts.isTypeAssertionExpression(value.parent) ||
+    ts.isParenthesizedExpression(value.parent) ||
+    ts.isNonNullExpression(value.parent) ||
+    ts.isSatisfiesExpression(value.parent)
+  )
+    value = value.parent;
+  const parent = value.parent;
 
   // `this.tick = setInterval(…)`
   if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
