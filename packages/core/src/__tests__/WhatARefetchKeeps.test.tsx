@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { ListEngine } from "../helpers/listEngine";
 import { identityOf, stampIdentity } from "../helpers/itemIdentity";
+import { merge } from "../base/merge";
 
 /**
  * Which rows a refetch keeps, by shape: in one list, and in two lists showing the same objects, each drawn
@@ -14,6 +15,14 @@ import { identityOf, stampIdentity } from "../helpers/itemIdentity";
 type Item = { id: number; title: string };
 const host = { reBuild() {}, name: "Table" };
 const builder = (item: Item) => <li>{item.title}</li>;
+
+/** `c` carries `x`'s identity as a refetch in another list leaves it there: that list paired `c` with `x`. */
+const carriedElsewhere = (x: Item, c: Item) => {
+  const elsewhere = new ListEngine<Item>();
+  elsewhere.build({ each: [x], builder }, host, undefined);
+  elsewhere.build({ each: [c], builder }, host, undefined);
+  return c;
+};
 const rowsOf = (engine: ListEngine<Item>) =>
   ((engine as unknown as { byIndex: { item: Item }[] }).byIndex ?? []).slice();
 
@@ -55,6 +64,9 @@ const EXPECTED: Record<string, string> = {
   "one list [X,Y] -> [X',Y']": "kept,kept",
   "one list [X] -> [C,X], C carries X's identity": "new,kept",
   "one list [X] -> [C,X'], C carries X's identity": "new,kept",
+  "one list [a,b] -> merge(..., row => row.id), the fields swapped": "kept,kept",
+  "one list [a,b] -> [a',A], A given a's identity, a' a copy of a": "new,kept",
+  "one list [a,b] -> [A], A given a's identity, with b's fields": "kept",
   "two lists [X] and [X] -> [X'] and [X']": "kept | kept",
   "two lists [X,Y] and [Y] -> [X',Y'] and [Y']": "kept,kept | kept",
   "two lists [Y] and [X,Y] -> [Y'] and [X',Y']": "kept | kept,kept",
@@ -95,20 +107,55 @@ const CASES: Record<string, () => string> = {
     run(
       [{ before: (o) => [o.X], after: (o) => [o.C, o.X], owner: ["-1", "0"] }],
       () => ({ X: { id: 1, title: "x" } }),
-      (o) => {
-        const C = { id: 1, title: "c" };
-        stampIdentity(C, identityOf(o.X) as string);
-        return { C };
-      },
+      (o) => ({ C: carriedElsewhere(o.X, { id: 1, title: "c" }) }),
     ),
   "one list [X] -> [C,X'], C carries X's identity": () =>
     run(
       [{ before: (o) => [o.X], after: (o) => [o.C, o.A], owner: ["-1", "0"] }],
       () => ({ X: { id: 1, title: "x" } }),
+      (o) => ({ C: carriedElsewhere(o.X, { id: 1, title: "c" }), A: copy(o.X) }),
+    ),
+  // The app names each row's identity: `merge` carries it onto each new object, which the pairing would have
+  // matched with the other row — two fields in common against one.
+  "one list [a,b] -> merge(..., row => row.id), the fields swapped": () =>
+    run(
+      [{ before: (o) => [o.a, o.b], after: (o) => [o.A, o.B], owner: ["0", "1"] }],
+      () => ({
+        a: { id: 1, title: "open", owner: "x" } as Item,
+        b: { id: 2, title: "closed", owner: "y" } as Item,
+      }),
       (o) => {
-        const C = { id: 7, title: "c" };
-        stampIdentity(C, identityOf(o.X) as string);
-        return { C, A: copy(o.X) };
+        const [A, B] = merge(
+          [o.a, o.b],
+          [
+            { id: 1, title: "closed", owner: "y" },
+            { id: 2, title: "open", owner: "x" },
+          ],
+          (row) => (row as Item).id,
+        ) as Item[];
+        return { A, B };
+      },
+    ),
+  // An identity given to an object finds its row; a pairing of another object with that row yields to it.
+  "one list [a,b] -> [a',A], A given a's identity, a' a copy of a": () =>
+    run(
+      [{ before: (o) => [o.a, o.b], after: (o) => [o.copy, o.A], owner: ["-1", "0"] }],
+      () => ({ a: { id: 1, title: "a" }, b: { id: 2, title: "b" } }),
+      (o) => {
+        const A = { id: 1, title: "renamed" };
+        stampIdentity(A, identityOf(o.a) as string);
+        return { copy: copy(o.a), A };
+      },
+    ),
+  // An object given an identity is found by it, though its fields are another row's.
+  "one list [a,b] -> [A], A given a's identity, with b's fields": () =>
+    run(
+      [{ before: (o) => [o.a, o.b], after: (o) => [o.A], owner: ["0"] }],
+      () => ({ a: { id: 1, title: "a" }, b: { id: 2, title: "b" } }),
+      (o) => {
+        const A = copy(o.b);
+        stampIdentity(A, identityOf(o.a) as string);
+        return { A };
       },
     ),
   // Two lists, the same objects.

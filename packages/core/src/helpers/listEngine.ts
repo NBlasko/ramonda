@@ -779,6 +779,8 @@ export class ListEngine<T> {
           threw.item = each[i];
           threw.key = rowKey;
           if (threw.vnode === undefined) threw.empty = true;
+          // A row, whose key the pass never saw: see the note on `keyedRows`.
+          rows++;
           nextByIndex[i] = threw;
           if (!same) this.claimScope(nextScopes, rowKey as string, threw);
         }
@@ -1036,8 +1038,9 @@ export class ListEngine<T> {
 
 /**
  * Reports an error a pass raised after its first, as an uncaught error is — unless one like it was raised in the
- * pass already: the same object, or an error of the same class with the same message. A value every row reads
- * throws in every row, and is one fault.
+ * pass already: the same object, or an error of the same class with the same message, thrown from the same
+ * place. A value every row reads throws in every row, and is one fault; two faults of one message — a property
+ * read of `undefined` — are thrown from two places.
  */
 function reportLater(seen: unknown[] | undefined, first: unknown, error: unknown): unknown[] {
   const known = seen ?? [first];
@@ -1051,7 +1054,12 @@ function reportLater(seen: unknown[] | undefined, first: unknown, error: unknown
 /** Two errors `reportLater` takes for one. */
 function alike(a: unknown, b: unknown): boolean {
   return (
-    a === b || (a instanceof Error && b instanceof Error && a.constructor === b.constructor && a.message === b.message)
+    a === b ||
+    (a instanceof Error &&
+      b instanceof Error &&
+      a.constructor === b.constructor &&
+      a.message === b.message &&
+      a.stack === b.stack)
   );
 }
 

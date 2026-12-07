@@ -59,6 +59,18 @@ interface Identified {
 /** For items that cannot be written to. Weak, so an item that goes takes its entry. */
 const frozenIds = new WeakMap<object, string>();
 
+/**
+ * The items whose identity a list's pairing of two arrays guessed — see `carryIdentity` — rather than one given
+ * to it: by the list that showed it first, by `merge()` from the identity the app named, by `@ramonda/lens`.
+ * Weak, as `frozenIds`.
+ */
+const guessed = new WeakSet<object>();
+
+/** The identity given to an item, as opposed to one a pairing guessed — see `guessed`. */
+export function givenIdentityOf(item: unknown): string | undefined {
+  return item !== null && typeof item === "object" && guessed.has(item) ? undefined : identityOf(item);
+}
+
 export function identityOf(item: unknown): string | undefined {
   if (item === null || typeof item !== "object") return undefined;
   // The property first: it is where all but the frozen ones keep it, and a miss
@@ -134,10 +146,12 @@ export function stampIdentity(item: unknown, id: string): void {
  * pagination, which was never carried by the anchors.
  *
  * Two answers, for each object of `next` paired with one of `before`. Written onto the object, if it carries
- * none: the identity the old object carries, which every list showing it finds its row by. Handed back, at
- * its position: the id THIS list gave the row of the old object — `idAt` answers it for a position of
- * `before` — which a list mints for an object it holds twice, or beside one carrying the same identity, and
- * no other list knows.
+ * none: the identity the old object carries, which every list showing it finds its row by — a guess, which an
+ * identity given to an object outranks (see `guessed`). Handed back, at its position: the id THIS list gave
+ * the row of the old object — `idAt` answers it for a position of `before` — which a list mints for an object
+ * it holds twice, or beside one carrying the same identity, and no other list knows. None for an object that
+ * carries an identity it was given, which finds its row; nor for one whose pairing names the row such an
+ * object finds.
  */
 export function carryIdentity(
   before: readonly unknown[],
@@ -276,16 +290,30 @@ export function carryIdentity(
   }
   pairRun(lastPairedNext + 1, next.length, lastPairedBefore + 1, before.length);
 
+  // The identities objects of `next` were given — by `merge()` from the app's own key, by the list that showed
+  // them first — each of which finds its row before any pairing does.
+  let given: Set<string> | undefined;
+  for (const item of next) {
+    const id = givenIdentityOf(item);
+    if (id !== undefined) (given ??= new Set()).add(id);
+  }
   const rows: (string | undefined)[] = new Array(next.length);
   for (let i = 0; i < next.length; i++) {
     const from = pairedTo[i];
     if (from === -1) continue;
-    rows[i] = idAt(from);
+    if (givenIdentityOf(next[i]) === undefined) {
+      const row = idAt(from);
+      if (row === undefined || given === undefined || !given.has(row)) rows[i] = row;
+    }
     // Only an identity the engine actually minted travels. An old item that was
     // never rendered has none, and inventing one here would hand the new item an
     // id no region knows.
+    // Nor one an object of this array was given: two objects would carry it.
     const id = identityOf(before[from]);
-    if (id !== undefined && identityOf(next[i]) === undefined) stampIdentity(next[i], id);
+    if (id !== undefined && identityOf(next[i]) === undefined && (given === undefined || !given.has(id))) {
+      stampIdentity(next[i], id);
+      guessed.add(next[i] as object);
+    }
   }
   return rows;
 }
