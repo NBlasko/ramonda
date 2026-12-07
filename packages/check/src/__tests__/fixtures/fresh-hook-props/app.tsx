@@ -140,3 +140,163 @@ class Reporting extends Component<{ id: string }> {
 }
 
 bootstrap(<Reporting id="x" />, null);
+
+/** Two values taken from one place: only the one the key is made of is part of the key. */
+class Destructures extends Component<{ id: string; page: number }> {
+  @state tick = 0;
+
+  // REPORTED — `page` is taken from the same `self.props` as `id`, and moving it runs the callback
+  // again with `id` unchanged: the key is rebuilt with nothing in it changed.
+  a = this.use(Plain, (self: Destructures) => {
+    const { id, page } = self.props;
+    return { conf: ["todo", id], n: page };
+  });
+
+  // REPORTED — the same through an array: `t` is `self.tick`, which the key is not made of.
+  b = this.use(Plain, (self: Destructures) => {
+    const [id, t] = [self.props.id, self.tick];
+    return { conf: ["todo", id], n: t };
+  });
+
+  // Not reported: only `id` is taken, and the key is made of it.
+  c = this.use(Plain, (self: Destructures) => {
+    const { id } = self.props;
+    return { conf: ["todo", id], n: 0 };
+  });
+
+  // Not reported: both are taken and both are in the key, renamed or not.
+  d = this.use(Plain, (self: Destructures) => {
+    const { id: theId, page } = self.props;
+    return { conf: ["todo", theId, page], n: 0 };
+  });
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+bootstrap(<Destructures id="x" page={1} />, null);
+
+/** A reactive read one method or getter away: the callback runs again when it moves. */
+class ReadsThroughAMethod extends Component {
+  @state page = 0;
+  plain = 0;
+
+  currentPage() {
+    return this.page;
+  }
+
+  get shownPage() {
+    return this.page + 1;
+  }
+
+  plainValue() {
+    return this.plain;
+  }
+
+  // REPORTED — `currentPage()` reads `@state page`.
+  a = this.use(Plain, () => ({ conf: { dense: true }, n: this.currentPage() }));
+
+  // REPORTED — the same through a plain getter.
+  b = this.use(Plain, (self: ReadsThroughAMethod) => ({ conf: { dense: true }, n: self.shownPage }));
+
+  // Not reported: the method reads a plain field, which is no signal.
+  c = this.use(Plain, () => ({ conf: { dense: true }, n: this.plainValue() }));
+
+  render() {
+    return <li>{this.page}</li>;
+  }
+}
+
+bootstrap(<ReadsThroughAMethod />, null);
+
+/** A rest copy of the owner, read only inside a function handed over. */
+class RestCopy extends Component {
+  @state tick = 0;
+  @state other = 0;
+
+  // REPORTED — `{ ...all }` copies every member at the call, `@state` included: measured, the
+  // callback ran again when `other` moved, though nothing reads it.
+  a = this.use(Plain, ({ ...all }: RestCopy) => ({ conf: { dense: true }, n: 0, run: () => all.tick }));
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+/** The same copy, of a component with no signal to copy. */
+class RestCopyOfNothing extends Component {
+  plain = 0;
+
+  // Not reported: a copy of plain fields reads no signal.
+  a = this.use(Plain, ({ ...all }: RestCopyOfNothing) => ({ conf: { dense: true }, n: 0, run: () => all.plain }));
+
+  render() {
+    return <li>{this.plain}</li>;
+  }
+}
+
+bootstrap(<RestCopy />, null);
+bootstrap(<RestCopyOfNothing />, null);
+
+/** An inner parameter that shares the owner's name is not the owner. */
+class ShadowsTheOwner extends Component {
+  @state tick = 0;
+
+  // Not reported: the inner `self` is a row, and its `tick` is the row's — no signal is read.
+  a = this.use(Plain, (self: ShadowsTheOwner) => ({
+    conf: { dense: true },
+    n: [{ tick: 1 }].map((self) => self.tick)[0],
+  }));
+
+  // Not reported: the same through a destructured inner parameter called `tick`.
+  b = this.use(Plain, (self: ShadowsTheOwner) => ({
+    conf: { dense: self.plain === 0 },
+    n: [{ tick: 1 }].map(({ tick }) => tick)[0],
+  }));
+  plain = 0;
+
+  // REPORTED — the owner destructured: `tick` is read at the call whether or not `_unused` is.
+  // Measured in core: the callback ran again when `tick` moved.
+  c = this.use(Plain, ({ tick: _unused }: ShadowsTheOwner) => ({ conf: { dense: true }, n: 0 }));
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+bootstrap(<ShadowsTheOwner />, null);
+
+/** Review of the method follow and the destructure split: two shapes that must stay silent. */
+class ReviewEdges extends Component {
+  @state page = 0;
+  @state other = 0;
+
+  currentPage() {
+    return this.page;
+  }
+
+  // Not reported: the method is handed over, not called — the callback reads nothing.
+  a = this.use(Plain, () => ({ conf: { dense: true }, n: 0, run: this.currentPage }));
+
+  // Not reported: the rest binding is made of BOTH elements after the first.
+  b = this.use(Plain, (self: ReviewEdges) => {
+    const [_first, ...rest] = [0, self.page, self.other];
+    return { conf: ["todo", ...rest], n: 0 };
+  });
+
+  // Not reported: the destructured `page` is what the key is made of.
+  c = this.use(Plain, ({ page }: ReviewEdges) => ({ conf: ["todo", page], n: 0 }));
+
+  // Not reported: the same through a local.
+  d = this.use(Plain, ({ page: p }: ReviewEdges) => {
+    const conf = ["todo", p];
+    return { conf, n: 0 };
+  });
+
+  render() {
+    return <li>{this.page}</li>;
+  }
+}
+
+bootstrap(<ReviewEdges />, null);

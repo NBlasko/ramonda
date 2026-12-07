@@ -1,7 +1,17 @@
 import ts from "typescript";
-import { callbackOwner, computedKeyOf, hookNamed, isHandedOver, isLocalRead, isThisUse, positionOf } from "../syntax";
+import {
+  argumentsOf,
+  callbackOwner,
+  computedKeyOf,
+  hookNamed,
+  isHandedOver,
+  isLocalRead,
+  isThisUse,
+  memberName,
+  positionOf,
+} from "../syntax";
 import { hasDecorator, heritage } from "./render-reach";
-import { freshnessOf, shorten } from "./follow-value";
+import { freshnessOf, shorten, unwrap } from "./follow-value";
 import { stablePropsOf } from "./fresh-object-in-props";
 import type { Rule, RuleContext } from "./rule";
 
@@ -84,9 +94,16 @@ export function reactiveReadIn(
   cls: ts.ClassDeclaration,
   resolve: RuleContext["resolve"],
   outside?: ts.Node | readonly ts.Node[],
+  taken: readonly TakenBeside[] = [],
+  /** Set when following a method or getter: its owner is `this`, and these are already walked. */
+  followed?: Set<ts.Node>,
 ): string | undefined {
   const excluded = outside === undefined ? [] : Array.isArray(outside) ? outside : [outside as ts.Node];
   const reactive = new Set<string>();
+  /** `@state` alone: the own fields a rest copy reads. A `@compute` is a getter on the prototype. */
+  const states = new Set<string>();
+  /** `@compute`: read when a destructure names it, as `self.n` reads it. */
+  const computes = new Set<string>();
   // The class ITSELF and then its bases: `heritage` answers the chain ABOVE a class, and reading
   // only that found nothing at all — a component's own `@state` is where this fires most.
   for (const declaration of [cls, ...heritage(cls, resolve)]) {
@@ -96,6 +113,8 @@ export function reactiveReadIn(
       // A `@compute` is written as a GETTER, which is not a property declaration.
       if (hasDecorator(member, "state", resolve) || hasDecorator(member, "compute", resolve)) {
         reactive.add(member.name.text);
+        if (hasDecorator(member, "state", resolve)) states.add(member.name.text);
+        else computes.add(member.name.text);
         continue;
       }
 
@@ -109,8 +128,31 @@ export function reactiveReadIn(
     }
   }
 
-  // `this`, the parameter, or the parameter destructured — see `callbackOwner`.
-  const owner = callbackOwner(body, resolve);
+  // `this`, the parameter, or the parameter destructured — see `callbackOwner`. A followed body's
+  // owner is `this` and nothing else.
+  const owner = callbackOwner(body, resolve, followed === undefined);
+  const walked = followed ?? new Set<ts.Node>([body]);
+  const declaring = [cls, ...heritage(cls, resolve)];
+  /**
+   * A method or plain getter of the class, named through the owner: what it reads, the callback
+   * reads when it calls it — `page: this.currentPage()` runs again when `currentPage` reads `@state`
+   * (review of fix/trial-findings-4, item 2). The nearest declaration, as a call finds it.
+   */
+  const followInto = (name: string, called: boolean): string | undefined => {
+    for (const declaration of declaring) {
+      const member = declaration.members.find((one) => memberName(one) === name);
+      if (member === undefined) continue;
+      // A method only when CALLED: `run: this.currentPage` hands it over and reads nothing. A getter
+      // runs on the read itself.
+      const runs = called ? ts.isMethodDeclaration(member) : ts.isGetAccessorDeclaration(member);
+      if (!runs || !(ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member))) return undefined;
+      if (member.body === undefined) return undefined;
+      if (walked.has(member)) return undefined;
+      walked.add(member);
+      return reactiveReadIn(member, cls, resolve, undefined, [], walked);
+    }
+    return undefined;
+  };
   const isOwner = owner.is;
 
   let found: string | undefined;
@@ -156,11 +198,67 @@ export function reactiveReadIn(
         found = `${written}.${node.name.text}`;
         return;
       }
+      // A method called, or a plain getter read, through the owner: followed into.
+      const called = ts.isCallExpression(node.parent) && node.parent.expression === node;
+      if (isOwner(node.expression) && followInto(node.name.text, called) !== undefined) {
+        found = called ? `${node.getText()}()` : node.getText();
+        return;
+      }
     }
     ts.forEachChild(node, look);
   })(body);
+  if (found !== undefined) return found;
 
-  return found;
+  // The parameter destructured reads what it names AT THE CALL, used or not, and a rest copy reads every
+  // `@state` it copies. Measured in core: `({ tick: _unused })` ran again when `tick` moved, and
+  // `({ ...all })` when an `@state` nothing read moved — where `(self) => …` with the same read inside a
+  // handed-over function did not (review of fix/trial-findings-4, item 3). Asked last, so a read
+  // written out still names itself.
+  const parameter = followed === undefined && ts.isFunctionLike(body) ? argumentsOf(body)[0] : undefined;
+  if (parameter !== undefined && ts.isObjectBindingPattern(parameter.name)) {
+    const named = new Set<string>();
+    for (const element of parameter.name.elements) {
+      if (element.dotDotDotToken !== undefined) continue;
+      const key = (element.propertyName ?? element.name).getText();
+      named.add(key);
+      if ((states.has(key) || computes.has(key)) && !usedIn(excluded, element, resolve)) return element.name.getText();
+    }
+    // Only `@state` for the copy: an own field. A field holding a hook is copied as the reference —
+    // its signals are read through it, not by copying it — and a `@compute` is a getter on the
+    // prototype, which a copy of own members never calls. Measured: the copy's own keys were
+    // `props`, the two `@state` fields and the two hook fields.
+    const rest = parameter.name.elements.find((one) => one.dotDotDotToken !== undefined);
+    if (rest !== undefined && [...states].some((member) => !named.has(member))) return `...${rest.name.getText()}`;
+  }
+
+  // What a destructure took BESIDE the binding the value is made of: `const { id, page } = self.props`
+  // reads `page` as plainly as `self.props.page` would, though only `id` is in the value.
+  for (const { from, keys } of taken) {
+    const written = from.getText();
+    for (const key of keys) {
+      if (isOwner(from) || owner.isRest(from)) {
+        if (key === "props") return `${written}.props`;
+        if (reactive.has(key)) return `${written}.${key}`;
+      }
+      if (
+        ts.isPropertyAccessExpression(from) &&
+        from.name.text === "props" &&
+        (isOwner(from.expression) || owner.isRest(from.expression))
+      )
+        return `${written}.${key}`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A destructure of something that is not written out — `const { id, page } = self.props` — and the
+ * keys it takes beside the one a value is made of. Excluding `self.props` for `id` must not hide
+ * `page`, which moving runs the callback again with `id` unchanged.
+ */
+export interface TakenBeside {
+  from: ts.Expression;
+  keys: readonly string[];
 }
 
 /** The props bag a callback hands back, when it hands back one this can read. */
@@ -288,32 +386,33 @@ export const freshObjectInHookProps = {
             if (at === call.arguments[1]) return true;
           return false;
         };
+        // Of a destructure, only what the binding is taken from: the matching element of an array or
+        // object written there, or — for anything else — the source itself, with the keys taken beside
+        // it asked about separately (`TakenBeside`). Excluding the whole initialiser hid `page` in
+        // `const { id, page } = self.props` and `self.tick` in `const [id, t] = [self.props.id,
+        // self.tick]` (review of fix/trial-findings-4, item 1).
+        const taken: TakenBeside[] = [];
+        const followed = new Set<ts.Node>();
         for (let index = 0; index < madeOf.length && index < 50; index++) {
           (function locals(node: ts.Node): void {
             if (ts.isIdentifier(node)) {
-              // A destructured local, `const { id } = self.props`, is the variable it is taken from.
-              // Found by the third review: only a plain `const id = …` was followed.
-              let local: ts.Node | undefined = resolve(node)?.declarations?.[0];
-              while (
-                local !== undefined &&
-                (ts.isBindingElement(local) || ts.isObjectBindingPattern(local) || ts.isArrayBindingPattern(local))
-              ) {
-                local = local.parent;
-              }
-              if (
-                local !== undefined &&
-                ts.isVariableDeclaration(local) &&
-                local.initializer !== undefined &&
-                inCallback(local) &&
-                !madeOf.includes(local.initializer)
-              ) {
-                madeOf.push(local.initializer);
+              const declared = resolve(node)?.declarations?.[0];
+              const part = declared === undefined ? undefined : sourceOfBinding(declared);
+              if (part !== undefined && inCallback(part.declaration) && !followed.has(declared as ts.Node)) {
+                followed.add(declared as ts.Node);
+                if (!madeOf.includes(part.value)) madeOf.push(part.value);
+                if (part.beside !== undefined) taken.push(part.beside);
               }
             }
             ts.forEachChild(node, locals);
           })(madeOf[index]);
         }
-        const rebuiltBecauseOf = reactiveReadIn(call.arguments[1], cls, resolve, madeOf);
+        // A key taken beside one binding may be the next binding the value is made of.
+        const madeOfNames = new Set(
+          [...followed].flatMap((one) => (ts.isBindingElement(one) ? [(one.propertyName ?? one.name).getText()] : [])),
+        );
+        const beside = taken.map(({ from, keys }) => ({ from, keys: keys.filter((key) => !madeOfNames.has(key)) }));
+        const rebuiltBecauseOf = reactiveReadIn(call.arguments[1], cls, resolve, madeOf, beside);
         if (rebuiltBecauseOf === undefined) continue;
 
         found.push({
@@ -332,3 +431,77 @@ export const freshObjectInHookProps = {
     return found;
   },
 } as const satisfies Rule<FreshObjectInHookPropsIssue>;
+
+/**
+ * Where a local's value comes from, for `madeOf`: a plain `const id = …` is its initialiser; a
+ * binding in a destructure is the matching element when the source is written out there, and
+ * otherwise the source itself, with the other keys the pattern takes from it.
+ */
+function sourceOfBinding(
+  declared: ts.Declaration,
+): { declaration: ts.VariableDeclaration; value: ts.Node; beside?: TakenBeside } | undefined {
+  if (ts.isVariableDeclaration(declared)) {
+    return declared.initializer === undefined ? undefined : { declaration: declared, value: declared.initializer };
+  }
+  if (!ts.isBindingElement(declared)) return undefined;
+  const pattern = declared.parent;
+  const holder = pattern.parent;
+  // A nested pattern is followed as its outermost source, as before.
+  if (!ts.isVariableDeclaration(holder) || holder.initializer === undefined) {
+    let at: ts.Node = declared;
+    while (ts.isBindingElement(at) || ts.isObjectBindingPattern(at) || ts.isArrayBindingPattern(at)) at = at.parent;
+    return ts.isVariableDeclaration(at) && at.initializer !== undefined
+      ? { declaration: at, value: at.initializer }
+      : undefined;
+  }
+  const source = unwrap(holder.initializer);
+  if (ts.isArrayBindingPattern(pattern)) {
+    const index = pattern.elements.indexOf(declared);
+    // A rest binding is made of every element from its index on, so it keeps the whole source.
+    if (
+      declared.dotDotDotToken === undefined &&
+      ts.isArrayLiteralExpression(source) &&
+      !source.elements.some(ts.isSpreadElement)
+    ) {
+      const element = source.elements[index];
+      return element === undefined ? undefined : { declaration: holder, value: element };
+    }
+    return { declaration: holder, value: holder.initializer };
+  }
+  const key = (declared.propertyName ?? declared.name).getText();
+  if (ts.isObjectLiteralExpression(source)) {
+    const property = source.properties.find(
+      (one): one is ts.PropertyAssignment | ts.ShorthandPropertyAssignment =>
+        (ts.isPropertyAssignment(one) || ts.isShorthandPropertyAssignment(one)) && one.name.getText() === key,
+    );
+    if (property !== undefined && !source.properties.some(ts.isSpreadAssignment)) {
+      return {
+        declaration: holder,
+        value: ts.isPropertyAssignment(property) ? property.initializer : property.name,
+      };
+    }
+    return { declaration: holder, value: holder.initializer };
+  }
+  const keys = pattern.elements.flatMap((one) =>
+    one === declared || one.dotDotDotToken !== undefined || !ts.isIdentifier(one.propertyName ?? one.name)
+      ? []
+      : [(one.propertyName ?? one.name).getText()],
+  );
+  return { declaration: holder, value: holder.initializer, beside: { from: source, keys } };
+}
+
+/** Whether a name this binding declares is read inside any of these nodes — what a value is made of. */
+function usedIn(nodes: readonly ts.Node[], binding: ts.BindingElement, resolve: RuleContext["resolve"]): boolean {
+  let used = false;
+  for (const node of nodes) {
+    (function look(at: ts.Node): void {
+      if (used) return;
+      if (ts.isIdentifier(at) && resolve(at)?.declarations?.includes(binding)) {
+        used = true;
+        return;
+      }
+      ts.forEachChild(at, look);
+    })(node);
+  }
+  return used;
+}

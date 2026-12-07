@@ -29,6 +29,16 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- self.tick",
       "Plain.conf:object <- tick",
       "Plain.conf:object <- all.tick",
+      // A destructure takes more than the key is made of: only the binding the key reads is its own.
+      "Plain.conf:array <- self.props.page",
+      "Plain.conf:array <- self.tick",
+      // One method or getter away: what it reads is read when the callback runs.
+      "Plain.conf:object <- this.currentPage()",
+      "Plain.conf:object <- self.shownPage",
+      // A rest copy of the owner reads every `@state` it copies, wherever `all` is then used.
+      "Plain.conf:object <- ...all",
+      // The owner destructured reads what it names at the call, used or not.
+      "Plain.conf:object <- _unused",
     ]);
   });
 
@@ -44,8 +54,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("this.plain");
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("self.plain");
-    // Ten of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(10);
+    // Sixteen of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(16);
   });
 
   /**

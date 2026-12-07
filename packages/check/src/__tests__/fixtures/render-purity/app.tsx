@@ -236,6 +236,11 @@ class InTheCallback extends Component {
   once = this.use(Seeded, () => ({ seed: 1, at: Date.now() }));
   // NOT reported — handed over, and run later by the hook rather than by the callback.
   later = this.use(Seeded, () => ({ seed: 1, later: () => Date.now() }));
+  // REPORTED — runs again when `tick` moves, though `tick` is read one method away.
+  throughAMethod = this.use(Seeded, () => ({ seed: 1, at: Date.now(), later: this.currentTick() }));
+  currentTick() {
+    return this.tick;
+  }
   render() {
     return <i />;
   }
