@@ -558,6 +558,9 @@ export class ListEngine<T> {
       ? (byIndex as (ItemScope<T> | undefined)[])
       : new Array(each.length);
 
+    /** A row's callback threw in this pass over the array the list had — see the per-row catch. */
+    let failed = false;
+    let failure: unknown;
     let i = 0;
     try {
       for (; i < each.length; i++) {
@@ -596,9 +599,18 @@ export class ListEngine<T> {
           // Only the first occurrence: a second one is a second row and mints its own.
           if (id === undefined && occurrence === 0 && !this.wasKeyed) {
             if (!aligned && before !== undefined) {
-              // The id each row of the last pass that finished has HERE: an object can carry a row's identity
-              // from another list, and have a row of its own in this one.
-              carryIdentity(before, each, (from) => (byIndex as ItemScope<T>[])[from].key, host.name);
+              // The id the list gave the row of each object of the last array: an object can carry a row's identity
+              // from another list, and have a row of its own in this one. The row at its position, which says which
+              // occurrence it is — unless the array was changed in place since (RMD005): then its first row.
+              carryIdentity(
+                before,
+                each,
+                (from) => {
+                  const row = (byIndex as (ItemScope<T> | undefined)[])[from];
+                  return row !== undefined && row.item === before[from] ? row.key : idAt(this.ids.get(before[from]), 0);
+                },
+                host.name,
+              );
               aligned = true;
             }
             id = worn = identityOf(item);
@@ -666,7 +678,24 @@ export class ListEngine<T> {
         if (existing !== undefined && existing.item !== item) {
           (lent ??= []).push({ scope: existing, item: existing.item, deps: new Set(existing.deps) });
         }
-        const vnode = this.buildItem(item, i, existing, render, host);
+        let vnode: VNode | null | undefined;
+        if (same) {
+          try {
+            vnode = this.buildItem(item, i, existing, render, host);
+          } catch (error) {
+            // Over the array the list had, the row that threw shows what it showed, and runs again once what it
+            // read moves: run on the next pass, it would throw again, and an owner rendering the list from its
+            // `@catchError` would render for ever. The pass goes on, and throws the first error once it ends.
+            (existing as ItemScope<T>).dirty = false;
+            if (!failed) {
+              failed = true;
+              failure = error;
+            }
+            continue;
+          }
+        } else {
+          vnode = this.buildItem(item, i, existing, render, host);
+        }
 
         // Guards production too: skipping a null keeps the list intact instead of
         // crashing on `.attributes` below.
@@ -745,14 +774,7 @@ export class ListEngine<T> {
       const thrown = this.thrown as ItemScope<T> | undefined;
       const last = this.lastScope as ItemScope<T> | undefined;
       if (same) {
-        // What this pass built never reached the page, and neither did a list inside a row it opened: each such
-        // row runs again on the next pass. Handed over as unchanged, it would stay as the page shows it.
-        for (let k = 0; k < rowScopes.length; k++) if (!clean[k]) rowScopes[k].dirty = true;
-        // The row that threw shows what it showed, and runs again once what it read moves. Run on the next
-        // pass, it would throw again — and an owner rendering the list from its `@catchError` would render for
-        // ever. Every other row is drawn on the next render.
-        if (thrown !== undefined) thrown.dirty = false;
-        this.anyDirty = true;
+        this.withhold(rowScopes, clean);
       } else {
         // The page goes on showing the rows the list had, and every row this pass built or opened before the one
         // that threw is built again for what the page shows in it.
@@ -795,6 +817,10 @@ export class ListEngine<T> {
       }
       throw error;
     }
+    if (failed) {
+      this.withhold(rowScopes, clean);
+      throw failure;
+    }
 
     // Every row, or none of it counts — see the note on `keyedRows`.
     this.wasKeyed = rows > 0 && keyedRows === rows;
@@ -809,6 +835,16 @@ export class ListEngine<T> {
     this.failedBuilder = undefined;
 
     return this.wrap(owner, out, clean, rowScopes);
+  }
+
+  /**
+   * A pass over the array the list had threw. What it built never reaches the page, and neither does a list
+   * inside a row it opened: each such row runs again on the next render, which draws every row but the ones that
+   * threw. Handed over as unchanged, it would stay as the page shows it.
+   */
+  private withhold(rowScopes: RowScope[], clean: boolean[]): void {
+    for (let k = 0; k < rowScopes.length; k++) if (!clean[k]) rowScopes[k].dirty = true;
+    this.anyDirty = true;
   }
 
   /**

@@ -5,10 +5,10 @@
 A list holds what it shows after a pass that threw and two items under one identity, and refuses a pass inside its own
 
 - A pass whose row callback throws never reaches the page. The row that threw listens to what it read, and
-  runs again once that moves, so an owner rendering the list from its `@catchError` settles, after one error
-  a row.
-  - Over the array the list had, every other row the pass kept from the page runs on the next render, and the
-    row that threw shows what it showed.
+  runs again once that moves, so an owner rendering the list from its `@catchError` settles after one error —
+  a list whose callback stays the same function and that has finished a pass before.
+  - Over the array the list had, the pass goes on past a row that threw, and throws the first error once it
+    ends. The next render draws every other row, and each row that threw shows what it showed.
   - Over a new array, the list shows the rows it had, and the rows the pass made are let go. Handed that array
     again, it shows them still; it builds the array once something it holds moves — what the row that threw
     read among it — or when another array or callback comes. A row the pass built for an object carrying
@@ -22,8 +22,8 @@ A list holds what it shows after a pass that threw and two items under one ident
   `@mounted`. A list unmounted from a row callback lets go of every row when its pass ends.
 - An object a list gives an id of its own keeps the identity it already carries: that is its row in another
   list, which a refetch there finds by it. A list writes an identity only onto an object that carries none,
-  and a refetch carries onto each new object the id the list gave the row it replaces: each of two copies of
-  one object keeps its row.
+  and a refetch carries onto each new object the id the list gave the row of the object it replaces: each of
+  two copies of one object keeps its row, and so does each object of an array changed in place since.
 - One id is one row in a pass. An item whose carried identity a row of the pass already holds — an object
   carrying another's identity from a refetch elsewhere, shown beside it; two objects a refetch carried one
   identity onto — gets an id and a row of its own, and listens to what its callback read. The item a row was
