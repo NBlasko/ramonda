@@ -117,7 +117,10 @@ const A_PROP = { bag: false, wants: "nothing", shadowed: [], overridable: [], ch
  *
  * Reported as well, since a form this cannot recognise is a form whose fields this cannot check: a
  * component that holds a `Form` and renders no `<form onsubmit={this.X.submit}>` for it, a hook that
- * holds one, and a component used inside a form whose render this cannot read.
+ * holds one, and a component used inside a form whose render this cannot read. Core's components and
+ * the router's `Link` and `HashLevel` are not: they render no field of their own, and what is written
+ * inside them is read where it is written. The router's outlet and the router itself render pages, and
+ * are.
  */
 export const formFieldWithoutWhatTheFormNeeds = {
   id: "form-field-without-what-the-form-needs",

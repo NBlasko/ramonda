@@ -765,7 +765,8 @@ export function analyzeProgram(
   const serverRendering = { found: false };
   const resolver: Resolver = Object.assign(resolve, {
     coreName: (id: ts.Node) => coreExportName(id, resolveLocal, resolveStep, resolve),
-    fromPackage: (id: ts.Node, pkg: string) => importedFromPackage(id, pkg, resolveLocal, resolveStep),
+    fromPackage: (id: ts.Node, pkg: string, exportedAs?: string) =>
+      importedFromPackage(id, pkg, resolveLocal, resolveStep, exportedAs),
     formValue: (expression: ts.Expression) => formValueOf(checker.getTypeAtLocation(expression)),
     holdsOnlyText: (expression: ts.Expression) => {
       const type = checker.getTypeAtLocation(expression);

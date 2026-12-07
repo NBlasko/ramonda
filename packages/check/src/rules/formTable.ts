@@ -438,6 +438,9 @@ function classOf(declaration: ts.Declaration | undefined): ts.ClassLikeDeclarati
   return held !== undefined && (ts.isClassDeclaration(held) || ts.isClassExpression(held)) ? held : undefined;
 }
 
+/** What `@ramonda/router` exports that renders no field of its own: see `passesThrough`. */
+const PASS_THROUGH = ["Link", "HashLevel"];
+
 export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolver): FormFacts {
   const fields: FormField[] = [];
   const sites: ComponentSite[] = [];
@@ -605,6 +608,19 @@ export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolve
     for (const file of sources) childrenPass(file);
   }
 
+  /**
+   * The router's components that render no field of their own — a link renders an anchor around its
+   * children, a hash level its children where they stand — known by the name the package exports, through
+   * an alias, a re-export or a namespace. Its outlet and the router itself render pages, which are not
+   * among them. A namespace takes two questions: `router.Link`, the package's own, is known by the
+   * namespace, and `nav.Link`, from an app's module that hands it on, only by the member's export chain.
+   */
+  const passesThrough = (tag: ts.JsxTagNameExpression): boolean =>
+    ts.isPropertyAccessExpression(tag)
+      ? (PASS_THROUGH.includes(tag.name.text) && resolve.fromPackage(tag.expression, "@ramonda/router")) ||
+        PASS_THROUGH.some((name) => resolve.fromPackage(tag.name, "@ramonda/router", name))
+      : PASS_THROUGH.some((name) => resolve.fromPackage(tag, "@ramonda/router", name));
+
   // Pass two: fields and component sites.
   const readElement = (element: ts.JsxElement | ts.JsxSelfClosingElement): void => {
     const opening = openingOf(element);
@@ -616,8 +632,9 @@ export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolve
       readField(element, fieldTag);
       return;
     }
-    // A component — core's own render their children where they stand, and hold no field of theirs.
-    if (host !== undefined || resolve.coreName(opening.tagName) !== undefined) return;
+    // A component — core's own render their children where they stand, and hold no field of theirs; so do
+    // the router's link and hash level (bug list #19).
+    if (host !== undefined || resolve.coreName(opening.tagName) !== undefined || passesThrough(opening.tagName)) return;
 
     const props = new Map<string, ts.Expression | undefined>();
     let spreadMayHand: Set<string> | undefined = new Set<string>();
