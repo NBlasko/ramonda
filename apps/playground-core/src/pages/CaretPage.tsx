@@ -1,4 +1,4 @@
-import { Component, list, state } from "@ramonda/core";
+import { Component, destroyed, list, state } from "@ramonda/core";
 
 /**
  * The caret in a controlled field, for the eye rather than for a test.
@@ -104,6 +104,12 @@ class Reorderable extends Component {
       this.timer = undefined;
     }
     if (this.rotating) this.timer = setInterval(() => this.shuffle(), 1500) as unknown as number;
+  }
+
+  /** Leaving the page with rotation on would leave the interval reordering a component that is gone. */
+  @destroyed
+  stop() {
+    clearInterval(this.timer);
   }
 
   render() {
