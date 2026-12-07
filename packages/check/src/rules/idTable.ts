@@ -66,11 +66,16 @@ export const NAMES_ITSELF: ReadonlySet<string> = new Set(["submit", "reset", "bu
  * it is its name — so a button with content is never nameless, and one with none is an empty
  * element rather than an unlabelled control.
  *
- * `meter`, `progress` and `output` are here for the reason the other three are: each renders a
- * value and nothing else, so a reader is told "50%" with no word for what is at 50%. They are
- * labelable exactly as an `<input>` is, and every way of naming one is the same way.
+ * `meter` and `progress` are here for the reason the other three are: each renders a value and
+ * nothing else, so a reader is told "50%" with no word for what is at 50% — WAI-ARIA 1.2 marks both
+ * "Accessible Name Required: True". They are labelable exactly as an `<input>` is.
+ *
+ * `output` is labelable too and is NOT here: its role is `status`, a live region read out as it
+ * changes, and ARIA requires no name of it. Here, it failed five correct readouts in this
+ * repository's playgrounds. A `<label for>` naming one is still a label that names something — see
+ * `label-that-names-nothing`, which keeps its own list of what a label may point at.
  */
-const CONTROLS: ReadonlySet<string> = new Set(["input", "select", "textarea", "meter", "progress", "output"]);
+const CONTROLS: ReadonlySet<string> = new Set(["input", "select", "textarea", "meter", "progress"]);
 
 /** Whether a `<label>` encloses this element within the same render. */
 function insideALabel(element: ts.JsxElement | ts.JsxSelfClosingElement): boolean {

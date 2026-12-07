@@ -108,28 +108,34 @@ describe("a project with an id this cannot read", () => {
 describe("a form control with no label", () => {
   test("only the controls with nothing naming them are reported", () => {
     const found = run("id-table").findings["control-with-no-label"];
-    expect(found.map((issue) => issue.tag)).toEqual(["input", "textarea", "progress", "meter", "output"]);
+    expect(found.map((issue) => issue.tag)).toEqual(["input", "textarea", "progress", "meter"]);
   });
 
   /**
-   * The subject is HTML's labelable set, and three of it were missing: `meter`, `progress` and
-   * `output` each render a value and nothing else, so without a name a reader is told "50%" with no
-   * word for what is at 50%. They are labelable exactly as an `<input>` is.
+   * `meter` and `progress` render a value and nothing else, so without a name a reader is told "50%"
+   * with no word for what is at 50% — and WAI-ARIA 1.2 says so: "Accessible Name Required: True" for
+   * both `meter` and `progressbar`.
+   *
+   * `<output>` is labelable too, and still not reported: its role is `status` (ARIA in HTML), a live
+   * region announced as it changes, and `status` has no "Accessible Name Required" at all. Reported,
+   * it failed five correct readouts across this repository's playgrounds.
    *
    * `<button>` stays out, and that is the line: a button is named by what is INSIDE it.
    */
-  test("the value-showing controls are reported too, and a button is not", () => {
+  test("meter and progress are reported too, and an output and a button are not", () => {
     const found = run("id-table").findings["control-with-no-label"];
     const tags = found.map((issue) => issue.tag);
     expect(tags).toContain("progress");
+    expect(tags).toContain("meter");
+    expect(tags).not.toContain("output");
     expect(tags).not.toContain("button");
   });
 
   /** Four ways to be named, and each is written in the fixture beside the ones that are not. */
   test("a for, a wrapping label, aria and title all count as a name", () => {
     const found = run("id-table").findings["control-with-no-label"];
-    // Twenty controls in the fixture; five are nameless.
-    expect(found).toHaveLength(5);
+    // Twenty controls in the fixture; five are nameless, and the `<output>` among them needs no name.
+    expect(found).toHaveLength(4);
   });
 
   /**
@@ -140,14 +146,15 @@ describe("a form control with no label", () => {
    */
   test("a control named through either spelling is not called nameless", () => {
     const found = run("id-table").findings["control-with-no-label"];
-    expect(found).toHaveLength(5);
+    // The four nameless controls, and no more (the `<output>` needs no name).
+    expect(found).toHaveLength(4);
   });
 
   test("a placeholder is not called nameless — it is its own report", () => {
     const findings = run("id-table").findings;
     expect(findings["named-only-by-a-placeholder"].map((issue) => issue.tag)).toEqual(["input"]);
     // And the placeholder-only one is NOT in the other rule's list.
-    expect(findings["control-with-no-label"]).toHaveLength(5);
+    expect(findings["control-with-no-label"]).toHaveLength(4);
   });
 
   /**

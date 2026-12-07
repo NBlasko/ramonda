@@ -41,9 +41,10 @@ import type { FormControl, ProjectRule } from "./rule";
  * **A `<button>`**, which is named by what is inside it — the text on a button IS its name. An
  * empty one is a different report and there is no rule for it yet.
  *
- * The subject is otherwise HTML's labelable set, `meter`, `progress` and `output` included: each of
- * those renders a value and nothing else, so without a name a reader is told "50%" with no word for
- * what is at 50%.
+ * The subject is otherwise HTML's labelable set, `meter` and `progress` included: each renders a
+ * value and nothing else, so without a name a reader is told "50%" with no word for what is at 50%,
+ * and ARIA requires a name of both. **Not `output`**, whose role is `status` — a live region, which
+ * ARIA requires no name of (see `CONTROLS` in `idTable.ts`).
  *
  * ## The residual risk, stated rather than hidden
  *
@@ -54,7 +55,7 @@ import type { FormControl, ProjectRule } from "./rule";
  * label as a prop — but it is real, and it is the one way this rule can be wrong.
  */
 export interface ControlWithNoLabelIssue {
-  /** `input`, `select`, `textarea`, `meter`, `progress` or `output`. */
+  /** `input`, `select`, `textarea`, `meter` or `progress`. */
   tag: string;
   /** An `input`'s type, when it says one — `<input type="email">` reads better in a report. */
   type: string | undefined;
@@ -69,7 +70,7 @@ export interface ControlWithNoLabelIssue {
  * They fail the same way and are announced differently: "72%" with no word for what is at 72%,
  * rather than "edit, blank". One rule, two sentences.
  */
-const SHOWS_A_VALUE: ReadonlySet<string> = new Set(["meter", "progress", "output"]);
+const SHOWS_A_VALUE: ReadonlySet<string> = new Set(["meter", "progress"]);
 
 /** Whether anything the walk saw could be giving this control a name. */
 function couldBeNamed(control: FormControl, labelled: ReadonlySet<string>): boolean {
