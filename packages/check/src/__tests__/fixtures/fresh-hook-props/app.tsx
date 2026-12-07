@@ -250,11 +250,10 @@ class ShadowsTheOwner extends Component {
   }));
 
   // Not reported: the same through a destructured inner parameter called `tick`.
-  b = this.use(Plain, (self: ShadowsTheOwner) => ({
-    conf: { dense: self.plain === 0 },
+  b = this.use(Plain, () => ({
+    conf: { dense: true },
     n: [{ tick: 1 }].map(({ tick }) => tick)[0],
   }));
-  plain = 0;
 
   // REPORTED — the owner destructured: `tick` is read at the call whether or not `_unused` is.
   // Measured in core: the callback ran again when `tick` moved.
@@ -300,3 +299,225 @@ class ReviewEdges extends Component {
 }
 
 bootstrap(<ReviewEdges />, null);
+
+/** The method a call finds is the one with a body: a setter or an overload written first is not it. */
+class FindsTheBody extends Component {
+  @state page = 0;
+
+  set shown(_value: number) {}
+  get shown() {
+    return this.page;
+  }
+
+  pageOf(): number;
+  pageOf(offset: number): number;
+  pageOf(offset = 0) {
+    return this.page + offset;
+  }
+
+  // REPORTED — the getter reads `page`, though the setter is written first.
+  a = this.use(Plain, () => ({ conf: { dense: true }, n: this.shown }));
+
+  // REPORTED — the implementation reads `page`, though two overloads are written first.
+  b = this.use(Plain, () => ({ conf: { dense: true }, n: this.pageOf() }));
+
+  render() {
+    return <li>{this.page}</li>;
+  }
+}
+
+bootstrap(<FindsTheBody />, null);
+
+/** A static member of the same name is the class's, not the instance's: `this.label` never reaches it. */
+class StaticBeside extends Component {
+  @state page = 0;
+  static page = 0;
+
+  static get label() {
+    return String(this.page);
+  }
+  label = "plain";
+
+  // Not reported: `this.label` is the plain instance field; the static getter is never run.
+  a = this.use(Plain, () => ({ conf: { dense: true }, n: this.label.length }));
+
+  render() {
+    return <li>{this.page}</li>;
+  }
+}
+
+bootstrap(<StaticBeside />, null);
+
+function holds(_value: unknown): number {
+  return 0;
+}
+
+/** Shapes a review raised on this branch — each one planted, and the core ones measured. */
+class CodeReviewEdges extends Component<{ id: string; page: number }> {
+  @state tick = 0;
+  filters = { page: 1 };
+
+  #currentTick() {
+    return this.tick;
+  }
+  arrowTick = () => this.tick;
+  tickPlus(by: number) {
+    return this.tick + by;
+  }
+  set shown(_value: number) {}
+  get shown() {
+    return this.tick;
+  }
+
+  // 1 — Not reported: the copy's only `@state` is what the key is made of.
+  r1 = this.use(Plain, ({ ...all }: CodeReviewEdges) => ({ conf: ["todo", all.tick], n: 0 }));
+
+  // 2 — Not reported: the destructure runs inside a handed-over function, not at the call. Every
+  //     binding in it is inside the value, so none is "beside" it.
+  r2 = this.use(Plain, (self: CodeReviewEdges) => ({
+    conf: {
+      save: () => {
+        const { id, page: _p } = self.props;
+        console.log(id);
+      },
+    },
+    n: 0,
+  }));
+
+  // 3 — REPORTED: a private method reads `tick`.
+  r3 = this.use(Plain, () => ({ conf: { dense: true }, n: this.#currentTick() }));
+
+  // 4 — REPORTED: an arrow field reads `tick`.
+  r4 = this.use(Plain, () => ({ conf: { dense: true }, n: this.arrowTick() }));
+
+  // 5 — Not reported: a rest copy of the props subscribes to nothing — measured in core, `{ id, ...rest }`
+  //     never ran again when `page` moved — and `rest.page` reads the copy, not a prop.
+  r5 = this.use(Plain, (self: CodeReviewEdges) => {
+    const { id, ...rest } = self.props;
+    return { conf: ["todo", id], n: rest.page };
+  });
+
+  // 6 — REPORTED: `page` beside `id` comes from the props; the `page` in the key is a plain field's.
+  r6 = this.use(Plain, (self: CodeReviewEdges) => {
+    const { page } = self.filters;
+    const { id, page: _p } = self.props;
+    return { conf: ["todo", id, page], n: 0 };
+  });
+
+  // 7 — REPORTED, and named as written: `this.tickPlus(2)`.
+  r7 = this.use(Plain, () => ({ conf: { dense: true }, n: this.tickPlus(2) }));
+
+  // 8 — Not reported: an assignment runs the setter; the getter is never read.
+  r8 = this.use(Plain, () => {
+    this.shown = 0;
+    return { conf: { dense: true }, n: 0 };
+  });
+
+  // 9 — REPORTED: a nested destructure of the parameter's props reads `page` at the call (measured).
+  r9 = this.use(Plain, ({ props: { id, page: _p } }: CodeReviewEdges) => ({ conf: ["todo", id], n: 0 }));
+
+  // 10 — Not reported: `props` itself is not a signal — measured, `({ props: _p })` never ran again.
+  r10 = this.use(Plain, (self: CodeReviewEdges) => {
+    const { tick: _t, props: _p } = self;
+    return { conf: ["todo", _t], n: 0 };
+  });
+
+  // 10 — Not reported: the same through the parameter, `props` handed on whole and read off nowhere.
+  r11 = this.use(Plain, ({ props }: CodeReviewEdges) => ({ conf: { dense: true }, n: holds(props) }));
+
+  // REPORTED — a destructure off the parameter's `props` reads the prop it names.
+  r12 = this.use(Plain, ({ props }: CodeReviewEdges) => {
+    const { page } = props;
+    return { conf: { dense: true }, n: page };
+  });
+
+  // REPORTED — and so does a bracketed read.
+  r13 = this.use(Plain, ({ props }: CodeReviewEdges) => ({ conf: { dense: true }, n: props["page"] }));
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+bootstrap(<CodeReviewEdges id="x" page={1} />, null);
+
+/** The second review's shapes — each one planted. */
+class SecondReview extends Component<{ id: string; page: number; filter: { kind: string } }> {
+  @state tick = 0;
+  arrowTick = () => this.tick;
+  cur() {
+    return this.tick;
+  }
+  get fnGetter() {
+    const t = this.tick;
+    return () => t;
+  }
+  set shown(_value: number) {}
+  get shown() {
+    return this.tick;
+  }
+
+  // s1 — REPORTED: `page` is taken beside `t`, through a nested pattern off the owner.
+  s1 = this.use(Plain, (self: SecondReview) => {
+    const {
+      tick: t,
+      props: { page: _p },
+    } = self;
+    return { conf: ["todo", t], n: 0 };
+  });
+
+  // s2 — Not reported: the only prop read is what the key is made of, through a nested pattern.
+  s2 = this.use(
+    Plain,
+    ({
+      props: {
+        filter: { kind },
+      },
+    }: SecondReview) => ({ conf: ["todo", kind], n: 0 }),
+  );
+
+  // s3 — REPORTED: `page` is taken beside `id` off the parameter's own `props`.
+  s3 = this.use(Plain, ({ props }: SecondReview) => {
+    const { id, page } = props;
+    return { conf: ["todo", id], n: page };
+  });
+
+  // s4 — REPORTED: an arrow field taken off the parameter and called reads `tick`.
+  s4 = this.use(Plain, ({ arrowTick }: SecondReview) => ({ conf: { dense: true }, n: arrowTick() }));
+
+  // s5 — REPORTED: a getter runs on the read, whether or not what it hands back is then called.
+  s5 = this.use(Plain, () => ({ conf: { dense: true }, n: this.fnGetter() }));
+
+  // s6 — Not reported: `self.props` handed on whole is not read from, as `({ props })` handed on is not.
+  s6 = this.use(Plain, (self: SecondReview) => ({ conf: { dense: true }, n: holds(self.props) }));
+
+  // s7 — REPORTED: a local destructure of the owner reads what it names.
+  s7 = this.use(Plain, (self: SecondReview) => {
+    const { tick } = self;
+    return { conf: { dense: true }, n: tick };
+  });
+
+  // s8 — Not reported: a destructuring assignment runs the setter only.
+  s8 = this.use(Plain, () => {
+    [this.shown] = [1];
+    return { conf: { dense: true }, n: 0 };
+  });
+
+  // s8b — Not reported: the same through an object pattern.
+  s8b = this.use(Plain, () => {
+    ({ a: this.shown } = { a: 1 });
+    return { conf: { dense: true }, n: 0 };
+  });
+
+  // s9 — REPORTED: a method reached by a bracketed key.
+  s9 = this.use(Plain, () => ({ conf: { dense: true }, n: this["cur"]() }));
+
+  // s10 — REPORTED: a read off `props` through a cast.
+  s10 = this.use(Plain, ({ props }: SecondReview) => ({ conf: { dense: true }, n: (props as { page: number }).page }));
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+bootstrap(<SecondReview id="x" page={1} filter={{ kind: "a" }} />, null);

@@ -69,6 +69,9 @@ describe("a function built in a hook's props", () => {
     expect(found.map((issue) => `${issue.hook}.${issue.prop}: ${issue.written} <- ${issue.rebuiltBecauseOf}`)).toEqual([
       "Fetcher.fetch: () => self.save() <- self.tick",
       "Fetcher.fetch: fetch() { … } <- self.tick",
+      // What runs the callback again is the shared reader's answer: a method, a destructure.
+      "Fetcher.fetch: () => 1 <- this.currentTick()",
+      "Fetcher.fetch: () => 1 <- _unused",
     ]);
   });
 });

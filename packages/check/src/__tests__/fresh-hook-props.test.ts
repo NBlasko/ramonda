@@ -39,6 +39,28 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- ...all",
       // The owner destructured reads what it names at the call, used or not.
       "Plain.conf:object <- _unused",
+      // The member a call finds is the one with a body, wherever a setter or an overload stands.
+      "Plain.conf:object <- this.shown",
+      "Plain.conf:object <- this.pageOf()",
+      // Raised by a review: a private method, an arrow field, the source of the key, the call as written,
+      // and a nested destructure of the parameter's props.
+      "Plain.conf:object <- this.#currentTick()",
+      "Plain.conf:object <- this.arrowTick()",
+      "Plain.conf:array <- self.props.page",
+      "Plain.conf:object <- this.tickPlus(2)",
+      "Plain.conf:array <- _p",
+      "Plain.conf:object <- props.page",
+      "Plain.conf:object <- props",
+      // The second review: every destructure of the owner or its props goes through one reader, in a
+      // local as in the parameter; a getter runs on the read; a bracketed key is followed; a cast does
+      // not hide a read off `props`.
+      "Plain.conf:array <- self.props.page",
+      "Plain.conf:array <- props.page",
+      "Plain.conf:object <- arrowTick()",
+      "Plain.conf:object <- this.fnGetter()",
+      "Plain.conf:object <- self.tick",
+      'Plain.conf:object <- this["cur"]()',
+      "Plain.conf:object <- props",
     ]);
   });
 
@@ -54,8 +76,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("this.plain");
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("self.plain");
-    // Sixteen of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(16);
+    // Thirty-two of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(32);
   });
 
   /**

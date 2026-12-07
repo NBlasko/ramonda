@@ -37,6 +37,15 @@ class Reported extends Component {
   // Not reported: a callback that reads nothing is called once, and its function never changes.
   once = this.use(Fetcher, () => ({ fetch: () => 1, n: 0 }));
 
+  // REPORTED — the callback runs again because a method it calls reads `tick`.
+  throughAMethod = this.use(Fetcher, () => ({ fetch: () => 1, n: this.currentTick() }));
+  currentTick() {
+    return this.tick;
+  }
+
+  // REPORTED — the owner destructured reads `tick` at the call, used or not.
+  destructured = this.use(Fetcher, ({ tick: _unused }: Reported) => ({ fetch: () => 1, n: 0 }));
+
   render() {
     return (
       <ul>
