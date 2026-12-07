@@ -387,6 +387,8 @@ export class ListEngine<T> {
   private failedBuilder: ItemRender<T> | undefined;
   /** The row such a pass made for the item it threw on. It listens to what it read: that moving brings a pass. */
   private waiting: ItemScope<T> | undefined;
+  /** A row the page shows is dirty after such a pass: what it read moved before the pass, or the pass ran it. */
+  private stale = false;
 
   /** Last pass's scope at each position of `each`, `undefined` where the position produced no row. */
   private byIndex: (ItemScope<T> | undefined)[] | undefined;
@@ -452,17 +454,17 @@ export class ListEngine<T> {
     // closure would never run and the stale capture would survive every render.
     //
     // Not after a pass over a new array threw: its rows may hold its items now, and listen for them. Handed THAT
-    // array again with nothing moved, the list shows the rows it had — see the catch.
-    if (
-      this.lastNode !== undefined &&
-      !this.anyDirty &&
-      ((each === this.lastEach && !builderChanged && !this.unfinished) ||
-        (each === this.failedEach && render === this.failedBuilder))
-    ) {
-      return this.lastNode;
+    // array again with nothing moved, the list shows the rows it had — see the catch — and draws them again while
+    // one of them is dirty.
+    if (this.lastNode !== undefined && !this.anyDirty) {
+      if (each === this.lastEach && !builderChanged && !this.unfinished) return this.lastNode;
+      if (each === this.failedEach && render === this.failedBuilder) {
+        return this.stale ? this.redraw(host, owner) : this.lastNode;
+      }
     }
 
     this.anyDirty = false;
+    this.stale = false;
     this.lastScope = undefined;
     this.thrown = undefined;
     // This pass builds that item's row again if its array holds it.
@@ -773,19 +775,14 @@ export class ListEngine<T> {
       // As `buildItem` left them: TypeScript holds both at the `undefined` the pass started with.
       const thrown = this.thrown as ItemScope<T> | undefined;
       const last = this.lastScope as ItemScope<T> | undefined;
-      if (same) {
-        this.withhold(rowScopes, clean);
-      } else {
-        // The page goes on showing the rows the list had, and every row this pass built or opened before the one
-        // that threw is built again for what the page shows in it.
-        for (let j = 0; j < i; j++) {
-          const ran = nextByIndex[j];
-          if (ran !== undefined) ran.dirty = true;
-        }
-      }
+      this.withhold(rowScopes, clean);
+      if (same) this.anyDirty = true;
       // And the row whose callback finished last, which the throw may have left before its position was
       // written: a diagnostic or the key written onto its element threw after the callback.
       if (last !== undefined) last.dirty = true;
+      // The row that threw shows what it showed, and runs again once what it read moves, as over the array the
+      // list had: run on the next pass, it would throw again.
+      if (thrown !== undefined) thrown.dirty = false;
       if (!same) {
         // A row it built for another object goes back to the object the page shows in it, and listens to what
         // that object's callback read as well as what this pass's did: either moving brings the next pass. The
@@ -819,12 +816,20 @@ export class ListEngine<T> {
           if (this.lastNode !== undefined) this.waiting = thrown;
           else this.releaseScope(thrown);
         }
+        // A row the page shows that is dirty is drawn on the next render — see `redraw`.
+        for (const scope of kept) {
+          if (scope.dirty) {
+            this.stale = true;
+            break;
+          }
+        }
       }
       // The first error of the pass: a row's callback threw before this, over the array the list had.
       throw same && failed ? failure : error;
     }
     if (failed) {
       this.withhold(rowScopes, clean);
+      this.anyDirty = true;
       throw failure;
     }
 
@@ -844,13 +849,35 @@ export class ListEngine<T> {
   }
 
   /**
-   * A pass over the array the list had threw. What it built never reaches the page, and neither does a list
-   * inside a row it opened: each such row runs again on the next render, which draws every row but the ones that
-   * threw. Handed over as unchanged, it would stay as the page shows it.
+   * A pass threw. What it built never reaches the page, and neither does a list inside a row it opened: each such
+   * row runs again on the next pass. Handed over as unchanged, it would stay as the page shows it. Over the array
+   * the list had, that pass is the next render's, which draws every row but the ones that threw.
    */
   private withhold(rowScopes: RowScope[], clean: boolean[]): void {
     for (let k = 0; k < rowScopes.length; k++) if (!clean[k]) rowScopes[k].dirty = true;
-    this.anyDirty = true;
+  }
+
+  /**
+   * The rows the list had, drawn again over the array of the last pass that finished, for a row of them that is
+   * dirty. The pass over the array that threw stays to be tried — see the catch in `buildPass`.
+   */
+  private redraw(host: ListHost, owner: unknown): ListNode {
+    const failedEach = this.failedEach;
+    const failedBuilder = this.failedBuilder;
+    // The row made for the item that pass threw on goes on listening: what it read moving brings that pass.
+    const waiting = this.waiting;
+    this.waiting = undefined;
+    try {
+      return this.buildPass(
+        { each: this.lastEach as readonly T[], builder: this.lastBuilder as ItemRender<T> },
+        host,
+        owner,
+      );
+    } finally {
+      this.failedEach = failedEach;
+      this.failedBuilder = failedBuilder;
+      this.waiting = waiting;
+    }
   }
 
   /**

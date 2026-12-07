@@ -185,8 +185,16 @@ function run(seed: number): string | undefined {
       const heard = [shared, ...own.values()].filter((signal) => listening(signal) > 0).length;
       return heard === 0 ? undefined : `${where}: disposed, and ${heard} signals still listened to`;
     }
-    if (node === undefined) {
-      threwOn = each;
+    const items = node?.rows.map((row) => row.item);
+    const hadRows =
+      node !== undefined &&
+      each === threwOn &&
+      (items as Item[]).length === lastShown.length &&
+      (items as Item[]).every((item, i) => item === lastShown[i]);
+    if (node === undefined || (hadRows && each !== lastEach)) {
+      // Threw, or handed the array it threw on again: the rows it had, drawn again while one of them was dirty.
+      if (node === undefined) threwOn = each;
+      else last = node;
       for (const item of shown) tried.add(item);
       if (last === undefined) continue;
       const rows = last.rows;
@@ -202,11 +210,7 @@ function run(seed: number): string | undefined {
       }
       continue;
     }
-    if (node === last && each !== lastEach) {
-      // Handed the array a pass threw on again with nothing moved, the list shows the rows it had.
-      if (each !== threwOn) return `${where}: shows the rows it had for another array`;
-      continue;
-    }
+    if (node === last && each !== lastEach) return `${where}: shows the rows it had for another array`;
     last = node;
     lastShown = shown;
     lastEach = each;
@@ -214,9 +218,9 @@ function run(seed: number): string | undefined {
     tried.clear();
 
     const maps = engine as unknown as Engine;
-    const items = node.rows.map((row) => row.item);
-    if (items.length !== shown.length || items.some((item, i) => item !== shown[i])) {
-      return `${where}: shows ${items.length} rows for ${shown.length} items`;
+    const rowItems = items as Item[];
+    if (rowItems.length !== shown.length || rowItems.some((item, i) => item !== shown[i])) {
+      return `${where}: shows ${rowItems.length} rows for ${shown.length} items`;
     }
     const held = new Set(maps.ids.keys());
     if (held.size !== new Set(shown).size || shown.some((item) => !held.has(item))) {
@@ -975,6 +979,98 @@ describe("a pass over the array the list had, whose rows throw twice", () => {
     (signals.get(a) as State<number>).set(1);
     (signals.get(b) as State<number>).set(1);
     expect(() => engine.build({ each, builder }, host, undefined)).toThrow("first");
+  });
+});
+
+describe("a row the page shows, whose read moved with a new array that threw", () => {
+  test("is drawn on the next render, and then the list shows the rows it had", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [a, b, x] = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+      { id: 9, title: "x" },
+    ];
+    const price = new State(1);
+    const fixed = new State(0);
+    const built: Item[] = [];
+    const builder = (item: Item) => {
+      built.push(item);
+      if (item === a) price.get();
+      if (item === x && fixed.get() === 0) throw new Error("x");
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [a, b], builder }, host, undefined);
+    price.set(5);
+    const failed = [a, b, x];
+    expect(() => engine.build({ each: failed, builder }, host, undefined)).toThrow("x");
+    built.length = 0;
+    const drawn = engine.build({ each: failed, builder }, host, undefined) as unknown as Node;
+    const ran = [...built];
+    const again = engine.build({ each: failed, builder }, host, undefined);
+    // What the row that threw read moves: the array it threw on is built.
+    fixed.set(1);
+    const moved = engine.build({ each: failed, builder }, host, undefined) as unknown as Node;
+    expect({
+      ran,
+      shown: drawn.rows.map((row) => row.item),
+      again: again === (drawn as unknown),
+      moved: moved.rows.map((row) => row.item),
+    }).toEqual({ ran: [a], shown: [a, b], again: true, moved: failed });
+  });
+
+  test.each([
+    ["reads again", false],
+    ["throws too", true],
+  ])("settles under an owner that renders it from its @catchError (the row %s)", (_, brokenToo) => {
+    type Row = { id: number };
+    const [a, b, x] = [{ id: 1 }, { id: 2 }, { id: 9 }];
+    const price = new State(1);
+    const held = { caught: 0, table: undefined as unknown as Table };
+    class Table extends Component {
+      @state rows: Row[] = [a, b];
+      @state failures = 0;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.table = this;
+      }
+      @catchError caught(): boolean {
+        held.caught++;
+        if (held.caught > 20) return false;
+        this.failures++;
+        return true;
+      }
+      row(row: Row) {
+        // `@state` hands the rows over wrapped: they are told apart by their id.
+        const read = row.id === a.id ? price.get() : 0;
+        if (row.id === x.id || (brokenToo && read > 1)) throw new Error("row");
+        return (
+          <li>
+            {row.id}:{read}
+          </li>
+        );
+      }
+      render() {
+        return (
+          <div>
+            <b>{this.failures}</b>
+            <ul>{list(this.rows, this.row)}</ul>
+          </div>
+        );
+      }
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    bootstrap(<Table />, container);
+    price.set(5);
+    held.table.rows = [a, b, x];
+    flushSync();
+    const shown = Array.from(container.querySelectorAll("li"), (li) => li.textContent);
+    unmount(container);
+    container.remove();
+    expect({ caught: held.caught, shown }).toEqual(
+      brokenToo ? { caught: 1, shown: ["1:1", "2:0"] } : { caught: 1, shown: ["1:5", "2:0"] },
+    );
   });
 });
 
