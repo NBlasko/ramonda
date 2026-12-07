@@ -43,11 +43,11 @@ import { staleFieldsOf } from "./stale-field";
  * field again. Nothing to be stale.
  *
  * **Anything `stale-field.ts` exempts**, which is the same list `cached-read-of-a-plain-field` uses: a
- * field nothing writes, a write in the constructor or `@created` (both before the first render), a write
- * from inside `render()` or a `@compute` (the memo pattern, where advising `@state` advises a loop), a
- * write in `@destroyed` (after the last render), and a field holding a hook or a function. `@persist` is
- * NOT among them — it is carried across hydration without being tracked, so a row that shows one is as
- * stale as a row showing any other field.
+ * field nothing writes, a write in the constructor or `@created` before any `await` (both before the
+ * first render), a write from inside `render()` or a `@compute` (the memo pattern, where advising
+ * `@state` advises a loop), a write in `@destroyed` (after the last render), and a field holding a hook
+ * or a function. `@persist` is NOT among them — it is carried across hydration without being tracked, so
+ * a row that shows one is as stale as a row showing any other field.
  *
  * **A value that never reaches the output.** `this.socket.send(…)`, `this.observer.observe(el)`,
  * `this.cache.get(id)` used for its side effect — a plain field is the only home for anything a

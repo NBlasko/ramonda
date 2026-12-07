@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { positionOf } from "../syntax";
+import { argumentsOf, positionOf } from "../syntax";
 import { follow, type Looking } from "./follow-value";
 import { hasDecorator, heritage } from "./render-reach";
 import type { Rule, RuleContext } from "./rule";
@@ -179,7 +179,8 @@ export const unkeyableMemoizedArgument = {
     // The declaration half first: a parameter that can never be a key makes every call one fault,
     // and saying it once at the declaration is more useful than saying it at each call site.
     for (const [name, method] of declaredHere) {
-      for (const parameter of method.parameters) {
+      // A `this` parameter's type says what `this` is, not what a call passes.
+      for (const parameter of argumentsOf(method)) {
         const passed = certainlyUnkeyableType(parameter.type);
         if (passed === undefined) continue;
         found.push({

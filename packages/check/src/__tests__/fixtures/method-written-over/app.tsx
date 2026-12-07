@@ -27,6 +27,14 @@ class Editor extends Base {
   send(): void {}
   /* A field on this class, though the base has a method of the name: writing it writes a field. */
   cancel = () => {};
+  /* REPORTED — a `function` field writes the instance when it is called through it, `this.onDone()`. */
+  onDone = function (this: Editor) {
+    this.submit = this.send;
+  };
+  /* Not reported: its `this` is declared as another type, which says whose it is. */
+  onOther = function (this: { submit: unknown }) {
+    this.submit = 1;
+  };
 
   swap(): void {
     /* REPORTED — a handler writing a method of its own. */
@@ -36,6 +44,10 @@ class Editor extends Base {
     /* REPORTED — through a pattern, both shapes, and through Object.assign. */
     [this.submit] = [this.send];
     ({ submit: this.submit } = { submit: this.send });
+    /* REPORTED — through element access (bug list #16). */
+    this["submit"] = this.send;
+    /* Not reported: element access to a field. */
+    this["cancel"] = () => {};
     Object.assign(this, { submit: this.send });
     /* Not reported: the nearest `cancel` is a field. */
     this.cancel = () => {};

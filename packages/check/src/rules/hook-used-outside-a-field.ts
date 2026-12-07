@@ -17,9 +17,9 @@ import type { Rule } from "./rule";
  *
  * Every way of reading `use` off the instance counts, not only the call: `super.use`, `this["use"]`,
  * `(this as X).use`, `this.use.call(…)` and `.bind(…)`, and `const { use } = this`. Inside a `function`
- * written in the class, `this` is that function's own and is not read — even when the function
- * declares `this: ThisClass` and is handed the instance (TODO 184); the runtime refuses that call when
- * it runs, as it refuses every `use()` after construction.
+ * written in the class, `this` is that function's own and is not read — unless the code around it hands
+ * it the instance: `forEach(function () {…}, this)`, `.call(this)`, `.bind(this)` (`bindsThis`).
+ * Measured, the runtime throws RMD063 there as it does for a direct `this.use()` (bug list #15).
  */
 export interface HookUsedOutsideAFieldIssue {
   /** The component or hook. */
@@ -156,8 +156,9 @@ export const hookUsedOutsideAField = {
           ? "static block"
           : (memberName(member) ?? "a member");
       (function walk(at: ts.Node): void {
-        // Only an arrow keeps the instance's `this` — see `bindsThis`: a `function`'s `this` is its own,
-        // and a class declared inside this one has its `use()` calls read when that class is.
+        // Only an arrow keeps the instance's `this`, and a `function` handed it — see `bindsThis`: any other
+        // `function`'s `this` is its own, and a class declared inside this one has its `use()` calls read
+        // when that class is.
         if (at !== member && bindsThis(at)) return;
         const read = useReadAt(at);
         if (read !== undefined && !isAFieldsWholeInitializer(read)) {

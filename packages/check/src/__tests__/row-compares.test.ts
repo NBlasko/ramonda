@@ -36,6 +36,9 @@ describe("a row compares a shared value", () => {
       "AHook.row: this.route.path == row.label",
       "ThroughALocal.row: this.selected == key",
       "ThroughAMethod.isSelected: this.selected == id",
+      "ThroughAMemo.onOff: this.selected == id",
+      "ThroughAMemoOnward.isOn: this.selected == id",
+      "ThroughAMemoAndStraight.isOn: this.selected == id",
       "InASwitch.row: this.selected == row.id",
       "Inline.(inline) (inline): this.selected == row.id",
       "TwoListsOneRow.row: this.selected == row.id",
@@ -66,6 +69,26 @@ describe("a row compares a shared value", () => {
       "`private <name> = this.use(Active, () => ({ value: this.editing }))` and `!this.<name>.is(row.id)`",
     );
     expect(inline && rowComparesASharedValue.report.lines(inline).join("\n")).toContain("make the row a method");
+  });
+
+  /**
+   * In a `@memoized` helper, `is` gains nothing: measured on 100 rows, a move runs all 100 with the
+   * comparison in the memo and all 100 with `is` in it, and 2 with `is` asked in the row — or in a
+   * helper that is not memoized — and the answer handed to the memo (bug list #7).
+   */
+  test("through a @memoized helper, says to ask in the row and hand the answer on", () => {
+    const found = run().findings["row-compares-a-shared-value"];
+    const memo = found.find((issue) => issue.component === "ThroughAMemo");
+    const plain = found.find((issue) => issue.component === "ThroughAMethod");
+    expect(memo?.memoized).toBe("onOff");
+    expect(found.find((issue) => issue.component === "ThroughAMemoOnward")?.memoized).toBe("classFor");
+    // Reached straight from the row as well, and written first: the memo's road is still said.
+    expect(found.find((issue) => issue.component === "ThroughAMemoAndStraight")?.memoized).toBe("classFor");
+    expect(plain?.memoized).toBeUndefined();
+    const said = memo && rowComparesASharedValue.report.lines(memo).join("\n");
+    expect(said).toContain("`onOff` is `@memoized`");
+    expect(said).toContain("Ask `this.<name>.is(id)` in the row");
+    expect(plain && rowComparesASharedValue.report.lines(plain).join("\n")).not.toContain("@memoized");
   });
 });
 

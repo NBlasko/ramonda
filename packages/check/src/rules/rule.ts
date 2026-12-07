@@ -522,9 +522,10 @@ export interface Resolver {
   coreName(id: ts.Node): string | undefined;
   /**
    * Whether this identifier is `pkg`'s own binding — imported from it, through an alias or an app's
-   * re-export, and not an app's own of the same name. See `importedFromPackage`.
+   * re-export, and not an app's own of the same name — and, given `exportedAs`, the one it exports under
+   * that name. See `importedFromPackage`.
    */
-  fromPackage(id: ts.Node, pkg: string): boolean;
+  fromPackage(id: ts.Node, pkg: string, exportedAs?: string): boolean;
   /**
    * What a form shows in this expression, read off its TYPE: a number for `<input type="number">`, a
    * day for `type="date"`, text for any control but those, `none` for a value no control's `value` shows

@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { argumentsOf } from "../syntax";
 import type { ElementContext, JsxElementLike } from "./rule";
 
 /**
@@ -98,13 +99,14 @@ function builtBy(call: ts.CallExpression, callback: ts.SignatureDeclaration): Ro
 }
 
 /**
- * The index parameter's name — the callback's SECOND, which is a fact about the syntax.
+ * The index parameter's name — the callback's SECOND argument, which is a fact about the syntax. A
+ * `this` parameter takes no argument and is not counted.
  *
  * `undefined` when there is no second parameter, or when it is destructured: a shape nobody writes
  * for an index, and one this cannot name.
  */
 function indexParameterOf(callback: ts.SignatureDeclaration): string | undefined {
-  const index = callback.parameters[1];
+  const index = argumentsOf(callback)[1];
   return index !== undefined && ts.isIdentifier(index.name) ? index.name.text : undefined;
 }
 

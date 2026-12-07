@@ -1,5 +1,15 @@
 import ts from "typescript";
-import { callbackOwner, hookNamed, isHandedOver, isLocalRead, isThisUse, memberName, positionOf } from "../syntax";
+import {
+  argumentsOf,
+  callbackOwner,
+  computedKeyOf,
+  hookNamed,
+  isHandedOver,
+  isLocalRead,
+  isThisUse,
+  memberName,
+  positionOf,
+} from "../syntax";
 import { hasDecorator } from "./render-reach";
 import type { Rule } from "./rule";
 
@@ -95,7 +105,7 @@ export const fieldReadBeforeItIsDeclared = {
 
       const owner = callbackOwner(callback, resolve);
       const reported = new Set<string>();
-      const parameter = callback.parameters[0]?.name;
+      const parameter = argumentsOf(callback)[0]?.name;
       const say = (field: string, at: ts.Node) => {
         const declared = later.get(field);
         if (declared === undefined || reported.has(field)) return;
@@ -131,7 +141,12 @@ export const fieldReadBeforeItIsDeclared = {
       })(callback);
 
       (function look(node: ts.Node): void {
-        if (node !== callback && isHandedOver(node)) return;
+        // Of a method handed over, the computed key is still read, while the bag is built.
+        if (node !== callback && isHandedOver(node)) {
+          const key = computedKeyOf(node);
+          if (key !== undefined) look(key);
+          return;
+        }
         if (ts.isPropertyAccessExpression(node) && owner.is(node.expression) && ts.isIdentifier(node.name)) {
           say(node.name.text, node);
         }
