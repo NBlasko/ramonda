@@ -33,11 +33,19 @@ describe("a core decorator imported under another name", () => {
       "Plain",
       "Aliased",
       "ThroughABarrel",
+      "ThroughABarrelNamespace",
+      "ThroughANamedNamespace",
+      "ThroughALocalNamespace",
+      "ExtendsThroughANamespace",
     ]);
     expect(findings["state-written-while-rendering"].map((issue) => issue.component)).toEqual([
       "Plain",
       "Aliased",
       "ThroughABarrel",
+      "ThroughABarrelNamespace",
+      "ThroughANamedNamespace",
+      "ThroughALocalNamespace",
+      "ExtendsThroughANamespace",
     ]);
   });
 
@@ -67,6 +75,15 @@ describe("a core decorator imported under another name", () => {
     }
     expect(everything.filter((one) => one.endsWith(":Aliased"))).toHaveLength(2);
     expect(everything.filter((one) => one.endsWith(":ThroughABarrel"))).toHaveLength(2);
+    // `import * as ui from "./barrel"` — a namespace of the app's own module, which names core's
+    // export on the property and nowhere else (the gap #19 closed for the router's `Link`).
+    expect(everything.filter((one) => one.endsWith(":ThroughABarrelNamespace"))).toHaveLength(2);
+    expect(everything.filter((one) => one.endsWith(":ThroughANamedNamespace"))).toHaveLength(2);
+    expect(everything.filter((one) => one.endsWith(":ThroughALocalNamespace"))).toHaveLength(2);
+    // `extends ui.Component` — the base, which `core-classes` already answered: the control.
+    expect(everything.filter((one) => one.endsWith(":ExtendsThroughANamespace"))).toHaveLength(2);
+    // The app's own `state`, through a namespace: it is not core's, so there is no `@state` to judge.
+    expect(everything.filter((one) => one.endsWith(":ThroughAnOwnNamespace"))).toEqual([]);
   });
 });
 

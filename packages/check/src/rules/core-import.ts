@@ -90,12 +90,18 @@ export function coreExportName(
    * `lifecycle-env` an hour earlier and a third caller would have needed it next.
    */
   if (ts.isPropertyAccessExpression(id)) {
-    return importedFromCore(id.expression, resolveLocal, resolveStep) ? id.name.text : undefined;
+    if (importedFromCore(id.expression, resolveLocal, resolveStep)) return id.name.text;
   }
-  if (!ts.isIdentifier(id)) return undefined;
-  const byChain = nameAtCore(resolveLocal(id), resolveStep, 0);
+  // `ui.state` with `import * as ui from "./ui"`, an app's own module handing core on — or `kit.state`
+  // with `const kit = ui`: the name on the right is answered by what it resolves to, as a plain import
+  // of it would be. Another object's property answers with its own declaration — and read over core's
+  // source, no member core declares shares a name with a core export or holds a component class to
+  // write as a tag, so `this.props.X` is not taken for core's by a caller asking either question.
+  const named = ts.isPropertyAccessExpression(id) ? id.name : id;
+  if (!ts.isIdentifier(named)) return undefined;
+  const byChain = nameAtCore(resolveLocal(named), resolveStep, 0);
   if (byChain !== undefined) return byChain;
-  return resolveFully === undefined ? undefined : declaredInsideCore(resolveFully(id));
+  return resolveFully === undefined ? undefined : declaredInsideCore(resolveFully(named));
 }
 
 /**
