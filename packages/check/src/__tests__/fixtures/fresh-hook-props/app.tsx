@@ -422,7 +422,8 @@ class CodeReviewEdges extends Component<{ id: string; page: number }> {
     return { conf: ["todo", _t], n: 0 };
   });
 
-  // 10 — Not reported: the same through the parameter, `props` handed on whole and read off nowhere.
+  // 10 — REPORTED: `props` handed to a function is read by it, as far as anything here can see — the
+  //      function may read any prop (third review: `readsPage(self.props)` was missed).
   r11 = this.use(Plain, ({ props }: CodeReviewEdges) => ({ conf: { dense: true }, n: holds(props) }));
 
   // REPORTED — a destructure off the parameter's `props` reads the prop it names.
@@ -488,7 +489,7 @@ class SecondReview extends Component<{ id: string; page: number; filter: { kind:
   // s5 — REPORTED: a getter runs on the read, whether or not what it hands back is then called.
   s5 = this.use(Plain, () => ({ conf: { dense: true }, n: this.fnGetter() }));
 
-  // s6 — Not reported: `self.props` handed on whole is not read from, as `({ props })` handed on is not.
+  // s6 — REPORTED: `self.props` handed to a function, as `({ props })` handed to one is.
   s6 = this.use(Plain, (self: SecondReview) => ({ conf: { dense: true }, n: holds(self.props) }));
 
   // s7 — REPORTED: a local destructure of the owner reads what it names.
@@ -521,3 +522,126 @@ class SecondReview extends Component<{ id: string; page: number; filter: { kind:
 }
 
 bootstrap(<SecondReview id="x" page={1} filter={{ kind: "a" }} />, null);
+
+function readsPage(props: { page: number }): number {
+  return props.page;
+}
+
+class Inner extends Hook<{ n: number }> {}
+
+function readsTick(owner: { tick: number }): number {
+  return owner.tick;
+}
+
+/** The third review's shapes and their siblings — each one planted. */
+class ThirdReview extends Component<{ id: string; page: number }> {
+  @state tick = 0;
+  q = this.use(Inner, () => ({ n: 1 }));
+  arrowTick = () => this.tick;
+  cur() {
+    return this.tick;
+  }
+  get shownPage() {
+    return this.tick + 1;
+  }
+
+  // ── 1: props or the owner reached by an alias, or handed to a function ──
+  // REPORTED — the function reads what it is handed; nothing here can see it does not.
+  t1 = this.use(Plain, (self: ThirdReview) => ({ conf: { dense: true }, n: readsPage(self.props) }));
+  // REPORTED — an alias of the props.
+  t2 = this.use(Plain, (self: ThirdReview) => {
+    const p = self.props;
+    return { conf: { dense: true }, n: p.page };
+  });
+  // REPORTED — an alias of the owner.
+  t3 = this.use(Plain, (self: ThirdReview) => {
+    const s = self;
+    return { conf: { dense: true }, n: s.tick };
+  });
+  // REPORTED — a destructured `props` handed to a function.
+  t4 = this.use(Plain, ({ props }: ThirdReview) => ({ conf: { dense: true }, n: readsPage(props) }));
+  // REPORTED — every key of the props, read.
+  t5 = this.use(Plain, (self: ThirdReview) => ({ conf: { dense: true }, n: Object.keys(self.props).length }));
+
+  // ── 2: a getter runs when a destructure takes it ──
+  // REPORTED — through the parameter.
+  t6 = this.use(Plain, ({ shownPage }: ThirdReview) => ({ conf: { dense: true }, n: shownPage }));
+  // REPORTED — through a local.
+  t7 = this.use(Plain, (self: ThirdReview) => {
+    const { shownPage } = self;
+    return { conf: { dense: true }, n: shownPage };
+  });
+  // REPORTED — taken and never used: it ran anyway.
+  t8 = this.use(Plain, ({ shownPage: _g }: ThirdReview) => ({ conf: { dense: true }, n: 0 }));
+  // Not reported: the value is made of it.
+  t9 = this.use(Plain, ({ shownPage }: ThirdReview) => ({ conf: ["todo", shownPage], n: 0 }));
+
+  // ── 3: what a local destructure of the owner holds ──
+  // REPORTED — `props` taken off the owner, then read.
+  t10 = this.use(Plain, (self: ThirdReview) => {
+    const { props } = self;
+    return { conf: { dense: true }, n: props.page };
+  });
+  // REPORTED — a hook field taken off the owner, then read.
+  t11 = this.use(Plain, (self: ThirdReview) => {
+    const { q } = self;
+    return { conf: { dense: true }, n: q.props.n };
+  });
+
+  // ── 4: every way of calling ──
+  // REPORTED — an arrow field through the rest copy, which keeps own fields.
+  t13 = this.use(Plain, ({ tick, ...all }: ThirdReview) => ({ conf: ["todo", tick], n: all.arrowTick() }));
+  // REPORTED — `.call`, `.apply`, `.bind(…)()`, and a parenthesised callee.
+  t14 = this.use(Plain, () => ({ conf: { dense: true }, n: this.cur.call(this) }));
+  t15 = this.use(Plain, () => ({ conf: { dense: true }, n: this.cur.apply(this, []) }));
+  t16 = this.use(Plain, () => ({ conf: { dense: true }, n: this.cur.bind(this)() }));
+  t17 = this.use(Plain, () => ({ conf: { dense: true }, n: this.cur() }));
+
+  // ── 5: a method taken off its owner has no `this` — it throws, so it is not followed ──
+  // Not reported (another fault; see the TODO): through the parameter, a local and the rest copy.
+  t18 = this.use(Plain, ({ cur }: ThirdReview) => ({ conf: { dense: true }, n: cur() }));
+  t19 = this.use(Plain, (self: ThirdReview) => {
+    const { cur } = self;
+    return { conf: { dense: true }, n: cur() };
+  });
+  t20 = this.use(Plain, ({ tick, ...all }: ThirdReview) => ({ conf: ["todo", tick], n: all.cur() }));
+
+  // ── 6: a key written as a string ──
+  // REPORTED — a bracketed `@state`, a bracketed `props`, a bracketed prop, a quoted destructure key.
+  t21 = this.use(Plain, () => ({ conf: { dense: true }, n: this["tick"] }));
+  t22 = this.use(Plain, (self: ThirdReview) => ({ conf: { dense: true }, n: self["props"].page }));
+  t24 = this.use(Plain, (self: ThirdReview) => ({ conf: { dense: true }, n: self.props["page"] }));
+  t23 = this.use(Plain, ({ ["tick"]: _q }: ThirdReview) => ({ conf: { dense: true }, n: 0 }));
+
+  // ── 7: a default belongs to its binding ──
+  // Not reported: in a local, in the parameter, in an array, and through a local in the default.
+  t25 = this.use(Plain, (self: ThirdReview) => {
+    const { page = self.tick } = self.props;
+    return { conf: ["todo", page], n: 0 };
+  });
+  t26 = this.use(Plain, ({ props: { id = String(this.tick) } }: ThirdReview) => ({ conf: ["todo", id], n: 0 }));
+  t27 = this.use(Plain, (self: ThirdReview) => {
+    const [first = self.tick] = [self.props.page];
+    return { conf: ["todo", first], n: 0 };
+  });
+  t28 = this.use(Plain, (self: ThirdReview) => {
+    const fallback = self.tick;
+    const { page = fallback } = self.props;
+    return { conf: ["todo", page], n: 0 };
+  });
+
+  // ── 1, for the owner: handed to a function, or spread ──
+  // REPORTED — the function reads what it is handed: the parameter, `this`, and a spread copy.
+  t29 = this.use(Plain, (self: ThirdReview) => ({ conf: { dense: true }, n: readsTick(self) }));
+  t30 = this.use(Plain, () => ({ conf: { dense: true }, n: readsTick(this) }));
+  t31 = this.use(Plain, (self: ThirdReview) => ({ conf: { dense: true }, n: Object.keys({ ...self }).length }));
+  // Not reported: compared, neither read nor handed on — the owner and its props alike.
+  t32 = this.use(Plain, (self: ThirdReview) => ({ conf: { dense: true }, n: self === undefined ? 1 : 0 }));
+  t33 = this.use(Plain, (self: ThirdReview) => ({ conf: { dense: true }, n: self.props === undefined ? 1 : 0 }));
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+bootstrap(<ThirdReview id="x" page={1} />, null);

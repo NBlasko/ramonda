@@ -49,6 +49,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:array <- self.props.page",
       "Plain.conf:object <- this.tickPlus(2)",
       "Plain.conf:array <- _p",
+      // `props` handed to a function is read by it, as far as anything here can see.
+      "Plain.conf:object <- props",
       "Plain.conf:object <- props.page",
       "Plain.conf:object <- props",
       // The second review: every destructure of the owner or its props goes through one reader, in a
@@ -58,9 +60,36 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:array <- props.page",
       "Plain.conf:object <- arrowTick()",
       "Plain.conf:object <- this.fnGetter()",
+      "Plain.conf:object <- a prop",
       "Plain.conf:object <- self.tick",
       'Plain.conf:object <- this["cur"]()',
       "Plain.conf:object <- props",
+      // The third review and its siblings: how the owner and its props are reached (an alias, a
+      // function handed them, a local destructure), how a member is named (`["x"]`, a quoted key),
+      // what runs a member (a getter taken, `.call`, `.apply`, `.bind()()`, a field off the rest copy).
+      "Plain.conf:object <- a prop",
+      "Plain.conf:object <- p",
+      "Plain.conf:object <- s.tick",
+      "Plain.conf:object <- props",
+      "Plain.conf:object <- a prop",
+      "Plain.conf:object <- shownPage",
+      "Plain.conf:object <- self.shownPage",
+      "Plain.conf:object <- _g",
+      "Plain.conf:object <- props",
+      "Plain.conf:object <- q",
+      "Plain.conf:array <- all.arrowTick()",
+      "Plain.conf:object <- this.cur.call(this)",
+      "Plain.conf:object <- this.cur.apply(this, [])",
+      "Plain.conf:object <- this.cur.bind(this)()",
+      "Plain.conf:object <- this.cur()",
+      'Plain.conf:object <- this["tick"]',
+      'Plain.conf:object <- self["props"].page',
+      'Plain.conf:object <- self.props["page"]',
+      "Plain.conf:object <- _q",
+      // The owner handed to a function or spread, as the props are.
+      "Plain.conf:object <- self",
+      "Plain.conf:object <- this",
+      "Plain.conf:object <- self",
     ]);
   });
 
@@ -76,8 +105,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("this.plain");
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("self.plain");
-    // Thirty-two of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(32);
+    // Fifty-six of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(56);
   });
 
   /**
