@@ -38,9 +38,10 @@ import { hasDecorator, heritage } from "./render-reach";
  *
  * The row is followed into a method of the same class it is handed to: `this.isSelected(row.id)`
  * whose body compares its parameter is the same comparison — the body of an overloaded one, and one
- * reached through `super`. The row itself is a method handed as `this.row`, `this["row"]` or
- * `this.row.bind(this)`, or an arrow written at the call; a `function` written there is not read, as
- * `list` calls it with no `this`.
+ * reached through `super`. Through a `@memoized` one the report says so, and says to ask `is` in the
+ * row: a memo reads outside the row's build, so `is` there gains nothing (bug list #7). The row itself
+ * is a method handed as `this.row`, `this["row"]` or `this.row.bind(this)`, or an arrow written at the
+ * call; a `function` written there is not read, as `list` calls it with no `this`.
  *
  * ## What it reads, and why only that
  *
@@ -65,6 +66,11 @@ export interface RowComparesASharedValueIssue {
   callback: string;
   /** The member holding the comparison, when it is not the callback itself. */
   through: string;
+  /**
+   * The `@memoized` member the comparison is reached through, if any: a memo asks what it reads outside the
+   * row's build, so `is` there is the plain comparison and every row still runs (bug list #7).
+   */
+  memoized?: string;
   /** The component's side, as written: `this.selected`. */
   value: string;
   /** The row's side, as written: `row.id`. */
@@ -268,6 +274,13 @@ export const rowComparesASharedValue = {
         `    when \`${issue.key}\` can hold what \`${issue.value}\`'s type cannot, name a type that holds both —`,
         '    `Active<string>` for a `string` key against `"a" | "b"`, `Active<number | undefined>` for an optional id.',
       ];
+      if (issue.memoized !== undefined) {
+        lines.push(
+          `    But \`${issue.memoized}\` is \`@memoized\`: a memo reads outside the row's build, so \`is\` asked inside it is`,
+          `    the plain comparison, and every row still runs. Ask \`${is}\` in the row — or in a helper that is not`,
+          `    memoized — and hand the answer to \`${issue.memoized}\`.`,
+        );
+      }
       if (issue.kind === "inline") {
         lines.push(
           "    And make the row a method — `list(this.rows, this.row)`: an inline callback is a new function",
@@ -297,6 +310,10 @@ export const rowComparesASharedValue = {
       "holds both: `this.use(Active<string>, () => ({ value: this.mode }))` for a tab typed `string`\n" +
       'against a `"list" | "grid"` mode, `this.use(Active<number | undefined>, () => ({ value: this.pickedId }))`\n' +
       "for an optional id against a `number`.\n\n" +
+      "Not inside a `@memoized` helper. A memo reads outside the row's build, so `is` asked inside it is\n" +
+      "the plain comparison — measured on 100 rows, a move ran all 100 with `is` there. Ask it in the row,\n" +
+      "or in a helper that is not memoized, and hand the answer on: `this.label(this.selection.is(item.id))`\n" +
+      "ran 2.\n\n" +
       "The row is a METHOD — `list(this.rows, this.row)`. Writing the value renders the component, as\n" +
       "any write of its `@state` does; a method keeps the list's rows through that render, and an\n" +
       "inline callback is a new function on every render, so every row is built again.\n",
@@ -485,6 +502,7 @@ export const rowComparesASharedValue = {
         through: string,
         seen: Set<string>,
         rowReads: RowReads,
+        memo?: string,
       ): void => {
         const row = new Set<ts.Symbol>();
         // A `this` parameter is a type, not an argument: the row is the first REAL one (bug list #6).
@@ -514,6 +532,13 @@ export const rowComparesASharedValue = {
 
         const report = (value: string, key: ts.Expression, negated: boolean, at: ts.Node, side: ts.Node): void => {
           rowReads.compared.add(side);
+          // The same comparison reached again, through a memo this time: the report says the memo's road,
+          // which `is` does not help.
+          const before = rowReads.pending.find((one) => one.at === at);
+          if (before !== undefined) {
+            if (memo !== undefined) before.issue.memoized ??= memo;
+            return;
+          }
           rowReads.pending.push({
             at,
             issue: {
@@ -521,6 +546,7 @@ export const rowComparesASharedValue = {
               component,
               callback,
               through,
+              ...(memo === undefined ? {} : { memoized: memo }),
               value,
               key: bare(key).getText(),
               negated,
@@ -653,10 +679,19 @@ export const rowComparesASharedValue = {
               node.arguments.forEach((argument, index) => {
                 if (namesTheRow(argument, row, symbolOf)) at.add(index);
               });
-              const visit = `${throughSuper ? "super." : ""}${name}:${[...at].join(",")}`;
+              // A memo on the way makes it another road to the same method, read again.
+              const visit = `${throughSuper ? "super." : ""}${name}:${[...at].join(",")}:${memo ?? ""}`;
               if (at.size > 0 && !seen.has(visit)) {
                 seen.add(visit);
-                walk(signature.body, signature.parameters, at, kind, callback, name, seen, rowReads);
+                // The first `@memoized` member on the way: what is read past it is read by the memo.
+                const memoHere =
+                  memo ??
+                  ([member, signature].some(
+                    (one) => one !== undefined && hasDecorator(one as ts.ClassElement, "memoized", context.resolve),
+                  )
+                    ? name
+                    : undefined);
+                walk(signature.body, signature.parameters, at, kind, callback, name, seen, rowReads, memoHere);
               }
             }
           }

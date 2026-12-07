@@ -1,4 +1,15 @@
-import { Component, ErrorBoundary, Hook, Listener, compute, createContext, list, persist, state } from "@ramonda/core";
+import {
+  Component,
+  ErrorBoundary,
+  Hook,
+  Listener,
+  compute,
+  createContext,
+  list,
+  memoized,
+  persist,
+  state,
+} from "@ramonda/core";
 
 interface Row {
   id: number;
@@ -145,6 +156,67 @@ export class ThroughAMethod extends Component {
   }
   row(row: Row) {
     return <li className={this.isSelected(row.id) ? "on" : ""}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/**
+ * The same, in a `@memoized` helper: measured, every row runs again with the comparison there — and with
+ * `is` there too, which a memo asks outside the row's build (bug list #7).
+ */
+export class ThroughAMemo extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  @memoized
+  onOff(id: number) {
+    return this.selected === id ? "on" : "off";
+  }
+  row(row: Row) {
+    return <li className={this.onOff(row.id)}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** The memo one call further out: what it calls is read by the memo too (bug list #7). */
+export class ThroughAMemoOnward extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  @memoized
+  classFor(id: number) {
+    return this.isOn(id) ? "on" : "off";
+  }
+  isOn(id: number) {
+    return this.selected === id;
+  }
+  row(row: Row) {
+    return <li className={this.classFor(row.id)}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}
+
+/** One helper reached straight from the row and through a memo: the memo's road still runs every row. */
+export class ThroughAMemoAndStraight extends Component {
+  @state rows: Row[] = [];
+  @state selected = 0;
+  @memoized
+  classFor(id: number) {
+    return this.isOn(id) ? "on" : "off";
+  }
+  isOn(id: number) {
+    return this.selected === id;
+  }
+  row(row: Row) {
+    return (
+      <li aria-current={this.isOn(row.id)} className={this.classFor(row.id)}>
+        {row.label}
+      </li>
+    );
   }
   render() {
     return <ul>{list(this.rows, this.row)}</ul>;
