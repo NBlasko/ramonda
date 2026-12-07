@@ -7,8 +7,8 @@ export interface FormFieldWithoutWhatTheFormNeedsIssue {
   /**
    * `missing` — a field inside a `@ramonda/form` form is written without one of the attributes the
    * form needs; `not-passed` — a component used inside such a form is not handed a prop a field in
-   * it is written with; `bag-overrides` — what is handed for a spread written last on a field sets
-   * one of those attributes the field writes before it to nothing; `bag-unreadable` — what is handed for it cannot be read;
+   * it is written with; `bag-overrides` — what is handed for a spread of a prop on a field sets
+   * one of those attributes the field writes before it to nothing, and no later spread sets it again; `bag-unreadable` — what is handed for it cannot be read;
    * `bag-without-a-handler` — what is handed for it carries a `value` (`checked`) and no handler, on
    * a field that writes none of its own;
    * `unreadable-component` — a component used inside such a form whose render this cannot read;
@@ -69,7 +69,23 @@ interface Need {
    * field the user's, as a field written with no `value` is, and is asked nothing.
    */
   model?: string;
+  /**
+   * For a spread, the field's other spreads, each before or after it — by the prop that carries it at this
+   * level, by what it holds once read, or unknown — and what the field writes after each (bug list #18).
+   */
+  siblings?: readonly Sibling[];
 }
+
+/**
+ * Another spread on the same field: still a prop of this level's owner (`name`), or what a use hands for
+ * it — the keys it sets to something and the keys it sets to nothing — or `unknown` when that cannot be
+ * read, so nothing it may set or take away is known. With it, what the field writes after it.
+ */
+type Sibling = { after: boolean; shadowed: readonly string[] } & (
+  | { name: string }
+  | { keys: { set: ReadonlySet<string>; unset: ReadonlySet<string> } }
+  | { unknown: true }
+);
 
 /** One attribute a field takes from a prop: no spread, nothing it wants beside it. */
 const A_PROP = { bag: false, wants: "nothing", shadowed: [], overridable: [], changes: false } as const;
@@ -90,11 +106,14 @@ const A_PROP = { bag: false, wants: "nothing", shadowed: [], overridable: [], ch
  * name. A spread hands none for sure — its type does not say what it copies, and a getter, as a form
  * field's `inputValue` is, is not copied. A wrapper that hands its own props on, `<StyledInput
  * {...this.props} />`, is checked where IT is used, as `name={this.props.name}` is. A spread of a prop
- * written last on a field, `{...this.props.attrs}` — the usual way to let a caller overwrite a default —
- * is checked at every use, inside a form or not: each hands it as an object written there, sets none of
- * the form's attributes the field writes before it to nothing, and hands no `value` (`checked`) without
- * an `oninput` or `onchange` beside it, unless the field writes its own by name. A shorthand, `{ oninput
- * }`, is followed to the `const` it names.
+ * on a field, `{...this.props.attrs}` — the usual way to let a caller overwrite a default — is checked
+ * at every use, inside a form or not: each hands it as an object written there, sets none of the form's
+ * attributes the field writes before it to nothing, and hands no `value` (`checked`) without an
+ * `oninput` or `onchange` beside it, unless the field writes its own by name. Every spread on one field
+ * is read with the others, in the order written, and each key is whoever writes it last — a spread, or
+ * an attribute the field writes after it; a spread that is not a prop, or cannot be read, may write any
+ * key, and nothing it may write is reported (bug list #18). A shorthand, `{ oninput }`, is followed to
+ * the `const` it names.
  *
  * Reported as well, since a form this cannot recognise is a form whose fields this cannot check: a
  * component that holds a `Form` and renders no `<form onsubmit={this.X.submit}>` for it, a hook that
@@ -115,9 +134,9 @@ export const formFieldWithoutWhatTheFormNeeds = {
         {
           missing: `is inside a @ramonda/form form and is written without ${issue.detail}.`,
           "not-passed": `is not handed \`${issue.detail}\`, which a field it writes in a @ramonda/form form is written with.`,
-          "bag-overrides": `is handed \`${issue.detail}\` set to nothing, in what a field in it spreads last.`,
+          "bag-overrides": `is handed \`${issue.detail}\` set to nothing, in what a field in it spreads, and nothing sets it again.`,
           "bag-without-a-handler": `is handed \`${issue.detail}\` with a value and no handler for it beside it — \`oninput\` on a text field, either \`oninput\` or \`onchange\` on a box or a select — so the field it is spread on cannot be changed.`,
-          "bag-unreadable": `is handed \`${issue.detail}\` as something this cannot read — a field in it spreads it last, so what it sets there, or takes away, cannot be shown.`,
+          "bag-unreadable": `is handed \`${issue.detail}\` as something this cannot read — a field in it spreads it, so what it sets there, or takes away, cannot be shown.`,
           "unreadable-component":
             "is used inside a @ramonda/form form, and its render cannot be read to check its fields.",
           "form-not-attached": `holds a Form in \`${issue.detail}\` and renders no <form onsubmit={this.${issue.detail}.submit}>.`,
@@ -186,8 +205,8 @@ export const formFieldWithoutWhatTheFormNeeds = {
       const { owner } = asked;
       if (owner === undefined) return;
       if (!ids.has(owner)) ids.set(owner, ids.size);
-      const { name, bag, wants, shadowed, overridable, held, changes, or, model } = asked;
-      const key = `${ids.get(owner)}|${name}|${bag}|${wants}|${shadowed.join(",")}|${overridable.join(",")}|${held}|${changes}|${or}|${model}`;
+      const { name, bag, wants, shadowed, overridable, held, changes, or, model, siblings } = asked;
+      const key = `${ids.get(owner)}|${name}|${bag}|${wants}|${shadowed.join(",")}|${overridable.join(",")}|${held}|${changes}|${or}|${model}|${siblingKey(siblings)}`;
       if (seen.has(key)) return;
       seen.add(key);
       queue.push({ ...asked, owner });
@@ -233,6 +252,10 @@ export const formFieldWithoutWhatTheFormNeeds = {
         overridable: bag.overridable,
         held: false,
         changes: bag.changes,
+        siblings: bag.siblings.map(
+          ({ prop, after, shadowed }): Sibling =>
+            prop === undefined ? { after, shadowed, unknown: true } : { after, shadowed, name: prop },
+        ),
       });
     }
 
@@ -286,7 +309,8 @@ export const formFieldWithoutWhatTheFormNeeds = {
         if (handed === undefined) continue;
         const prop = propRead(handed);
         if (prop !== undefined) {
-          need({ ...asked, ...next, owner: site.owner, name: prop, held: held || site.inForm });
+          const siblings = bag ? siblingsAt(site, asked.siblings, holdsNothing) : asked.siblings;
+          need({ ...asked, ...next, owner: site.owner, name: prop, held: held || site.inForm, siblings });
           continue;
         }
         if (!bag) {
@@ -295,7 +319,8 @@ export const formFieldWithoutWhatTheFormNeeds = {
           continue;
         }
         // A bag handed as nothing — `attrs={undefined}` — spreads nothing, as one left off does.
-        if (!holdsNothing(handed)) readBag(handed, site, asked, holdsNothing, found);
+        if (!holdsNothing(handed))
+          readBag(handed, site, asked, siblingsAt(site, asked.siblings, holdsNothing), holdsNothing, found);
       }
     }
 
@@ -311,52 +336,147 @@ export const formFieldWithoutWhatTheFormNeeds = {
   },
 } as const satisfies ProjectRule<FormFieldWithoutWhatTheFormNeedsIssue>;
 
-/** What a site hands for a spread written last on a field: an object written there, setting nothing to nothing. */
+/**
+ * What a use hands for an object prop: the keys it sets to something and the keys it sets to nothing, or
+ * `undefined` when that cannot be read — not an object written there, or one with a spread in it, which may
+ * set any key again wherever it stands.
+ */
+function keysHanded(
+  handed: ts.Expression,
+  holdsNothing: (expression: ts.Expression) => boolean,
+): { set: Set<string>; unset: Set<string> } | undefined {
+  const written = unwrap(handed);
+  if (!ts.isObjectLiteralExpression(written) || written.properties.some(ts.isSpreadAssignment)) return undefined;
+  const set = new Set<string>();
+  const unset = new Set<string>();
+  for (const property of written.properties) {
+    // A method written in the bag — `oninput(event) { … }` — is a handler written there, as an arrow is.
+    if (ts.isMethodDeclaration(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
+      set.add(property.name.text);
+      continue;
+    }
+    if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) return undefined;
+    const key = ts.isIdentifier(property.name) || ts.isStringLiteral(property.name) ? property.name.text : undefined;
+    if (key === undefined) return undefined;
+    // `{ oninput }` is `{ oninput: oninput }`, and the name is followed to what it holds. A key that holds
+    // nothing — `{ oninput: undefined }` — carries no handler and sets no model, as core reads it.
+    const held = ts.isPropertyAssignment(property) ? property.initializer : property.name;
+    if (holdsNothing(held)) unset.add(key);
+    else set.add(key);
+  }
+  return { set, unset };
+}
+
+/**
+ * A field's other spreads as a use hands them: read where written as an object, followed up a level where
+ * handed a prop of the use's owner, and unknown otherwise — or where the use may hand it through a spread.
+ */
+function siblingsAt(
+  site: ComponentSite,
+  siblings: readonly Sibling[] | undefined,
+  holdsNothing: (expression: ts.Expression) => boolean,
+): Sibling[] {
+  return (siblings ?? []).map((sibling): Sibling => {
+    if (!("name" in sibling)) return sibling;
+    const { after, shadowed, name } = sibling;
+    const nothing = { after, shadowed, keys: { set: new Set<string>(), unset: new Set<string>() } };
+    if (!site.props.has(name)) {
+      const mayCome = site.spreadsOwnProps || site.spreadMayHand === undefined || site.spreadMayHand.has(name);
+      return mayCome ? { after, shadowed, unknown: true } : nothing;
+    }
+    const handed = site.props.get(name);
+    // Handed bare, `<X a />`, or as nothing: it spreads nothing.
+    if (handed === undefined || holdsNothing(handed)) return nothing;
+    const prop = propRead(handed);
+    if (prop !== undefined) return { after, shadowed, name: prop };
+    const keys = keysHanded(handed, holdsNothing);
+    return keys === undefined ? { after, shadowed, unknown: true } : { after, shadowed, keys };
+  });
+}
+
+/** A stable spelling of a field's other spreads, for telling one need from another. */
+function siblingKey(siblings: readonly Sibling[] | undefined): string {
+  return (siblings ?? [])
+    .map(
+      (one) =>
+        `${one.after}:${one.shadowed.join("+")}:${
+          "name" in one
+            ? one.name
+            : "unknown" in one
+              ? "?"
+              : `${[...one.keys.set].join("+")}/${[...one.keys.unset].join("+")}`
+        }`,
+    )
+    .join(",");
+}
+
+/**
+ * What a site hands for a spread on a field — an object written there — read with the field's other
+ * spreads in the order they are written: a later one sets again what an earlier one set, or takes it away.
+ * Each fault is reported on the spread that leaves it: the last one to set the value, or to take a handler
+ * away. One that cannot be read leaves every key unknown, and nothing is reported that it may change.
+ */
 function readBag(
   handed: ts.Expression,
   site: ComponentSite,
   { name, wants, shadowed, overridable, changes }: Need,
+  siblings: readonly Sibling[],
   holdsNothing: (expression: ts.Expression) => boolean,
   found: FormFieldWithoutWhatTheFormNeedsIssue[],
 ): void {
+  const own = keysHanded(handed, holdsNothing);
   // What it hands cannot be read: one report, and nothing more is asked of it.
-  const unreadable = () => found.push({ kind: "bag-unreadable", component: site.tag, detail: name, ...where(site) });
-  const written = unwrap(handed);
-  // An object with a spread in it — `{ oninput: undefined, ...handlers }` — may set any key again,
-  // wherever the spread stands: it cannot be read, and no key of it is asked about alone.
-  if (!ts.isObjectLiteralExpression(written) || written.properties.some(ts.isSpreadAssignment)) {
-    unreadable();
+  if (own === undefined) {
+    found.push({ kind: "bag-unreadable", component: site.tag, detail: name, ...where(site) });
     return;
   }
-  // The keys the bag sets to something: a key that holds nothing — `{ oninput: undefined }` — carries
-  // no handler and sets no model, as core reads it.
-  const keys = new Set<string>();
-  for (const property of written.properties) {
-    // A method written in the bag — `oninput(event) { … }` — is a handler written there, as an arrow is.
-    if (ts.isMethodDeclaration(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
-      keys.add(property.name.text);
-      continue;
+  // Every spread on the field in the order written, this one among them: what each sets and takes away
+  // — nothing known for one that cannot be read here, or is still a prop handed further up — and what the
+  // field writes after it.
+  type Writer = {
+    own: boolean;
+    shadowed: readonly string[];
+    keys?: { set: ReadonlySet<string>; unset: ReadonlySet<string> };
+  };
+  const writerOf = (sibling: Sibling): Writer => ({
+    own: false,
+    shadowed: sibling.shadowed,
+    keys: "keys" in sibling ? sibling.keys : undefined,
+  });
+  const writers: Writer[] = [
+    ...siblings.filter((one) => !one.after).map(writerOf),
+    { own: true, shadowed, keys: own },
+    ...siblings.filter((one) => one.after).map(writerOf),
+  ];
+  // Who has the last word on a key, walked back from the spread written last: an attribute the field
+  // writes after a spread wins over it — even as nothing, `oninput={undefined}` — and a spread that cannot
+  // be read may have it.
+  const lastWord = (key: string): "field" | "unknown" | { own: boolean; set: boolean } | undefined => {
+    for (const writer of [...writers].reverse()) {
+      if (writer.shadowed.includes(key)) return "field";
+      if (writer.keys === undefined) return "unknown";
+      if (writer.keys.set.has(key)) return { own: writer.own, set: true };
+      if (writer.keys.unset.has(key)) return { own: writer.own, set: false };
     }
-    if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) {
-      unreadable();
-      return;
-    }
-    const key = ts.isIdentifier(property.name) || ts.isStringLiteral(property.name) ? property.name.text : undefined;
-    if (key === undefined) {
-      unreadable();
-      return;
-    }
-    // `{ oninput }` is `{ oninput: oninput }`, and the name is followed to what it holds.
-    const held = ts.isPropertyAssignment(property) ? property.initializer : property.name;
-    if (!holdsNothing(held)) keys.add(key);
-    // Only what the field writes before the spread is taken away: a key it never writes is no override.
-    else if (overridable.includes(key)) {
-      found.push({ kind: "bag-overrides", component: site.tag, detail: `${name}.${key}`, ...where(site) });
-    }
+    return undefined;
+  };
+  const ownWord = (key: string, set: boolean) => {
+    const word = lastWord(key);
+    return typeof word === "object" && word.own && word.set === set;
+  };
+
+  // A key this spread sets to nothing, and has the last word on, takes away what the field wrote before it.
+  for (const key of own.unset) {
+    if (!overridable.includes(key) || !ownWord(key, false)) continue;
+    found.push({ kind: "bag-overrides", component: site.tag, detail: `${name}.${key}`, ...where(site) });
   }
+
   // `on:input` is the field's own handler as `oninput` is, however it reaches the field.
-  // A handler the field writes after the spread — even as nothing, `oninput={undefined}` — wins over the bag's.
-  const handles = (key: string) => keys.has(key) && !shadowed.includes(key);
+  // A handler counts when a spread has the last word on it — or one that cannot be read may.
+  const handles = (key: string) => {
+    const word = lastWord(key);
+    return word === "unknown" || (typeof word === "object" && word.set);
+  };
   // A box — or an input whose `type` cannot be read, handed `checked` — takes either handler.
   const box = wants === "box" || (wants === "unread" && handles("checked"));
   // A box's own `onchange`, written on the field, is a handler too.
@@ -364,11 +484,10 @@ function readBag(
     handles("oninput") ||
     handles("on:input") ||
     ((wants === "pick" || box) && (handles("onchange") || handles("on:change") || changes));
-  // A value the field writes after the spread is the field's, whatever the spread says.
-  // The model key the spread may set: `checked` on a box, `value` on anything else — and only when the
-  // field does not write it after the spread.
+  // A value the field writes after the spread is the field's, whatever the spread says. Reported on the
+  // spread that sets it last.
   const model = box ? "checked" : "value";
-  const value = keys.has(model) && !shadowed.includes(model);
+  const value = ownWord(model, true);
   if (wants !== "nothing" && value && !carries) {
     found.push({ kind: "bag-without-a-handler", component: site.tag, detail: name, ...where(site) });
   }

@@ -105,6 +105,13 @@ export interface SpreadBag extends Where {
    * one. A handler is taken away under its own spelling only: `"on:input": undefined` leaves `oninput`.
    */
   overridable: readonly string[];
+  /**
+   * The field's other spreads, in the order written, each before or after this one — by the owner's prop
+   * it spreads, or with no prop for one that is not a prop, which may carry anything — and what the field
+   * writes after each: what a use hands in them is read with this one's, and each key has the last word
+   * of whoever writes it last (bug list #18).
+   */
+  siblings: readonly { prop: string | undefined; after: boolean; shadowed: readonly string[] }[];
 }
 
 export interface FormFacts {
@@ -665,18 +672,29 @@ export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolve
     // `value` too, which tells a radio from the others in its group.
     const formAttributes = ["name", "value", ...(box ? ["checked"] : []), ...writes, "onblur", "aria-invalid"];
     const properties = opening.attributes.properties;
-    properties.forEach((attribute, index) => {
-      if (!ts.isJsxSpreadAttribute(attribute)) return;
-      // The spread written last: one a later spread may override is not read alone.
-      if (properties.slice(index + 1).some(ts.isJsxSpreadAttribute)) return;
-      const prop = propRead(attribute.expression);
-      if (prop === undefined) return;
-      const handled = writes.some((name) => said(name));
-      // What is written AFTER the spread wins over it: the spread cannot override those.
-      const shadowed = properties
+    // Every spread of the owner's props, each read with the others: a later one may set again what an
+    // earlier one set, and the handler for one's value may come in another.
+    const spreadProps = properties.map((attribute) =>
+      ts.isJsxSpreadAttribute(attribute) ? propRead(attribute.expression) : undefined,
+    );
+    // What is written AFTER a spread wins over it: the spread cannot override those.
+    const writtenAfter = (index: number) =>
+      properties
         .slice(index + 1)
         .filter((later): later is ts.JsxAttribute => ts.isJsxAttribute(later))
         .map((later) => later.name.getText());
+    properties.forEach((attribute, index) => {
+      if (!ts.isJsxSpreadAttribute(attribute)) return;
+      const prop = spreadProps[index];
+      if (prop === undefined) return;
+      // A spread that is not one of the owner's props is a sibling too, with no prop: it may carry anything.
+      const siblings = properties.flatMap((other, at) =>
+        !ts.isJsxSpreadAttribute(other) || at === index
+          ? []
+          : [{ prop: spreadProps[at], after: at > index, shadowed: writtenAfter(at) }],
+      );
+      const handled = writes.some((name) => said(name));
+      const shadowed = writtenAfter(index);
       const overridable = properties
         .slice(0, index)
         .filter((earlier): earlier is ts.JsxAttribute => ts.isJsxAttribute(earlier))
@@ -692,6 +710,7 @@ export function formTableFor(sources: readonly ts.SourceFile[], resolve: Resolve
         changes: said("onchange") || said("on:change"),
         shadowed,
         overridable,
+        siblings,
         ...positionOf(opening),
       });
     });
