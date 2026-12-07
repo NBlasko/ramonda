@@ -1,0 +1,198 @@
+import { expect, test } from "vitest";
+import { ListEngine } from "../helpers/listEngine";
+import { identityOf, stampIdentity } from "../helpers/itemIdentity";
+
+/**
+ * Which rows a refetch keeps, by shape: in one list, and in two lists showing the same objects, each drawn
+ * first. Each cell reads, per list, per position of the new array: "kept" — the row of the object it replaces
+ * — or "new", where the object replaces none; "LOST" where it replaces one and got a new row, "MOVED" where it
+ * got another object's row, and "STOLE" where a new object took a row.
+ *
+ * One rule answers every cell: a list finds the row of a refetched object through its own pairing of the two
+ * arrays, and the object carries the identity of the one it replaces, which every list showing it reads.
+ */
+type Item = { id: number; title: string };
+const host = { reBuild() {}, name: "Table" };
+const builder = (item: Item) => <li>{item.title}</li>;
+const rowsOf = (engine: ListEngine<Item>) =>
+  ((engine as unknown as { byIndex: { item: Item }[] }).byIndex ?? []).slice();
+
+function run(
+  lists: { before: (o: Record<string, Item>) => Item[]; after: (o: Record<string, Item>) => Item[]; owner: string[] }[],
+  setup: () => Record<string, Item>,
+  refetch: (o: Record<string, Item>) => Record<string, Item>,
+) {
+  const o = setup();
+  const engines = lists.map(() => new ListEngine<Item>());
+  const before = lists.map((list, k) => {
+    engines[k].build({ each: list.before(o), builder }, host, undefined);
+    return rowsOf(engines[k]);
+  });
+  const n = refetch(o);
+  const all = { ...o, ...n };
+  return lists
+    .map((list, k) => {
+      engines[k].build({ each: list.after(all), builder }, host, undefined);
+      const after = rowsOf(engines[k]);
+      // `owner[i]`: index into `before[k]` whose row position i should keep, or -1 for a new one.
+      return after
+        .map((row, i) => {
+          const want = Number(list.owner[i]);
+          if (want < 0) return before[k].includes(row) ? "STOLE" : "new";
+          return row === before[k][want] ? "kept" : before[k].includes(row) ? "MOVED" : "LOST";
+        })
+        .join(",");
+    })
+    .join(" | ");
+}
+
+const copy = (x: Item) => ({ ...x });
+
+const EXPECTED: Record<string, string> = {
+  "one list [X,X] -> [X,X']": "kept,kept",
+  "one list [X,X] -> [X',X'']": "kept,kept",
+  "one list [X,X] -> [X',X]": "kept,kept",
+  "one list [X,Y] -> [X',Y']": "kept,kept",
+  "one list [X] -> [C,X], C carries X's identity": "new,kept",
+  "one list [X] -> [C,X'], C carries X's identity": "new,kept",
+  "two lists [X] and [X] -> [X'] and [X']": "kept | kept",
+  "two lists [X,Y] and [Y] -> [X',Y'] and [Y']": "kept,kept | kept",
+  "two lists [Y] and [X,Y] -> [Y'] and [X',Y']": "kept | kept,kept",
+  "two lists [X,X] and [X] -> [X',X''] and [X'']": "kept,kept | kept",
+  "two lists [X] and [X,X] -> [X''] and [X',X'']": "kept | kept,kept",
+  "two lists [X,C] and [C] -> [X2,C2] and [C2]": "kept,kept | kept",
+  "two lists [C] and [X,C] -> [C2] and [X2,C2]": "kept | kept,kept",
+};
+
+const CASES: Record<string, () => string> = {
+  // Finding 1.
+  "one list [X,X] -> [X,X']": () =>
+    run(
+      [{ before: (o) => [o.X, o.X], after: (o) => [o.X, o.X2], owner: ["0", "1"] }],
+      () => ({ X: { id: 1, title: "x" } }),
+      (o) => ({ X2: copy(o.X) }),
+    ),
+  "one list [X,X] -> [X',X'']": () =>
+    run(
+      [{ before: (o) => [o.X, o.X], after: (o) => [o.A, o.B], owner: ["0", "1"] }],
+      () => ({ X: { id: 1, title: "x" } }),
+      (o) => ({ A: copy(o.X), B: copy(o.X) }),
+    ),
+  "one list [X,X] -> [X',X]": () =>
+    run(
+      [{ before: (o) => [o.X, o.X], after: (o) => [o.A, o.X], owner: ["1", "0"] }],
+      () => ({ X: { id: 1, title: "x" } }),
+      (o) => ({ A: copy(o.X) }),
+    ),
+  "one list [X,Y] -> [X',Y']": () =>
+    run(
+      [{ before: (o) => [o.X, o.Y], after: (o) => [o.A, o.B], owner: ["0", "1"] }],
+      () => ({ X: { id: 1, title: "x" }, Y: { id: 2, title: "y" } }),
+      (o) => ({ A: copy(o.X), B: copy(o.Y) }),
+    ),
+  // The object carrying X's identity from elsewhere, shown beside X: X keeps its row.
+  "one list [X] -> [C,X], C carries X's identity": () =>
+    run(
+      [{ before: (o) => [o.X], after: (o) => [o.C, o.X], owner: ["-1", "0"] }],
+      () => ({ X: { id: 1, title: "x" } }),
+      (o) => {
+        const C = { id: 1, title: "c" };
+        stampIdentity(C, identityOf(o.X) as string);
+        return { C };
+      },
+    ),
+  "one list [X] -> [C,X'], C carries X's identity": () =>
+    run(
+      [{ before: (o) => [o.X], after: (o) => [o.C, o.A], owner: ["-1", "0"] }],
+      () => ({ X: { id: 1, title: "x" } }),
+      (o) => {
+        const C = { id: 7, title: "c" };
+        stampIdentity(C, identityOf(o.X) as string);
+        return { C, A: copy(o.X) };
+      },
+    ),
+  // Two lists, the same objects.
+  "two lists [X] and [X] -> [X'] and [X']": () =>
+    run(
+      [
+        { before: (o) => [o.X], after: (o) => [o.A], owner: ["0"] },
+        { before: (o) => [o.X], after: (o) => [o.A], owner: ["0"] },
+      ],
+      () => ({ X: { id: 1, title: "x" } }),
+      (o) => ({ A: copy(o.X) }),
+    ),
+  "two lists [X,Y] and [Y] -> [X',Y'] and [Y']": () =>
+    run(
+      [
+        { before: (o) => [o.X, o.Y], after: (o) => [o.A, o.B], owner: ["0", "1"] },
+        { before: (o) => [o.Y], after: (o) => [o.B], owner: ["0"] },
+      ],
+      () => ({ X: { id: 1, title: "x" }, Y: { id: 2, title: "y" } }),
+      (o) => ({ A: copy(o.X), B: copy(o.Y) }),
+    ),
+  "two lists [Y] and [X,Y] -> [Y'] and [X',Y']": () =>
+    run(
+      [
+        { before: (o) => [o.Y], after: (o) => [o.B], owner: ["0"] },
+        { before: (o) => [o.X, o.Y], after: (o) => [o.A, o.B], owner: ["0", "1"] },
+      ],
+      () => ({ X: { id: 1, title: "x" }, Y: { id: 2, title: "y" } }),
+      (o) => ({ A: copy(o.X), B: copy(o.Y) }),
+    ),
+  // Finding 2: a list holding X twice beside a list holding it once.
+  "two lists [X,X] and [X] -> [X',X''] and [X'']": () =>
+    run(
+      [
+        { before: (o) => [o.X, o.X], after: (o) => [o.A, o.B], owner: ["0", "1"] },
+        { before: (o) => [o.X], after: (o) => [o.B], owner: ["0"] },
+      ],
+      () => ({ X: { id: 1, title: "x" } }),
+      (o) => ({ A: copy(o.X), B: copy(o.X) }),
+    ),
+  "two lists [X] and [X,X] -> [X''] and [X',X'']": () =>
+    run(
+      [
+        { before: (o) => [o.X], after: (o) => [o.B], owner: ["0"] },
+        { before: (o) => [o.X, o.X], after: (o) => [o.A, o.B], owner: ["0", "1"] },
+      ],
+      () => ({ X: { id: 1, title: "x" } }),
+      (o) => ({ A: copy(o.X), B: copy(o.X) }),
+    ),
+  // The reviewer's shape: B shows X and C (C carries X's identity), A shows C.
+  "two lists [X,C] and [C] -> [X2,C2] and [C2]": () =>
+    run(
+      [
+        { before: (o) => [o.X, o.C], after: (o) => [o.X2, o.C2], owner: ["0", "1"] },
+        { before: (o) => [o.C], after: (o) => [o.C2], owner: ["0"] },
+      ],
+      () => {
+        const X = { id: 1, title: "x" };
+        const C = { id: 1, title: "c" };
+        new ListEngine<Item>().build({ each: [X], builder }, host, undefined);
+        stampIdentity(C, identityOf(X) as string);
+        return { X, C };
+      },
+      (o) => ({ X2: copy(o.X), C2: copy(o.C) }),
+    ),
+  "two lists [C] and [X,C] -> [C2] and [X2,C2]": () =>
+    run(
+      [
+        { before: (o) => [o.C], after: (o) => [o.C2], owner: ["0"] },
+        { before: (o) => [o.X, o.C], after: (o) => [o.X2, o.C2], owner: ["0", "1"] },
+      ],
+      () => {
+        const X = { id: 1, title: "x" };
+        const C = { id: 1, title: "c" };
+        new ListEngine<Item>().build({ each: [X], builder }, host, undefined);
+        stampIdentity(C, identityOf(X) as string);
+        return { X, C };
+      },
+      (o) => ({ X2: copy(o.X), C2: copy(o.C) }),
+    ),
+};
+
+for (const [name, measure] of Object.entries(CASES)) {
+  test(name, () => {
+    expect(measure()).toBe(EXPECTED[name]);
+  });
+}

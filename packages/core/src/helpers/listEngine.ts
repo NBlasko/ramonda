@@ -7,6 +7,7 @@ import type { Heard, State } from "../reactivity/State";
 import { diagnose } from "../debug/diagnostics";
 import { checkRowStability, isStrictRender } from "../debug/renderStability";
 import { identityOf, stampIdentity, carryIdentity } from "./itemIdentity";
+import { reportUncaught } from "./reportUncaught";
 import { createId } from "./createId";
 import type { Each, ItemRender } from "../base/list";
 
@@ -104,6 +105,11 @@ interface ItemScope<T> {
    * measured 120 B a row.
    */
   spare: Set<State<unknown>> | undefined;
+  /**
+   * What the row's last run that finished read, while its callback throws: the row listens to that and to what
+   * the last run read, and to nothing an earlier run that threw read — see `buildItem`.
+   */
+  settled: Set<State<unknown>> | undefined;
   /** Heard by a signal the row read when it changes — the scope itself, through `reBuild`; see `Scope`. */
   onChange: Heard;
   /** The host the row's last run was built for, which `onChange` asks to render again. */
@@ -160,6 +166,7 @@ class Scope implements ItemScope<unknown> {
   vnode = undefined as unknown as VNode;
   deps: Set<State<unknown>> = NO_DEPS;
   spare: Set<State<unknown>> | undefined = undefined;
+  settled: Set<State<unknown>> | undefined = undefined;
   dirty = false;
   empty = false;
   dirtyBelow = false;
@@ -456,6 +463,14 @@ export class ListEngine<T> {
      * alternative was destroying and rebuilding every row.
      */
     let aligned = false;
+    /**
+     * For each position of `each`, the id this list gave the row of the object a refetch replaced there — see
+     * `carryIdentity`. It finds the row in THIS list: an id minted for an object held twice, or beside one carrying
+     * the same identity, is on no object, and another list showing the objects knows its own.
+     */
+    let carriedRows: (string | undefined)[] | undefined;
+    /** Those ids, made only when an identity an object carries is asked whether the pairing took its row. */
+    let pairedRows: Set<string | undefined> | undefined;
     /** The items of `each`, made only when an identity carried onto an object names another object's row. */
     let present: Set<T> | undefined;
 
@@ -527,6 +542,8 @@ export class ListEngine<T> {
     /** Something threw in this pass, and what threw first — see the catch. */
     let failed = false;
     let failure: unknown;
+    /** The errors this pass raised, each unlike the others, once a second one was raised — see `reportLater`. */
+    let reported: unknown[] | undefined;
     /** The key of the row at the current position, once it is settled: the catch puts the row that threw there. */
     let rowKey: string | undefined;
     let i = 0;
@@ -573,12 +590,11 @@ export class ListEngine<T> {
             // Only the first occurrence: a second one is a second row and mints its own.
             if (id === undefined && occurrence === 0 && !this.wasKeyed) {
               if (!aligned && before !== undefined) {
-                // The id the list gave the row of each object of the last array: an object can carry a row's identity
-                // from another list, and have a row of its own in this one. The row at its position, which says which
-                // occurrence it is — unless the array was changed in place since (RMD005): then its first row.
+                // The id the list gave the row of each object of the last array: the row at its position, which says
+                // which occurrence it is — unless the array was changed in place since (RMD005): then its first row.
                 // It reads the items' fields, and a getter may throw: the pass goes on with nothing carried.
                 try {
-                  carryIdentity(
+                  carriedRows = carryIdentity(
                     before,
                     each,
                     (from) => {
@@ -590,20 +606,26 @@ export class ListEngine<T> {
                     host.name,
                   );
                 } catch (error) {
-                  if (!failed) {
+                  if (failed) reported = reportLater(reported, failure, error);
+                  else {
                     failed = true;
                     failure = error;
                   }
                 }
                 aligned = true;
               }
-              id = worn = identityOf(item);
+              worn = identityOf(item);
               read = true;
-              // The row that identity names was built for another object, and that object is in this array too:
-              // the row is that object's, found by the object itself, and this one gets an id of its own.
-              if (id !== undefined) {
+              // Paired with an object of the last array: that object's row.
+              id = carriedRows?.[i];
+              if (id === undefined && worn !== undefined) {
+                id = worn;
+                // The row the identity it carries names was built for another object, and that object is in this
+                // array too — the row is that object's, found by the object itself — or the pairing gave it to the
+                // object that replaced that one. This one gets an id of its own.
                 const named = this.scopes.get(id)?.item;
                 if (named !== undefined && named !== item && (present ??= new Set(each)).has(named)) id = undefined;
+                else if (carriedRows !== undefined && (pairedRows ??= new Set(carriedRows)).has(id)) id = undefined;
               }
             }
 
@@ -738,7 +760,9 @@ export class ListEngine<T> {
         }
         break;
       } catch (error) {
-        if (!failed) {
+        // The first error is the one the pass throws; a later one is reported as an uncaught error is.
+        if (failed) reported = reportLater(reported, failure, error);
+        else {
           failed = true;
           failure = error;
         }
@@ -926,12 +950,15 @@ export class ListEngine<T> {
         // taken last time may not be taken now, and a stale dep would keep invalidating.
         for (const dep of reading) if (!previous.has(dep)) dep[attach](scope);
         for (const dep of previous) if (!reading.has(dep)) dep[detach](scope.id);
+        scope.settled = undefined;
       } else {
-        // The row that threw listens to what it read last time and this time, so a change to either brings the
-        // next pass — a row made for this run too, which the list holds as the row of its position: see the catch
-        // in `buildPass`.
+        // The row that threw listens to what its last run that finished read and to what this run read, so a
+        // change to either brings the next pass — a row made for this run too, which the list holds as the row of
+        // its position: see the catch in `buildPass`. What a run that threw before read, it hears no more.
+        const settled = (scope.settled ??= previous === NO_DEPS ? NO_DEPS : new Set(previous));
         for (const dep of reading) if (!previous.has(dep)) dep[attach](scope);
-        for (const dep of previous) reading.add(dep);
+        for (const dep of settled) reading.add(dep);
+        for (const dep of previous) if (!reading.has(dep)) dep[detach](scope.id);
         this.thrown = scope;
       }
       previous.clear();
@@ -1005,6 +1032,27 @@ export class ListEngine<T> {
     this.lastScope = undefined;
     this.ids.clear();
   }
+}
+
+/**
+ * Reports an error a pass raised after its first, as an uncaught error is — unless one like it was raised in the
+ * pass already: the same object, or an error of the same class with the same message. A value every row reads
+ * throws in every row, and is one fault.
+ */
+function reportLater(seen: unknown[] | undefined, first: unknown, error: unknown): unknown[] {
+  const known = seen ?? [first];
+  if (!known.some((raised) => alike(raised, error))) {
+    known.push(error);
+    reportUncaught(error);
+  }
+  return known;
+}
+
+/** Two errors `reportLater` takes for one. */
+function alike(a: unknown, b: unknown): boolean {
+  return (
+    a === b || (a instanceof Error && b instanceof Error && a.constructor === b.constructor && a.message === b.message)
+  );
 }
 
 /** What `list()` puts on the descriptor: the items, and the one way to build one. */

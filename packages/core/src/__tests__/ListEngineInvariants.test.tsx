@@ -193,11 +193,27 @@ function run(seed: number): string | undefined {
     }
 
     let node: Node | undefined;
+    let thrown: unknown;
+    const reported: unknown[] = [];
+    const report = (event: ErrorEvent) => {
+      reported.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener("error", report);
     try {
       node = engine.build({ each, builder }, host, undefined) as unknown as Node;
-    } catch {
-      // Checked below against the last pass that finished.
+    } catch (error) {
+      // Checked below.
+      thrown = error;
+    } finally {
+      window.removeEventListener("error", report);
     }
+    // The first error is thrown, and each one unlike it and unlike any other is reported.
+    const raised = (thrown === undefined ? reported : [thrown, ...reported]).map((error) =>
+      error instanceof Error ? `${error.constructor.name}: ${error.message}` : error,
+    );
+    if (new Set(raised).size !== raised.length) return `${where}: raised two errors alike`;
+    if (thrown === undefined && reported.length > 0) return `${where}: finished, and reported an error`;
     boom = undefined;
     late = undefined;
     doom = undefined;
@@ -1000,7 +1016,7 @@ describe("a list whose first pass throws", () => {
 });
 
 describe("a pass over the array the list had, whose rows throw twice", () => {
-  test("throws the first error", () => {
+  test("throws the first error, and reports the second", () => {
     const host = { reBuild() {}, name: "Table" };
     const [a, b] = [
       { id: 1, title: "a" },
@@ -1022,7 +1038,18 @@ describe("a pass over the array the list had, whose rows throw twice", () => {
     broken = true;
     (signals.get(a) as State<number>).set(1);
     (signals.get(b) as State<number>).set(1);
-    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("first");
+    const reported: unknown[] = [];
+    const report = (event: ErrorEvent) => {
+      reported.push(event.error?.constructor.name);
+      event.preventDefault();
+    };
+    window.addEventListener("error", report);
+    try {
+      expect(() => engine.build({ each, builder }, host, undefined)).toThrow("first");
+    } finally {
+      window.removeEventListener("error", report);
+    }
+    expect(reported).toEqual(["TypeError"]);
   });
 });
 
@@ -1356,5 +1383,211 @@ describe("a refetch holding an object that throws as the list reads it to find i
     expect(() => engine.build({ each: fetched, builder }, host, undefined)).toThrow("unreadable");
     const held = ((engine as unknown as Engine).byIndex as (Row | undefined)[]).map((row) => row?.item);
     expect({ reads, held }).toEqual({ reads: 1, held: fetched });
+  });
+});
+
+describe("a row whose callback throws on every run", () => {
+  test("listens to what its last run that finished read and its last run read, and to nothing else", () => {
+    const woken: string[] = [];
+    const host = {
+      reBuild() {
+        woken.push("host");
+      },
+      name: "Table",
+    };
+    const a = { id: 1, title: "a" };
+    const [kept, first, second] = [new State(0), new State(0), new State(0)];
+    let reads: State<number> | undefined;
+    const builder = (item: Item) => {
+      kept.get();
+      if (reads !== undefined) {
+        reads.get();
+        throw new Error("boom");
+      }
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [a];
+    engine.build({ each, builder }, host, undefined);
+    reads = first;
+    kept.set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("boom");
+    reads = second;
+    first.set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("boom");
+    woken.length = 0;
+    first.set(2);
+    const stale = woken.length;
+    expect({ stale, listening: [kept, first, second].map(listening) }).toEqual({ stale: 0, listening: [1, 0, 1] });
+  });
+});
+
+describe("a pass in which two rows throw", () => {
+  test("throws the first error, and reports the second as an uncaught error is", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [a, b, c] = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+      { id: 3, title: "c" },
+    ];
+    const builder = (item: Item) => {
+      if (item !== b) throw new Error(item.title);
+      return <li>{item.title}</li>;
+    };
+    const reported: unknown[] = [];
+    const listener = (event: ErrorEvent) => {
+      reported.push(event.error?.message);
+      event.preventDefault();
+    };
+    window.addEventListener("error", listener);
+    let thrown: unknown;
+    try {
+      new ListEngine<Item>().build({ each: [a, b, c], builder }, host, undefined);
+    } catch (error) {
+      thrown = (error as Error).message;
+    } finally {
+      window.removeEventListener("error", listener);
+    }
+    expect({ thrown, reported }).toEqual({ thrown: "a", reported: ["c"] });
+  });
+});
+
+describe("a row that threw before reading all its last finished run read", () => {
+  test("runs again once what that run read moves", () => {
+    const woken: string[] = [];
+    const host = { reBuild: () => woken.push("host"), name: "Table" };
+    const a = { id: 1, title: "a" };
+    const [gate, value] = [new State(false), new State(0)];
+    const builder = (item: Item) => {
+      if (gate.get()) throw new Error("boom");
+      return <li>{`${item.title}${value.get()}`}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [a];
+    engine.build({ each, builder }, host, undefined);
+    gate.set(true);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("boom");
+    woken.length = 0;
+    value.set(1);
+    expect(woken).toEqual(["host"]);
+  });
+
+  test("hears what its last finished run read, not a run that finished before it", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const a = { id: 1, title: "a" };
+    const [gate, older, newer] = [new State(false), new State(0), new State(0)];
+    let reads = older;
+    const builder = (item: Item) => {
+      if (gate.get()) throw new Error("boom");
+      reads.get();
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [a];
+    engine.build({ each, builder }, host, undefined);
+    gate.set(true);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("boom");
+    // It finishes again, reading another value, and then throws again.
+    gate.set(false);
+    reads = newer;
+    engine.build({ each, builder }, host, undefined);
+    gate.set(true);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("boom");
+    expect([older, newer].map(listening)).toEqual([0, 1]);
+  });
+});
+
+describe("an object carrying the identity of an object shown beside it, in a refetch the list cannot pair", () => {
+  test("gets a row of its own, and the object keeps its row", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const x = { id: 1, title: "x" };
+    const builder = (item: Item) => <li>{item.id}</li>;
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [x], builder }, host, undefined);
+    const row = (engine as unknown as Engine).byIndex?.[0];
+    const carrying = { id: 7, title: "c" };
+    stampIdentity(carrying, identityOf(x) as string);
+    // Read to pair the two arrays, it throws: nothing is paired.
+    const unreadable = Object.defineProperty({ id: 9 }, "title", {
+      enumerable: true,
+      get() {
+        throw new Error("unreadable");
+      },
+    }) as Item;
+    const each = [carrying, x, unreadable];
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("unreadable");
+    const rows = (engine as unknown as Engine).byIndex as Row[];
+    expect({ kept: rows[1] === row, own: rows[0] !== row }).toEqual({ kept: true, own: true });
+  });
+});
+
+describe("a refetch after the array shown was changed in place, of an object whose row has an id of this list's", () => {
+  test("keeps that row", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const x = { id: 1, title: "x" };
+    // As another list leaves it: an object carrying `x`'s identity, shown first.
+    new ListEngine<Item>().build({ each: [x], builder: (item: Item) => <li>{item.id}</li> }, host, undefined);
+    const c = { id: 7, title: "c" };
+    stampIdentity(c, identityOf(x) as string);
+    const builder = (item: Item) => <li>{item.id}</li>;
+    const engine = new ListEngine<Item>();
+    const shown = [c, x];
+    engine.build({ each: shown, builder }, host, undefined);
+    const rowOf = new Map(((engine as unknown as Engine).byIndex as Row[]).map((row) => [row.item, row]));
+    // Changed in place (RMD005), and then refetched.
+    shown.unshift({ id: 9, title: "z" });
+    const node = engine.build(
+      { each: shown.map((item) => ({ ...item })), builder },
+      host,
+      undefined,
+    ) as unknown as Node;
+    expect([node.rows[1] === rowOf.get(c), node.rows[2] === rowOf.get(x)]).toEqual([true, true]);
+  });
+});
+
+describe("a pass in which every row throws one error", () => {
+  test("throws it once, and reports none", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const items = Array.from({ length: 5 }, (_, id) => ({ id, title: `t${id}` }));
+    const builder = (): JSX.Element => {
+      throw new Error("unreadable");
+    };
+    const reported: unknown[] = [];
+    const report = (event: ErrorEvent) => {
+      reported.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener("error", report);
+    try {
+      expect(() => new ListEngine<Item>().build({ each: items, builder }, host, undefined)).toThrow("unreadable");
+    } finally {
+      window.removeEventListener("error", report);
+    }
+    expect(reported).toEqual([]);
+  });
+});
+
+describe("a pass in which two rows throw errors of two classes with one message", () => {
+  test("reports the second", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const items = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const builder = (item: Item): JSX.Element => {
+      throw item.id === 1 ? new Error("same") : new TypeError("same");
+    };
+    const reported: unknown[] = [];
+    const report = (event: ErrorEvent) => {
+      reported.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener("error", report);
+    try {
+      expect(() => new ListEngine<Item>().build({ each: items, builder }, host, undefined)).toThrow("same");
+    } finally {
+      window.removeEventListener("error", report);
+    }
+    expect(reported.map((error) => error instanceof TypeError)).toEqual([true]);
   });
 });

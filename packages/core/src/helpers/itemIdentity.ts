@@ -133,15 +133,19 @@ export function stampIdentity(item: unknown, id: string): void {
  * every cell inside it lost its state. Removing it changed nothing about
  * pagination, which was never carried by the anchors.
  *
- * `idAt` answers, for a position of `before`, the id the list gave the row there.
+ * Two answers, for each object of `next` paired with one of `before`. Written onto the object, if it carries
+ * none: the identity the old object carries, which every list showing it finds its row by. Handed back, at
+ * its position: the id THIS list gave the row of the old object — `idAt` answers it for a position of
+ * `before` — which a list mints for an object it holds twice, or beside one carrying the same identity, and
+ * no other list knows.
  */
 export function carryIdentity(
   before: readonly unknown[],
   next: readonly unknown[],
   idAt: (index: number) => string | undefined,
   owner = "list",
-): void {
-  if (before.length === 0 || next.length === 0) return;
+): (string | undefined)[] | undefined {
+  if (before.length === 0 || next.length === 0) return undefined;
 
   /** For each index in `next`, the index in `before` it was paired with. */
   const pairedTo = new Int32Array(next.length).fill(-1);
@@ -171,7 +175,7 @@ export function carryIdentity(
 
   // Every row accounted for by reference: nothing to carry, and the whole value
   // pass is skipped. This is the shape of a list nothing external touched.
-  if (unpaired === 0) return;
+  if (unpaired === 0) return undefined;
 
   // Anchors by VALUE, for the rows a refetch replaced. Bucketed by a cheap
   // signature so this is one linear pass rather than every-against-every.
@@ -272,14 +276,18 @@ export function carryIdentity(
   }
   pairRun(lastPairedNext + 1, next.length, lastPairedBefore + 1, before.length);
 
+  const rows: (string | undefined)[] = new Array(next.length);
   for (let i = 0; i < next.length; i++) {
     const from = pairedTo[i];
     if (from === -1) continue;
-    // The id the list gave the row at that position — not the one the old object carries, which may name its
-    // row in another list.
-    const id = idAt(from);
+    rows[i] = idAt(from);
+    // Only an identity the engine actually minted travels. An old item that was
+    // never rendered has none, and inventing one here would hand the new item an
+    // id no region knows.
+    const id = identityOf(before[from]);
     if (id !== undefined && identityOf(next[i]) === undefined) stampIdentity(next[i], id);
   }
+  return rows;
 }
 
 /**
