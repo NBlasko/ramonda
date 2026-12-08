@@ -1720,3 +1720,57 @@ describe("two errors whose stacks do not tell them apart, as a stack without the
     expect(reported).toEqual([other]);
   });
 });
+
+describe("a pass whose report of a later error throws", () => {
+  test("throws it once the list holds the pass", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const builder = (item: Item): JSX.Element => {
+      if (item.id > 1) throw new Error(`broken ${item.id}`);
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [{ id: 1, title: "a" }], builder }, host, undefined);
+    const fetched = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+      { id: 3, title: "c" },
+    ];
+    vi.stubGlobal("reportError", () => {
+      throw new Error("report");
+    });
+    try {
+      expect(() => engine.build({ each: fetched, builder }, host, undefined)).toThrow("report");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const held = ((engine as unknown as Engine).byIndex as (Row | undefined)[]).map((row) => row?.item);
+    expect(held).toEqual(fetched);
+  });
+});
+
+describe("a pass in which later errors are alike one another", () => {
+  test("reports the first of each", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const items = [1, 2, 3, 4, 5].map((id) => ({ id, title: String(id) }));
+    const later = new TypeError("later");
+    const alike = new TypeError("later");
+    alike.stack = later.stack;
+    const other = new Error("other");
+    const thrown = [new Error("first"), later, other, alike, other];
+    const builder = (item: Item): JSX.Element => {
+      throw thrown[item.id - 1];
+    };
+    const reported: unknown[] = [];
+    const report = (event: ErrorEvent) => {
+      reported.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener("error", report);
+    try {
+      expect(() => new ListEngine<Item>().build({ each: items, builder }, host, undefined)).toThrow("first");
+    } finally {
+      window.removeEventListener("error", report);
+    }
+    expect(reported).toEqual([later, other]);
+  });
+});

@@ -44,11 +44,8 @@ import { diagnose } from "../debug/diagnostics";
 /**
  * From the GLOBAL symbol registry, not a fresh symbol.
  *
- * `@ramonda/lens` writes the same marker, and it does not — and should not —
- * depend on core to do it. `Symbol.for` is what lets two packages name the same
- * thing without one importing the other, and it also survives a build that ends
- * up with two copies of core, where a fresh symbol would quietly give the same
- * row two identities.
+ * `Symbol.for` survives a build that ends up with two copies of core, where a
+ * fresh symbol would quietly give the same row two identities.
  */
 export const ITEM_ID = Symbol.for("ramonda.item");
 
@@ -61,7 +58,7 @@ const frozenIds = new WeakMap<object, string>();
 
 /**
  * The items whose identity a list's pairing of two arrays guessed — see `carryIdentity` — rather than one given
- * to it: by the list that showed it first, by `merge()` from the identity the app named, by `@ramonda/lens`.
+ * to it: by the list that showed it first, by `merge()` from the identity the app named.
  * Weak, as `frozenIds`.
  */
 const guessed = new WeakSet<object>();
@@ -291,17 +288,24 @@ export function carryIdentity(
   pairRun(lastPairedNext + 1, next.length, lastPairedBefore + 1, before.length);
 
   // The identities objects of `next` were given — by `merge()` from the app's own key, by the list that showed
-  // them first — each of which finds its row before any pairing does.
+  // them first — each of which finds its row before any pairing does: one object given it. Two given one — a
+  // `merge()` of two copies a refetch carried one identity onto — say nothing about which is its row, and are
+  // paired as the others are.
   let given: Set<string> | undefined;
+  let twice: Set<string> | undefined;
   for (const item of next) {
     const id = givenIdentityOf(item);
-    if (id !== undefined) (given ??= new Set()).add(id);
+    if (id === undefined) continue;
+    if (given?.has(id)) (twice ??= new Set()).add(id);
+    else (given ??= new Set()).add(id);
   }
+  if (twice !== undefined) for (const id of twice) given!.delete(id);
   const rows: (string | undefined)[] = new Array(next.length);
   for (let i = 0; i < next.length; i++) {
     const from = pairedTo[i];
     if (from === -1) continue;
-    if (givenIdentityOf(next[i]) === undefined) {
+    const own = givenIdentityOf(next[i]);
+    if (own === undefined || twice?.has(own)) {
       const row = idAt(from);
       if (row === undefined || given === undefined || !given.has(row)) rows[i] = row;
     }

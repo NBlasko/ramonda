@@ -9,8 +9,10 @@ import { merge } from "../base/merge";
  * — or "new", where the object replaces none; "LOST" where it replaces one and got a new row, "MOVED" where it
  * got another object's row, and "STOLE" where a new object took a row.
  *
- * One rule answers every cell: a list finds the row of a refetched object through its own pairing of the two
- * arrays, and the object carries the identity of the one it replaces, which every list showing it reads.
+ * One rule answers every cell: an identity given to one object of the array — by `merge()` from the app's key,
+ * by the list that showed it first — finds its row; for the others, a list finds the row of a refetched object
+ * through its own pairing of the two arrays, and the object carries the identity of the one it replaces, which
+ * every list showing it reads. The one row LOST is where nothing but a key tells two objects apart.
  */
 type Item = { id: number; title: string };
 const host = { reBuild() {}, name: "Table" };
@@ -27,9 +29,16 @@ const rowsOf = (engine: ListEngine<Item>) =>
   ((engine as unknown as { byIndex: { item: Item }[] }).byIndex ?? []).slice();
 
 function run(
-  lists: { before: (o: Record<string, Item>) => Item[]; after: (o: Record<string, Item>) => Item[]; owner: string[] }[],
+  lists: {
+    before: (o: Record<string, Item>) => Item[];
+    /** A refetch shown before the one in `after`, which `then` makes from it. */
+    via?: (o: Record<string, Item>) => Item[];
+    after: (o: Record<string, Item>) => Item[];
+    owner: string[];
+  }[],
   setup: () => Record<string, Item>,
   refetch: (o: Record<string, Item>) => Record<string, Item>,
+  then?: (o: Record<string, Item>) => Record<string, Item>,
 ) {
   const o = setup();
   const engines = lists.map(() => new ListEngine<Item>());
@@ -37,8 +46,13 @@ function run(
     engines[k].build({ each: list.before(o), builder }, host, undefined);
     return rowsOf(engines[k]);
   });
-  const n = refetch(o);
-  const all = { ...o, ...n };
+  let all = { ...o, ...refetch(o) };
+  if (then !== undefined) {
+    lists.forEach((list, k) => {
+      if (list.via !== undefined) engines[k].build({ each: list.via(all), builder }, host, undefined);
+    });
+    all = { ...all, ...then(all) };
+  }
   return lists
     .map((list, k) => {
       engines[k].build({ each: list.after(all), builder }, host, undefined);
@@ -67,6 +81,10 @@ const EXPECTED: Record<string, string> = {
   "one list [a,b] -> merge(..., row => row.id), the fields swapped": "kept,kept",
   "one list [a,b] -> [a',A], A given a's identity, a' a copy of a": "new,kept",
   "one list [a,b] -> [A], A given a's identity, with b's fields": "kept",
+  "one list [X,X] -> [X',X''] -> merge(...), both changed": "kept,LOST",
+  "one list [a,b] -> [a',b'] -> merge(..., row => row.id), the fields swapped": "kept,kept",
+  "one list [X] -> [C,X'] -> merge(...), both changed, C carries X's identity": "new,kept",
+  "one list [X,Y] -> [M,N,X'], M and N given X's identity": "new,new,kept",
   "two lists [X] and [X] -> [X'] and [X']": "kept | kept",
   "two lists [X,Y] and [Y] -> [X',Y'] and [Y']": "kept,kept | kept",
   "two lists [Y] and [X,Y] -> [Y'] and [X',Y']": "kept | kept,kept",
@@ -156,6 +174,78 @@ const CASES: Record<string, () => string> = {
         const A = copy(o.b);
         stampIdentity(A, identityOf(o.a) as string);
         return { A };
+      },
+    ),
+  // A refetch carries one identity onto both copies; `merge` then carries it onto each changed object. Two objects
+  // given one identity say nothing about which of them is its row, and neither do the fields of two copies that
+  // changed alike: the first keeps the row, and the second gets a new one. A key on each row tells them apart.
+  "one list [X,X] -> [X',X''] -> merge(...), both changed": () =>
+    run(
+      [{ before: (o) => [o.X, o.X], via: (o) => [o.A, o.B], after: (o) => [o.M, o.N], owner: ["0", "1"] }],
+      () => ({ X: { id: 1, title: "x" } }),
+      (o) => ({ A: copy(o.X), B: copy(o.X) }),
+      (o) => {
+        const [M, N] = merge(
+          [o.A, o.B],
+          [
+            { id: 1, title: "y" },
+            { id: 1, title: "y" },
+          ],
+        ) as Item[];
+        return { M, N };
+      },
+    ),
+  // Two objects of one identity that their fields tell apart: each `merge()` changed keeps its row.
+  "one list [X] -> [C,X'] -> merge(...), both changed, C carries X's identity": () =>
+    run(
+      [{ before: (o) => [o.X], via: (o) => [o.C, o.A], after: (o) => [o.M, o.N], owner: ["-1", "0"] }],
+      () => ({ X: { id: 1, title: "x", owner: "p" } as Item }),
+      (o) => ({ C: carriedElsewhere(o.X, { id: 1, title: "c", owner: "q" } as Item), A: copy(o.X) }),
+      (o) => {
+        const [M, N] = merge(
+          [o.C, o.A],
+          [
+            { id: 1, title: "c2", owner: "q" },
+            { id: 1, title: "x2", owner: "p" },
+          ],
+        ) as Item[];
+        return { M, N };
+      },
+    ),
+  // An identity given to two objects finds no row, and leaves the row it names to the object paired with it.
+  "one list [X,Y] -> [M,N,X'], M and N given X's identity": () =>
+    run(
+      [{ before: (o) => [o.X, o.Y], after: (o) => [o.M, o.N, o.A], owner: ["-1", "-1", "0"] }],
+      () => ({ X: { id: 1, title: "x" }, Y: { id: 2, title: "y" } }),
+      (o) => {
+        const [M, N] = [
+          { id: 3, title: "m" },
+          { id: 4, title: "n" },
+        ];
+        stampIdentity(M, identityOf(o.X) as string);
+        stampIdentity(N, identityOf(o.X) as string);
+        return { M, N, A: copy(o.X) };
+      },
+    ),
+  // The app names each row's identity after a refetch that did not: what it names finds the row.
+  "one list [a,b] -> [a',b'] -> merge(..., row => row.id), the fields swapped": () =>
+    run(
+      [{ before: (o) => [o.a, o.b], via: (o) => [o.A, o.B], after: (o) => [o.M, o.N], owner: ["0", "1"] }],
+      () => ({
+        a: { id: 1, title: "open", owner: "x" } as Item,
+        b: { id: 2, title: "closed", owner: "y" } as Item,
+      }),
+      (o) => ({ A: copy(o.a), B: copy(o.b) }),
+      (o) => {
+        const [M, N] = merge(
+          [o.A, o.B],
+          [
+            { id: 1, title: "closed", owner: "y" },
+            { id: 2, title: "open", owner: "x" },
+          ],
+          (row) => (row as Item).id,
+        ) as Item[];
+        return { M, N };
       },
     ),
   // Two lists, the same objects.

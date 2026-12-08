@@ -542,10 +542,8 @@ export class ListEngine<T> {
       : new Array(each.length);
 
     /** Something threw in this pass, and what threw first — see the catch. */
-    let failed = false;
-    let failure: unknown;
-    /** The errors this pass raised, each unlike the others, once a second one was raised — see `reportLater`. */
-    let reported: unknown[] | undefined;
+    /** The errors this pass raised, once it raised one. */
+    let errors: PassErrors | undefined;
     /** The key of the row at the current position, once it is settled: the catch puts the row that threw there. */
     let rowKey: string | undefined;
     let i = 0;
@@ -608,11 +606,7 @@ export class ListEngine<T> {
                     host.name,
                   );
                 } catch (error) {
-                  if (failed) reported = reportLater(reported, failure, error);
-                  else {
-                    failed = true;
-                    failure = error;
-                  }
+                  errors = raised(errors, error);
                 }
                 aligned = true;
               }
@@ -764,11 +758,7 @@ export class ListEngine<T> {
         break;
       } catch (error) {
         // The first error is the one the pass throws; a later one is reported as an uncaught error is.
-        if (failed) reported = reportLater(reported, failure, error);
-        else {
-          failed = true;
-          failure = error;
-        }
+        errors = raised(errors, error);
         // The row that threw: the one whose callback finished, when what followed it threw — a diagnostic, or the
         // key written onto its element — or else the one whose callback threw. Both are set again for every
         // position; TypeScript holds them at the `undefined` they were set to there.
@@ -803,14 +793,16 @@ export class ListEngine<T> {
     this.lastEach = each;
     this.lastBuilder = render;
 
-    if (failed) {
+    if (errors !== undefined) {
       // What it built never reaches the page: the next render draws it, and every row but the ones that threw.
       this.withhold(rowScopes, clean);
       this.anyDirty = true;
       // A list whose first pass threw is dropped by its caller, which has no node of it to show: what its rows
       // listen to is let go now — once the pass ends, see `dispose`.
       if (this.lastNode === undefined) this.dispose();
-      throw failure;
+      // Once the list holds the pass: a report that throws — a test's `console.error` — leaves it whole.
+      errors.report();
+      throw errors.first;
     }
     return this.wrap(owner, out, clean, rowScopes);
   }
@@ -1039,31 +1031,55 @@ export class ListEngine<T> {
   }
 }
 
-/**
- * Reports an error a pass raised after its first, as an uncaught error is — unless one like it was raised in the
- * pass already: the same object, or an error of the same class with the same message, thrown from the same
- * place. A value every row reads throws in every row, and is one fault; two faults of one message — a property
- * read of `undefined` — are thrown from two places.
- */
-function reportLater(seen: unknown[] | undefined, first: unknown, error: unknown): unknown[] {
-  const known = seen ?? [first];
-  if (!known.some((raised) => alike(raised, error))) {
-    known.push(error);
-    reportUncaught(error);
-  }
-  return known;
+/** The errors of a pass with `error` raised: the first one starts them. */
+function raised(errors: PassErrors | undefined, error: unknown): PassErrors {
+  if (errors === undefined) return new PassErrors(error);
+  errors.add(error);
+  return errors;
 }
 
-/** Two errors `reportLater` takes for one. */
-function alike(a: unknown, b: unknown): boolean {
-  return (
-    a === b ||
-    (a instanceof Error &&
-      b instanceof Error &&
-      a.constructor === b.constructor &&
-      a.message === b.message &&
-      a.stack === b.stack)
-  );
+/**
+ * The errors one pass raised: the first, which the pass throws once it ends, and each later one unlike every one
+ * before it, which is reported as an uncaught error is. Alike is the same value, or an error of the same class
+ * with the same message, thrown from the same place: a value every row reads throws in every row, and is one
+ * fault; two faults of one message — a property read of `undefined` — are thrown from two places.
+ */
+class PassErrors {
+  readonly first: unknown;
+  private readonly later: unknown[] = [];
+  private readonly values = new Set<unknown>();
+  /** For each message, for each stack, the classes of the errors raised with both. */
+  private readonly errors = new Map<unknown, Map<unknown, unknown[]>>();
+
+  constructor(first: unknown) {
+    this.first = first;
+    this.known(first);
+  }
+
+  add(error: unknown): void {
+    if (!this.known(error)) this.later.push(error);
+  }
+
+  report(): void {
+    for (const error of this.later) reportUncaught(error);
+  }
+
+  /** Whether an error like this one was raised already; it is, from now. */
+  private known(error: unknown): boolean {
+    if (this.values.has(error)) return true;
+    this.values.add(error);
+    if (!(error instanceof Error)) return false;
+    let byStack = this.errors.get(error.message);
+    if (byStack === undefined) this.errors.set(error.message, (byStack = new Map()));
+    const classes = byStack.get(error.stack);
+    if (classes === undefined) {
+      byStack.set(error.stack, [error.constructor]);
+      return false;
+    }
+    if (classes.includes(error.constructor)) return true;
+    classes.push(error.constructor);
+    return false;
+  }
 }
 
 /** What `list()` puts on the descriptor: the items, and the one way to build one. */

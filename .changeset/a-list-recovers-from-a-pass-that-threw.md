@@ -25,9 +25,9 @@ A list holds what it shows after a pass that threw and two items under one ident
   `@mounted`. A list unmounted from a row callback lets go of every row when its pass ends.
 - An object a list gives an id of its own keeps the identity it already carries: that is its row in another
   list, which a refetch there finds by it. A list writes an identity only onto an object that carries none.
-  An identity given to an object — by `merge()` from the app's own key, by `@ramonda/lens`, by the list that
-  showed the object first — finds its row. For the others, a refetch finds each new object's row through the
-  list's own pairing of the two arrays — the row of the object it replaces, in this list, unless an object
+  An identity given to one object of the array — by `merge()` from the app's own key, by the list that showed
+  the object first — finds its row; one given to two objects is no answer for either. For every other object,
+  a refetch finds its row through the list's own pairing of the two arrays — the row of the object it replaces, in this list, unless an object
   given an identity finds that row — and carries onto the object the identity the old one carries, which
   every other list showing it finds its row by, unless an object of the array was given it: each of two copies of one object keeps its row, in a list
   that shows the object twice and in one beside it that shows it once, and so does each object of an array
