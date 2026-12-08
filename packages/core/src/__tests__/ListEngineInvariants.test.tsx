@@ -1722,7 +1722,7 @@ describe("two errors whose stacks do not tell them apart, as a stack without the
 });
 
 describe("a pass whose report of a later error throws", () => {
-  test("throws it once the list holds the pass", () => {
+  test("throws its first error once the list holds the pass, and the report's after it", () => {
     const host = { reBuild() {}, name: "Table" };
     const builder = (item: Item): JSX.Element => {
       if (item.id > 1) throw new Error(`broken ${item.id}`);
@@ -1738,13 +1738,17 @@ describe("a pass whose report of a later error throws", () => {
     vi.stubGlobal("reportError", () => {
       throw new Error("report");
     });
+    const queued: (() => void)[] = [];
+    vi.stubGlobal("queueMicrotask", (task: () => void) => queued.push(task));
     try {
-      expect(() => engine.build({ each: fetched, builder }, host, undefined)).toThrow("report");
+      expect(() => engine.build({ each: fetched, builder }, host, undefined)).toThrow("broken 2");
     } finally {
       vi.unstubAllGlobals();
     }
     const held = ((engine as unknown as Engine).byIndex as (Row | undefined)[]).map((row) => row?.item);
     expect(held).toEqual(fetched);
+    expect(queued.length).toBe(1);
+    expect(() => queued[0]()).toThrow("report");
   });
 });
 
@@ -1772,5 +1776,54 @@ describe("a pass in which later errors are alike one another", () => {
       window.removeEventListener("error", report);
     }
     expect(reported).toEqual([later, other]);
+  });
+});
+
+describe("a list of unkeyed rows whose pass took every row as it was", () => {
+  test("keeps its rows through the next refetch", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const builder = (item: Item) => <li>{item.title}</li>;
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each, builder }, host, undefined);
+    const rows = (engine as unknown as Engine).byIndex?.slice();
+    engine.build({ each: [...each], builder }, host, undefined);
+    engine.build({ each: each.map((item) => ({ ...item })), builder }, host, undefined);
+    expect((engine as unknown as Engine).byIndex?.every((row, i) => row === rows?.[i])).toBe(true);
+  });
+});
+
+describe("a list of keyed rows whose one row threw", () => {
+  test("still skips the pairing on the next refetch", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const broken = new State(false);
+    let reads = 0;
+    const builder = (item: Item) => {
+      if (item.id === 2 && broken.get()) throw new Error("boom");
+      return <li key={item.id}>{item.id}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each, builder }, host, undefined);
+    broken.set(true);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("boom");
+    broken.set(false);
+    const counted = (id: number) =>
+      Object.defineProperty({ id }, "title", {
+        enumerable: true,
+        get() {
+          reads++;
+          return String(id);
+        },
+      }) as Item;
+    engine.build({ each: [counted(1), counted(2)], builder }, host, undefined);
+    // The callback reads no title; the pairing would.
+    expect(reads).toBe(0);
   });
 });

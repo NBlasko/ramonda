@@ -127,6 +127,8 @@ interface ItemScope<T> {
    * the row back when what it read changes — and is used again, never replaced by a new one.
    */
   empty: boolean;
+  /** The element the row shows carries a key its callback wrote, not one the list did — see `keyedRows`. */
+  keyed: boolean;
   /**
    * Something INSIDE this row changed while the row itself did not: a list in it has a row that is
    * dirty. The callback need not run again — its vnode is still right — but the diff must open the
@@ -170,6 +172,7 @@ class Scope implements ItemScope<unknown> {
   dirty = false;
   empty = false;
   dirtyBelow = false;
+  keyed = false;
   key?: string = undefined;
   taken = 0;
   alone = false;
@@ -541,7 +544,6 @@ export class ListEngine<T> {
       ? (byIndex as (ItemScope<T> | undefined)[])
       : new Array(each.length);
 
-    /** Something threw in this pass, and what threw first — see the catch. */
     /** The errors this pass raised, once it raised one. */
     let errors: PassErrors | undefined;
     /** The key of the row at the current position, once it is settled: the catch puts the row that threw there. */
@@ -666,7 +668,7 @@ export class ListEngine<T> {
               continue;
             }
             rows++;
-            if (existing.vnode.attributes?.key != null) keyedRows++;
+            if (existing.keyed) keyedRows++;
             out.push(existing.vnode);
             // Clean only when nothing inside it changed either: a row whose own callback read nothing new
             // can still hold a list that did, and claiming it unopened leaves that list as it was.
@@ -721,7 +723,8 @@ export class ListEngine<T> {
           // nothing behaves exactly as it did.
           rows++;
           countedAt = i;
-          if (vnode.attributes.key == null) {
+          const keyed = vnode.attributes.key != null;
+          if (!keyed) {
             vnode.attributes.key = key;
           } else {
             keyedRows++;
@@ -746,6 +749,7 @@ export class ListEngine<T> {
 
           // What the row shows from now: one that threw before this shows what it showed.
           this.lastScope!.vnode = vnode;
+          this.lastScope!.keyed = keyed;
           out.push(vnode);
           clean.push(false);
           this.lastScope!.empty = false;
@@ -772,8 +776,12 @@ export class ListEngine<T> {
           threw.item = each[i];
           threw.key = rowKey;
           if (threw.vnode === undefined) threw.empty = true;
-          // A row, whose key the pass never saw unless it was counted before it threw: see the note on `keyedRows`.
-          if (countedAt !== i) rows++;
+          // A row, keyed as what it shows is — nothing, if it is new — unless it was counted before it threw: see
+          // the note on `keyedRows`.
+          if (countedAt !== i) {
+            rows++;
+            if (threw.keyed) keyedRows++;
+          }
           nextByIndex[i] = threw;
           if (!same) this.claimScope(nextScopes, rowKey as string, threw);
         }
@@ -800,7 +808,7 @@ export class ListEngine<T> {
       // A list whose first pass threw is dropped by its caller, which has no node of it to show: what its rows
       // listen to is let go now — once the pass ends, see `dispose`.
       if (this.lastNode === undefined) this.dispose();
-      // Once the list holds the pass: a report that throws — a test's `console.error` — leaves it whole.
+      // Once the list holds the pass, which a report that throws leaves whole.
       errors.report();
       throw errors.first;
     }
@@ -853,6 +861,7 @@ export class ListEngine<T> {
     // vnode, and holding it kept the whole subtree — nested lists, their owners — alive while the row
     // stayed empty. A new scope starts without one too.
     scope.vnode = undefined as unknown as VNode;
+    scope.keyed = false;
     scope.key = scopeKey;
     nextByIndex[index] = scope;
     if (!same) this.claimScope(nextScopes, scopeKey, scope);
@@ -986,8 +995,8 @@ export class ListEngine<T> {
    * hand those rows to the diff as not clean — opened, not rebuilt.
    *
    * Stops at the first row already marked whose engine already knows: everything above it was marked
-   * by whoever marked it. A mark alone is not enough to stop at — a pass that threw part-way through
-   * its rows has cleared the engine's flag and left later rows' marks standing.
+   * by whoever marked it. A mark alone is not enough to stop at: the two are set together here and
+   * cleared apart — the engine's flag when its pass starts, a row's mark when that pass takes the row.
    */
   private markRowsAbove(): void {
     for (
@@ -1061,7 +1070,17 @@ class PassErrors {
   }
 
   report(): void {
-    for (const error of this.later) reportUncaught(error);
+    for (const error of this.later) {
+      try {
+        reportUncaught(error);
+      } catch (thrown) {
+        // A report that throws — a test's `console.error` — is an uncaught error of its own: the pass still
+        // throws its first.
+        queueMicrotask(() => {
+          throw thrown;
+        });
+      }
+    }
   }
 
   /** Whether an error like this one was raised already; it is, from now. */

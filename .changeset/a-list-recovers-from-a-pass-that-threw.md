@@ -16,6 +16,9 @@ A list holds what it shows after a pass that threw and two items under one ident
   first pass throws is dropped with its rows, and built anew on the next render of its owner. When a refetched
   object throws as the list reads it to find its row, the list carries no identity onto that array: each new
   object gets a row of its own, and the error is thrown once the pass ends.
+- A list takes a row as keyed by the key its callback wrote, never by the id the list wrote in its place: a
+  list whose rows carry no key keeps them through a refetch after a render that took every row as it was, and
+  one whose every row is keyed stays so after a row throws.
 - `each` given as `undefined` or `null`, or any other value that is not an array and is falsy, is a list of
   no items: its rows are let go, and nothing is held for them.
 - A list built while it is being built throws `[RMD066]`, in every build. That pass is the renders run
