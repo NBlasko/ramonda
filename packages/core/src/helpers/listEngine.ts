@@ -776,9 +776,9 @@ export class ListEngine<T> {
           threw.item = each[i];
           threw.key = rowKey;
           if (threw.vnode === undefined) threw.empty = true;
-          // A row, keyed as what it shows is — nothing, if it is new — unless it was counted before it threw: see
-          // the note on `keyedRows`.
-          if (countedAt !== i) {
+          // A row, keyed as what it shows is, unless it was counted before it threw; an empty one is no row, as
+          // when its callback produced nothing: see the note on `keyedRows`.
+          if (countedAt !== i && !threw.empty) {
             rows++;
             if (threw.keyed) keyedRows++;
           }
@@ -808,7 +808,6 @@ export class ListEngine<T> {
       // A list whose first pass threw is dropped by its caller, which has no node of it to show: what its rows
       // listen to is let go now — once the pass ends, see `dispose`.
       if (this.lastNode === undefined) this.dispose();
-      // Once the list holds the pass, which a report that throws leaves whole.
       errors.report();
       throw errors.first;
     }
@@ -1069,18 +1068,13 @@ class PassErrors {
     if (!this.known(error)) this.later.push(error);
   }
 
+  /**
+   * Reported as an uncaught error is: once the task that threw it has run — after the first, which the pass
+   * throws, and outside the render, so no listener runs inside it. A report that throws is an uncaught error of
+   * its own.
+   */
   report(): void {
-    for (const error of this.later) {
-      try {
-        reportUncaught(error);
-      } catch (thrown) {
-        // A report that throws — a test's `console.error` — is an uncaught error of its own: the pass still
-        // throws its first.
-        queueMicrotask(() => {
-          throw thrown;
-        });
-      }
-    }
+    for (const error of this.later) queueMicrotask(() => reportUncaught(error));
   }
 
   /** Whether an error like this one was raised already; it is, from now. */

@@ -65,7 +65,7 @@ function random(seed: number) {
 }
 
 /** One run: what broke first, or `undefined`. */
-function run(seed: number): string | undefined {
+async function run(seed: number): Promise<string | undefined> {
   const next = random(seed);
   const keyed = next() < 0.4;
   let id = 0;
@@ -206,6 +206,7 @@ function run(seed: number): string | undefined {
       // Checked below.
       thrown = error;
     } finally {
+      await Promise.resolve();
       window.removeEventListener("error", report);
     }
     // The first error is thrown, and each one unlike it and unlike any other is reported.
@@ -287,10 +288,10 @@ describe("a list after every pass", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  test("shows its array, holds its items, and only its rows listen", () => {
+  test("shows its array, holds its items, and only its rows listen", async () => {
     const broken: string[] = [];
     for (let seed = 1; seed <= 2000 && broken.length < 5; seed++) {
-      const found = run(seed);
+      const found = await run(seed);
       if (found !== undefined) broken.push(found);
     }
     expect(broken).toEqual([]);
@@ -674,7 +675,7 @@ describe("a list disposed while its pass runs", () => {
 });
 
 describe("a pass that throws before an item has a row", () => {
-  test("hands that item no row of another position", () => {
+  test("hands that item no row of another position", async () => {
     const host = { reBuild() {}, name: "Table" };
     const [a, b] = [
       { id: 1, title: "a" },
@@ -705,6 +706,7 @@ describe("a pass that throws before an item has a row", () => {
       // Handed that array again, it reads that object again.
       expect(() => engine.build({ each, builder }, host, undefined)).toThrow("unreadable");
     } finally {
+      await Promise.resolve();
       window.removeEventListener("error", report);
     }
     const node = engine.build({ each: [a, b], builder }, host, undefined) as unknown as Node;
@@ -1024,7 +1026,7 @@ describe("a list whose first pass throws", () => {
 });
 
 describe("a pass over the array the list had, whose rows throw twice", () => {
-  test("throws the first error, and reports the second", () => {
+  test("throws the first error, and reports the second", async () => {
     const host = { reBuild() {}, name: "Table" };
     const [a, b] = [
       { id: 1, title: "a" },
@@ -1055,6 +1057,7 @@ describe("a pass over the array the list had, whose rows throw twice", () => {
     try {
       expect(() => engine.build({ each, builder }, host, undefined)).toThrow("first");
     } finally {
+      await Promise.resolve();
       window.removeEventListener("error", report);
     }
     expect(reported).toEqual(["TypeError"]);
@@ -1470,7 +1473,7 @@ describe("a row whose callback throws on every run", () => {
 });
 
 describe("a pass in which two rows throw", () => {
-  test("throws the first error, and reports the second as an uncaught error is", () => {
+  test("throws the first error, and reports the second as an uncaught error is", async () => {
     const host = { reBuild() {}, name: "Table" };
     const [a, b, c] = [
       { id: 1, title: "a" },
@@ -1493,6 +1496,7 @@ describe("a pass in which two rows throw", () => {
     } catch (error) {
       thrown = (error as Error).message;
     } finally {
+      await Promise.resolve();
       window.removeEventListener("error", listener);
     }
     expect({ thrown, reported }).toEqual({ thrown: "a", reported: ["c"] });
@@ -1593,7 +1597,7 @@ describe("a refetch after the array shown was changed in place, of an object who
 });
 
 describe("a pass in which every row throws one error", () => {
-  test("throws it once, and reports none", () => {
+  test("throws it once, and reports none", async () => {
     const host = { reBuild() {}, name: "Table" };
     const items = Array.from({ length: 5 }, (_, id) => ({ id, title: `t${id}` }));
     const builder = (): JSX.Element => {
@@ -1608,6 +1612,7 @@ describe("a pass in which every row throws one error", () => {
     try {
       expect(() => new ListEngine<Item>().build({ each: items, builder }, host, undefined)).toThrow("unreadable");
     } finally {
+      await Promise.resolve();
       window.removeEventListener("error", report);
     }
     expect(reported).toEqual([]);
@@ -1615,7 +1620,7 @@ describe("a pass in which every row throws one error", () => {
 });
 
 describe("a pass in which two rows throw errors of two classes with one message", () => {
-  test("reports the second", () => {
+  test("reports the second", async () => {
     const host = { reBuild() {}, name: "Table" };
     const items = [
       { id: 1, title: "a" },
@@ -1633,6 +1638,7 @@ describe("a pass in which two rows throw errors of two classes with one message"
     try {
       expect(() => new ListEngine<Item>().build({ each: items, builder }, host, undefined)).toThrow("same");
     } finally {
+      await Promise.resolve();
       window.removeEventListener("error", report);
     }
     expect(reported.map((error) => error instanceof TypeError)).toEqual([true]);
@@ -1665,7 +1671,7 @@ describe("a list of keyed rows whose one unkeyed row threw", () => {
 });
 
 describe("a pass in which two rows throw one message from two places", () => {
-  test("reports the second", () => {
+  test("reports the second", async () => {
     const host = { reBuild() {}, name: "Table" };
     const items = [
       { id: 1, title: "a" },
@@ -1684,6 +1690,7 @@ describe("a pass in which two rows throw one message from two places", () => {
     try {
       expect(() => new ListEngine<Item>().build({ each: items, builder }, host, undefined)).toThrow("same");
     } finally {
+      await Promise.resolve();
       window.removeEventListener("error", report);
     }
     expect(reported.length).toBe(1);
@@ -1694,7 +1701,7 @@ describe("two errors whose stacks do not tell them apart, as a stack without the
   test.each([
     ["of two classes", () => new TypeError("same")],
     ["of two messages", () => new Error("other")],
-  ])("are both raised (%s)", (_, second) => {
+  ])("are both raised (%s)", async (_, second) => {
     const host = { reBuild() {}, name: "Table" };
     const items = [
       { id: 1, title: "a" },
@@ -1715,6 +1722,7 @@ describe("two errors whose stacks do not tell them apart, as a stack without the
     try {
       expect(() => new ListEngine<Item>().build({ each: items, builder }, host, undefined)).toThrow("same");
     } finally {
+      await Promise.resolve();
       window.removeEventListener("error", report);
     }
     expect(reported).toEqual([other]);
@@ -1722,7 +1730,7 @@ describe("two errors whose stacks do not tell them apart, as a stack without the
 });
 
 describe("a pass whose report of a later error throws", () => {
-  test("throws its first error once the list holds the pass, and the report's after it", () => {
+  test("throws its first error, holds the pass, and reports the later one after it", () => {
     const host = { reBuild() {}, name: "Table" };
     const builder = (item: Item): JSX.Element => {
       if (item.id > 1) throw new Error(`broken ${item.id}`);
@@ -1742,18 +1750,19 @@ describe("a pass whose report of a later error throws", () => {
     vi.stubGlobal("queueMicrotask", (task: () => void) => queued.push(task));
     try {
       expect(() => engine.build({ each: fetched, builder }, host, undefined)).toThrow("broken 2");
+      // The second is reported after the pass: its report throws there, an uncaught error of its own.
+      expect(queued.length).toBe(1);
+      expect(() => queued[0]()).toThrow("report");
     } finally {
       vi.unstubAllGlobals();
     }
     const held = ((engine as unknown as Engine).byIndex as (Row | undefined)[]).map((row) => row?.item);
     expect(held).toEqual(fetched);
-    expect(queued.length).toBe(1);
-    expect(() => queued[0]()).toThrow("report");
   });
 });
 
 describe("a pass in which later errors are alike one another", () => {
-  test("reports the first of each", () => {
+  test("reports the first of each", async () => {
     const host = { reBuild() {}, name: "Table" };
     const items = [1, 2, 3, 4, 5].map((id) => ({ id, title: String(id) }));
     const later = new TypeError("later");
@@ -1773,6 +1782,7 @@ describe("a pass in which later errors are alike one another", () => {
     try {
       expect(() => new ListEngine<Item>().build({ each: items, builder }, host, undefined)).toThrow("first");
     } finally {
+      await Promise.resolve();
       window.removeEventListener("error", report);
     }
     expect(reported).toEqual([later, other]);
@@ -1825,5 +1835,96 @@ describe("a list of keyed rows whose one row threw", () => {
     engine.build({ each: [counted(1), counted(2)], builder }, host, undefined);
     // The callback reads no title; the pairing would.
     expect(reads).toBe(0);
+  });
+});
+
+describe("a list of keyed rows whose new row threw", () => {
+  test("still skips the pairing on the next refetch", () => {
+    const host = { reBuild() {}, name: "Table" };
+    let reads = 0;
+    const builder = (item: Item) => {
+      if (item.id === 3) throw new Error("boom");
+      return <li key={item.id}>{item.id}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each, builder }, host, undefined);
+    expect(() => engine.build({ each: [...each, { id: 3, title: "c" }], builder }, host, undefined)).toThrow("boom");
+    const counted = (id: number) =>
+      Object.defineProperty({ id }, "title", {
+        enumerable: true,
+        get() {
+          reads++;
+          return String(id);
+        },
+      }) as Item;
+    engine.build({ each: [counted(1), counted(2)], builder }, host, undefined);
+    // The callback reads no title; the pairing would.
+    expect(reads).toBe(0);
+  });
+});
+
+describe("a list inside a row, whose pass threw", () => {
+  test("draws what it held back once its owner renders, and once another row above changes", () => {
+    type Product = { name: string; price: State<number> };
+    type Group = { name: State<string>; products: Product[] };
+    const milk = { name: "milk", price: new State(1) };
+    const eggs = { name: "eggs", price: new State(1) };
+    const tea = { name: "tea", price: new State(1) };
+    const groups: Group[] = [
+      { name: new State("food"), products: [milk, eggs] },
+      { name: new State("drinks"), products: [tea] },
+    ];
+    class Shop extends Component {
+      @state failures = 0;
+      @catchError caught(): boolean {
+        this.failures++;
+        return this.failures < 50;
+      }
+      product(product: Product) {
+        const price = product.price.get();
+        if (product === milk && price > 1) throw new Error("milk");
+        return (
+          <li key={product.name}>
+            {product.name} {price}
+          </li>
+        );
+      }
+      group(group: Group) {
+        return <ul key={group.name.get()}>{list(group.products, this.product)}</ul>;
+      }
+      render() {
+        return (
+          <div>
+            <b>{this.failures}</b>
+            {list(groups, this.group)}
+          </div>
+        );
+      }
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const shown = () => Array.from(container.querySelectorAll("li"), (li) => li.textContent);
+    try {
+      bootstrap(<Shop />, container);
+      milk.price.set(2);
+      eggs.price.set(2);
+      flushSync();
+      const held = shown();
+      groups[1].name.set("tea");
+      eggs.price.set(3);
+      flushSync();
+      expect({ held, after: shown(), failures: container.querySelector("b")?.textContent }).toEqual({
+        held: ["milk 1", "eggs 2", "tea 1"],
+        after: ["milk 1", "eggs 3", "tea 1"],
+        failures: "1",
+      });
+    } finally {
+      unmount(container);
+      container.remove();
+    }
   });
 });

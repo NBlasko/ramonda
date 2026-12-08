@@ -7,7 +7,7 @@ A list holds what it shows after a pass that threw and two items under one ident
 - A pass in which a row throws — in its callback, or after it: a diagnostic, or the key written onto its
   element — goes on past that row, over the array the list had and over a new one alike, and throws the first
   error once it ends. Each later error unlike every one before it in the pass — another kind, or another
-  message — is reported as an uncaught error is (`reportError`): a value every row reads that throws is one
+  message — is reported as an uncaught error is (`reportError`), once the render ends: a value every row reads that throws is one
   error, thrown once. That pass never reaches the page; the next render draws every row of its array but the
   ones that threw. A row that threw shows what it showed — nothing, if it is new to the list — listens to what
   it read, and runs again once that moves or another object takes its place, as a row that finished does: one

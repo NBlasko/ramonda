@@ -341,7 +341,7 @@ method for what a row asks.
 ```tsx
 row(item: Item) {
   flushSync(); // ✗ throws: the list is being built
-  return <li>{item.label}</li>;
+  return <li key={item.id}>{item.label}</li>;
 }
 ```
 
