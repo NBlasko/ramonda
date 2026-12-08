@@ -76,6 +76,7 @@ class Card extends Component<{ page: number }> {
   b3 = this.use(Plain, (self: Card) => ({ n: pageOfDeclared(self.props) }));
   b4 = this.use(Plain, (self: Card) => ({ n: new Takes(self) }));
   b5 = this.use(Plain, (self: Card) => ({ n: 0, run: () => labelOf(self) }));
+  // REPORTED, the ninth review: the owner spread outside the props; its props spread are values only.
   b6 = this.use(Plain, (self: Card) => ({ n: holds({ ...self }) + holds({ ...self.props }) }));
   b7 = this.use(Plain, (self: Card) => ({ n: new (Empty as new (...all: unknown[]) => Empty)(self) }));
   // REPORTED — the seventh review: used whole anywhere off the closed list — chosen by `??` or `?:`,
@@ -136,6 +137,26 @@ class Card extends Component<{ page: number }> {
     const { [keyName]: v } = self;
     return { n: v };
   });
+  // REPORTED — the ninth review: a method bound and handed on; a rest copy handed on whole; a key only
+  // known at run time beside a signal, in a local and in the parameter; under `props`, in a local and
+  // in a helper's signature.
+  e1 = this.use(Plain, (self: Card) => ({ n: holds(self.helper.bind(self)) }));
+  e2 = this.use(Plain, (self: Card) => {
+    const { ...all } = self;
+    return { n: holds(all) };
+  });
+  e3 = this.use(Plain, (self: Card) => {
+    const { tick, [keyName]: v } = self;
+    return { n: v, run: tick };
+  });
+  e4 = this.use(Plain, ({ [keyName]: v, props }: Card) => ({ n: props.page, run: v }));
+  e5 = this.use(Plain, (self: Card) => {
+    const {
+      props: { [propKey]: v },
+    } = self;
+    return { n: v };
+  });
+  e6 = this.use(Plain, (self: Card) => ({ n: byKey(self) }));
   set x(_v: number) {}
   get x(): number {
     return 1;
@@ -164,3 +185,7 @@ function labelOfX({ x }: { x: number }): string {
   return `#${x}`;
 }
 const keyName = "tick" as "tick" | "x";
+const propKey: "page" = "page";
+function byKey({ props: { [propKey]: v } }: { props: { page: number } }): number {
+  return v;
+}

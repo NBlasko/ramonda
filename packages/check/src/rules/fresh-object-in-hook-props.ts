@@ -225,8 +225,8 @@ export function reactiveReadIn(
     ) {
       return keyOf(declared);
     }
-    if (!ts.isVariableDeclaration(holder)) return undefined;
-    return holder.initializer !== undefined && isOwner(holder.initializer) ? keyOf(declared) : undefined;
+    if (!ts.isVariableDeclaration(holder) || holder.initializer === undefined) return undefined;
+    return isOwner(holder.initializer) || isRest(unwrap(holder.initializer)) ? keyOf(declared) : undefined;
   };
   /**
    * A rest copy of the owner: the parameter's, or a local's — `const { ...all } = self`. Its members
@@ -335,6 +335,12 @@ export function reactiveReadIn(
     ) {
       return false;
     }
+    // `.bind(self)` only when the bound function is called at once, where the walk follows it; kept or
+    // handed on, it runs out of sight (ninth review).
+    if (callee.name.text === "bind") {
+      const { outer, parent } = outerOf(at);
+      if (!ts.isCallExpression(parent) || parent.expression !== outer) return false;
+    }
     const access = memberAccess(unwrap(callee.expression));
     if (access === undefined || !(isOwner(access.on) || isRest(access.on))) return false;
     return declaring.some((one) =>
@@ -359,7 +365,7 @@ export function reactiveReadIn(
       if (element.dotDotDotToken !== undefined) return true;
       const key = keyOf(element);
       if (key === undefined) return false;
-      if (key === "props") return ts.isObjectBindingPattern(element.name);
+      if (key === "props") return ts.isObjectBindingPattern(element.name) && !hasDynamicKey(element.name);
       if (states.has(key) || computes.has(key)) return true;
       // The nearest class that has it, as a read finds it; a setter beside a getter is not what is read,
       // wherever it is written (eighth review).
@@ -459,12 +465,18 @@ export function reactiveReadIn(
     // A destructure names what it reads, unless a key is only known at run time; an alias is a `const`.
     if (ts.isVariableDeclaration(parent) && parent.initializer === outer) {
       const allowed = ts.isObjectBindingPattern(parent.name)
-        ? parent.name.elements.every((one) => one.dotDotDotToken !== undefined || keyOf(one) !== undefined)
+        ? !hasDynamicKey(parent.name)
         : ts.isIdentifier(parent.name) && isConst(parent);
       if (allowed) return undefined;
     }
+    // A spread into the bag copies every `@state` — a read. Anywhere else the copy carries the hook
+    // fields on, out of sight: refused (ninth review). A copy of the props holds values only.
     if (ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)) {
-      return as === "owner" && states.size > 0 ? node.getText() : undefined;
+      if (as === "props") return undefined;
+      if (inBag(parent.parent, bags, resolve, false)) return states.size > 0 ? node.getText() : undefined;
+      const where = expressionAround(parent, bags);
+      refused?.(where, as);
+      return brief(where);
     }
     if (ts.isVoidExpression(parent) || isComparison(parent, outer)) return undefined;
     // A value in the bag is handed to the hook, which reads through it later, as a context does with
@@ -513,11 +525,19 @@ export function reactiveReadIn(
     // A local destructure of the owner or of its props reads what it names, here.
     if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer !== undefined) {
       const source = unwrap(node.initializer);
-      const read = isOwner(source)
-        ? readByPattern(node.name, false, source.getText())
-        : isProps(source)
-          ? readByPattern(node.name, true, source.getText())
-          : undefined;
+      // A key only known at run time, at any depth, hides what is read: refused (ninth review: a signal
+      // named beside it ended the walk before the refusal was reached).
+      if ((isOwner(source) || isRest(source) || isProps(source)) && hasDynamicKey(node.name)) {
+        if (isOwner(source) || isRest(source)) refused?.(node, "owner");
+        found = brief(node);
+        return;
+      }
+      const read =
+        isOwner(source) || isRest(source)
+          ? readByPattern(node.name, false, source.getText())
+          : isProps(source)
+            ? readByPattern(node.name, true, source.getText())
+            : undefined;
       if (read !== undefined) {
         found = read;
         return;
@@ -534,7 +554,7 @@ export function reactiveReadIn(
     }
     if (
       (node.kind === ts.SyntaxKind.ThisKeyword || (ts.isIdentifier(node) && isLocalRead(node))) &&
-      isOwner(node as ts.Expression)
+      (isOwner(node as ts.Expression) || isRest(node as ts.Expression))
     ) {
       const read = ownerUse(node, "owner");
       if (read !== undefined) {
@@ -582,17 +602,18 @@ export function reactiveReadIn(
     }
     ts.forEachChild(node, look);
   })(body);
+  // The parameter destructured with a key only known at run time, at any depth: refused, whatever else
+  // the walk found (ninth review).
+  const parameter = followed === undefined && ts.isFunctionLike(body) ? argumentsOf(body)[0] : undefined;
+  if (parameter !== undefined && ts.isObjectBindingPattern(parameter.name) && hasDynamicKey(parameter.name)) {
+    refused?.(parameter, "owner");
+    return found ?? brief(parameter);
+  }
   if (found !== undefined) return found;
 
   // The parameter destructured reads what it names AT THE CALL — see `readByPattern`. Asked last, so
   // a read written out still names itself.
-  const parameter = followed === undefined && ts.isFunctionLike(body) ? argumentsOf(body)[0] : undefined;
   if (parameter !== undefined && ts.isObjectBindingPattern(parameter.name)) {
-    const dynamic = parameter.name.elements.find((one) => one.dotDotDotToken === undefined && keyOf(one) === undefined);
-    if (dynamic !== undefined) {
-      refused?.(dynamic, "owner");
-      return dynamic.getText();
-    }
     return readByPattern(parameter.name, false, undefined);
   }
   return undefined;
@@ -1090,6 +1111,19 @@ function isFunctionNode(node: ts.Node): boolean {
 /** Whether a declaration is a `const`. */
 function isConst(declaration: ts.VariableDeclaration): boolean {
   return ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
+}
+
+/** Whether a destructure takes a key only known at run time, at any depth: `{ [k]: v }`, `{ props: { [k]: v } }`. */
+function hasDynamicKey(pattern: ts.BindingPattern): boolean {
+  return pattern.elements.some((element) => {
+    if (ts.isOmittedExpression(element)) return false;
+    if (ts.isObjectBindingPattern(pattern) && element.dotDotDotToken === undefined && keyOf(element) === undefined) {
+      return true;
+    }
+    return ts.isObjectBindingPattern(element.name) || ts.isArrayBindingPattern(element.name)
+      ? hasDynamicKey(element.name)
+      : false;
+  });
 }
 
 /** Whether an element access's key is only known at run time: `self[k]`, not `self["tick"]`. */

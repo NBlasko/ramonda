@@ -717,7 +717,8 @@ class Handing extends Component<{ page: number }> {
 
 class SpreadsNothing extends Component {
   plain = 1;
-  // Not reported: a spread of an owner with no `@state` copies nothing that moves.
+  // REPORTED — a spread of the owner outside the props is refused, whatever it copies: the copy carries
+  // the hook fields on, out of sight (ninth review).
   a = this.use(Plain, (self: SpreadsNothing) => ({ conf: { dense: true }, n: holdsProps({ ...self }) }));
 
   render() {
@@ -1060,3 +1061,29 @@ class EighthReview extends Component {
 }
 
 bootstrap(<EighthReview />, null);
+
+// ── the ninth review ──
+class NinthReview extends Component {
+  q = this.use(Plain, () => ({ conf: 1, n: 0 }));
+  read(): number {
+    return this.q ? 1 : 0;
+  }
+  // REPORTED — a hook field taken off a local rest copy; the owner spread outside the props; a method
+  // bound, kept and called later.
+  z1 = this.use(Plain, (self: NinthReview) => {
+    const { ...all } = self;
+    const { q } = all;
+    return { conf: { dense: true }, n: q ? 1 : 0 };
+  });
+  z2 = this.use(Plain, (self: NinthReview) => ({ conf: { dense: true }, n: holdsProps({ ...self }) }));
+  z3 = this.use(Plain, (self: NinthReview) => {
+    const f = self.read.bind(self);
+    return { conf: { dense: true }, n: f() };
+  });
+
+  render() {
+    return <li />;
+  }
+}
+
+bootstrap(<NinthReview />, null);

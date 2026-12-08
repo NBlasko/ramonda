@@ -34,22 +34,32 @@ describe("the owner handed whole in a hook's props", () => {
       "67 props holds({ p: self.props })",
       "69 owner labelOf(self)",
       "69 props pageOf(self.props)",
+      // The ninth review: the owner spread outside the props.
+      "80 owner holds({ ...self }) + holds({ …",
       // The seventh review: off the closed list of uses, or to a signature that hides a read.
-      "84 owner labelOf(self ?? null)",
-      "85 owner labelOf(self.tick > 0 ? self …",
-      "87 owner [self]",
-      "92 owner ({ tick } = self)",
-      "95 owner viaProps(self)",
-      "96 owner viaArrow(self)",
-      "97 owner Object.is(self, self.props)",
-      "97 props Object.is(self, self.props)",
+      "85 owner labelOf(self ?? null)",
+      "86 owner labelOf(self.tick > 0 ? self …",
+      "88 owner [self]",
+      "93 owner ({ tick } = self)",
+      "96 owner viaProps(self)",
+      "97 owner viaArrow(self)",
+      "98 owner Object.is(self, self.props)",
+      "98 props Object.is(self, self.props)",
       // The eighth review: a bag local used elsewhere; an alias in a `let`, and the write to it; a key
       // only known at run time, read and destructured.
-      "125 owner labelOf(self)",
-      "130 owner s = self",
+      "126 owner labelOf(self)",
       "131 owner s = self",
-      "134 owner self[keyName]",
-      "136 owner { [keyName]: v } = self",
+      "132 owner s = self",
+      "135 owner self[keyName]",
+      "137 owner { [keyName]: v } = self",
+      // The ninth review: a method bound and handed on; a rest copy handed on whole; a key only known at
+      // run time beside a signal, in a local and in the parameter, and under `props`.
+      "143 owner self.helper.bind(self)",
+      "146 owner holds(all)",
+      "149 owner { tick, [keyName]: v } = self",
+      "152 owner { [keyName]: v, props }: Card",
+      "154 owner { props: { [propKey]: v }, } …",
+      "159 owner byKey(self)",
     ]);
   });
 

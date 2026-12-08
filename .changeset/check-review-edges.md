@@ -9,7 +9,7 @@
 - through `this`, the parameter, or a `const` alias such as `const s = self` or `const p = self.props`;
 - through a destructure, in the parameter or in a local, matched by the key itself, so `["id"]` and `id` are one key, in the parameter as in a local. A destructure reads what it names at that point, whether or not it is used: `({ tick: _unused })`, `({ props: { page } })`, `const { tick } = self`. A later use of the binding reads nothing more. A hook field it takes is read where it is used;
 - through what a destructure takes beside the binding a value is made of. With `const { id, page } = self.props` and a key made of `id`, moving `page` rebuilds the key with nothing in it changed;
-- through the owner's rest copy, in the parameter `({ ...all })` or in a local `const { ...all } = self`, or a spread `{ ...self }`. Each copies every `@state`, and a hook field read off the copy is read;
+- through the owner's rest copy, in the parameter `({ ...all })` or in a local `const { ...all } = self`, or a spread `{ ...self }` into the props. Each copies every `@state`, and a hook field read off the copy, or destructured from it, is read. A spread anywhere else is refused;
 - handed to a function whose parameter destructures it. The signature names what is read. Any other handing is refused by `owner-handed-on-in-hook-props` and counted as a read.
 
 **How a member is named:** `.x`, `.#x`, `["x"]`, or a quoted or literal computed destructure key.

@@ -53,7 +53,7 @@ export const ownerHandedOnInHookProps = {
   report: {
     severity: "error",
     reportedWhen:
-      "a hook's props callback uses the whole owner, or all of its props, anywhere but a member read, a destructure, an alias, a spread or a comparison — handed to a function whose signature does not say what it reads, or held anywhere else — so what the callback depends on is not written where it is",
+      "a hook's props callback uses the whole owner, or all of its props, anywhere but a member read by name, a destructure by name, a `const` alias, a spread into the props, a comparison, `void` or a value in the props — handed to a function whose signature does not say what it reads, or held anywhere else — so what the callback depends on is not written where it is",
     heading: (found) => `${found.length} owner(s) or props used whole in a hook's props:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,

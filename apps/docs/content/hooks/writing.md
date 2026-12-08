@@ -104,8 +104,8 @@ object, in an array, or in markup.
 
 The owner or its props used whole anywhere else is refused too, such as `self ?? fallback`,
 `[self]`, `({ count } = self)` or `let s = self`. So is a key only known at run time, as in
-`self[key]`. Read a member off it by name, destructure it, give it a `const` name, spread it,
-or compare it with `===`.
+`self[key]`. Read a member off it by name, destructure it, give it a `const` name, spread it
+into the props, or compare it with `===`.
 
 ## Props are read-only
 
