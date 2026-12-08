@@ -100,18 +100,16 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- new Takes(self)",
       "Plain.conf:object <- pageOf(self.props)",
       "Plain.conf:object <- takesCounter(self)",
-      // What RUNS while the callback runs. A getter read again after a destructure took it; a generator
-      // iterated, a method or one written in the callback; a read before an `await` that may not run;
-      // a function called, wherever it was written and however it is held.
+      // What RUNS while the callback runs, by a closed list: a getter read again after a destructure took
+      // it; a generator called, iterated or not; a read before an `await` that is not a statement of the
+      // body; a function written in the callback or an own method unless the list says it does not run.
       "Plain.conf:array <- self.cur2",
       "Plain.conf:object <- this.ticks()",
-      "Plain.conf:object <- this.ticks()",
-      "Plain.conf:object <- this.ticks()",
-      "Plain.conf:object <- this.ticks()",
-      "Plain.conf:object <- this.ticks()",
-      "Plain.conf:object <- this.ticks()",
+      "Plain.conf:object <- self.tick",
+      ...Array(6).fill("Plain.conf:object <- this.ticks()"),
       "Plain.conf:object <- this.outer()",
       "Plain.conf:object <- self.tick",
+      "Plain.conf:object <- this.forCondition()",
       "Plain.conf:object <- this.inIf(false)",
       "Plain.conf:object <- this.inTernary(false)",
       "Plain.conf:object <- this.inAnd(false)",
@@ -122,19 +120,19 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- this.inCatch()",
       "Plain.conf:object <- this.inOptional()",
       "Plain.conf:object <- self.tick",
-      "Plain.conf:object <- self.tick",
-      "Plain.conf:object <- self.tick",
-      "Plain.conf:object <- self.tick",
-      "Plain.conf:object <- self.tick",
-      "Plain.conf:object <- self.tick",
-      "Plain.conf:object <- self.tick",
-      "Plain.conf:object <- self.tick",
-      "Plain.conf:object <- self.tick",
+      "Plain.conf:object <- this.heldAndHanded()",
+      "Plain.conf:object <- this.reader",
+      "Plain.conf:object <- this.makeReader()",
+      ...Array(9).fill("Plain.conf:object <- self.tick"),
       "Plain.conf:object <- this.heldInArray()",
       "Plain.conf:object <- this.heldInObject()",
       "Plain.conf:object <- this.objectHandedOn()",
       "Plain.conf:object <- this.reader()",
       "Plain.conf:object <- this.makeReader()",
+      // The seventh review: a bracketed key, a function taken off a local object, `toJSON`, a closure
+      // handed back and never called.
+      "Plain.conf:array <- self.tick",
+      ...Array(3).fill("Plain.conf:object <- self.tick"),
     ]);
   });
 
@@ -150,8 +148,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("this.plain");
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("self.plain");
-    // Ninety-five of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(95);
+    // One hundred and six of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(106);
   });
 
   /**

@@ -1,19 +1,20 @@
 import ts from "typescript";
 import { hookNamed, isThisUse, positionOf } from "../syntax";
-import { shorten } from "./follow-value";
-import { reactiveReadIn } from "./fresh-object-in-hook-props";
+import { brief, reactiveReadIn } from "./fresh-object-in-hook-props";
 import type { Rule } from "./rule";
 
 /**
- * The owner, or all of its props, handed WHOLE to a function while a hook's props callback runs —
- * `label: labelOf(self)`, `n: pageOf(self.props)`.
+ * The owner, or all of its props, used WHOLE while a hook's props callback runs — handed to a function,
+ * `label: labelOf(self)`, `n: pageOf(self.props)`, or anywhere else, `self ?? fallback`, `[self]`.
  *
  * The callback is cached on the signals it reads, and runs again when one moves. What a function
  * given the whole owner reads is not written where the callback is: it is in that function's body,
  * and in whatever that body hands it on to, returns, stores, constructs, binds or awaits. Six review
  * rounds followed those bodies, one shape at a time, and every round found new ones — 10, 10, 7, 8,
  * 9, 8 faults — because the question "what does a function do with an object it was given" is the
- * question of running it. So the shape is refused, and the reads are made visible instead.
+ * question of running it. So the shape is refused, and the reads are made visible instead. The places
+ * the owner may be used whole are a closed list (`ownerUse`): the seventh round found the positions an
+ * open list had missed — `self ?? x`, `[self]`, `({ tick } = self)` — one by one.
  *
  * ## What is not refused
  *
@@ -39,8 +40,8 @@ export interface OwnerHandedOnInHookPropsIssue {
   hook: string;
   /** The owner, or its props. */
   handed: "owner" | "props";
-  /** The call it is handed to, as written. */
-  to: string;
+  /** Where it is used, as written — the call it is handed to, or the expression it sits in. */
+  in: string;
   file: string;
   line: number;
   column: number;
@@ -52,13 +53,13 @@ export const ownerHandedOnInHookProps = {
   report: {
     severity: "error",
     reportedWhen:
-      "a hook's props callback hands the whole owner, or all of its props, to a function while it runs, so what the callback depends on is in that function's body rather than written where the callback is",
-    heading: (found) => `${found.length} owner(s) or props handed whole to a function in a hook's props:`,
+      "a hook's props callback uses the whole owner, or all of its props, anywhere but a member read, a destructure, an alias, a spread or a comparison — handed to a function whose signature does not say what it reads, or held anywhere else — so what the callback depends on is not written where it is",
+    heading: (found) => `${found.length} owner(s) or props used whole in a hook's props:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
-      `    <${issue.component}>'s props for ${issue.hook} hand ${
+      `    <${issue.component}>'s props for ${issue.hook} use ${
         issue.handed === "owner" ? "the whole owner" : "all of its props"
-      } to \`${issue.to}\` — what that reads is not written where the callback is.`,
+      } in \`${issue.in}\` — what is read through it is not written where the callback is.`,
     ],
     advice:
       "A hook's props callback runs again when a signal it read moves, so what it reads has to be\n" +
@@ -74,7 +75,7 @@ export const ownerHandedOnInHookProps = {
 
   read(cls, { self, resolve }) {
     const found: OwnerHandedOnInHookPropsIssue[] = [];
-    const seen = new Set<ts.Node>();
+    const seen = new Set<string>();
 
     for (const member of cls.members) {
       if (!ts.isPropertyDeclaration(member)) continue;
@@ -84,14 +85,16 @@ export const ownerHandedOnInHookProps = {
       const callback = call.arguments[1];
       if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) continue;
 
-      reactiveReadIn(callback, cls, resolve, undefined, undefined, false, (at, handed) => {
-        if (seen.has(at)) return;
-        seen.add(at);
+      reactiveReadIn(callback, cls, resolve, undefined, undefined, (at, handed) => {
+        // Once per place and per what: `Object.is(self, self.props)` uses both.
+        const key = `${at.pos}:${at.getSourceFile().fileName}:${handed}`;
+        if (seen.has(key)) return;
+        seen.add(key);
         found.push({
           component: self.name,
           hook: hookNamed(call.arguments[0]).getText(),
           handed,
-          to: shorten(at),
+          in: brief(at),
           ...positionOf(at),
         });
       });

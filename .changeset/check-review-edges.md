@@ -7,7 +7,7 @@
 **How the callback reaches the owner and its props:**
 
 - through `this`, the parameter, or a local alias such as `const s = self` or `const p = self.props`;
-- through a destructure, in the parameter or in a local. A destructure reads what it names at that point, whether or not it is used: `({ tick: _unused })`, `({ props: { page } })`, `const { tick } = self`. A later use of the binding reads nothing more. A hook field it takes is read where it is used;
+- through a destructure, in the parameter or in a local, matched by the key itself, so `["id"]` and `id` are one key. A destructure reads what it names at that point, whether or not it is used: `({ tick: _unused })`, `({ props: { page } })`, `const { tick } = self`. A later use of the binding reads nothing more. A hook field it takes is read where it is used;
 - through what a destructure takes beside the binding a value is made of. With `const { id, page } = self.props` and a key made of `id`, moving `page` rebuilds the key with nothing in it changed;
 - through the owner's rest copy, `({ ...all })`, or a spread `{ ...self }`. Each copies every `@state`;
 - handed to a function whose parameter destructures it. The signature names what is read. Any other handing is refused by `owner-handed-on-in-hook-props` and counted as a read.
@@ -21,12 +21,11 @@
 - the implementation behind overloads is followed;
 - an arrow field taken off the parameter or the rest copy is followed when called.
 
-**Only what runs while the callback runs counts**, in an own method and in a function written in the callback:
+**What runs while the callback runs** is a closed list. It is not a model of the program. It applies in an own method and in a function written in the callback:
 
-- an `async` function, up to the first `await` that always runs. An `await` in an `if` or `?:` arm, a loop body, a `case`, a `catch`, after `&&`, `||` or `??`, or in an optional chain's arguments may not run, so the walk goes on. A `for await`, and an `await` in a `for` condition, always wait once;
-- a generator, only when what it hands back is iterated where it is made: spread, `for…of`, `yield*`, an array destructure, `.next()`, or handed to a call;
-- a nested function, where it is called. It is silent only in the shapes known not to run: a declaration or a local never called or handed on, or called only from a function in the props; one handed back when the caller does not call it; a statement on its own; a function in a local array nothing uses; and a function in an object that is never called off it. Every other shape counts, such as an arm of `?:`, a `let` assigned later, or a `Promise` executor;
-- an object handed to the app's own function may have its functions called. One handed to the library's, such as `Object.keys`, does not.
+- an `async` function stops at an `await` that is a statement of its body, or of a `try` block that is one. It also stops at a `for await`. Any other `await` lets the walk go on;
+- a function written in the callback does not run when it is a value in the props, at any depth: in an object, an array or markup, or through `Object.keys`. It also does not run when every use of the local holding it is `void`, a statement on its own, or a comparison. Every other function counts as run, called or not. A generator counts once it is called;
+- an object handed to any call may have its functions called, except through `Object.keys`.
 
 **No longer reported:**
 
@@ -36,6 +35,6 @@
 - a setter that is assigned to, including through a destructuring assignment;
 - a static member that shares a name with something on the instance;
 - a default in a destructure, when the value is made of that binding;
-- a generator called and not iterated, and a function returned or stored and not called.
+- a function in the props, however deep.
 
 **Measured in core:** the callback ran again for `({ tick: _unused })`, for `({ props: { page } })` and for an owner rest copy. It did not run again for `({ props: _p })` or for a rest copy of the props.

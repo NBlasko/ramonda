@@ -94,10 +94,17 @@ class Tally extends Component {
 ```
 
 A helper shared between components can still take the owner, if its signature names what it
-reads: `function labelOf({ count }: { count: number })`. A value one class derives is a
-`@compute` on that class. And a call that needs the owner only later, on a click or after a
+reads: `function labelOf({ count }: { count: number })`. Each name must be a value, such as a
+`@state`, a `@compute`, a getter, a plain field, or `props` destructured in turn. A method or a
+function field is refused, because what it reads is in its body again. A value one class derives
+is a `@compute` on that class. And a call that needs the owner only later, on a click or after a
 load, goes inside a function in the props (`onReset: () => resetFrom(self)`), which runs
-then, not while the callback does.
+then, not while the callback does. That function may sit anywhere in the props: in a nested
+object, in an array, or in markup.
+
+The owner or its props used whole anywhere else is refused too, such as `self ?? fallback`,
+`[self]` or `({ count } = self)`. Read a member off it, destructure it, give it a local name,
+spread it, or compare it with `===`.
 
 ## Props are read-only
 

@@ -1,6 +1,6 @@
 import { Component, Hook, bootstrap, state } from "@ramonda/core";
 
-class Plain extends Hook<{ n: unknown; run?: () => unknown }> {}
+class Plain extends Hook<{ n: unknown; run?: unknown }> {}
 
 function labelOf(owner: { tick: number }): string {
   return `#${owner.tick}`;
@@ -78,6 +78,33 @@ class Card extends Component<{ page: number }> {
   b5 = this.use(Plain, (self: Card) => ({ n: 0, run: () => labelOf(self) }));
   b6 = this.use(Plain, (self: Card) => ({ n: holds({ ...self }) + holds({ ...self.props }) }));
   b7 = this.use(Plain, (self: Card) => ({ n: new (Empty as new (...all: unknown[]) => Empty)(self) }));
+  // REPORTED — the seventh review: used whole anywhere off the closed list — chosen by `??` or `?:`,
+  // held in an array, the source of a destructuring assignment; handed to a signature that takes the
+  // props whole or an arrow field, whose reads are in its body; both in one call, each once.
+  a17 = this.use(Plain, (self: Card) => ({ n: labelOf(self ?? null) }));
+  a18 = this.use(Plain, (self: Card) => ({ n: labelOf(self.tick > 0 ? self : { tick: 0 }) }));
+  a19 = this.use(Plain, (self: Card) => {
+    const box = [self];
+    return { n: labelOf(box[0]) };
+  });
+  a20 = this.use(Plain, (self: Card) => {
+    let tick = 0;
+    ({ tick } = self);
+    return { n: tick };
+  });
+  a21 = this.use(Plain, (self: Card) => ({ n: viaProps(self) }));
+  a22 = this.use(Plain, (self: Card) => ({ n: viaArrow(self) }));
+  a23 = this.use(Plain, (self: Card) => ({ n: Object.is(self, self.props) }));
+  // Not reported: lazy in an array or the markup of the bag; compared; `void`ed.
+  b9 = this.use(Plain, (self: Card) => ({ n: 0, run: [() => labelOf(self)] }));
+  b10 = this.use(Plain, (self: Card) => ({ n: 0, run: <button onclick={() => labelOf(self)}>x</button> }));
+  b11 = this.use(Plain, (self: Card) => {
+    void self;
+    return { n: self === this ? 1 : 0 };
+  });
+  // Not reported: a value in the bag, as a context hands on its owner; at any depth.
+  b12 = this.use(Plain, (self: Card) => ({ n: self, run: [self.props] }));
+  arrowTick = () => this.tick;
   b8 = this.use(Plain, (self: Card) => {
     const later = () => labelOf(self);
     void later;
@@ -90,3 +117,10 @@ class Card extends Component<{ page: number }> {
 }
 
 bootstrap(<Card page={1} />, null);
+
+function viaProps({ props }: { props: { page: number } }): number {
+  return props.page;
+}
+function viaArrow({ arrowTick }: { arrowTick: () => number }): number {
+  return arrowTick();
+}

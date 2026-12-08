@@ -853,8 +853,9 @@ class Runs extends Component {
   // Not reported: a hook field destructured is the hook's reference; used only inside a bag function.
   w4 = this.use(Plain, ({ counter }: Runs) => ({ conf: { dense: true }, n: 0, run: () => counter }));
 
-  // ── a generator runs when it is iterated ──
-  // Not reported: called and left — a method, and one written in the callback.
+  // ── a generator is a function: it counts where it is called ──
+  // REPORTED — called and left, a method and one written in the callback: whether it is then iterated
+  // is not on the closed list, so it counts as run (seventh review).
   v1 = this.use(Plain, () => ({ conf: { dense: true }, n: this.ticks() ? 0 : 1 }));
   v2 = this.use(Plain, (self: Runs) => {
     const g = function* () {
@@ -863,8 +864,8 @@ class Runs extends Component {
     void g();
     return { conf: { dense: true }, n: 0 };
   });
-  // REPORTED — spread, handed to a call, stepped, `for…of`, an array destructure, through a local, by
-  // `yield*`, and one written in the callback iterated.
+  // REPORTED — and iterated: spread, handed to a call, stepped, `for…of`, an array destructure, through
+  // a local, by `yield*`, and one written in the callback.
   v3 = this.use(Plain, () => ({ conf: { dense: true }, n: [...this.ticks()].length }));
   v4 = this.use(Plain, () => ({ conf: { dense: true }, n: Array.from(this.ticks()).length }));
   v5 = this.use(Plain, () => ({ conf: { dense: true }, n: this.ticks().next().value ?? 0 }));
@@ -888,13 +889,12 @@ class Runs extends Component {
     return { conf: { dense: true }, n: [...g()].length };
   });
 
-  // ── an `await` ends the walk only where it always runs ──
-  // Not reported: after an `await` that always runs — plain, in a `try`, a `for await`, a `for`
-  // condition; and an `async` function written in the callback.
+  // ── an `await` ends the walk only where it is a statement of the body ──
+  // Not reported: after an `await` that is a statement of the body — plain, in a `try` block, a
+  // `for await`; and an `async` function written in the callback.
   v11 = this.use(Plain, () => ({ conf: { dense: true }, n: this.afterAwait() }));
   v12 = this.use(Plain, () => ({ conf: { dense: true }, n: this.afterTry() }));
   v13 = this.use(Plain, () => ({ conf: { dense: true }, n: this.forAwait() }));
-  v14 = this.use(Plain, () => ({ conf: { dense: true }, n: this.forCondition() }));
   v15 = this.use(Plain, (self: Runs) => {
     void (async () => {
       await Promise.resolve();
@@ -902,8 +902,10 @@ class Runs extends Component {
     })();
     return { conf: { dense: true }, n: 0 };
   });
-  // REPORTED — an `await` that may not run: in an `if`, a `?:`, behind `&&`, a `while`, a `for` body, a
-  // `for…of` body, a `case`, a `catch`, an optional call's arguments.
+  // REPORTED — any other `await`: in an `if`, a `?:`, behind `&&`, a `while`, a `for` body, a `for…of`
+  // body, a `case`, a `catch`, an optional call's arguments — and a `for` condition, which does always
+  // run, but is not on the closed list.
+  v14 = this.use(Plain, () => ({ conf: { dense: true }, n: this.forCondition() }));
   v16 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inIf(false) }));
   v17 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inTernary(false) }));
   v18 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inAnd(false) }));
@@ -914,17 +916,12 @@ class Runs extends Component {
   v23 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inCatch() }));
   v24 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inOptional() }));
 
-  // ── a function runs where it is called ──
-  // Not reported: stored in the bag, kept in an object, declared and never called, an arm of `?:`
-  // kept and never called, a statement on its own; a local called only from a bag function.
+  // ── a function written in the callback runs, unless the closed list says it does not ──
+  // Not reported: stored in the bag, declared and only `void`ed, an arm of `?:` only `void`ed, a
+  // statement on its own; a local called only from a bag function.
   v25 = this.use(Plain, (self: Runs) => {
     const read = () => self.tick;
     return { conf: { dense: true }, n: 0, run: read };
-  });
-  v26 = this.use(Plain, (self: Runs) => {
-    const holder = { read: () => self.tick };
-    void holder;
-    return { conf: { dense: true }, n: 0 };
   });
   v27 = this.use(Plain, (self: Runs) => {
     function unused() {
@@ -952,8 +949,14 @@ class Runs extends Component {
     const load = () => self.tick;
     return { conf: { dense: true }, n: 0, fetch: () => load() };
   });
-  // Not reported: an object holding one, put in an array and never called; a getter's and a method's
-  // closure handed back and not called.
+  // REPORTED — not on the list, so counted as run though nothing calls it: one kept in a local object;
+  // in an own method, an object holding one put in an array; a getter's and a method's closure handed
+  // back (seventh review: modelling which of these run did not converge).
+  v26 = this.use(Plain, (self: Runs) => {
+    const holder = { read: () => self.tick };
+    void holder;
+    return { conf: { dense: true }, n: 0 };
+  });
   v32 = this.use(Plain, () => ({ conf: { dense: true }, n: this.heldAndHanded() }));
   v33 = this.use(Plain, () => ({ conf: { dense: true }, n: this.reader ? 1 : 0 }));
   v34 = this.use(Plain, () => ({ conf: { dense: true }, n: this.makeReader() ? 1 : 0 }));
@@ -1003,6 +1006,29 @@ class Runs extends Component {
   v46 = this.use(Plain, () => ({ conf: { dense: true }, n: this.objectHandedOn() }));
   v47 = this.use(Plain, () => ({ conf: { dense: true }, n: this.reader() }));
   v48 = this.use(Plain, () => ({ conf: { dense: true }, n: this.makeReader()() }));
+
+  // ── the seventh review ──
+  // REPORTED — a quoted key takes only its own value from the source, so the read beside it is
+  // outside; a function taken off a local object and called; `toJSON`, which the library runs; a
+  // closure a local function hands back, never called (on no list, so counted as run).
+  x1 = this.use(Plain, (self: Runs) => {
+    const { ["id"]: id } = { id: 1, t: self.tick };
+    return { conf: [id], n: 0 };
+  });
+  x2 = this.use(Plain, (self: Runs) => {
+    const holder = { read: () => self.tick };
+    const { read } = holder;
+    return { conf: { dense: true }, n: read() };
+  });
+  x3 = this.use(Plain, (self: Runs) => ({ conf: { dense: true }, n: JSON.stringify({ toJSON: () => self.tick }) }));
+  x4 = this.use(Plain, (self: Runs) => {
+    const make = () => () => self.tick;
+    make();
+    return { conf: { dense: true }, n: 0 };
+  });
+  // Not reported: a function in an array in the bag; a key read through `Object.keys`.
+  x5 = this.use(Plain, (self: Runs) => ({ conf: { dense: true }, n: 0, run: [() => self.tick] }));
+  x6 = this.use(Plain, (self: Runs) => ({ conf: { dense: true }, n: Object.keys({ read: () => self.tick }).length }));
 
   render() {
     return <li>{this.tick}</li>;

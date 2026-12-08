@@ -7,14 +7,15 @@ const here = dirname(fileURLToPath(import.meta.url));
 const run = () => analyzeProject(join(here, "fixtures", "owner-handed-on", "tsconfig.json"));
 
 /**
- * The owner, or all of its props, handed whole to a function while a hook's props callback runs.
- * What such a function reads is in its body, and following bodies did not converge — six review
- * rounds, each finding new shapes — so the shape is refused, and the reads are written out instead.
+ * The owner, or all of its props, used whole while a hook's props callback runs — handed to a function,
+ * or anywhere off a closed list. What such a function reads is in its body, and following bodies did
+ * not converge — six review rounds, each finding new shapes — so the shape is refused, and the reads
+ * are written out instead. The seventh found the uses an open list missed; the list is closed now.
  */
 describe("the owner handed whole in a hook's props", () => {
   test("every shape that hides what is read is refused, where it is handed", () => {
     const found = run().findings["owner-handed-on-in-hook-props"];
-    expect(found.map((one) => `${one.line} ${one.handed} ${one.to}`)).toEqual([
+    expect(found.map((one) => `${one.line} ${one.handed} ${one.in}`)).toEqual([
       "53 owner labelOf(self)",
       "54 owner labelOf(this)",
       "55 props pageOf(self.props)",
@@ -33,6 +34,15 @@ describe("the owner handed whole in a hook's props", () => {
       "67 props holds({ p: self.props })",
       "69 owner labelOf(self)",
       "69 props pageOf(self.props)",
+      // The seventh review: off the closed list of uses, or to a signature that hides a read.
+      "84 owner labelOf(self ?? null)",
+      "85 owner labelOf(self.tick > 0 ? self …",
+      "87 owner [self]",
+      "92 owner ({ tick } = self)",
+      "95 owner viaProps(self)",
+      "96 owner viaArrow(self)",
+      "97 owner Object.is(self, self.props)",
+      "97 props Object.is(self, self.props)",
     ]);
   });
 
