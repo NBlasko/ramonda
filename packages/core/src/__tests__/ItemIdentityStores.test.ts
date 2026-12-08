@@ -61,3 +61,15 @@ test("an object a pairing guessed, given an identity by merge(), counts it as gi
   const [merged] = merge(previous, [fetched], (row) => (row as { id: number }).id) as unknown[];
   expect({ same: merged === fetched, given: givenIdentityOf(merged) }).toEqual({ same: true, given: "f-app" });
 });
+
+test("a proxy whose reads throw and whose writes go through keeps an identity it can be read back by", async () => {
+  const { identityOf, stampIdentity } = await import("../helpers/itemIdentity");
+  const strict = new Proxy({ id: 1 } as object, {
+    get(target, key) {
+      if (typeof key === "symbol") throw new Error("unknown");
+      return (target as Record<string, unknown>)[key];
+    },
+  });
+  stampIdentity(strict, "f-strict");
+  expect(identityOf(strict)).toBe("f-strict");
+});

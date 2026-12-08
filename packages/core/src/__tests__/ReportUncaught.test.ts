@@ -61,3 +61,16 @@ test("on a page with no reportError, it goes to the window's error event, then t
   }
   expect({ heard, console: console_.mock.calls }).toEqual({ heard: [taken], console: [[left]] });
 });
+
+test("on a server runtime that has a window and no document, it goes to the console", () => {
+  const runtime = vi.fn();
+  vi.stubGlobal("reportError", runtime);
+  vi.stubGlobal("document", undefined);
+  const console_ = vi.spyOn(console, "error").mockImplementation(() => {});
+  const error = new Error("row");
+  reportUncaught(error);
+  expect({ runtime: runtime.mock.calls.length, console: console_.mock.calls }).toEqual({
+    runtime: 0,
+    console: [[error]],
+  });
+});

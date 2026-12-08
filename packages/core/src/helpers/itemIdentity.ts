@@ -102,6 +102,7 @@ export function identityOf(item: unknown): string | undefined {
 /** Writes an identity onto an item. A primitive has nowhere to put one, and needs none. */
 export function stampIdentity(item: unknown, id: string): void {
   if (item === null || typeof item !== "object") return;
+  let written = false;
   try {
     Object.defineProperty(item, ITEM_ID, {
       value: id,
@@ -109,10 +110,13 @@ export function stampIdentity(item: unknown, id: string): void {
       configurable: true,
       writable: true,
     });
+    // Read back: a proxy whose reads throw takes the write and never gives it back — see `identityOf`.
+    written = (item as Identified)[ITEM_ID] === id;
   } catch {
-    // Frozen or sealed. Somewhere else, then — see the note at the top.
-    stores().frozen.set(item as object, id);
+    // Frozen or sealed.
   }
+  // Somewhere else, then — see the note at the top.
+  if (!written) stores().frozen.set(item as object, id);
 }
 
 /**

@@ -31,7 +31,7 @@ const rowsOf = (engine: ListEngine<Item>) =>
 function run(
   lists: {
     before: (o: Record<string, Item>) => Item[];
-    /** A refetch shown before the one in `after`, which `then` makes from it. */
+    /** A refetch shown before the one in `after`, which `then` makes from it: `owner` reads its rows. */
     via?: (o: Record<string, Item>) => Item[];
     after: (o: Record<string, Item>) => Item[];
     owner: string[];
@@ -49,7 +49,9 @@ function run(
   let all = { ...o, ...refetch(o) };
   if (then !== undefined) {
     lists.forEach((list, k) => {
-      if (list.via !== undefined) engines[k].build({ each: list.via(all), builder }, host, undefined);
+      if (list.via === undefined) return;
+      engines[k].build({ each: list.via(all), builder }, host, undefined);
+      before[k] = rowsOf(engines[k]);
     });
     all = { ...all, ...then(all) };
   }
@@ -57,7 +59,8 @@ function run(
     .map((list, k) => {
       engines[k].build({ each: list.after(all), builder }, host, undefined);
       const after = rowsOf(engines[k]);
-      // `owner[i]`: index into `before[k]` whose row position i should keep, or -1 for a new one.
+      // `owner[i]`: index into `before[k]` — the rows `via` showed, if there is one — whose row position i should
+      // keep, or -1 for a new one.
       return after
         .map((row, i) => {
           const want = Number(list.owner[i]);
@@ -83,8 +86,9 @@ const EXPECTED: Record<string, string> = {
   "one list [a,b] -> [A], A given a's identity, with b's fields": "kept",
   "one list [X,X] -> [X',X''] -> merge(...), both changed": "kept,LOST",
   "one list [a,b] -> [a',b'] -> merge(..., row => row.id), the fields swapped": "kept,kept",
-  "one list [X] -> [C,X'] -> merge(...), both changed, C carries X's identity": "new,kept",
+  "one list [X] -> [C,X'] -> merge(...), both changed, C carries X's identity": "kept,kept",
   "one list [X,Y] -> [M,N,X'], M and N given X's identity": "new,new,kept",
+  "one list [X] -> [X,C] -> [X, merge(C)], C carries X's identity": "kept,kept",
   "two lists [X] and [X] -> [X'] and [X']": "kept | kept",
   "two lists [X,Y] and [Y] -> [X',Y'] and [Y']": "kept,kept | kept",
   "two lists [Y] and [X,Y] -> [Y'] and [X',Y']": "kept | kept,kept",
@@ -198,7 +202,7 @@ const CASES: Record<string, () => string> = {
   // Two objects of one identity that their fields tell apart: each `merge()` changed keeps its row.
   "one list [X] -> [C,X'] -> merge(...), both changed, C carries X's identity": () =>
     run(
-      [{ before: (o) => [o.X], via: (o) => [o.C, o.A], after: (o) => [o.M, o.N], owner: ["-1", "0"] }],
+      [{ before: (o) => [o.X], via: (o) => [o.C, o.A], after: (o) => [o.M, o.N], owner: ["0", "1"] }],
       () => ({ X: { id: 1, title: "x", owner: "p" } as Item }),
       (o) => ({ C: carriedElsewhere(o.X, { id: 1, title: "c", owner: "q" } as Item), A: copy(o.X) }),
       (o) => {
@@ -210,6 +214,18 @@ const CASES: Record<string, () => string> = {
           ],
         ) as Item[];
         return { M, N };
+      },
+    ),
+  // An object carrying X's identity gets a row of its own beside X; `merge()` of its refetch gives the new object
+  // that identity, which X carries too: it names neither row, and the pairing finds C's.
+  "one list [X] -> [X,C] -> [X, merge(C)], C carries X's identity": () =>
+    run(
+      [{ before: (o) => [o.X], via: (o) => [o.X, o.C], after: (o) => [o.X, o.M], owner: ["0", "1"] }],
+      () => ({ X: { id: 1, title: "x", owner: "p" } as Item }),
+      (o) => ({ C: carriedElsewhere(o.X, { id: 1, title: "c", owner: "q" } as Item) }),
+      (o) => {
+        const [M] = merge([o.C], [{ id: 1, title: "c2", owner: "q" }]) as Item[];
+        return { M };
       },
     ),
   // An identity given to two objects finds no row, and leaves the row it names to the object paired with it.

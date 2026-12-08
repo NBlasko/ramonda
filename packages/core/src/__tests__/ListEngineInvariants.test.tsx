@@ -13,7 +13,8 @@ import { flushSync } from "../testing";
  *
  * - Every position of the array it was handed has a row, which holds the item there.
  * - `ids` holds the items of that array, and nothing else.
- * - It draws every row but an empty one, in order; only a row whose item threw is empty.
+ * - It draws every row but an empty one, in order; only a row whose item threw is empty — and, after a pass that
+ *   threw, a new row it built, which the page never showed and which runs on the next pass.
  * - Every row listens to what its callback read; nothing else listens — no row of an earlier pass. Only a row
  *   whose item threw listens to more: what it read for the item it showed before.
  * - No two rows share a key.
@@ -32,6 +33,7 @@ interface Row {
   item: Item;
   key?: string;
   empty: boolean;
+  dirty: boolean;
 }
 
 interface Engine {
@@ -251,7 +253,9 @@ async function run(seed: number): Promise<string | undefined> {
     const keys = [...current].map((row) => row.key);
     if (new Set(keys).size !== keys.length) return `${state}: two rows share a key`;
     for (const row of current) {
-      if (row.empty && !threw.has(row.item)) return `${state}: item ${row.item.id}'s row is empty, and never threw`;
+      if (row.empty && !threw.has(row.item) && !(node === undefined && row.dirty)) {
+        return `${state}: item ${row.item.id}'s row is empty, and never threw`;
+      }
     }
     if (node !== undefined) {
       const drawn = (rows as Row[]).filter((row) => !row.empty);
@@ -2262,5 +2266,87 @@ describe("a pass whose one-element diagnostic throws, as a test's collector may"
     }
     const held = ((engine as unknown as Engine).byIndex as (Row | undefined)[]).map((row) => row?.item);
     expect(held).toEqual(fetched);
+  });
+});
+
+describe("a row a pass that threw built again, which throws on the next pass", () => {
+  test("is held showing what the page showed, not what the pass that threw built", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [first, second] = [new State(0), new State(0)];
+    const builder = (item: Item) => {
+      const value = (item.id === 1 ? first : second).get();
+      if (item.id === 1 && value === 2) throw new Error("a");
+      if (item.id === 2 && value === 1) throw new Error("b");
+      return <li>{`${item.title}:${value}`}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const shown = (engine.build({ each, builder }, host, undefined) as unknown as Node).vnodes;
+    first.set(1);
+    second.set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("b");
+    first.set(2);
+    second.set(0);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("a");
+    const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
+    // `a` shows the element the page showed; `b`, which ran again, a new one.
+    expect({ a: node.vnodes[0] === shown[0], b: node.vnodes[1] === shown[1], count: node.vnodes.length }).toEqual({
+      a: true,
+      b: false,
+      count: 2,
+    });
+  });
+});
+
+describe("a row a pass that threw emptied", () => {
+  test("runs again, and shows what its callback produces then", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [first, second] = [new State(0), new State(0)];
+    const builder = (item: Item) => {
+      const value = (item.id === 1 ? first : second).get();
+      if (item.id === 1 && value === 2) throw new Error("a");
+      if (item.id === 2 && value === 1) throw new Error("b");
+      return item.id === 1 && value === 1 ? (null as unknown as JSX.Element) : <li>{`${item.title}:${value}`}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each, builder }, host, undefined);
+    first.set(1);
+    second.set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("b");
+    second.set(0);
+    const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
+    expect(node.rows.map((row) => (row.item as Item).id)).toEqual([2]);
+  });
+
+  test("throwing on the next pass, is held showing what the page showed", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [first, second] = [new State(0), new State(0)];
+    const builder = (item: Item) => {
+      const value = (item.id === 1 ? first : second).get();
+      if (item.id === 1 && value === 2) throw new Error("a");
+      if (item.id === 2 && value === 1) throw new Error("b");
+      return item.id === 1 && value === 1 ? (null as unknown as JSX.Element) : <li>{`${item.title}:${value}`}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const shown = (engine.build({ each, builder }, host, undefined) as unknown as Node).vnodes;
+    first.set(1);
+    second.set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("b");
+    first.set(2);
+    second.set(0);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("a");
+    const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
+    expect({ a: node.vnodes[0] === shown[0], count: node.vnodes.length }).toEqual({ a: true, count: 2 });
   });
 });

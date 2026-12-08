@@ -11,7 +11,8 @@ A list holds what it shows after a pass that threw and two items under one ident
   ends, and on a server, where no page or worker hears it, to the console: a value every row reads that throws is one
   error, thrown once; an error of another realm is told apart as one of the page's, and one that cannot be
   read is like no other. That pass never reaches the page, and the rows above a list inside a row open again; the next render draws every row of its array but the
-  ones that threw. A row that threw shows what it showed — nothing, if it is new to the list — listens to what
+  ones that threw. A row that threw shows what the page showed — nothing, if it is new to the list, and never what a
+  pass that threw built for it — listens to what
   it read, and runs again once that moves or another object takes its place, as a row that finished does: one
   that read nothing runs again only for another object. So an owner rendering the list from its `@catchError` settles after
   one error — a list whose callback stays the same function and that has finished a pass before. A list whose

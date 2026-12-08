@@ -388,6 +388,12 @@ export class ListEngine<T> {
    * it would throw again: see the catch in `buildPass`.
    */
   private lastBuilder: ItemRender<T> | undefined;
+
+  /**
+   * What each row this pass built showed before it — the row, its element, whether that element was keyed —
+   * put back if the pass throws: what a pass builds reaches the page only once it ends. See `withhold`.
+   */
+  private replaced: unknown[] | undefined;
   private lastNode: ListNode | undefined;
   /** Set by any scope's invalidation; cleared when a full pass runs. */
   private anyDirty = false;
@@ -458,6 +464,7 @@ export class ListEngine<T> {
     }
 
     this.anyDirty = false;
+    this.replaced = undefined;
     const before = this.lastEach;
 
     /**
@@ -756,6 +763,7 @@ export class ListEngine<T> {
           }
 
           // What the row shows from now: one that threw before this shows what it showed.
+          this.replacing(this.lastScope!);
           this.lastScope!.vnode = vnode;
           this.lastScope!.keyed = keyed;
           out.push(vnode);
@@ -800,9 +808,12 @@ export class ListEngine<T> {
         i++;
       }
     }
-    // The last row built, and the last that threw: held past the pass, they would keep their items alive.
+    // The last row built, the last that threw, and what the rows built showed: held past the pass, they would
+    // keep their items and elements alive.
     this.lastScope = undefined;
     this.thrown = undefined;
+    const replaced = this.replaced;
+    this.replaced = undefined;
 
     // One element handed back for two rows — one kept outside the callback — carries one key for both, the last
     // row's, and the DOM match hands every one of them the same node. Only an element a row was handed back
@@ -840,7 +851,7 @@ export class ListEngine<T> {
     if (errors !== undefined) {
       // What it built never reaches the page: the next render draws it, and every row but the ones that threw —
       // opened through the rows above it, which a pass over a new array would otherwise take as they are.
-      this.withhold(rowScopes, clean);
+      this.withhold(rowScopes, clean, replaced);
       this.anyDirty = true;
       this.markRowsAbove();
       // A list whose first pass threw is dropped by its caller, which has no node of it to show: what its rows
@@ -856,8 +867,22 @@ export class ListEngine<T> {
    * A pass threw. What it built never reaches the page, and neither does a list inside a row it opened: each such
    * row runs again on the next pass. Handed over as unchanged, it would stay as the page shows it.
    */
-  private withhold(rowScopes: RowScope[], clean: boolean[]): void {
+  private withhold(rowScopes: RowScope[], clean: boolean[], replaced: unknown[] | undefined): void {
     for (let k = 0; k < rowScopes.length; k++) if (!clean[k]) rowScopes[k].dirty = true;
+    // A row it built shows what it showed until it runs again: one that throws then is held showing that.
+    if (replaced === undefined) return;
+    for (let k = 0; k < replaced.length; k += 3) {
+      const scope = replaced[k] as ItemScope<T>;
+      scope.vnode = replaced[k + 1] as VNode;
+      scope.keyed = replaced[k + 2] as boolean;
+      scope.empty = scope.vnode === undefined;
+      scope.dirty = true;
+    }
+  }
+
+  /** Notes what a row showed before this pass builds it again — see `replaced`. */
+  private replacing(scope: ItemScope<T>): void {
+    (this.replaced ??= []).push(scope, scope.vnode, scope.keyed);
   }
 
   /**
@@ -893,6 +918,7 @@ export class ListEngine<T> {
     nextScopes: Map<string, ItemScope<T>>,
   ): void {
     const scope = this.lastScope!;
+    this.replacing(scope);
     scope.empty = true;
     // What the row rendered before it went empty is no longer anybody's: nothing reads an empty scope's
     // vnode, and holding it kept the whole subtree — nested lists, their owners — alive while the row
