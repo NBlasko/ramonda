@@ -104,6 +104,42 @@ class Card extends Component<{ page: number }> {
   });
   // Not reported: a value in the bag, as a context hands on its owner; at any depth.
   b12 = this.use(Plain, (self: Card) => ({ n: self, run: [self.props] }));
+  // The eighth review. Not reported: a bag chosen by `?:`, or held in a `const` returned and used
+  // nowhere else; a getter in a signature whose setter is written first; the owner as `this` of its
+  // own method; an alias that is a `const`; a literal key.
+  c1 = this.use(Plain, (self: Card) => (self.tick > 0 ? { n: 0, run: () => labelOf(self) } : { n: 1 }));
+  c2 = this.use(Plain, (self: Card) => {
+    const bag = { n: 0, run: () => labelOf(self) };
+    return bag;
+  });
+  c3 = this.use(Plain, (self: Card) => ({ n: labelOfX(self) }));
+  c4 = this.use(Plain, (self: Card) => ({ n: self.helper.call(self) + self.helper.apply(self, []) }));
+  c5 = this.use(Plain, (self: Card) => ({ n: self.helper.bind(self)() }));
+  c6 = this.use(Plain, (self: Card) => {
+    const s = self;
+    return { n: s.tick + self["tick"] };
+  });
+  // REPORTED — a bag local used elsewhere, whose function may then run; an alias in a `let`, which may
+  // be written to; a key only known at run time, read or destructured.
+  d1 = this.use(Plain, (self: Card) => {
+    const bag = { n: 0, run: () => labelOf(self) };
+    bag.run();
+    return bag;
+  });
+  d2 = this.use(Plain, (self: Card) => {
+    let s = self;
+    s = self;
+    return { n: s.tick };
+  });
+  d3 = this.use(Plain, (self: Card) => ({ n: self[keyName] }));
+  d4 = this.use(Plain, (self: Card) => {
+    const { [keyName]: v } = self;
+    return { n: v };
+  });
+  set x(_v: number) {}
+  get x(): number {
+    return 1;
+  }
   arrowTick = () => this.tick;
   b8 = this.use(Plain, (self: Card) => {
     const later = () => labelOf(self);
@@ -124,3 +160,7 @@ function viaProps({ props }: { props: { page: number } }): number {
 function viaArrow({ arrowTick }: { arrowTick: () => number }): number {
   return arrowTick();
 }
+function labelOfX({ x }: { x: number }): string {
+  return `#${x}`;
+}
+const keyName = "tick" as "tick" | "x";

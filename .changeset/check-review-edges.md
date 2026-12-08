@@ -6,10 +6,10 @@
 
 **How the callback reaches the owner and its props:**
 
-- through `this`, the parameter, or a local alias such as `const s = self` or `const p = self.props`;
-- through a destructure, in the parameter or in a local, matched by the key itself, so `["id"]` and `id` are one key. A destructure reads what it names at that point, whether or not it is used: `({ tick: _unused })`, `({ props: { page } })`, `const { tick } = self`. A later use of the binding reads nothing more. A hook field it takes is read where it is used;
+- through `this`, the parameter, or a `const` alias such as `const s = self` or `const p = self.props`;
+- through a destructure, in the parameter or in a local, matched by the key itself, so `["id"]` and `id` are one key, in the parameter as in a local. A destructure reads what it names at that point, whether or not it is used: `({ tick: _unused })`, `({ props: { page } })`, `const { tick } = self`. A later use of the binding reads nothing more. A hook field it takes is read where it is used;
 - through what a destructure takes beside the binding a value is made of. With `const { id, page } = self.props` and a key made of `id`, moving `page` rebuilds the key with nothing in it changed;
-- through the owner's rest copy, `({ ...all })`, or a spread `{ ...self }`. Each copies every `@state`;
+- through the owner's rest copy, in the parameter `({ ...all })` or in a local `const { ...all } = self`, or a spread `{ ...self }`. Each copies every `@state`, and a hook field read off the copy is read;
 - handed to a function whose parameter destructures it. The signature names what is read. Any other handing is refused by `owner-handed-on-in-hook-props` and counted as a read.
 
 **How a member is named:** `.x`, `.#x`, `["x"]`, or a quoted or literal computed destructure key.
@@ -24,7 +24,7 @@
 **What runs while the callback runs** is a closed list. It is not a model of the program. It applies in an own method and in a function written in the callback:
 
 - an `async` function stops at an `await` that is a statement of its body, or of a `try` block that is one. It also stops at a `for await`. Any other `await` lets the walk go on;
-- a function written in the callback does not run when it is a value in the props, at any depth: in an object, an array or markup, or through `Object.keys`. It also does not run when every use of the local holding it is `void`, a statement on its own, or a comparison. Every other function counts as run, called or not. A generator counts once it is called;
+- a function written in the callback does not run when it is a value in the props, at any depth: in an object, an array or markup, or through `Object.keys`. The props are what is returned: through `?:`, `||` or `??`, or a `const` whose one use is the `return`. A getter written in the props does run, because reading the props runs it. It also does not run when every use of the local holding it is `void`, a statement on its own, or a comparison. Every other function counts as run, called or not. A generator counts once it is called;
 - an object handed to any call may have its functions called, except through `Object.keys`.
 
 **No longer reported:**

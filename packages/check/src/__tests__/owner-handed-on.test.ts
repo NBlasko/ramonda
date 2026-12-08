@@ -43,6 +43,13 @@ describe("the owner handed whole in a hook's props", () => {
       "96 owner viaArrow(self)",
       "97 owner Object.is(self, self.props)",
       "97 props Object.is(self, self.props)",
+      // The eighth review: a bag local used elsewhere; an alias in a `let`, and the write to it; a key
+      // only known at run time, read and destructured.
+      "125 owner labelOf(self)",
+      "130 owner s = self",
+      "131 owner s = self",
+      "134 owner self[keyName]",
+      "136 owner { [keyName]: v } = self",
     ]);
   });
 

@@ -1036,3 +1036,27 @@ class Runs extends Component {
 }
 
 bootstrap(<Runs />, null);
+
+// ── the eighth review ──
+class EighthReview extends Component {
+  q = this.use(Plain, () => ({ conf: 1, n: 0 }));
+  // REPORTED — a hook field taken under a quoted key, and through a local rest copy, in a class with
+  // no `@state`; a getter written in the bag, which reading the bag runs.
+  y1 = this.use(Plain, ({ ["q"]: h }: EighthReview) => ({ conf: { dense: true }, n: h ? 1 : 0 }));
+  y2 = this.use(Plain, (self: EighthReview) => {
+    const { ...all } = self;
+    return { conf: { dense: true }, n: all.q ? 1 : 0 };
+  });
+  y3 = this.use(Plain, (self: EighthReview) => ({
+    conf: { dense: true },
+    get n() {
+      return self.q ? 1 : 0;
+    },
+  }));
+
+  render() {
+    return <li />;
+  }
+}
+
+bootstrap(<EighthReview />, null);

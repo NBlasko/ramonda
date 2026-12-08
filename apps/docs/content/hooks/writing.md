@@ -84,7 +84,7 @@ function labelOf(count: number): string {
 
 class Tally extends Component {
   @state count = 0;
-  // Refused: `labelOf(self)` — what it reads would be in its body, not here.
+  // `labelOf(self)` is refused: what it reads would be in its body, not here.
   label = this.use(Label, (self: Tally) => ({ text: labelOf(self.count) }));
 
   render() {
@@ -103,8 +103,9 @@ then, not while the callback does. That function may sit anywhere in the props: 
 object, in an array, or in markup.
 
 The owner or its props used whole anywhere else is refused too, such as `self ?? fallback`,
-`[self]` or `({ count } = self)`. Read a member off it, destructure it, give it a local name,
-spread it, or compare it with `===`.
+`[self]`, `({ count } = self)` or `let s = self`. So is a key only known at run time, as in
+`self[key]`. Read a member off it by name, destructure it, give it a `const` name, spread it,
+or compare it with `===`.
 
 ## Props are read-only
 

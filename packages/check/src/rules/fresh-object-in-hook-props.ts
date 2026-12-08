@@ -199,7 +199,8 @@ export function reactiveReadIn(
     for (let hop = 0; hop < 20 && ts.isIdentifier(at); hop++) {
       const declared = resolve(at)?.declarations?.[0];
       if (declared === undefined || !ts.isVariableDeclaration(declared) || !ts.isIdentifier(declared.name)) break;
-      if (declared.initializer === undefined) break;
+      // Only a `const`: a `let` may be written to, and the name then holds something else (eighth review).
+      if (declared.initializer === undefined || !isConst(declared)) break;
       at = unwrap(declared.initializer);
     }
     return at;
@@ -211,16 +212,39 @@ export function reactiveReadIn(
     const byParameter = owner.member(id);
     if (byParameter !== undefined) return byParameter;
     const declared = resolve(id)?.declarations?.[0];
-    if (declared === undefined || !ts.isBindingElement(declared)) return undefined;
+    if (declared === undefined || !ts.isBindingElement(declared) || declared.dotDotDotToken !== undefined) {
+      return undefined;
+    }
     const holder = declared.parent.parent;
-    if (!ts.isObjectBindingPattern(declared.parent) || !ts.isVariableDeclaration(holder)) return undefined;
+    if (!ts.isObjectBindingPattern(declared.parent)) return undefined;
+    // The callback's own parameter, under a quoted or computed key too: `({ "q": h })` (eighth review).
+    if (
+      ts.isParameter(holder) &&
+      followed === undefined &&
+      argumentsOf(body as ts.SignatureDeclaration)[0] === holder
+    ) {
+      return keyOf(declared);
+    }
+    if (!ts.isVariableDeclaration(holder)) return undefined;
     return holder.initializer !== undefined && isOwner(holder.initializer) ? keyOf(declared) : undefined;
+  };
+  /**
+   * A rest copy of the owner: the parameter's, or a local's — `const { ...all } = self`. Its members
+   * are read as the owner's are (eighth review: a local copy's hook field was not seen).
+   */
+  const isRest = (expression: ts.Expression): boolean => {
+    if (owner.isRest(expression)) return true;
+    if (!ts.isIdentifier(expression)) return false;
+    const declared = resolve(expression)?.declarations?.[0];
+    if (declared === undefined || !ts.isBindingElement(declared) || declared.dotDotDotToken === undefined) return false;
+    const holder = declared.parent.parent;
+    return ts.isVariableDeclaration(holder) && holder.initializer !== undefined && isOwner(holder.initializer);
   };
   /** The owner's props: `this.props`, `self["props"]`, a destructured `props`, or an alias of one. */
   const isProps = (expression: ts.Expression): boolean => {
     const at = aliased(expression);
     const access = memberAccess(at);
-    if (access !== undefined) return access.name === "props" && (isOwner(access.on) || owner.isRest(access.on));
+    if (access !== undefined) return access.name === "props" && (isOwner(access.on) || isRest(access.on));
     if (!ts.isIdentifier(at)) return false;
     return memberOf(at) === "props";
   };
@@ -289,6 +313,9 @@ export function reactiveReadIn(
    * static reading answers (six review rounds of following bodies, measured: it does not converge).
    */
   const handOn = (at: ts.CallExpression | ts.NewExpression, index: number, as: "owner" | "props"): boolean => {
+    // The owner as `this` of its own method — `self.label.call(self)`, `.apply(self)`, `.bind(self)()`:
+    // the member read off the owner is followed with `this` kept, so nothing is hidden (eighth review).
+    if (as === "owner" && index === 0 && ownMethodCalledOn(at)) return false;
     const shape = handing(at, index, resolve);
     if (shape.kind === "unreceived") return false;
     if (shape.kind === "declared" && (as === "props" || declares(shape.pattern))) {
@@ -296,6 +323,29 @@ export function reactiveReadIn(
     }
     refused?.(at, as);
     return true;
+  };
+  /** `x.call(…)`, `x.apply(…)` or `x.bind(…)` of the library, where `x` is an own method read off the owner. */
+  const ownMethodCalledOn = (at: ts.CallExpression | ts.NewExpression): boolean => {
+    const callee = unwrap(at.expression);
+    if (
+      !ts.isCallExpression(at) ||
+      !ts.isPropertyAccessExpression(callee) ||
+      !["call", "apply", "bind"].includes(callee.name.text) ||
+      !isLibraryMember(callee.name, resolve)
+    ) {
+      return false;
+    }
+    const access = memberAccess(unwrap(callee.expression));
+    if (access === undefined || !(isOwner(access.on) || isRest(access.on))) return false;
+    return declaring.some((one) =>
+      one.members.some((member) => {
+        if (memberName(member) !== access.name) return false;
+        if (ts.isMethodDeclaration(member)) return member.body !== undefined;
+        if (!ts.isPropertyDeclaration(member) || member.initializer === undefined) return false;
+        const value = unwrap(member.initializer);
+        return ts.isArrowFunction(value) || ts.isFunctionExpression(value);
+      }),
+    );
   };
   /**
    * Whether a helper's destructured parameter says, by itself, everything it reads off the owner. Each
@@ -311,22 +361,31 @@ export function reactiveReadIn(
       if (key === undefined) return false;
       if (key === "props") return ts.isObjectBindingPattern(element.name);
       if (states.has(key) || computes.has(key)) return true;
-      const member = declaring
-        .flatMap((one) => [...one.members])
-        .find(
-          (one) =>
-            memberName(one) === key &&
-            !(ts.canHaveModifiers(one) && ts.getModifiers(one)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)),
-        );
-      if (member === undefined) return false;
-      if (ts.isGetAccessorDeclaration(member)) return true;
+      // The nearest class that has it, as a read finds it; a setter beside a getter is not what is read,
+      // wherever it is written (eighth review).
+      const named = declaring
+        .map((one) =>
+          one.members.filter(
+            (member) =>
+              memberName(member) === key &&
+              !ts.isSetAccessorDeclaration(member) &&
+              !(
+                ts.canHaveModifiers(member) &&
+                ts.getModifiers(member)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)
+              ),
+          ),
+        )
+        .find((members) => members.length > 0);
+      if (named === undefined) return false;
+      if (named.some(ts.isGetAccessorDeclaration)) return true;
+      const member = named[0];
       if (!ts.isPropertyDeclaration(member) || reactive.has(key)) return false;
       const value = member.initializer === undefined ? undefined : unwrap(member.initializer);
       return value === undefined || !(ts.isArrowFunction(value) || ts.isFunctionExpression(value));
     });
 
   /** The object literals the callback hands back — its bag. A followed body has none. */
-  const bags = followed === undefined ? returnedObjects(body) : [];
+  const bags = followed === undefined ? returnedObjects(body, resolve) : [];
   /** Whether the code at a node runs while the callback does — see `functionRuns`. */
   const codeRuns = (node: ts.Node): boolean => {
     const around = enclosingFunction(node);
@@ -389,9 +448,21 @@ export function reactiveReadIn(
       (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
       parent.expression === outer
     ) {
-      return as === "props" ? (ts.isIdentifier(node) ? node.text : parent.getText()) : undefined;
+      if (as === "props") return ts.isIdentifier(node) ? node.text : parent.getText();
+      // A key only known at run time may read any `@state` or run any getter (eighth review).
+      if (ts.isElementAccessExpression(parent) && isDynamicKey(parent)) {
+        refused?.(parent, as);
+        return parent.getText();
+      }
+      return undefined;
     }
-    if (ts.isVariableDeclaration(parent) && parent.initializer === outer) return undefined;
+    // A destructure names what it reads, unless a key is only known at run time; an alias is a `const`.
+    if (ts.isVariableDeclaration(parent) && parent.initializer === outer) {
+      const allowed = ts.isObjectBindingPattern(parent.name)
+        ? parent.name.elements.every((one) => one.dotDotDotToken !== undefined || keyOf(one) !== undefined)
+        : ts.isIdentifier(parent.name) && isConst(parent);
+      if (allowed) return undefined;
+    }
     if (ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)) {
       return as === "owner" && states.size > 0 ? node.getText() : undefined;
     }
@@ -492,7 +563,7 @@ export function reactiveReadIn(
     // assignment's target, which runs the setter. Named as written, a call with its arguments.
     const access = memberAccess(node);
     const viaOwner = access !== undefined && isOwner(access.on);
-    if (access !== undefined && (viaOwner || owner.isRest(access.on))) {
+    if (access !== undefined && (viaOwner || isRest(access.on))) {
       if (reactive.has(access.name)) {
         found = node.getText();
         return;
@@ -517,6 +588,11 @@ export function reactiveReadIn(
   // a read written out still names itself.
   const parameter = followed === undefined && ts.isFunctionLike(body) ? argumentsOf(body)[0] : undefined;
   if (parameter !== undefined && ts.isObjectBindingPattern(parameter.name)) {
+    const dynamic = parameter.name.elements.find((one) => one.dotDotDotToken === undefined && keyOf(one) === undefined);
+    if (dynamic !== undefined) {
+      refused?.(dynamic, "owner");
+      return dynamic.getText();
+    }
     return readByPattern(parameter.name, false, undefined);
   }
   return undefined;
@@ -998,24 +1074,64 @@ function referencesOf(
   return found;
 }
 
-/** A function a walk meets: an arrow, a function, or a method or accessor of an object literal. */
+/**
+ * A function a walk meets: an arrow, a function, or a method or setter of an object literal. Not a
+ * GETTER: reading the bag runs it, and core reads the bag while it still tracks (eighth review).
+ */
 function isFunctionNode(node: ts.Node): boolean {
   return (
     ts.isArrowFunction(node) ||
     ts.isFunctionExpression(node) ||
     ts.isFunctionDeclaration(node) ||
-    ((ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) &&
-      ts.isObjectLiteralExpression(node.parent))
+    ((ts.isMethodDeclaration(node) || ts.isSetAccessorDeclaration(node)) && ts.isObjectLiteralExpression(node.parent))
   );
 }
 
+/** Whether a declaration is a `const`. */
+function isConst(declaration: ts.VariableDeclaration): boolean {
+  return ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
+}
+
+/** Whether an element access's key is only known at run time: `self[k]`, not `self["tick"]`. */
+function isDynamicKey(access: ts.ElementAccessExpression): boolean {
+  const key = unwrap(access.argumentExpression);
+  return !(ts.isStringLiteralLike(key) || ts.isNumericLiteral(key));
+}
+
 /** The object literals a callback hands back: what it returns, or its concise body. */
-function returnedObjects(callback: ts.Node): ts.Node[] {
+function returnedObjects(callback: ts.Node, resolve: RuleContext["resolve"]): ts.Node[] {
   if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return [];
   const found: ts.Node[] = [];
-  const take = (value: ts.Expression) => {
+  // A closed list (eighth review): the literal returned, an arm of `?:`, `||`, `??` or `&&` around it,
+  // or a `const` whose ONE use is the return. A local used anywhere else may have its functions called.
+  const take = (value: ts.Expression, depth = 0): void => {
     const at = unwrap(value);
+    if (depth > 20) return;
     if (ts.isObjectLiteralExpression(at)) found.push(at);
+    else if (ts.isConditionalExpression(at)) {
+      take(at.whenTrue, depth + 1);
+      take(at.whenFalse, depth + 1);
+    } else if (
+      ts.isBinaryExpression(at) &&
+      [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(
+        at.operatorToken.kind,
+      )
+    ) {
+      take(at.left, depth + 1);
+      take(at.right, depth + 1);
+    } else if (ts.isIdentifier(at)) {
+      const declared = resolve(at)?.declarations?.[0];
+      if (
+        declared !== undefined &&
+        ts.isVariableDeclaration(declared) &&
+        ts.isIdentifier(declared.name) &&
+        isConst(declared) &&
+        declared.initializer !== undefined &&
+        referencesOf(declared, declared.name, resolve).every((one) => one === at)
+      ) {
+        take(declared.initializer, depth + 1);
+      }
+    }
   };
   if (!ts.isBlock(callback.body)) take(callback.body);
   else

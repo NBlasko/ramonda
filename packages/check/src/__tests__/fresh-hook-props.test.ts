@@ -133,6 +133,11 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       // handed back and never called.
       "Plain.conf:array <- self.tick",
       ...Array(3).fill("Plain.conf:object <- self.tick"),
+      // The eighth review: a hook field under a bracketed key, through a local rest copy, and read by a
+      // getter written in the bag.
+      "Plain.conf:object <- h",
+      "Plain.conf:object <- all.q",
+      "Plain.conf:object <- self.q",
     ]);
   });
 
@@ -148,8 +153,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("this.plain");
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("self.plain");
-    // One hundred and six of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(106);
+    // One hundred and nine of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(109);
   });
 
   /**
