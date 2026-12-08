@@ -806,18 +806,23 @@ export class ListEngine<T> {
 
     // One element handed back for two rows — one kept outside the callback — carries one key for both, the last
     // row's, and the DOM match hands every one of them the same node. Only an element a row was handed back
-    // already keyed can be: the walk is paid for those passes alone. See RMD002.
+    // already keyed can be: the walk is paid for those passes alone. See RMD002. A collector that throws is an
+    // error of the pass, as one in a row is.
     if (__DEV__ && kept !== undefined) {
       const shown = new Set<unknown>();
       for (const vnode of out) {
         if (!kept.has(vnode)) continue;
         if (shown.has(vnode)) {
-          diagnose(
-            "RMD002",
-            `${host.name}:one-element`,
-            `Two rows rendered by ${host.name} hand back one element, and with it one key.`,
-            { owner: host.name },
-          );
+          try {
+            diagnose(
+              "RMD002",
+              `${host.name}:one-element`,
+              `Two rows rendered by ${host.name} hand back one element, and with it one key.`,
+              { owner: host.name },
+            );
+          } catch (error) {
+            errors = raised(errors, error);
+          }
           break;
         }
         shown.add(vnode);

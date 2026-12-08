@@ -2239,3 +2239,28 @@ describe("a pass that rebuilds a row and hands back no element a list keyed", ()
     }
   });
 });
+
+describe("a pass whose one-element diagnostic throws, as a test's collector may", () => {
+  test("throws it once the list holds the pass", () => {
+    const host = { reBuild() {}, name: "OneElementThrows" };
+    const kept = <li class="kept" />;
+    const builder = (): JSX.Element => kept;
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [{ id: 1, title: "a" }], builder }, host, undefined);
+    const fetched = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const collector = globalThis.__RAMONDA_DIAGNOSTICS__;
+    globalThis.__RAMONDA_DIAGNOSTICS__ = (record) => {
+      if (record.code === "RMD002") throw new Error("collector");
+    };
+    try {
+      expect(() => engine.build({ each: fetched, builder }, host, undefined)).toThrow("collector");
+    } finally {
+      globalThis.__RAMONDA_DIAGNOSTICS__ = collector;
+    }
+    const held = ((engine as unknown as Engine).byIndex as (Row | undefined)[]).map((row) => row?.item);
+    expect(held).toEqual(fetched);
+  });
+});
