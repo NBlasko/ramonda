@@ -491,6 +491,8 @@ export class ListEngine<T> {
      */
     let rows = 0;
     let keyedRows = 0;
+    /** The position whose row was counted last: one that throws after it was counted is counted once. */
+    let countedAt = -1;
     /** The keys rows wrote for themselves this pass, for the collision check. */
     let yours: Set<unknown> | undefined;
 
@@ -724,6 +726,7 @@ export class ListEngine<T> {
           // With no key the minted id goes on instead, so a list that declares
           // nothing behaves exactly as it did.
           rows++;
+          countedAt = i;
           if (vnode.attributes.key == null) {
             vnode.attributes.key = key;
           } else {
@@ -779,8 +782,8 @@ export class ListEngine<T> {
           threw.item = each[i];
           threw.key = rowKey;
           if (threw.vnode === undefined) threw.empty = true;
-          // A row, whose key the pass never saw: see the note on `keyedRows`.
-          rows++;
+          // A row, whose key the pass never saw unless it was counted before it threw: see the note on `keyedRows`.
+          if (countedAt !== i) rows++;
           nextByIndex[i] = threw;
           if (!same) this.claimScope(nextScopes, rowKey as string, threw);
         }

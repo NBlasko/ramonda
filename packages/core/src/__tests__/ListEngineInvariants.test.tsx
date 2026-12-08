@@ -1394,6 +1394,45 @@ describe("a refetch holding an object that throws as the list reads it to find i
   });
 });
 
+describe("a keyed row whose diagnostic threw", () => {
+  test("counts once, so a list whose every row is keyed still skips the pairing", () => {
+    const host = { reBuild() {}, name: "KeyedTwice" };
+    const builder = (item: Item) => <li key={item.id}>{item.title}</li>;
+    const engine = new ListEngine<Item>();
+    const shown = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each: shown, builder }, host, undefined);
+    const collector = globalThis.__RAMONDA_DIAGNOSTICS__;
+    globalThis.__RAMONDA_DIAGNOSTICS__ = (record) => {
+      if (record.code === "RMD002") throw new Error("collector");
+    };
+    try {
+      const twice = [
+        { id: 1, title: "a" },
+        { id: 1, title: "b" },
+      ];
+      expect(() => engine.build({ each: twice, builder }, host, undefined)).toThrow("collector");
+    } finally {
+      globalThis.__RAMONDA_DIAGNOSTICS__ = collector;
+    }
+    let reads = 0;
+    const counted = (id: number) =>
+      Object.defineProperty({ id }, "title", {
+        enumerable: true,
+        get() {
+          reads++;
+          return String(id);
+        },
+      }) as Item;
+    const fetched = [counted(1), counted(2)];
+    engine.build({ each: fetched, builder }, host, undefined);
+    // The callback reads each title once; the pairing would read them again.
+    expect(reads).toBe(2);
+  });
+});
+
 describe("a row whose callback throws on every run", () => {
   test("listens to what its last run that finished read and its last run read, and to nothing else", () => {
     const woken: string[] = [];

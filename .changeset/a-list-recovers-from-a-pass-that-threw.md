@@ -10,7 +10,8 @@ A list holds what it shows after a pass that threw and two items under one ident
   message — is reported as an uncaught error is (`reportError`): a value every row reads that throws is one
   error, thrown once. That pass never reaches the page; the next render draws every row of its array but the
   ones that threw. A row that threw shows what it showed — nothing, if it is new to the list — listens to what
-  it read, and runs again once that moves, so an owner rendering the list from its `@catchError` settles after
+  it read, and runs again once that moves or another object takes its place, as a row that finished does: one
+  that read nothing runs again only for another object. So an owner rendering the list from its `@catchError` settles after
   one error — a list whose callback stays the same function and that has finished a pass before. A list whose
   first pass throws is dropped with its rows, and built anew on the next render of its owner. When a refetched
   object throws as the list reads it to find its row, the list carries no identity onto that array: each new
