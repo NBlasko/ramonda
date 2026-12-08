@@ -494,10 +494,10 @@ export class ListEngine<T> {
      */
     let rows = 0;
     let keyedRows = 0;
-    /** The position whose row was counted last: one that throws after it was counted is counted once. */
-    let countedAt = -1;
     /** The keys rows wrote for themselves this pass, for the collision check. */
     let yours: Set<unknown> | undefined;
+    /** The elements the list wrote its ids onto this pass, to tell when two rows hand back one — in development. */
+    let written: Set<unknown> | undefined;
 
     /**
      * The same array as last pass, every position holding a scope — an empty row keeps one: a row of it was invalidated
@@ -721,14 +721,25 @@ export class ListEngine<T> {
           //
           // With no key the minted id goes on instead, so a list that declares
           // nothing behaves exactly as it did.
-          rows++;
-          countedAt = i;
           const keyed = vnode.attributes.key != null && !listKeyed.has(vnode);
           if (!keyed) {
+            if (__DEV__) {
+              // One element handed back for two rows — one kept outside the callback — carries one key for both,
+              // the last row's, and the DOM match hands every one of them the same node. See RMD002.
+              const already = (written ??= new Set()).size;
+              written.add(vnode);
+              if (written.size === already) {
+                diagnose(
+                  "RMD002",
+                  `${host.name}:one-element`,
+                  `Two rows rendered by ${host.name} hand back one element, and with it one key.`,
+                  { owner: host.name },
+                );
+              }
+            }
             vnode.attributes.key = key;
             listKeyed.add(vnode);
           } else {
-            keyedRows++;
             if (__DEV__) {
               // Two rows answering the same key. Free to notice — the rows are being
               // walked anyway — and worth saying loudly, because the field you chose
@@ -759,6 +770,9 @@ export class ListEngine<T> {
           rowScopes.push(this.lastScope! as RowScope);
           nextByIndex[i] = this.lastScope;
           if (!same) this.claimScope(nextScopes, scopeKey, this.lastScope!);
+          // Counted once it is placed: one that throws before is counted by the catch, by what it shows.
+          rows++;
+          if (keyed) keyedRows++;
         }
         break;
       } catch (error) {
@@ -777,9 +791,9 @@ export class ListEngine<T> {
           threw.item = each[i];
           threw.key = rowKey;
           if (threw.vnode === undefined) threw.empty = true;
-          // A row, keyed as what it shows is, unless it was counted before it threw; an empty one is no row, as
-          // when its callback produced nothing: see the note on `keyedRows`.
-          if (countedAt !== i && !threw.empty) {
+          // A row, keyed as what it shows is; an empty one is no row, as when its callback produced nothing: see
+          // the note on `keyedRows`.
+          if (!threw.empty) {
             rows++;
             if (threw.keyed) keyedRows++;
           }
@@ -803,9 +817,11 @@ export class ListEngine<T> {
     this.lastBuilder = render;
 
     if (errors !== undefined) {
-      // What it built never reaches the page: the next render draws it, and every row but the ones that threw.
+      // What it built never reaches the page: the next render draws it, and every row but the ones that threw —
+      // opened through the rows above it, which a pass over a new array would otherwise take as they are.
       this.withhold(rowScopes, clean);
       this.anyDirty = true;
+      this.markRowsAbove();
       // A list whose first pass threw is dropped by its caller, which has no node of it to show: what its rows
       // listen to is let go now — once the pass ends, see `dispose`.
       if (this.lastNode === undefined) this.dispose();
@@ -1088,16 +1104,26 @@ class PassErrors {
   private known(error: unknown): boolean {
     if (this.values.has(error)) return true;
     this.values.add(error);
-    if (!(error instanceof Error)) return false;
-    let byStack = this.errors.get(error.message);
-    if (byStack === undefined) this.errors.set(error.message, (byStack = new Map()));
-    const classes = byStack.get(error.stack);
-    if (classes === undefined) {
-      byStack.set(error.stack, [error.constructor]);
+    let message: unknown;
+    let stack: unknown;
+    let kind: unknown;
+    try {
+      // An error of another realm too — an iframe's, a `vm` context's. One whose reads throw — a revoked Proxy —
+      // is like no other.
+      if (!(error instanceof Error) && Object.prototype.toString.call(error) !== "[object Error]") return false;
+      ({ message, stack, constructor: kind } = error as Error);
+    } catch {
       return false;
     }
-    if (classes.includes(error.constructor)) return true;
-    classes.push(error.constructor);
+    let byStack = this.errors.get(message);
+    if (byStack === undefined) this.errors.set(message, (byStack = new Map()));
+    const classes = byStack.get(stack);
+    if (classes === undefined) {
+      byStack.set(stack, [kind]);
+      return false;
+    }
+    if (classes.includes(kind)) return true;
+    classes.push(kind);
     return false;
   }
 }

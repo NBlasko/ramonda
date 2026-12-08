@@ -158,7 +158,7 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
   RMD002: {
     severity: "error",
     title: "Duplicate key in a child list",
-    fix: "Keys must be unique among siblings. Two children with the same key means only one can be matched — the other is treated as new, so state and DOM silently go to the wrong node. Use a stable id from your data, not the array index.",
+    fix: "Keys must be unique among siblings. Two children with the same key means only one can be matched — the other is treated as new, so state and DOM silently go to the wrong node. Use a stable id from your data, not the array index. A list row callback that hands back one element for two rows — one kept outside the callback — gives both the same key too: build the element in the callback.",
   },
   RMD003: {
     // An error, not a warning, for one concrete reason: the devtools panel only raises its alert

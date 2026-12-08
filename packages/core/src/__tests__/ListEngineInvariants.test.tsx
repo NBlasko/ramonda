@@ -2008,3 +2008,179 @@ describe("a row that threw having read no signal", () => {
     expect(shown([a, fresh])).toEqual([a, fresh]);
   });
 });
+
+describe("a list inside a row whose pass threw, under a list handed a new array on every render", () => {
+  test("draws the rows it held back on the next render of its owner", () => {
+    type Product = { name: string };
+    type Group = { name: string; products: Product[] };
+    const currency = new State("EUR");
+    const p1 = { name: "p1" };
+    const p2 = { name: "p2" };
+    const groups: Group[] = [{ name: "food", products: [p1, p2] }];
+    let failures = 0;
+    class Shop extends Component {
+      @state tick = 0;
+      @catchError caught(): boolean {
+        failures++;
+        this.tick++;
+        return failures < 20;
+      }
+      product(product: Product) {
+        const shown = currency.get();
+        if (product === p2 && shown === "USD") throw new Error("p2");
+        return (
+          <li key={product.name}>
+            {product.name} {shown}
+          </li>
+        );
+      }
+      group(group: Group) {
+        return <ul key={group.name}>{list(group.products, this.product)}</ul>;
+      }
+      everyGroup(): boolean {
+        return true;
+      }
+      render() {
+        return (
+          <div>
+            <b>{this.tick}</b>
+            {list(groups.filter(this.everyGroup), this.group)}
+          </div>
+        );
+      }
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    try {
+      bootstrap(<Shop />, container);
+      currency.set("USD");
+      flushSync();
+      const shown = Array.from(container.querySelectorAll("li"), (li) => li.textContent);
+      expect({ failures, shown }).toEqual({ failures: 1, shown: ["p1 USD", "p2 EUR"] });
+    } finally {
+      unmount(container);
+      container.remove();
+    }
+  });
+});
+
+describe("a pass whose later error cannot be read, a revoked Proxy thrown", () => {
+  test("goes on, holds the pass, and reports it", async () => {
+    const host = { reBuild() {}, name: "Table" };
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const builder = (item: Item): JSX.Element => {
+      if (item.id === 2) throw new Error("first");
+      if (item.id === 3) throw proxy;
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [{ id: 1, title: "a" }], builder }, host, undefined);
+    const fetched = [1, 2, 3, 4].map((id) => ({ id, title: String(id) }));
+    let reported = 0;
+    const report = (event: ErrorEvent) => {
+      reported += event.error === proxy ? 1 : 0;
+      event.preventDefault();
+    };
+    window.addEventListener("error", report);
+    try {
+      expect(() => engine.build({ each: fetched, builder }, host, undefined)).toThrow("first");
+    } finally {
+      await Promise.resolve();
+      window.removeEventListener("error", report);
+    }
+    const held = ((engine as unknown as Engine).byIndex as (Row | undefined)[]).map((row) => row?.item);
+    expect({ held, reported }).toEqual({ held: fetched, reported: 1 });
+  });
+});
+
+describe("a pass in which later errors come from another realm", () => {
+  test("tells them alike as it does its own", async () => {
+    const host = { reBuild() {}, name: "Table" };
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const Foreign = (frame.contentWindow as unknown as { TypeError: TypeErrorConstructor }).TypeError;
+    const later = new Foreign("later");
+    const alike = new Foreign("later");
+    alike.stack = later.stack;
+    const thrown = [new Error("first"), later, alike];
+    const builder = (item: Item): JSX.Element => {
+      throw thrown[item.id - 1];
+    };
+    const reported: unknown[] = [];
+    const report = (event: ErrorEvent) => {
+      reported.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener("error", report);
+    try {
+      const items = [1, 2, 3].map((id) => ({ id, title: String(id) }));
+      expect(() => new ListEngine<Item>().build({ each: items, builder }, host, undefined)).toThrow("first");
+    } finally {
+      await Promise.resolve();
+      window.removeEventListener("error", report);
+      frame.remove();
+    }
+    expect(reported).toEqual([later]);
+  });
+});
+
+describe("a callback that hands back one element for two rows", () => {
+  test("is reported, RMD002", () => {
+    const host = { reBuild() {}, name: "OneElement" };
+    const separator = <li class="sep" />;
+    const builder = (): JSX.Element => separator;
+    const records: string[] = [];
+    const collector = globalThis.__RAMONDA_DIAGNOSTICS__;
+    globalThis.__RAMONDA_DIAGNOSTICS__ = (record) => {
+      records.push(record.code);
+    };
+    try {
+      new ListEngine<Item>().build(
+        {
+          each: [
+            { id: 1, title: "a" },
+            { id: 2, title: "b" },
+          ],
+          builder,
+        },
+        host,
+        undefined,
+      );
+    } finally {
+      globalThis.__RAMONDA_DIAGNOSTICS__ = collector;
+    }
+    expect(records).toContain("RMD002");
+  });
+});
+
+describe("a new row whose key could not be written", () => {
+  test("is no row, so a list whose every other row is keyed stays so", () => {
+    const host = { reBuild() {}, name: "Table" };
+    let reads = 0;
+    const builder = (item: Item) => {
+      if (item.id !== 3) return <li key={item.id}>{item.id}</li>;
+      const vnode = <li>{item.id}</li>;
+      Object.freeze((vnode as unknown as { attributes: object }).attributes);
+      return vnode;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each, builder }, host, undefined);
+    expect(() => engine.build({ each: [...each, { id: 3, title: "c" }], builder }, host, undefined)).toThrow(TypeError);
+    const counted = (id: number) =>
+      Object.defineProperty({ id }, "title", {
+        enumerable: true,
+        get() {
+          reads++;
+          return String(id);
+        },
+      }) as Item;
+    engine.build({ each: [counted(1), counted(2)], builder }, host, undefined);
+    // The callback reads no title; the pairing would.
+    expect(reads).toBe(0);
+  });
+});

@@ -228,7 +228,8 @@ Fix: `@compute` for derived values, `@watchProp` to sync from props, or write fr
 
 Two children with the same key means only one can be matched; the other is treated
 as new, so state and DOM go to the wrong node. Use a stable id from the data, not
-the array index.
+the array index. A list row callback that hands back one element for two rows — one
+kept outside the callback — gives both the same key too: build the element in the callback.
 
 Mixing keyed and non-keyed children is **not** reported — `<ul><li>Header</li>{items.map(...)}</ul>`
 is legitimate, and reconciliation handles it.
