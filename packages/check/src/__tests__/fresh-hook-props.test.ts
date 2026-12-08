@@ -81,7 +81,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:array <- all.arrowTick()",
       "Plain.conf:object <- this.cur.call(this)",
       "Plain.conf:object <- this.cur.apply(this, [])",
-      "Plain.conf:object <- this.cur.bind(this)()",
+      // `.bind` is a call out of sight since the thirteenth review, named where it is.
+      "Plain.conf:object <- this.cur.bind(this)",
       "Plain.conf:object <- this.cur()",
       'Plain.conf:object <- this["tick"]',
       'Plain.conf:object <- self["props"].page',
@@ -100,6 +101,11 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- new Takes(self)",
       "Plain.conf:object <- pageOf(self.props)",
       "Plain.conf:object <- takesCounter(self)",
+      // Since the thirteenth review, handed to ANY function: one naming a plain field, one that receives
+      // nothing.
+      "Plain.conf:object <- readsPlainDestructured(self)",
+      "Plain.conf:object <- new (Empty as new (...all: un…",
+      "Plain.conf:object <- (noParameter as (...all: unkn…",
       // The owner spread outside the props: refused, whatever it copies.
       "Plain.conf:object <- holdsProps({ ...self })",
       // What RUNS while the callback runs, by a closed list: a getter read again after a destructure took
@@ -159,6 +165,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- tools.run()",
       "Plain.conf:object <- self",
       "Plain.conf:object <- self.bus.emit()",
+      // The thirteenth review: a member called off the owner, holding a function from elsewhere.
+      "Plain.conf:object <- self.fmt()",
     ]);
   });
 
@@ -174,8 +182,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("this.plain");
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("self.plain");
-    // One hundred and twenty-two of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(122);
+    // One hundred and twenty-six of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(126);
   });
 
   /**

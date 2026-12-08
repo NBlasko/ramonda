@@ -10,30 +10,27 @@ import type { Rule } from "./rule";
  * The callback is cached on the signals it reads, and runs again when one moves. What a function
  * given the whole owner reads is not written where the callback is: it is in that function's body,
  * and in whatever that body hands it on to, returns, stores, constructs, binds or awaits. Six review
- * rounds followed those bodies, one shape at a time, and every round found new ones — 10, 10, 7, 8,
- * 9, 8 faults — because the question "what does a function do with an object it was given" is the
- * question of running it. So the shape is refused, and the reads are made visible instead. The places
- * the owner may be used whole are a closed list (`ownerUse`): the seventh round found the positions an
- * open list had missed — `self ?? x`, `[self]`, `({ tick } = self)` — one by one.
+ * rounds followed those bodies, and six more trusted a signature that names what it reads — and found,
+ * each round, a way the function behind it could be another one, or the owner's own code could run:
+ * a `let`, a field, a constructor writing a `readonly` one, a subclass, `==`, an iterator. So the
+ * owner is handed to no function at all, and the reads are written out instead.
  *
- * ## What is not refused
+ * ## The closed list (`ownerUse`)
  *
- * - **A destructured parameter.** `function labelOf({ tick }: { tick: number })` names what it reads
- *   in its signature, at the call — the declared form of a shared helper, read as the callback's own
- *   destructure is.
- * - **Handed lazily**, inside a function in the bag: `onReset: () => resetFrom(self)` runs later,
- *   not while the callback runs, so nothing it reads is read by the callback.
- * - **A spread** — `{ ...self }` copies every `@state`, which is known without reading anything else;
- *   `{ ...self.props }` subscribes to nothing.
- * - **Nothing receives it** — a class with no constructor anywhere up its chain, or a parameter list
- *   that ends before it and never reads `arguments`.
+ * - **A member read by name** — `self.tick`, `self["tick"]` — or called, when the nearest instance
+ *   declaration is a method with a body or a field holding an arrow or function expression.
+ * - **A destructure by name**, or a **`const` alias**, held to the same list.
+ * - **A spread into an object or markup** — `{ ...self }` copies every `@state`; `{ ...self.props }`
+ *   subscribes to nothing. Into the props it is a read; anywhere else it is refused.
+ * - **`===`, `!==` and `void`**, which run none of the owner's code.
+ * - **A value in the props**, at any depth, as a context hands on its owner (`form: this`).
+ * - **Handed lazily**, inside a function in the props: `onReset: () => resetFrom(self)` runs later.
  *
- * Every other place counts: a parameter that takes it whole, a rest parameter, `arguments`, a spread
- * before it, `.apply`, `.bind`, `.call` making it the function's `this`, held inside a literal that
- * is handed on, a function nothing here can name or one declared without a body — the library's
- * included, as `JSON.stringify(self.props)` reads every prop. So does a call through the owner to a
- * function that is not one of its own methods or the language's built-ins — `self.tools.run()`, or
- * `tools.run()` destructured — whose reads are in a body the walk cannot reach.
+ * Every other use is refused: handed to any function or constructor, `.call`, `.apply` or `.bind` on a
+ * member, `self ?? x`, `[self]`, `[...self]`, `self == x`, a key only known at run time. So is a call
+ * through the owner, or through a name taken from it, to anything but one of its own methods or the
+ * language's built-ins — `self.tools.run()`, `tools.run()` — whose reads are in a body the walk cannot
+ * reach.
  */
 export interface OwnerHandedOnInHookPropsIssue {
   /** The class writing the `use`. */
@@ -55,7 +52,7 @@ export const ownerHandedOnInHookProps = {
   report: {
     severity: "error",
     reportedWhen:
-      "a hook's props callback uses the whole owner, or all of its props, anywhere but a member read by name, a destructure by name, a `const` alias, a spread into the props, a comparison, `void` or a value in the props — handed to a function whose signature does not say what it reads, or held anywhere else — or calls through it, or through a name taken from it, a function that is not one of its own methods or the language's built-ins, so what the callback depends on is not written where it is",
+      "a hook's props callback uses the whole owner, or all of its props, anywhere but a member read by name, a destructure by name, a `const` alias, a spread into an object or markup, `===`, `!==`, `void` or a value in the props — handed to any function, or held anywhere else — or calls through it, or through a name taken from it, a function that is not one of its own methods or the language's built-ins, so what the callback depends on is not written where it is",
     heading: (found) => `${found.length} owner(s) or props used whole in a hook's props:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
@@ -67,9 +64,8 @@ export const ownerHandedOnInHookProps = {
       "A hook's props callback runs again when a signal it read moves, so what it reads has to be\n" +
       "visible where it is written. Hand over the values the function needs, not the whole owner:\n\n" +
       "    label: labelOf(self.tick)\n\n" +
-      "A helper shared between components declares what it reads in its signature:\n\n" +
-      "    function labelOf({ tick }: { tick: number }) { … }\n" +
-      "    label: labelOf(self)\n\n" +
+      "A helper shared between components takes those values as its parameters:\n\n" +
+      "    function labelOf(tick: number) { … }\n\n" +
       "A value derived from one class is a `@compute` on it, read as `self.label`. A call that only\n" +
       "needs the owner later — on a click, after a load — goes inside a function in the bag:\n" +
       "`onReset: () => resetFrom(self)` runs then, not while the callback does.\n\n",

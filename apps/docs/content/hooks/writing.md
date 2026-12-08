@@ -93,23 +93,27 @@ class Tally extends Component {
 }
 ```
 
-A helper shared between components can still take the owner, if its signature names what it
-reads: `function labelOf({ count }: { count: number })`. Each name must be a value, such as a
-`@state`, a `@compute`, a getter, a plain field holding plain data, or `props` destructured in
-turn. A method, a field holding a function, or a rest copy (`{ ...all }`) is refused, because
-what it reads is in its body again. The helper must also be a `const`, a function declaration or
-a `readonly` field, so nothing can replace it before it is called. A method, or a function kept
-in an object, can be replaced, so it is refused. A value one class derives
-is a `@compute` on that class. And a call that needs the owner only later, on a click or after a
-load, goes inside a function in the props (`onReset: () => resetFrom(self)`), which runs
-then, not while the callback does. That function may sit anywhere in the props: in a nested
-object, in an array, or in markup.
+A helper shared between components takes the values as parameters, too:
+`function labelOf(count: number)`. No function is handed the owner whole, even one whose
+signature names what it reads, because the function called may not be the one written, and
+the owner's own code may run on the way. A value one class derives is a `@compute` on that
+class. A call that needs the owner only later, on a click or after a load, goes inside a
+function in the props (`onReset: () => resetFrom(self)`), which runs then, not while the
+callback does. That function may sit anywhere in the props: in a nested object, in an array,
+or in markup.
 
-The owner or its props used whole anywhere else is refused too, such as `self ?? fallback`,
-`[self]`, `({ count } = self)` or `let s = self`. So is a key only known at run time, as in
-`self[key]`. So is a call through the owner to a function that is not one of its own methods or
-the language's built-ins, as in `self.tools.run()`, or `tools.run()` after destructuring it. Read a member off it by name, destructure it, give it a `const` name,
-spread it into the props, or compare it with `===`.
+Inside the callback the owner may be used only these ways:
+
+- read a member by name, or call one of its own methods;
+- destructure it by name, or give it a `const` name;
+- spread it into an object or markup;
+- compare it with `===` or `!==`;
+- put it in the props as a value.
+
+Anything else is refused, such as `self ?? fallback`, `[self]`, `[...self]`, `self == x`,
+`({ count } = self)`, `let s = self`, `self[key]`, or `self.label.call(self)`. So is a call
+through the owner to a function that is not one of its own methods or the language's
+built-ins, such as `self.tools.run()`, or `tools.run()` after destructuring it.
 
 ## Props are read-only
 

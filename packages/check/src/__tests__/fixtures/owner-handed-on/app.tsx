@@ -69,16 +69,19 @@ class Card extends Component<{ page: number }> {
   // REPORTED — both, where one callback hands on twice.
   a16 = this.use(Plain, (self: Card) => ({ n: labelOf(self) + pageOf(self.props) }));
 
-  // Not reported: a value handed on; a signature that destructures what it reads, a constructor's
-  // too; handed lazily, inside a function in the bag; a spread; nothing receives it; inside a
-  // function the callback never calls.
+  // Not reported: a value handed on; handed lazily, inside a function in the bag; inside a function
+  // the callback never calls.
   b1 = this.use(Plain, (self: Card) => ({ n: labelOf({ tick: self.tick }) }));
+  // REPORTED since the thirteenth review: handed to any function — a signature that destructures what
+  // it reads, a constructor's, or one that receives nothing — is refused.
   b2 = this.use(Plain, (self: Card) => ({ n: labelOfDeclared(self) }));
   b3 = this.use(Plain, (self: Card) => ({ n: pageOfDeclared(self.props) }));
   b4 = this.use(Plain, (self: Card) => ({ n: new Takes(self) }));
+  // Not reported, lazy.
   b5 = this.use(Plain, (self: Card) => ({ n: 0, run: () => labelOf(self) }));
   // REPORTED, the ninth review: the owner spread outside the props; its props spread are values only.
   b6 = this.use(Plain, (self: Card) => ({ n: holds({ ...self }) + holds({ ...self.props }) }));
+  // REPORTED since the thirteenth review: handed to a constructor that receives nothing.
   b7 = this.use(Plain, (self: Card) => ({ n: new (Empty as new (...all: unknown[]) => Empty)(self) }));
   // REPORTED — the seventh review: used whole anywhere off the closed list — chosen by `??` or `?:`,
   // held in an array, the source of a destructuring assignment; handed to a signature that takes the
@@ -107,8 +110,8 @@ class Card extends Component<{ page: number }> {
   // Not reported: a value in the bag, as a context hands on its owner; at any depth.
   b12 = this.use(Plain, (self: Card) => ({ n: self, run: [self.props] }));
   // The eighth review. Not reported: a bag chosen by `?:`, or held in a `const` returned and used
-  // nowhere else; a getter in a signature whose setter is written first; the owner as `this` of its
-  // own method; an alias that is a `const`; a literal key.
+  // nowhere else; an alias that is a `const`; a literal key. REPORTED since the thirteenth review: a
+  // signature that names a getter; the owner as `this` of its own method, by `.call`, `.apply`, `.bind`.
   c1 = this.use(Plain, (self: Card) => (self.tick > 0 ? { n: 0, run: () => labelOf(self) } : { n: 1 }));
   c2 = this.use(Plain, (self: Card) => {
     const bag = { n: 0, run: () => labelOf(self) };
@@ -179,8 +182,9 @@ class Card extends Component<{ page: number }> {
     const { tick, [labelOf(self)]: v } = self as Card & Record<string, unknown>;
     return { n: tick, run: v };
   });
-  // Not reported: a helper in a `const` or a `readonly` field; the library's own member called through
-  // a plain field; a signature naming a plain field that holds a value.
+  // Not reported: the language's own member called through a plain field. REPORTED since the
+  // thirteenth review: a helper in a `const` or a `readonly` field, and a signature naming a plain field
+  // that holds a value — handed the owner, as any function is.
   i1 = this.use(Plain, (self: Card) => ({ n: helpers.fixed(self) + constHelper(self) }));
   i2 = this.use(Plain, (self: Card) => ({ n: self.cache.get("a") ?? self.label.toUpperCase() }));
   i3 = this.use(Plain, (self: Card) => ({ n: takesLabel(self) }));
@@ -195,6 +199,24 @@ class Card extends Component<{ page: number }> {
   });
   j4 = this.use(Plain, (self: Card) => ({ n: holds(<div {...self} />) }));
   j5 = this.use(Plain, (self: Card) => ({ n: self.bus.emit() }));
+  // REPORTED — the thirteenth review: a member called off the owner, or off a name a destructure took,
+  // that holds a function from elsewhere; `.call` on a member, whatever `this` it passes, a static twin's
+  // too; `==`, which runs `toString`; an array spread, which runs the iterator.
+  n1 = this.use(Plain, (self: Card) => {
+    const { runner } = self;
+    return { n: self.fmt() + runner() };
+  });
+  n2 = this.use(Plain, (self: Card) => ({ n: self.runner.call(null) + self.twin.call(self) }));
+  n3 = this.use(Plain, (self: Card) => ({ n: self == ("0" as unknown) }));
+  n4 = this.use(Plain, (self: Card) => ({ n: [...(self as unknown as number[])] }));
+  // Not reported: the language's own method on a `@state` typed `any`.
+  o1 = this.use(Plain, (self: Card) => ({ n: self.data.map((x: { id: number }) => x.id) }));
+  // biome-ignore lint/suspicious/noExplicitAny: the shape under test
+  @state data: any = [];
+  fmt = externalHelper;
+  runner = makeRunner();
+  twin = makeRunner();
+  static twin(): void {}
   bus = new Emitter();
   tools = { run: () => this.tick };
   made = makeReader(this);
@@ -280,4 +302,7 @@ class Util {
 const util = new Util();
 function externalHelper(this: { tick: number }): string {
   return `#${this.tick}`;
+}
+function makeRunner(): () => number {
+  return () => 0;
 }

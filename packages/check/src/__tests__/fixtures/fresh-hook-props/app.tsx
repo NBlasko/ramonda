@@ -697,7 +697,8 @@ class Handing extends Component<{ page: number }> {
   // REPORTED — a hook field taken by a helper's signature: the helper's body is not read, so the hook
   // is handed on whole.
   h12 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: takesCounter(self) }));
-  // Not reported: a destructured parameter naming only a plain field; a props copy; nothing receives it.
+  // Not reported: a props copy. REPORTED since the thirteenth review: handed to any function, a
+  // destructured parameter naming only a plain field and one that receives nothing among them.
   h7 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: readsPlainDestructured(self) }));
   h8 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: holdsProps({ ...self.props }) }));
   h9 = this.use(Plain, (self: Handing) => ({
@@ -1180,3 +1181,34 @@ class TwelfthReview extends Component {
 }
 
 bootstrap(<TwelfthReview />, null);
+
+function formatThis(this: { tick: number }): number {
+  return this.tick;
+}
+
+class ThirteenthReview extends Component {
+  @state tick = 0;
+  fmt = formatThis;
+  async load(): Promise<number> {
+    const me = this;
+    await Promise.resolve();
+    helper();
+    return 0;
+    function helper(): number {
+      return me.tick;
+    }
+  }
+  // REPORTED — a member called off the owner that holds a function from elsewhere.
+  p1 = this.use(Plain, (self: ThirteenthReview) => ({ conf: { dense: true }, n: self.fmt() }));
+  // Not reported: a hoisted function called only after an `await` that always runs first.
+  p2 = this.use(Plain, (self: ThirteenthReview) => {
+    void self.load();
+    return { conf: { dense: true }, n: 0 };
+  });
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+bootstrap(<ThirteenthReview />, null);
