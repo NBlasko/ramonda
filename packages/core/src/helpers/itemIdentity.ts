@@ -53,26 +53,45 @@ interface Identified {
   [ITEM_ID]?: string;
 }
 
-/** For items that cannot be written to. Weak, so an item that goes takes its entry. */
-const frozenIds = new WeakMap<object, string>();
+interface Stores {
+  /** For items that cannot be written to. Weak, so an item that goes takes its entry. */
+  readonly frozen: WeakMap<object, string>;
+  /**
+   * The items whose identity a list's pairing of two arrays guessed — see `carryIdentity` — rather than one
+   * given to it: by the list that showed it first, by `merge()` from the identity the app named. Weak, as
+   * `frozen`.
+   */
+  readonly guessed: WeakSet<object>;
+}
 
-/**
- * The items whose identity a list's pairing of two arrays guessed — see `carryIdentity` — rather than one given
- * to it: by the list that showed it first, by `merge()` from the identity the app named.
- * Weak, as `frozenIds`.
- */
-const guessed = new WeakSet<object>();
+/** From the global symbol registry, as `ITEM_ID`: two copies of core in one build share one set of stores. */
+const STORES = Symbol.for("ramonda.item.stores");
+let held: Stores | undefined;
 
-/** The identity given to an item, as opposed to one a pairing guessed — see `guessed`. */
+/** The stores, made on first use: importing core writes nothing. */
+function stores(): Stores {
+  if (held !== undefined) return held;
+  const shared = globalThis as { [STORES]?: Stores };
+  held = shared[STORES] ??= { frozen: new WeakMap(), guessed: new WeakSet() };
+  return held;
+}
+
+/** The identity given to an item, as opposed to one a pairing guessed — see `Stores`. */
 export function givenIdentityOf(item: unknown): string | undefined {
-  return item !== null && typeof item === "object" && guessed.has(item) ? undefined : identityOf(item);
+  return item !== null && typeof item === "object" && stores().guessed.has(item) ? undefined : identityOf(item);
 }
 
 export function identityOf(item: unknown): string | undefined {
   if (item === null || typeof item !== "object") return undefined;
   // The property first: it is where all but the frozen ones keep it, and a miss
   // is the only thing that pays for the second lookup.
-  return (item as Identified)[ITEM_ID] ?? frozenIds.get(item as object);
+  let own: string | undefined;
+  try {
+    own = (item as Identified)[ITEM_ID];
+  } catch {
+    // A proxy whose reads throw — a revoked one — throws on the write too: its identity is where a frozen item's is.
+  }
+  return own ?? stores().frozen.get(item as object);
 }
 
 /** Writes an identity onto an item. A primitive has nowhere to put one, and needs none. */
@@ -87,7 +106,7 @@ export function stampIdentity(item: unknown, id: string): void {
     });
   } catch {
     // Frozen or sealed. Somewhere else, then — see the note at the top.
-    frozenIds.set(item as object, id);
+    stores().frozen.set(item as object, id);
   }
 }
 
@@ -144,7 +163,7 @@ export function stampIdentity(item: unknown, id: string): void {
  *
  * Two answers, for each object of `next` paired with one of `before`. Written onto the object, if it carries
  * none: the identity the old object carries, which every list showing it finds its row by — a guess, which an
- * identity given to an object outranks (see `guessed`). Handed back, at its position: the id THIS list gave
+ * identity given to an object outranks (see `Stores`). Handed back, at its position: the id THIS list gave
  * the row of the old object — `idAt` answers it for a position of `before` — which a list mints for an object
  * it holds twice, or beside one carrying the same identity, and no other list knows. None for an object that
  * carries an identity it was given, which finds its row; nor for one whose pairing names the row such an
@@ -316,7 +335,7 @@ export function carryIdentity(
     const id = identityOf(before[from]);
     if (id !== undefined && identityOf(next[i]) === undefined && (given === undefined || !given.has(id))) {
       stampIdentity(next[i], id);
-      guessed.add(next[i] as object);
+      stores().guessed.add(next[i] as object);
     }
   }
   return rows;

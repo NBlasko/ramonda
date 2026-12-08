@@ -6,8 +6,9 @@ A list holds what it shows after a pass that threw and two items under one ident
 
 - A pass in which a row throws — in its callback, or after it: a diagnostic, or the key written onto its
   element — goes on past that row, over the array the list had and over a new one alike, and throws the first
-  error once it ends. Each later error unlike every one before it in the pass — another kind, or another
-  message — is reported as an uncaught error is (`reportError`), once the render ends: a value every row reads that throws is one
+  error once it ends. Each later error unlike every one before it in the pass — another kind, another
+  message, or thrown from another place — is reported as an uncaught error is (`reportError`) once the render
+  ends, and on a server, where no page hears it, to the console: a value every row reads that throws is one
   error, thrown once. That pass never reaches the page; the next render draws every row of its array but the
   ones that threw. A row that threw shows what it showed — nothing, if it is new to the list — listens to what
   it read, and runs again once that moves or another object takes its place, as a row that finished does: one
@@ -28,6 +29,8 @@ A list holds what it shows after a pass that threw and two items under one ident
   `@mounted`. A list unmounted from a row callback lets go of every row when its pass ends.
 - An object a list gives an id of its own keeps the identity it already carries: that is its row in another
   list, which a refetch there finds by it. A list writes an identity only onto an object that carries none.
+  An object whose reads throw — a revoked Proxy — keeps its identity where a frozen one does, and its row
+  waits as any row that threw; two copies of core in one build read the same identities.
   An identity given to one object of the array — by `merge()` from the app's own key, by the list that showed
   the object first — finds its row; one given to two objects is no answer for either. For every other object,
   a refetch finds its row through the list's own pairing of the two arrays — the row of the object it replaces, in this list, unless an object
