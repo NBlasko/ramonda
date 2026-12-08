@@ -356,14 +356,15 @@ export function reactiveReadIn(
   };
   /**
    * Whether a helper's destructured parameter says, by itself, everything it reads off the owner. Each
-   * key must be one of: a `@state` or `@compute`, a getter, a plain field, or `props` destructured in
-   * turn; a rest copy is the owner's own. Anything else — `props` taken whole, a method, a function or
-   * hook field, a key this class does not have or one only known at run time — hands on something
-   * whose reads are in the helper's body (seventh review).
+   * key must be one of: a `@state` or `@compute`, a getter, a plain field holding a value, or `props`
+   * destructured in turn. Anything else — a rest copy, which carries every hook field on, `props` taken
+   * whole, a method, a field holding a function, a hook, or what a call made, a key this class does not
+   * have or one only known at run time — hands on something whose reads are in the helper's body
+   * (seventh review; the rest copy and the plain field holding functions, eleventh).
    */
   const declares = (pattern: ts.ObjectBindingPattern): boolean =>
     pattern.elements.every((element) => {
-      if (element.dotDotDotToken !== undefined) return true;
+      if (element.dotDotDotToken !== undefined) return false;
       const key = keyOf(element);
       if (key === undefined) return false;
       if (key === "props") return ts.isObjectBindingPattern(element.name) && !hasDynamicKey(element.name);
@@ -387,8 +388,7 @@ export function reactiveReadIn(
       if (named.some(ts.isGetAccessorDeclaration)) return true;
       const member = named[0];
       if (!ts.isPropertyDeclaration(member) || reactive.has(key)) return false;
-      const value = member.initializer === undefined ? undefined : unwrap(member.initializer);
-      return value === undefined || !(ts.isArrowFunction(value) || ts.isFunctionExpression(value));
+      return member.initializer !== undefined && holdsValuesOnly(member.initializer);
     });
 
   /** The object literals the callback hands back — its bag. A followed body has none. */
@@ -501,6 +501,45 @@ export function reactiveReadIn(
     return brief(where);
   };
 
+  /**
+   * A call through the owner to a function the walk cannot follow: `self.tools.run()`, `self.made.read()`,
+   * `self.m().run()`. A closed list (eleventh review): an own method or function field called off the
+   * owner is followed, the library's own members run nothing of ours, and a chain through the props or a
+   * hook is a read already; any other call runs code out of sight.
+   */
+  const callsOutOfSight = (call: ts.CallExpression): boolean => {
+    const callee = unwrap(call.expression);
+    if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
+    const on = unwrap(callee.expression);
+    // Called straight off the owner: followed into.
+    if (isOwner(on) || isRest(on)) return false;
+    // The library's own member — not `.call`, `.apply` or `.bind`, which run what they are read off,
+    // unless that is an own method called with the owner kept (`ownMethodCalledOn`).
+    if (ts.isPropertyAccessExpression(callee) && isLibraryMember(callee.name, resolve)) {
+      if (!["call", "apply", "bind"].includes(callee.name.text)) return false;
+      const target = memberAccess(on);
+      if (target !== undefined && (isOwner(target.on) || isRest(target.on))) return false;
+    }
+    // Down the chain to its root, remembering the member taken straight off it.
+    let at: ts.Expression = on;
+    let first: string | undefined;
+    for (let hop = 0; hop < 50; hop++) {
+      at = unwrap(at);
+      if (isOwner(at) || isRest(at)) break;
+      if (ts.isCallExpression(at) || ts.isNonNullExpression(at)) {
+        at = at.expression;
+        continue;
+      }
+      const access = memberAccess(at);
+      if (access === undefined && !ts.isElementAccessExpression(at)) return false;
+      first = access?.name;
+      at = (at as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression;
+    }
+    if (!(isOwner(at) || isRest(at))) return false;
+    if (first === "props") return false;
+    return first === undefined || !reactive.has(first) || states.has(first) || computes.has(first);
+  };
+
   let found: string | undefined;
   (function look(node: ts.Node): void {
     // Collecting what is refused walks everything; answering stops at the first read.
@@ -530,7 +569,8 @@ export function reactiveReadIn(
     // A default belongs to its binding: `{ page = self.tick }` with the value made of `page` is made
     // of the default too.
     if (ts.isBindingElement(node) && node.initializer !== undefined && usedIn(excluded, node, resolve)) return;
-    // A local destructure of the owner or of its props reads what it names, here.
+    // A local destructure of the owner or of its props reads what it names, here. Collecting what is
+    // refused, the walk goes on into its defaults and computed keys (eleventh review).
     if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer !== undefined) {
       const source = unwrap(node.initializer);
       // A key only known at run time, at any depth, hides what is read: refused (ninth review: a signal
@@ -538,17 +578,18 @@ export function reactiveReadIn(
       if ((isOwner(source) || isRest(source) || isProps(source)) && hasDynamicKey(node.name)) {
         if (isOwner(source) || isRest(source)) refused?.(node, "owner");
         found = brief(node);
-        return;
-      }
-      const read =
-        isOwner(source) || isRest(source)
-          ? readByPattern(node.name, false, source.getText())
-          : isProps(source)
-            ? readByPattern(node.name, true, source.getText())
-            : undefined;
-      if (read !== undefined) {
-        found = read;
-        return;
+        if (refused === undefined) return;
+      } else {
+        const read =
+          isOwner(source) || isRest(source)
+            ? readByPattern(node.name, false, source.getText())
+            : isProps(source)
+              ? readByPattern(node.name, true, source.getText())
+              : undefined;
+        if (read !== undefined) {
+          found = read;
+          if (refused === undefined) return;
+        }
       }
     }
     // The props, and the owner, used whole — see `ownerUse`.
@@ -585,6 +626,13 @@ export function reactiveReadIn(
         found = call.getText();
         return;
       }
+    }
+    // A function the walk cannot follow, called through the owner — see `callsOutOfSight`. Counted as a
+    // read, and refused; its arguments are walked as any are.
+    if (ts.isCallExpression(node) && callsOutOfSight(node)) {
+      refused?.(node, "owner");
+      found = node.getText();
+      if (refused === undefined) return;
     }
     // A member through the owner, an alias of it or the parameter's rest copy — `.x`, `.#x`, `["x"]`.
     // A signal is read; a method called or a getter read is followed into, but not as an
@@ -933,7 +981,7 @@ export type Handing =
  *   parameter list that ends before them and never reads `arguments`.
  * - `refused`: anything else — a parameter that takes them whole, a rest parameter, `arguments`, a
  *   spread before them, `.apply`, `.bind`, `.call` making them its `this`, a function nothing here
- *   can name, or one declared without a body.
+ *   can name, one held in a `let` or a field that is not `readonly`, or one declared without a body.
  */
 export function handing(
   at: ts.CallExpression | ts.NewExpression,
@@ -998,12 +1046,14 @@ function functionBehind(
     if ((ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) && declaration.body) {
       return declaration;
     }
-    if (
-      (ts.isVariableDeclaration(declaration) ||
-        ts.isPropertyAssignment(declaration) ||
-        ts.isPropertyDeclaration(declaration)) &&
-      declaration.initializer !== undefined
-    ) {
+    // Only a binding nothing writes to again: a `let` or a field may hold another function by the time
+    // it is called (eleventh review).
+    const fixed =
+      (ts.isVariableDeclaration(declaration) && isConst(declaration)) ||
+      ts.isPropertyAssignment(declaration) ||
+      (ts.isPropertyDeclaration(declaration) &&
+        ts.getModifiers(declaration)?.some((one) => one.kind === ts.SyntaxKind.ReadonlyKeyword) === true);
+    if (fixed && declaration.initializer !== undefined) {
       const value = unwrap(declaration.initializer);
       if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
     }
@@ -1153,6 +1203,34 @@ function hasDynamicKey(pattern: ts.BindingPattern): boolean {
       ? hasDynamicKey(element.name)
       : false;
   });
+}
+
+/**
+ * Whether what an initialiser holds is values, by a closed list: a literal — a string, a number, a
+ * template with nothing put in it, `true`, `false`, `null`, a negated number — or an array or object
+ * literal made of those. A function, a call's result, a `new`, or a name may hold code (eleventh review).
+ */
+function holdsValuesOnly(value: ts.Expression): boolean {
+  const at = unwrap(value);
+  if (
+    ts.isStringLiteralLike(at) ||
+    ts.isNumericLiteral(at) ||
+    ts.isBigIntLiteral(at) ||
+    at.kind === ts.SyntaxKind.TrueKeyword ||
+    at.kind === ts.SyntaxKind.FalseKeyword ||
+    at.kind === ts.SyntaxKind.NullKeyword
+  ) {
+    return true;
+  }
+  if (ts.isPrefixUnaryExpression(at)) return ts.isNumericLiteral(at.operand) || ts.isBigIntLiteral(at.operand);
+  if (ts.isArrayLiteralExpression(at))
+    return at.elements.every((one) => !ts.isSpreadElement(one) && holdsValuesOnly(one));
+  if (ts.isObjectLiteralExpression(at)) {
+    return at.properties.every(
+      (one) => ts.isPropertyAssignment(one) && !ts.isComputedPropertyName(one.name) && holdsValuesOnly(one.initializer),
+    );
+  }
+  return false;
 }
 
 /** Whether an element access's key is only known at run time: `self[k]`, not `self["tick"]`. */
@@ -1366,7 +1444,10 @@ function thisArgOf(node: ts.Node): ts.Expression | null | undefined {
   return invoked.arguments[0] ?? null;
 }
 
-/** A member named off an expression — `.x`, `.#x`, or `["x"]` with a literal key — or `undefined`. */
+/**
+ * A member named off an expression — `.x`, `.#x`, or `["x"]` with a literal key, in parentheses or a
+ * cast too, as `isDynamicKey` reads it (eleventh review) — or `undefined`.
+ */
 function memberAccess(node: ts.Node): { name: string; on: ts.Expression } | undefined {
   if (ts.isPropertyAccessExpression(node)) {
     return ts.isIdentifier(node.name) || ts.isPrivateIdentifier(node.name)
@@ -1374,7 +1455,7 @@ function memberAccess(node: ts.Node): { name: string; on: ts.Expression } | unde
       : undefined;
   }
   if (ts.isElementAccessExpression(node)) {
-    const key = node.argumentExpression;
+    const key = unwrap(node.argumentExpression);
     return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)
       ? { name: key.text, on: node.expression }
       : undefined;

@@ -12,7 +12,7 @@
 - through the owner's rest copy, in the parameter `({ ...all })` or in a local `const { ...all } = self`, or a spread `{ ...self }` into the props. Each copies every `@state`, and a hook field read off the copy, or destructured from it, is read. A spread anywhere else is refused;
 - handed to a function whose parameter destructures it. The signature names what is read. Any other handing is refused by `owner-handed-on-in-hook-props` and counted as a read.
 
-**How a member is named:** `.x`, `.#x`, `["x"]`, or a quoted or literal computed destructure key.
+**How a member is named:** `.x`, `.#x`, `["x"]` (a cast around the key too), or a quoted or literal computed destructure key.
 
 **What runs a member:**
 

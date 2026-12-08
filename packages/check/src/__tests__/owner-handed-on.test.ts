@@ -64,6 +64,19 @@ describe("the owner handed whole in a hook's props", () => {
       // that also reads `arguments`.
       "162 props pick(self.props)",
       "163 owner labelArgs(self)",
+      // The eleventh review: a signature taking a rest copy; a helper in a `let` or a field; a call through
+      // the owner to a function none of its members declares; a signature naming a plain field holding
+      // functions; a default and a computed key in a local destructure, beside a signal.
+      "168 owner restSig(self)",
+      "169 owner letHelper(self)",
+      "170 owner helpers.take(self)",
+      "171 owner self.tools.run()",
+      "171 owner self.made.read()",
+      "172 owner takesTools(self)",
+      "172 owner takesMade(self)",
+      "174 owner labelOf(self)",
+      "178 owner { tick, [labelOf(self)]: v } …",
+      "178 owner labelOf(self)",
     ]);
   });
 

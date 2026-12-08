@@ -1143,3 +1143,22 @@ class TenthReview extends Component {
 }
 
 bootstrap(<TenthReview />, null);
+
+class EleventhReview extends Component {
+  @state tick = 0;
+  tools = { run: () => this.tick };
+  cache = new Map<string, number>();
+  // REPORTED — a function a plain field holds, called through the owner; a key written with a cast.
+  k1 = this.use(Plain, (self: EleventhReview) => ({ conf: { dense: true }, n: self.tools.run() }));
+  k2 = this.use(Plain, (self: EleventhReview) => ({ conf: { dense: true }, n: self["tick" as const] }));
+  // Not reported: the library's own member called through a plain field; the rest copy's state read
+  // through a key written with a cast, inside the value.
+  k3 = this.use(Plain, (self: EleventhReview) => ({ conf: { dense: true }, n: self.cache.get("a") ?? 0 }));
+  k4 = this.use(Plain, ({ ...all }: EleventhReview) => ({ conf: ["todo", all["tick" as const]], n: 0 }));
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+bootstrap(<EleventhReview />, null);

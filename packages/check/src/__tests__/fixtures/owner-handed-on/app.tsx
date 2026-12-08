@@ -161,6 +161,32 @@ class Card extends Component<{ page: number }> {
   // to one that also reads `arguments`.
   g1 = this.use(Plain, (self: Card) => ({ n: pick(self.props) }));
   g2 = this.use(Plain, (self: Card) => ({ n: labelArgs(self) }));
+  // REPORTED — the eleventh review: a signature that takes a rest copy; a helper in a `let` or a field,
+  // either of which may be written to; a call through the owner to a function no member of it declares;
+  // a signature naming a plain field that holds functions; a default and a computed key in a local
+  // destructure, beside a signal.
+  h1 = this.use(Plain, (self: Card) => ({ n: restSig(self) }));
+  h2 = this.use(Plain, (self: Card) => ({ n: letHelper(self) }));
+  h3 = this.use(Plain, (self: Card) => ({ n: helpers.take(self) }));
+  h4 = this.use(Plain, (self: Card) => ({ n: self.tools.run() + self.made.read() }));
+  h5 = this.use(Plain, (self: Card) => ({ n: takesTools(self) + takesMade(self) }));
+  h6 = this.use(Plain, (self: Card) => {
+    const { tick, n2 = labelOf(self) } = self as Card & { n2?: string };
+    return { n: tick, run: n2 };
+  });
+  h7 = this.use(Plain, (self: Card) => {
+    const { tick, [labelOf(self)]: v } = self as Card & Record<string, unknown>;
+    return { n: tick, run: v };
+  });
+  // Not reported: a helper in a `const` or a `readonly` field; the library's own member called through
+  // a plain field; a signature naming a plain field that holds a value.
+  i1 = this.use(Plain, (self: Card) => ({ n: helpers.fixed(self) + constHelper(self) }));
+  i2 = this.use(Plain, (self: Card) => ({ n: self.cache.get("a") ?? self.label.toUpperCase() }));
+  i3 = this.use(Plain, (self: Card) => ({ n: takesLabel(self) }));
+  tools = { run: () => this.tick };
+  made = makeReader(this);
+  cache = new Map<string, number>();
+  label = "x";
   set x(_v: number) {}
   get x(): number {
     return 1;
@@ -199,4 +225,27 @@ function pick({ [propKey]: v }: { page: number }): number {
 function labelArgs({ tick }: { tick: number }): number {
   // biome-ignore lint/complexity/noArguments: the shape under test
   return tick + arguments.length;
+}
+function restSig({ ...all }: { tick: number }): number {
+  return all.tick;
+}
+let letHelper = ({ tick }: { tick: number }): number => tick;
+letHelper = ({ tick }: { tick: number }): number => tick + 1;
+const constHelper = ({ tick }: { tick: number }): number => tick;
+class Helpers {
+  take = ({ tick }: { tick: number }): number => tick;
+  readonly fixed = ({ tick }: { tick: number }): number => tick;
+}
+const helpers = new Helpers();
+function makeReader(owner: { tick: number }): { read(): number } {
+  return { read: () => owner.tick };
+}
+function takesTools({ tools }: { tools: { run(): number } }): number {
+  return tools.run();
+}
+function takesMade({ made }: { made: { read(): number } }): number {
+  return made.read();
+}
+function takesLabel({ label }: { label: string }): string {
+  return label;
 }

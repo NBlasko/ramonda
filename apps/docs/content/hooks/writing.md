@@ -95,8 +95,10 @@ class Tally extends Component {
 
 A helper shared between components can still take the owner, if its signature names what it
 reads: `function labelOf({ count }: { count: number })`. Each name must be a value, such as a
-`@state`, a `@compute`, a getter, a plain field, or `props` destructured in turn. A method or a
-function field is refused, because what it reads is in its body again. A value one class derives
+`@state`, a `@compute`, a getter, a plain field holding plain data, or `props` destructured in
+turn. A method, a field holding a function, or a rest copy (`{ ...all }`) is refused, because
+what it reads is in its body again. The helper must also be a `const`, a function declaration or
+a `readonly` field, so nothing can replace it before it is called. A value one class derives
 is a `@compute` on that class. And a call that needs the owner only later, on a click or after a
 load, goes inside a function in the props (`onReset: () => resetFrom(self)`), which runs
 then, not while the callback does. That function may sit anywhere in the props: in a nested
@@ -104,8 +106,9 @@ object, in an array, or in markup.
 
 The owner or its props used whole anywhere else is refused too, such as `self ?? fallback`,
 `[self]`, `({ count } = self)` or `let s = self`. So is a key only known at run time, as in
-`self[key]`. Read a member off it by name, destructure it, give it a `const` name, spread it
-into the props, or compare it with `===`.
+`self[key]`. So is a call through the owner to a function that is not one of its own methods,
+as in `self.tools.run()`. Read a member off it by name, destructure it, give it a `const` name,
+spread it into the props, or compare it with `===`.
 
 ## Props are read-only
 
