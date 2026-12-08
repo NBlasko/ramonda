@@ -7,11 +7,16 @@ import { analyzeProject } from "../analyze";
 const here = dirname(fileURLToPath(import.meta.url));
 const run = () => analyzeProject(join(here, "fixtures", "fresh-hook-props", "tsconfig.json"));
 const fixture = readFileSync(join(here, "fixtures", "fresh-hook-props", "app.tsx"), "utf8").split("\n");
-/** The line a member is written on, read off the fixture so it cannot go stale. */
+/**
+ * The line a member's `conf` key is written on — where an issue is reported — read off the fixture so it
+ * cannot go stale: the first `conf:` or `{ conf,` at or after the member's own line.
+ */
 const lineOf = (start: string): number => {
-  const index = fixture.findIndex((line) => line.trimStart().startsWith(start));
-  if (index < 0) throw new Error(`no line starts with ${start}`);
-  return index + 1;
+  const from = fixture.findIndex((line) => line.trimStart().startsWith(start));
+  if (from < 0) throw new Error(`no line starts with ${start}`);
+  const at = fixture.findIndex((line, index) => index >= from && /(^\s*|[{,(]\s*)conf\s*[:,}]/.test(line));
+  if (at < 0) throw new Error(`no conf after ${start}`);
+  return at + 1;
 };
 
 /**
@@ -47,11 +52,20 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- self.arrowTick",
       "Plain.conf:object <- self.plain",
       "Plain.conf:object <- self.plain",
-      "Plain.conf:array <- plain",
+      "Plain.conf:array <- tick",
       "Plain.conf:array <- page",
       "Plain.conf:object <- self",
       // A plain field used other than as a value in the props: any use counts, signal or not.
       "Plain.conf:object <- self.plain",
+      // The fifteenth review: the props spread, into the props or markup there; `this` in a method's
+      // computed key; a local alias of the owner or its props, used beside the value; an inherited
+      // member a declaration file declares.
+      "Plain.conf:object <- self.props",
+      "Plain.conf:object <- self.props",
+      "Plain.conf:object <- this.tick",
+      "Plain.conf:array <- s.plain",
+      "Plain.conf:array <- page",
+      "Plain.conf:object <- self.count",
     ]);
   });
 
@@ -70,7 +84,7 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     const lines = found.map((issue) => issue.line);
     // `f`, a plain field handed over as it is (`g`, `o`), the keys made of what they read (`r`, `t`,
-    // `u`, `v`), the function handed over (`s2`), and `v1` to `v6` in `AnyUse`.
+    // `u`, `v`), the function handed over (`s2`), and `v1` to `v8` in `AnyUse`.
     for (const silent of [
       "f = ",
       "g = ",
@@ -86,11 +100,13 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "v4 = ",
       "v5 = ",
       "v6 = ",
+      "v7 = ",
+      "v8 = ",
     ]) {
       expect(lines).not.toContain(lineOf(silent));
     }
-    // Twenty-one of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(21);
+    // Twenty-seven of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(27);
   });
 
   /**

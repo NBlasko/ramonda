@@ -119,7 +119,7 @@ long as its owner; only its fields change.
 
 **The callback is cached on the signals it reads** — the same contract `@compute` gives a
 getter. On a render where none of them moved it is not called, and the bag it returned last
-time is handed over unchanged, down to the arrays and closures inside it. So the ordinary way
+time is handed over unchanged, down to the arrays and objects inside it. So the ordinary way
 of writing one is also the cheap way, and there is nothing to wrap:
 
 ```tsx

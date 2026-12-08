@@ -1,5 +1,6 @@
 import { Component, Hook, StableProps, bootstrap, compute, createContext, state } from "@ramonda/core";
 
+import { InstalledBase } from "./base";
 import { InstalledHook } from "./installed";
 
 const [BaseProvider, Consumer] = createContext({ conf: { dense: false }, n: 0 });
@@ -189,7 +190,7 @@ class AnyUse extends Component<{ id: string; page: number }> {
       return self.plain;
     },
   }));
-  u8 = this.use(Plain, ({ plain, props: { id } }: AnyUse) => ({ conf: ["todo", id], n: 0 }));
+  u8 = this.use(Plain, ({ tick, props: { id } }: AnyUse) => ({ conf: ["todo", id], n: 0 }));
   u9 = this.use(Plain, (self: AnyUse) => {
     const { id, page } = self.props;
     return { conf: ["todo", id], n: 0 };
@@ -198,6 +199,29 @@ class AnyUse extends Component<{ id: string; page: number }> {
   // REPORTED — a plain field used other than as a value in the props: any use counts, signal or not.
   // The cost of the worst case; the declaration answers it as it answers a real read.
   u11 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: self.plain + 1 }));
+
+  // REPORTED — the fifteenth review: the props spread into the props, or into markup there; `this` in a
+  // method's computed key, evaluated as the object is built; a local alias of the owner, or of its props,
+  // the value is made of, used beside it.
+  u12 = this.use(Plain, (self: AnyUse) => ({ ...self.props, conf: { dense: true }, n: 0 }));
+  u13 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: 0, view: <p {...self.props} /> }));
+  u14 = this.use(Plain, () => ({
+    conf: { dense: true },
+    n: Object.keys({
+      [this.tick]() {
+        return 1;
+      },
+    }).length,
+  }));
+  u15 = this.use(Plain, (self: AnyUse) => {
+    const s = self;
+    return { conf: ["todo", s.props.id], n: s.plain + 1 };
+  });
+  u16 = this.use(Plain, (self: AnyUse) => {
+    const p = self.props;
+    const { id, page } = p;
+    return { conf: ["todo", id], n: page };
+  });
 
   // Not reported: the owner used only inside a function in the props, at any depth, or one held in a
   // `const` object put in the props; a function the callback never runs; a default the value is made
@@ -224,6 +248,12 @@ class AnyUse extends Component<{ id: string; page: number }> {
   });
   // Not reported: a method and a plain field handed over as they are, values in the props.
   v6 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: self.plain, run: self.load }));
+  // Not reported: the same, destructured in the parameter; the owner named in a type, which never runs.
+  v7 = this.use(Plain, ({ load, plain }: AnyUse) => ({ conf: { dense: true }, n: plain, run: load }));
+  v8 = this.use(Plain, (self: AnyUse) => {
+    const t: ReturnType<typeof self.load> = 0;
+    return { conf: { dense: true }, n: t };
+  });
 
   render() {
     return <li>{this.tick}</li>;
@@ -231,3 +261,15 @@ class AnyUse extends Component<{ id: string; page: number }> {
 }
 
 bootstrap(<AnyUse id="x" page={1} />, null);
+
+/** A base from an installed package: its `.d.ts` keeps no decorator, so `count` may be a `@state`. */
+class FromInstalled extends InstalledBase {
+  // REPORTED — an inherited member a declaration file declares is never taken for a plain field.
+  x = this.use(Plain, (self: FromInstalled) => ({ conf: { dense: true }, n: self.count }));
+
+  render() {
+    return <li>{this.count}</li>;
+  }
+}
+
+bootstrap(<FromInstalled />, null);

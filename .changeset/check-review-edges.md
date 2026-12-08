@@ -11,12 +11,14 @@ That question has no static answer. Methods, getters, helpers, aliases and `awai
 - a use inside what the value is made of, as in `key: ["todo", self.props.id]`, including through locals it is built from and a default it takes;
 - a use inside a function in the props, at any depth: in an object, an array or markup, or held in a `const` object that is put in the props. It runs later, not while the callback does. A getter in the props does run, because reading the props runs it;
 - a function the callback never runs, such as one only under `void`;
-- a method or plain field handed to the hook as it is, as in `onSubmit: this.save` or `key: this.key`. Reading it runs no code;
-- `this` inside a `function` of its own.
+- a method or plain field handed to the hook as it is, as in `onSubmit: this.save`, `key: this.key`, or `onSubmit: save` from a destructured `({ save })`. Reading it runs no code. Never `props`, never under a spread, and never a member an installed base class declares, whose `.d.ts` hides a `@state`;
+- `this` inside a `function` of its own, except in a method's computed name, which runs where the object is built;
+- the owner named in a type, as in `typeof self.load`.
 
 **Newly reported:** a callback that uses a plain field any other way, as in `n: self.plain + 1`. A plain field is not a signal, so this callback does not really run again. The fix is the same as for a real read: `@StableProps`, `stableProps` where the context is created, or the literal outside the callback.
 
 **Also:**
 
 - the parameter destructured reads what it names at the call, so a name it takes that the value is not made of counts, and so does a rest copy;
-- a local destructure of the owner's props, with the value made of one of its names, counts the names taken beside it.
+- a local destructure of the owner's props, with the value made of one of its names, counts the names taken beside it;
+- a local the value is made of that holds the owner or its props, as in `const s = self`, counts where it is used beside the value.
