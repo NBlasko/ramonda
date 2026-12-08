@@ -23,3 +23,21 @@ test("a second copy of core reads a frozen item's identity, and a guess, as the 
     given: undefined,
   });
 });
+
+test("a copy of core finds a store the copy that made the stores did not keep", async () => {
+  const STORES = Symbol.for("ramonda.item.stores");
+  const shared = globalThis as { [STORES]?: Record<string, unknown> };
+  const before = shared[STORES];
+  shared[STORES] = { frozen: new WeakMap() };
+  try {
+    vi.resetModules();
+    const copy = await import("../helpers/itemIdentity");
+    const next = [{ id: 1, title: "a" }];
+    const before_ = [{ id: 1, title: "a" }];
+    copy.stampIdentity(before_[0], "f-row");
+    copy.carryIdentity(before_, next, () => "f-row");
+    expect(copy.givenIdentityOf(next[0])).toBe(undefined);
+  } finally {
+    shared[STORES] = before;
+  }
+});

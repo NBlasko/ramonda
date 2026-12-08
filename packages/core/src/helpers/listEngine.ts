@@ -380,6 +380,12 @@ export class ListEngine<T> {
    *
    * Wall clock cannot measure it here — jsdom swings wider than the effect, and one attempt was
    * outright invalid — so the operation counts above are the claim.
+   *
+   * ## A row whose callback threw
+   *
+   * It is held as it is — showing what an earlier callback built, or nothing — and runs again once what it read
+   * moves, another object takes its place, or the callback changes again. Run again with the callback that threw,
+   * it would throw again: see the catch in `buildPass`.
    */
   private lastBuilder: ItemRender<T> | undefined;
   private lastNode: ListNode | undefined;
@@ -496,7 +502,7 @@ export class ListEngine<T> {
     let keyedRows = 0;
     /** The keys rows wrote for themselves this pass, for the collision check. */
     let yours: Set<unknown> | undefined;
-    /** The elements the list wrote its ids onto this pass, to tell when two rows hand back one — in development. */
+    /** The elements the list keyed that rows of this pass show, to tell when two rows hand back one — in development. */
     let written: Set<unknown> | undefined;
 
     /**
@@ -669,6 +675,8 @@ export class ListEngine<T> {
             }
             rows++;
             if (existing.keyed) keyedRows++;
+            // An element the list keyed, which a row rebuilt below may hand back too: see `written`.
+            else if (__DEV__) (written ??= new Set()).add(existing.vnode);
             out.push(existing.vnode);
             // Clean only when nothing inside it changed either: a row whose own callback read nothing new
             // can still hold a list that did, and claiming it unopened leaves that list as it was.
@@ -721,7 +729,7 @@ export class ListEngine<T> {
           //
           // With no key the minted id goes on instead, so a list that declares
           // nothing behaves exactly as it did.
-          const keyed = vnode.attributes.key != null && !listKeyed.has(vnode);
+          const keyed = vnode.attributes.key != null && (vnode as ListKeyed)[LIST_KEYED] !== true;
           if (!keyed) {
             if (__DEV__) {
               // One element handed back for two rows — one kept outside the callback — carries one key for both,
@@ -738,7 +746,7 @@ export class ListEngine<T> {
               }
             }
             vnode.attributes.key = key;
-            listKeyed.add(vnode);
+            (vnode as ListKeyed)[LIST_KEYED] = true;
           } else {
             if (__DEV__) {
               // Two rows answering the same key. Free to notice — the rows are being
@@ -1057,10 +1065,17 @@ export class ListEngine<T> {
 }
 
 /**
- * The elements a list wrote its own id onto as their key. A callback that hands back an element it kept — one per
- * item, built once — hands back the key the list wrote, which is the list's, not the callback's.
+ * Marks an element a list wrote its own id onto as its key. A callback that hands back an element it kept — one
+ * per item, built once — hands back the key the list wrote, which is the list's, not the callback's. From the
+ * global symbol registry, as `ITEM_ID`: two copies of core in one build read one mark. On the element itself, so
+ * it goes with it: measured beside a module WeakSet on 10,000 rows, 0.1–0.2 ms to mark them against 3.7 ms,
+ * and about 39 bytes a row while the row lives.
  */
-const listKeyed = new WeakSet<object>();
+const LIST_KEYED = Symbol.for("ramonda.list.keyed");
+
+interface ListKeyed {
+  [LIST_KEYED]?: true;
+}
 
 /** The errors of a pass with `error` raised: the first one starts them. */
 function raised(errors: PassErrors | undefined, error: unknown): PassErrors {

@@ -2184,3 +2184,33 @@ describe("a new row whose key could not be written", () => {
     expect(reads).toBe(0);
   });
 });
+
+describe("a callback whose rebuilt row hands back the element a clean row shows", () => {
+  test("is reported, RMD002", () => {
+    const host = { reBuild() {}, name: "KeptElement" };
+    const moved = new State(0);
+    const kept = <li class="kept" />;
+    const builder = (item: Item): JSX.Element => {
+      if (item.id === 2) moved.get();
+      return item.id === 1 || moved.get() > 0 ? kept : <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each, builder }, host, undefined);
+    moved.set(1);
+    const records: string[] = [];
+    const collector = globalThis.__RAMONDA_DIAGNOSTICS__;
+    globalThis.__RAMONDA_DIAGNOSTICS__ = (record) => {
+      records.push(record.code);
+    };
+    try {
+      engine.build({ each, builder }, host, undefined);
+    } finally {
+      globalThis.__RAMONDA_DIAGNOSTICS__ = collector;
+    }
+    expect(records).toContain("RMD002");
+  });
+});

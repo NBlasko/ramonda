@@ -55,24 +55,29 @@ interface Identified {
 
 interface Stores {
   /** For items that cannot be written to. Weak, so an item that goes takes its entry. */
-  readonly frozen: WeakMap<object, string>;
+  frozen: WeakMap<object, string>;
   /**
    * The items whose identity a list's pairing of two arrays guessed — see `carryIdentity` — rather than one
    * given to it: by the list that showed it first, by `merge()` from the identity the app named. Weak, as
    * `frozen`.
    */
-  readonly guessed: WeakSet<object>;
+  guessed: WeakSet<object>;
 }
 
 /** From the global symbol registry, as `ITEM_ID`: two copies of core in one build share one set of stores. */
 const STORES = Symbol.for("ramonda.item.stores");
 let held: Stores | undefined;
 
-/** The stores, made on first use: importing core writes nothing. */
+/**
+ * The stores, made on first use: importing core writes nothing. Each one is filled in if missing, so a copy of
+ * core that keeps one store more than the copy that made them finds it too.
+ */
 function stores(): Stores {
   if (held !== undefined) return held;
-  const shared = globalThis as { [STORES]?: Stores };
-  held = shared[STORES] ??= { frozen: new WeakMap(), guessed: new WeakSet() };
+  const shared = ((globalThis as { [STORES]?: Partial<Stores> })[STORES] ??= {});
+  shared.frozen ??= new WeakMap();
+  shared.guessed ??= new WeakSet();
+  held = shared as Stores;
   return held;
 }
 
