@@ -51,7 +51,6 @@ export type {
   FreshValueFromAWatchSelectorIssue,
   UnknownHookOptionIssue,
   FunctionBuiltInHookPropsIssue,
-  OwnerHandedOnInHookPropsIssue,
   FieldReadBeforeItIsDeclaredIssue,
   FreshObjectInPropsIssue,
   FunctionUsedAsATagIssue,

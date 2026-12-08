@@ -92,7 +92,6 @@ const EXPECTED_TYPES = [
   "FreshValueFromAWatchSelectorIssue",
   "UnknownHookOptionIssue",
   "FunctionBuiltInHookPropsIssue",
-  "OwnerHandedOnInHookPropsIssue",
   "FieldReadBeforeItIsDeclaredIssue",
   "FreshObjectInPropsIssue",
   "FunctionUsedAsATagIssue",

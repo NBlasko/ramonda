@@ -70,51 +70,6 @@ The parameter earns its keep in two cases. One, if the callback is ever written 
 `function` rather than an arrow, where `this` would be `undefined`. Two, if it moves out of
 the class — a shared helper or a module-level function has no `this` to read.
 
-**Hand a helper values, not the owner.** The callback runs again when something it read
-moves, so what it reads has to be written where it is. A helper given the whole owner reads
-whatever its body reads, so `ramonda-check` refuses it
-([`owner-handed-on-in-hook-props`](/rules/owner-handed-on-in-hook-props)):
-
-```tsx
-class Label extends Hook<{ text: string }> {}
-
-function labelOf(count: number): string {
-  return `#${count}`;
-}
-
-class Tally extends Component {
-  @state count = 0;
-  // `labelOf(self)` is refused: what it reads would be in its body, not here.
-  label = this.use(Label, (self: Tally) => ({ text: labelOf(self.count) }));
-
-  render() {
-    return <p>{this.count}</p>;
-  }
-}
-```
-
-A helper shared between components takes the values as parameters, too:
-`function labelOf(count: number)`. No function is handed the owner whole, even one whose
-signature names what it reads, because the function called may not be the one written, and
-the owner's own code may run on the way. A value one class derives is a `@compute` on that
-class. A call that needs the owner only later, on a click or after a load, goes inside a
-function in the props (`onReset: () => resetFrom(self)`), which runs then, not while the
-callback does. That function may sit anywhere in the props: in a nested object, in an array,
-or in markup.
-
-Inside the callback the owner may be used only these ways:
-
-- read a member by name, or call one of its own methods;
-- destructure it by name, or give it a `const` name;
-- spread it into an object or markup;
-- compare it with `===` or `!==`;
-- put it in the props as a value.
-
-Anything else is refused, such as `self ?? fallback`, `[self]`, `[...self]`, `self == x`,
-`({ count } = self)`, `let s = self`, `self[key]`, or `self.label.call(self)`. So is a call
-through the owner to a function that is not one of its own methods or the language's
-built-ins, such as `self.tools.run()`, or `tools.run()` after destructuring it.
-
 ## Props are read-only
 
 A hook's props belong to the caller, exactly like a component's — assigning to one
@@ -169,8 +124,8 @@ of writing one is also the cheap way, and there is nothing to wrap:
 
 ```tsx
 private list = this.use(Filtered, (self: Panel) => ({
-  filter: { q: self.query },          // one object until `query` moves
-  onPick: (id: string) => self.pick(id),   // one closure, likewise
+  filter: { q: self.query },   // one object until `query` moves
+  onPick: self.pick,           // a method: the same one, always
 }));
 ```
 

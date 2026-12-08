@@ -50,7 +50,7 @@ export const functionBuiltInHookProps = {
   report: {
     severity: "error",
     reportedWhen:
-      "a hook is handed a function built inside its props callback, where the callback also reads something reactive, so the prop is a new function every time it runs",
+      "a hook is handed a function built inside its props callback, where the callback also uses its owner or its props — any use, as any may read something reactive — so the prop is a new function every time it runs",
     alsoReportedAs: "RMD022",
     heading: (found) => `${found.length} function(s) rebuilt in a hook's props:`,
     lines: (issue) => [

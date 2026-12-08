@@ -1,15 +1,6 @@
 import path from "node:path";
 import ts from "typescript";
-import {
-  argumentsOf,
-  callbackOwner,
-  computedKeyOf,
-  hookNamed,
-  isLocalRead,
-  isThisUse,
-  memberName,
-  positionOf,
-} from "../syntax";
+import { argumentsOf, computedKeyOf, hookNamed, isLocalRead, isThisUse, memberName, positionOf } from "../syntax";
 import { hasDecorator, heritage } from "./render-reach";
 import { freshnessOf, shorten, unwrap } from "./follow-value";
 import { stablePropsOf } from "./fresh-object-in-props";
@@ -40,11 +31,11 @@ import type { Rule, RuleContext } from "./rule";
  * The props callback is CACHED on the signals it read: one that reads none is called once, at
  * mount, and a literal inside it then keeps one identity for the life of the component — which is
  * not a fault at all and must not be reported. So this asks two things, and needs both: a literal
- * among the props, and a REACTIVE read somewhere in the callback that can make it run again.
+ * among the props, and a use of the owner somewhere in the callback that can make it run again.
  *
  * A reactive read is `@state` or `@compute` on this class or a base, anything under `this.props`,
- * or a field holding another hook — all four measured. A read this cannot classify answers "not
- * reactive", which is silence, which is the contract.
+ * or a field holding another hook — all four measured. Which uses of the owner reach one is not
+ * asked: any use counts — see `reactiveReadIn` for why, and for the one cost, a plain field.
  *
  * ## What is deliberately NOT reported
  *
@@ -80,290 +71,88 @@ export interface FreshObjectInHookPropsIssue {
 }
 
 /**
- * A read that can make the props callback run again.
+ * Where the props callback uses its owner, or the owner's props: what may make it run again.
  *
- * The callback is cached on the signals it read, so this is the difference between a literal built
- * once at mount — which is correct, and is what `apps/playground-core` relies on — and one rebuilt
- * whenever anything the callback touches moves.
+ * ANY use counts — a member read, a method called, the owner handed to a function, destructured,
+ * compared — and the answer is the worst case. Thirteen review rounds tried to prove which uses read
+ * a signal: following methods, getters and helpers, then trusting a helper's signature, then closed
+ * lists of where the owner may stand and which calls may be followed. Every round found a new way
+ * a function taken off the owner runs somewhere the walk did not look, because the question is what
+ * running the code does. So the use itself is the read.
  *
- * Answers the read as WRITTEN, because the report has to name it: "rebuilt whenever `this.theme`
- * changes" is a sentence a reader can act on, where "it is reactive" is not.
+ * Three uses are not counted: one inside what the value is made of; one inside a function in the
+ * props, which runs later — see `functionRuns`; and a method or plain field handed to the hook as it
+ * is, `onSubmit: this.save`, which reads nothing — see `handedAsIs`. The parameter
+ * destructured reads what it names at the call, so a name it takes that the value is not made of
+ * counts where it is taken.
+ *
+ * The cost is a plain field used any other way: `n: self.plain + 1` reads no signal, and is counted.
+ * `@StableProps` answers it as it answers a real read, and a literal that never changes can live
+ * outside the callback.
+ *
+ * Answers the use as WRITTEN, because the report has to name it: "rebuilt whenever `self.theme`
+ * changes" is a sentence a reader can act on.
  */
 export function reactiveReadIn(
   body: ts.Node,
   cls: ts.ClassDeclaration,
   resolve: RuleContext["resolve"],
   outside?: ts.Node | readonly ts.Node[],
-  /** Set when following a method or a getter: its owner is `this`, and these are already walked. */
-  followed?: Set<ts.Node | string>,
-  /**
-   * Given, every place the owner or its props are used whole outside `ownerUse`'s list — handed to any
-   * function, or anywhere else — and every call out of sight is handed to it, and the walk does not
-   * stop at a read.
-   */
-  refused?: (at: ts.Node, what: "owner" | "props") => void,
 ): string | undefined {
   const excluded = outside === undefined ? [] : Array.isArray(outside) ? outside : [outside as ts.Node];
-  const reactive = new Set<string>();
-  /** `@state` alone: the own fields a rest copy reads. A `@compute` is a getter on the prototype. */
-  const states = new Set<string>();
-  /** `@compute`: read when a destructure names it, as `self.n` reads it. */
-  const computes = new Set<string>();
-  // The class ITSELF and then its bases: `heritage` answers the chain ABOVE a class, and reading
-  // only that found nothing at all — a component's own `@state` is where this fires most.
-  for (const declaration of [cls, ...heritage(cls, resolve)]) {
-    for (const member of declaration.members) {
-      if (member.name === undefined || !ts.isIdentifier(member.name)) continue;
-
-      // A `@compute` is written as a GETTER, which is not a property declaration.
-      if (hasDecorator(member, "state", resolve) || hasDecorator(member, "compute", resolve)) {
-        reactive.add(member.name.text);
-        if (hasDecorator(member, "state", resolve)) states.add(member.name.text);
-        else computes.add(member.name.text);
-        continue;
+  // What the callback's parameter binds: the owner itself, or every name its destructure takes.
+  const bound = new Set<ts.Node>();
+  const parameters = ts.isFunctionLike(body) ? argumentsOf(body) : [];
+  for (const parameter of parameters) {
+    (function bind(at: ts.ParameterDeclaration | ts.BindingElement): void {
+      bound.add(at);
+      if (!ts.isIdentifier(at.name)) {
+        for (const element of at.name.elements) if (ts.isBindingElement(element)) bind(element);
       }
-
-      // A field holding another hook: its own props and state are signals too, and a callback
-      // reading one re-runs when they move — measured, three unrelated changes, three re-runs.
-      if (!ts.isPropertyDeclaration(member)) continue;
-      const initializer = member.initializer;
-      if (initializer !== undefined && ts.isCallExpression(initializer) && isThisUse(initializer)) {
-        reactive.add(member.name.text);
-      }
-    }
+    })(parameter);
   }
-
-  // `this`, the parameter, or the parameter destructured — see `callbackOwner`. A followed body's
-  // owner is `this` and nothing else.
-  const owner = callbackOwner(body, resolve, followed === undefined);
-  /** `async` functions whose walk an `await` that always runs has ended — see `look`. */
-  const waited = new Set<ts.Node>();
-  /** Where in each of them that `await` ends: code after it has not run when the callback returns. */
-  const waitedFrom = new Map<ts.Node, number>();
-  const walked = followed ?? new Set<ts.Node | string>([body]);
-  /**
-   * What a walk FOUND, beside what was walked: a getter a destructure took is walked there, its answer
-   * set aside when the value is made of that binding — and `self.cur` read later must get the answer,
-   * not "already walked" (fourth review).
-   */
-  const answers = answersOf.get(walked) ?? new Map<ts.Node | string, string | undefined>();
-  answersOf.set(walked, answers);
-  const remember = (key: ts.Node | string, walk: () => string | undefined): string | undefined => {
-    if (answers.has(key)) return answers.get(key);
-    if (walked.has(key)) return undefined;
-    walked.add(key);
-    const answer = walk();
-    answers.set(key, answer);
-    return answer;
-  };
-  const declaring = [cls, ...heritage(cls, resolve)];
-  /**
-   * A method or plain getter of the class, named through the owner: what it reads, the callback
-   * reads when it calls it — `page: this.currentPage()` runs again when `currentPage` reads `@state`
-   * (review of fix/trial-findings-4, item 2). The nearest declaration, as a call finds it.
-   */
-  const followInto = (name: string, called: boolean, fieldsOnly = false): string | undefined => {
-    for (const declaration of declaring) {
-      // A static member is the class's: `this.x` in an instance never reaches it.
-      const named = declaration.members.filter(
-        (one) =>
-          memberName(one) === name &&
-          !(ts.canHaveModifiers(one) && ts.getModifiers(one)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)),
-      );
-      if (named.length === 0) continue;
-      // A method only when CALLED: `run: this.currentPage` hands it over and reads nothing. A getter
-      // runs on the read itself. The one with a BODY is what runs — a setter beside the getter, or
-      // overload signatures before the implementation, may be written first.
-      // An arrow or function FIELD is called the same way: `currentPage = () => this.page`.
-      const member = named.flatMap((one): ts.Node[] => {
-        // Taken off its owner — destructured, or through the rest copy — only an own FIELD is still
-        // there and still bound: a method or getter lives on the prototype, and a method called with
-        // no `this` throws rather than reading anything.
-        if (fieldsOnly && !ts.isPropertyDeclaration(one)) return [];
-        // A getter runs on the read, whether or not what it hands back is then called.
-        if (ts.isGetAccessorDeclaration(one)) return one.body === undefined ? [] : [one];
-        if (!called) return [];
-        if (ts.isMethodDeclaration(one)) return one.body === undefined ? [] : [one];
-        if (!ts.isPropertyDeclaration(one) || one.initializer === undefined) return [];
-        const value = unwrap(one.initializer);
-        return ts.isArrowFunction(value) || ts.isFunctionExpression(value) ? [value] : [];
-      })[0];
-      if (member === undefined) return undefined;
-      return remember(member, () => reactiveReadIn(member, cls, resolve, undefined, walked, refused));
+  /** Whether a `this` is the callback's: no `function`, method or class of its own stands between. */
+  const isOwnThis = (node: ts.Node): boolean => {
+    for (let at = node.parent; at !== undefined && at !== body; at = at.parent) {
+      if ((ts.isFunctionLike(at) && !ts.isArrowFunction(at)) || ts.isClassLike(at)) return false;
     }
-    return undefined;
-  };
-  /**
-   * What a local name stands for, through `const s = self` and `const p = self.props` — however many
-   * hops. Statically resolvable, so followed rather than refused.
-   */
-  const aliased = (expression: ts.Expression): ts.Expression => {
-    let at = unwrap(expression);
-    for (let hop = 0; hop < 20 && ts.isIdentifier(at); hop++) {
-      const declared = resolve(at)?.declarations?.[0];
-      if (declared === undefined || !ts.isVariableDeclaration(declared) || !ts.isIdentifier(declared.name)) break;
-      // Only a `const`: a `let` may be written to, and the name then holds something else (eighth review).
-      if (declared.initializer === undefined || !isConst(declared)) break;
-      at = unwrap(declared.initializer);
-    }
-    return at;
-  };
-  /** The owner — `this`, the parameter — or a local alias of it. */
-  const isOwner = (expression: ts.Expression): boolean => owner.is(aliased(expression));
-  /** The member a destructured name holds: the parameter's, or a local destructure's of the owner. */
-  const memberOf = (id: ts.Identifier): string | undefined => {
-    const byParameter = owner.member(id);
-    if (byParameter !== undefined) return byParameter;
-    const declared = resolve(id)?.declarations?.[0];
-    if (declared === undefined || !ts.isBindingElement(declared) || declared.dotDotDotToken !== undefined) {
-      return undefined;
-    }
-    const holder = declared.parent.parent;
-    if (!ts.isObjectBindingPattern(declared.parent)) return undefined;
-    // The callback's own parameter, under a quoted or computed key too: `({ "q": h })` (eighth review).
-    if (
-      ts.isParameter(holder) &&
-      followed === undefined &&
-      argumentsOf(body as ts.SignatureDeclaration)[0] === holder
-    ) {
-      return keyOf(declared);
-    }
-    if (!ts.isVariableDeclaration(holder) || holder.initializer === undefined) return undefined;
-    return isOwner(holder.initializer) || isRest(unwrap(holder.initializer)) ? keyOf(declared) : undefined;
-  };
-  /**
-   * A rest copy of the owner: the parameter's, or a local's — `const { ...all } = self`. Its members
-   * are read as the owner's are (eighth review: a local copy's hook field was not seen).
-   */
-  const isRest = (expression: ts.Expression): boolean => {
-    if (owner.isRest(expression)) return true;
-    if (!ts.isIdentifier(expression)) return false;
-    const declared = resolve(expression)?.declarations?.[0];
-    if (declared === undefined || !ts.isBindingElement(declared) || declared.dotDotDotToken === undefined) return false;
-    const holder = declared.parent.parent;
-    return ts.isVariableDeclaration(holder) && holder.initializer !== undefined && isOwner(holder.initializer);
-  };
-  /** The owner's props: `this.props`, `self["props"]`, a destructured `props`, or an alias of one. */
-  const isProps = (expression: ts.Expression): boolean => {
-    const at = aliased(expression);
-    const access = memberAccess(at);
-    if (access !== undefined) return access.name === "props" && (isOwner(access.on) || isRest(access.on));
-    if (!ts.isIdentifier(at)) return false;
-    return memberOf(at) === "props";
-  };
-
-  /**
-   * What a destructure of the owner, or of its props, reads AT THE DESTRUCTURE, used or not — in the
-   * parameter or in a local. Measured in core: `({ tick: _unused })` and `({ props: { page } })` ran
-   * again when that state or prop moved; `({ props: _p })` did not, because `props` itself is no
-   * signal; a rest copy of the owner ran again on every `@state` it copies, and one of the props on
-   * none (review of fix/trial-findings-4, item 3). A getter runs when it is taken. A binding the
-   * value is made of is not "beside" it.
-   *
-   * `path` names a local's read as written — `self.props.page`; a parameter's is its binding's name.
-   */
-  const readByPattern = (
-    pattern: ts.ObjectBindingPattern,
-    ofProps: boolean,
-    path: string | undefined,
-  ): string | undefined => {
-    const named = new Set<string>();
-    for (const element of pattern.elements) {
-      if (element.dotDotDotToken !== undefined) continue;
-      const key = keyOf(element);
-      if (key === undefined) continue;
-      named.add(key);
-      const label = path !== undefined ? `${path}.${key}` : ts.isIdentifier(element.name) ? element.name.text : key;
-      // A hook field taken is the hook's reference, not a signal: what is read through it is asked
-      // where the binding is used (sixth review). A helper's body is not read, so there it counts.
-      const reads = ofProps || states.has(key) || computes.has(key) || followInto(key, false) !== undefined;
-      if (reads) {
-        if (!usedIn(excluded, element, resolve)) return label;
-        continue;
-      }
-      if (key === "props" && ts.isObjectBindingPattern(element.name)) {
-        const inner = readByPattern(element.name, true, path === undefined ? undefined : `${path}.props`);
-        if (inner !== undefined) return inner;
-      }
-    }
-    // Only `@state` for the owner's copy: an own field. A field holding a hook is copied as the
-    // reference, and a `@compute` is a getter on the prototype, which a copy of own members never
-    // calls — measured, the copy's own keys were `props`, the `@state` fields and the hook fields. A
-    // state the value is made of through the copy — `conf: ["todo", all.tick]` — is not beside it.
-    const rest = pattern.elements.find((one) => one.dotDotDotToken !== undefined);
-    if (rest !== undefined && !ofProps) {
-      const inTheValue = readsThrough(excluded, rest, resolve);
-      if ([...states].some((member) => !named.has(member) && !inTheValue.has(member))) {
-        return `...${rest.name.getText()}`;
-      }
-    }
-    return undefined;
-  };
-
-  /**
-   * The owner or its props handed whole to a function, as an argument: counted as a read, and refused
-   * by `owner-handed-on-in-hook-props`, whatever the function is. What a function does with an object
-   * it was given is in its body, and twelve review rounds of reading bodies, then signatures, then which
-   * functions can be trusted not to be replaced, did not converge (thirteenth review: the rule narrowed
-   * to this). The values it needs are handed over instead — `labelOf(self.tick)`.
-   */
-  const handOn = (at: ts.CallExpression | ts.NewExpression, as: "owner" | "props"): boolean => {
-    refused?.(at, as);
     return true;
   };
-  /**
-   * Whether a member called straight off the owner is one the walk follows: the nearest instance
-   * declaration — static members are the class's, a setter is not what is read — is a method with a
-   * body or a field holding an arrow or function expression. A field holding anything else, a getter
-   * handing back a function, an abstract or `declare`d member, or one no class here declares runs code
-   * out of sight (thirteenth review).
-   */
-  const followable = (name: string): boolean => {
-    const named = declaring
-      .map((one) =>
-        one.members.filter(
-          (member) =>
-            memberName(member) === name &&
-            !ts.isSetAccessorDeclaration(member) &&
-            !(
-              ts.canHaveModifiers(member) &&
-              ts.getModifiers(member)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)
-            ),
-        ),
-      )
-      .find((members) => members.length > 0);
-    return (
-      named?.some((member) => {
-        if (ts.isMethodDeclaration(member)) return member.body !== undefined;
-        if (!ts.isPropertyDeclaration(member) || member.initializer === undefined) return false;
-        const value = unwrap(member.initializer);
-        return ts.isArrowFunction(value) || ts.isFunctionExpression(value);
-      }) === true
-    );
+  /** `this`, or a name the parameter binds, read here. */
+  const isOwnerUse = (node: ts.Node): boolean =>
+    (node.kind === ts.SyntaxKind.ThisKeyword && isOwnThis(node)) ||
+    (ts.isIdentifier(node) &&
+      isLocalRead(node) &&
+      (resolve(node)?.declarations?.some((one) => bound.has(one)) ?? false));
+  const usesOwner = (node: ts.Node): boolean => {
+    let uses = false;
+    (function look(at: ts.Node): void {
+      if (uses) return;
+      if (isOwnerUse(at)) uses = true;
+      else ts.forEachChild(at, look);
+    })(node);
+    return uses;
   };
 
-  /** The object literals the callback hands back — its bag. A followed body has none. */
-  const bags = followed === undefined ? returnedObjects(body, resolve) : [];
+  /** The object literals the callback hands back — its bag. */
+  const bags = returnedObjects(body, resolve);
   /** Whether the code at a node runs while the callback does — see `functionRuns`. */
   const codeRuns = (node: ts.Node): boolean => {
     const around = enclosingFunction(node);
-    // After an `await` that always runs first, nothing has run yet: a hoisted function called there is
-    // not run by the callback (thirteenth review: it was, and reported correct code).
-    if (around !== undefined && node.pos >= (waitedFrom.get(around) ?? Number.POSITIVE_INFINITY)) return false;
     return around === undefined || around === body || !ts.isFunctionLike(around) ? true : functionRuns(around);
   };
   const deciding = new Map<ts.Node, boolean>();
   /**
    * Whether a function written in the callback runs while it does. A closed list, not a model of the
-   * program (seven review rounds of modelling did not converge): it does NOT run when it is a value in
-   * the bag — however deep, in an object, an array or the markup, and through `Object.keys` — or when
-   * every use of the local that holds it does not run it; it DOES run everywhere else, called or not.
+   * program: it does NOT run when it is a value in the bag — however deep, in an object, an array or
+   * the markup, and through `Object.keys` — or when every use of the local that holds it does not run
+   * it; it DOES run everywhere else, called or not. A getter written in the bag runs when the bag is
+   * read, and what it calls runs with it.
    */
   const functionRuns = (fn: ts.Node): boolean => {
     const known = deciding.get(fn);
     if (known !== undefined) return known;
     deciding.set(fn, true);
-    // A getter written in the bag runs when the bag is read, and what it calls runs with it (tenth review).
     if (ts.isGetAccessorDeclaration(fn) && ts.isObjectLiteralExpression(fn.parent)) return true;
     const named = ts.isFunctionDeclaration(fn) ? fn : undefined;
     const runs =
@@ -393,7 +182,7 @@ export function reactiveReadIn(
     if (ts.isVoidExpression(around) || ts.isExpressionStatement(around) || isComparison(around, at)) return false;
     if (inBag(at, bags, resolve)) return false;
     // Held by a local — itself, or inside an object or an array it holds: it runs when a use of the
-    // local runs it. `const opts = { run }` put in the bag does not (tenth review).
+    // local runs it. `const opts = { run }` put in the bag does not.
     const root = heldIn(at);
     const holder = root.parent;
     if (ts.isVariableDeclaration(holder) && holder.initializer === root && ts.isIdentifier(holder.name) && depth < 20) {
@@ -402,266 +191,148 @@ export function reactiveReadIn(
     }
     return codeRuns(at);
   };
-  /**
-   * The owner, or its props, used whole: the closed list of what a callback may do with one. A member
-   * read off it by name, a destructure by name or a `const` alias of it, a spread into an object or
-   * markup, `===` and `!==`, and `void` are read where they are; a value in the bag, at any depth, is
-   * the hook's to read later. Anything else is counted, and refused: handed to any function (`handOn`),
-   * `self ?? x`, `[self]`, `[...self]` (which runs its iterator), `self == x` (which runs `toString`),
-   * `({ tick } = self)`, `return self` (seventh review: the positions this did not list were found one
-   * by one; thirteenth: the list narrowed to what runs none of the owner's code).
-   */
-  const ownerUse = (node: ts.Node, as: "owner" | "props"): string | undefined => {
-    const { outer, parent } = outerOf(node);
-    if (
-      (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
-      parent.expression === outer
-    ) {
-      if (as === "props") return ts.isIdentifier(node) ? node.text : parent.getText();
-      // A key only known at run time may read any `@state` or run any getter (eighth review).
-      if (ts.isElementAccessExpression(parent) && isDynamicKey(parent)) {
-        refused?.(parent, as);
-        return parent.getText();
-      }
-      return undefined;
-    }
-    // A destructure names what it reads, unless a key is only known at run time; an alias is a `const`.
-    if (ts.isVariableDeclaration(parent) && parent.initializer === outer) {
-      const allowed = ts.isObjectBindingPattern(parent.name)
-        ? !hasDynamicKey(parent.name)
-        : ts.isIdentifier(parent.name) && isConst(parent);
-      if (allowed) return undefined;
-    }
-    // A spread into the bag, an object or markup alike (twelfth review), copies every `@state` — a read.
-    // Anywhere else the copy carries the hook fields on, out of sight: refused (ninth review). A copy of
-    // the props holds values only. An array or argument spread runs an iterator, and falls through.
-    if (ts.isSpreadAssignment(parent) || ts.isJsxSpreadAttribute(parent)) {
-      if (as === "props") return undefined;
-      if (inBag(parent.parent, bags, resolve, false)) return states.size > 0 ? node.getText() : undefined;
-      const where = expressionAround(parent, bags);
-      refused?.(where, as);
-      return brief(where);
-    }
-    if (ts.isVoidExpression(parent) || isComparison(parent, outer, true)) return undefined;
-    // An array or argument spread runs the owner's iterator, in the bag as anywhere (thirteenth review).
-    if (ts.isSpreadElement(parent)) {
-      const where = expressionAround(parent, bags);
-      refused?.(where, as);
-      return brief(where);
-    }
-    // A value in the bag is handed to the hook, which reads through it later, as a context does with
-    // `form: this` — the callback reads nothing (the gate: `@ramonda/form`'s provider).
-    if (inBag(outer, bags, resolve, false)) return undefined;
-    if (
-      (ts.isCallExpression(parent) || ts.isNewExpression(parent)) &&
-      parent.arguments?.includes(outer as ts.Expression)
-    ) {
-      return handOn(parent, as) ? shorten(parent) : undefined;
-    }
-    const where = expressionAround(parent, bags);
-    refused?.(where, as);
-    return brief(where);
-  };
 
+  const declaring = [cls, ...heritage(cls, resolve)];
   /**
-   * A call through the owner to a function the walk cannot follow. A closed list: a member called
-   * straight off the owner, or a name a destructure took off it, is followed only when `followable`;
-   * further down a chain only the language's own members run nothing of ours — not `.call`, `.apply` or
-   * `.bind`, which run what they are read off, whatever `this` they pass; a chain through the props, or
-   * through a hook, is a read already. Anything else — `self.tools.run()`, `t.run()` after `const t =
-   * self.tools`, `self.label()` holding another function, `self.run.call(null)` — runs code out of
-   * sight (eleventh to thirteenth reviews).
+   * Whether a member read off the owner is handed to the hook as it is — a value in the props, not
+   * called, nothing read off it — and the nearest instance declaration of it is a method or a plain
+   * field: `onSubmit: this.save`, `key: this.key`. Reading one runs no code and reads no signal, and
+   * the hook gets it to call or read later. A `@state`, a `@compute`, a getter, a hook, or a member
+   * no class here declares counts (the gate: the form docs hand a method over this way).
    */
-  const callsOutOfSight = (call: ts.CallExpression): boolean => {
-    const callee = unwrap(call.expression);
-    if (ts.isIdentifier(callee)) {
-      const member = memberOf(callee);
-      return member !== undefined && member !== "props" && !followable(member);
-    }
-    if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
-    const on = unwrap(callee.expression);
-    const access = memberAccess(callee);
-    if (isOwner(on) || isRest(on)) return access !== undefined && access.name !== "props" && !followable(access.name);
-    const declared = ts.isPropertyAccessExpression(callee) ? (resolve(callee.name)?.declarations ?? []) : [];
+  const handedAsIs = (use: ts.Node): boolean => {
+    const { outer, parent } = outerOf(use);
+    if (!ts.isPropertyAccessExpression(parent) || parent.expression !== outer) return false;
+    const read = outerOf(parent);
     if (
-      ts.isPropertyAccessExpression(callee) &&
-      isLibraryMember(callee.name, resolve) &&
-      !["call", "apply", "bind"].includes(callee.name.text)
+      ((ts.isPropertyAccessExpression(read.parent) || ts.isElementAccessExpression(read.parent)) &&
+        read.parent.expression === read.outer) ||
+      (ts.isCallExpression(read.parent) && read.parent.expression === read.outer) ||
+      !inBag(read.outer, bags, resolve, false)
     ) {
       return false;
     }
-    // Down the chain to its root, remembering the member taken straight off it.
-    let at: ts.Expression = on;
-    let first: string | undefined;
-    let rooted = false;
-    for (let hop = 0; hop < 50; hop++) {
-      at = unwrap(at);
-      if (isOwner(at) || isRest(at)) break;
-      if (ts.isIdentifier(at)) {
-        // A name a destructure of the owner took is that member; a `const` stands for what it holds.
-        const member = memberOf(at);
-        if (member !== undefined) {
-          first = member;
-          rooted = true;
-          break;
-        }
-        const held = aliased(at);
-        if (held === at) return false;
-        at = held;
-        continue;
-      }
-      if (ts.isCallExpression(at) || ts.isNonNullExpression(at)) {
-        at = at.expression;
-        continue;
-      }
-      const access = memberAccess(at);
-      if (access === undefined && !ts.isElementAccessExpression(at)) return false;
-      first = access?.name;
-      at = (at as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression;
-    }
-    if (!rooted && !(isOwner(at) || isRest(at))) return false;
-    if (first === "props") return false;
-    // A hook's member is the hook's, and the hook field is a read already.
-    if (first !== undefined && reactive.has(first) && !states.has(first) && !computes.has(first)) return false;
-    // Data typed `any` in a `@state` or `@compute`: nothing says code runs (thirteenth review).
-    if (declared.length === 0 && first !== undefined && (states.has(first) || computes.has(first))) return false;
-    return true;
+    const name = parent.name.text;
+    const named = declaring
+      .map((one) =>
+        one.members.filter(
+          (member) =>
+            memberName(member) === name &&
+            !(
+              ts.canHaveModifiers(member) &&
+              ts.getModifiers(member)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)
+            ),
+        ),
+      )
+      .find((members) => members.length > 0);
+    if (named === undefined) return false;
+    return named.every(
+      (member) =>
+        (ts.isMethodDeclaration(member) && !hasDecorator(member, "compute", resolve)) ||
+        (ts.isPropertyDeclaration(member) &&
+          !hasDecorator(member, "state", resolve) &&
+          !(
+            member.initializer !== undefined &&
+            ts.isCallExpression(member.initializer) &&
+            isThisUse(member.initializer)
+          )),
+    );
   };
 
   let found: string | undefined;
   (function look(node: ts.Node): void {
-    // Collecting what is refused walks everything; answering stops at the first read.
-    if (found !== undefined && refused === undefined) return;
-    // An `async` function walked — an own method, or one written in the callback — runs only up to an
-    // `await` that is a statement of its body: the one place an `await` always runs first. Any other
-    // `await` may not, and the walk goes on.
-    const around = enclosingFunction(node);
-    // A function DECLARED after it is hoisted, and runs where it is called: asked as any function is.
-    if (around !== undefined && waited.has(around) && !ts.isFunctionDeclaration(node)) return;
-    if (around !== undefined && waitsHere(node, around)) {
-      look(ts.isAwaitExpression(node) ? node.expression : (node as ts.ForOfStatement).expression);
-      waited.add(around);
-      waitedFrom.set(around, node.end);
-      return;
-    }
-    // A read INSIDE the value is what the value is made of: `key: ["todo", self.props.id]` differs
-    // whenever `id` does, which is the point of it. Only a read elsewhere can run the callback again
-    // and rebuild the value with nothing in it changed.
+    if (found !== undefined) return;
+    // A use INSIDE the value is what the value is made of: `key: ["todo", self.props.id]` differs
+    // whenever `id` does, which is the point of it.
     if (excluded.includes(node)) return;
-    // A function that does not run while the callback does — see `functionRuns` — reads nothing here;
-    // a method's computed key is read all the same, while the bag is built.
+    // A function that does not run while the callback does uses nothing here; a method's computed key
+    // is read all the same, while the bag is built.
     if (node !== body && isFunctionNode(node) && !functionRuns(node)) {
       const key = computedKeyOf(node);
       if (key !== undefined) look(key);
       return;
     }
-    // A default belongs to its binding: `{ page = self.tick }` with the value made of `page` is made
-    // of the default too.
+    // A default belongs to its binding: `{ page = self.tick }` with the value made of `page` is made of
+    // the default too.
     if (ts.isBindingElement(node) && node.initializer !== undefined && usedIn(excluded, node, resolve)) return;
-    // A local destructure of the owner or of its props reads what it names, here. Collecting what is
-    // refused, the walk goes on into its defaults and computed keys (eleventh review).
-    if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer !== undefined) {
-      const source = unwrap(node.initializer);
-      // A key only known at run time, at any depth, hides what is read: refused (ninth review: a signal
-      // named beside it ended the walk before the refusal was reached).
-      if ((isOwner(source) || isRest(source) || isProps(source)) && hasDynamicKey(node.name)) {
-        if (isOwner(source) || isRest(source)) refused?.(node, "owner");
-        found = brief(node);
-        if (refused === undefined) return;
-      } else {
-        const read =
-          isOwner(source) || isRest(source)
-            ? readByPattern(node.name, false, source.getText())
-            : isProps(source)
-              ? readByPattern(node.name, true, source.getText())
-              : undefined;
-        if (read !== undefined) {
-          found = read;
-          if (refused === undefined) return;
-        }
+    // The parameter destructured reads what it names at the call: a name the value is not made of — a
+    // rest copy reads every field, whatever the value takes from it.
+    if (ts.isBindingElement(node) && bound.has(node) && ts.isIdentifier(node.name)) {
+      if (node.dotDotDotToken !== undefined) {
+        found = `...${node.name.text}`;
+        return;
+      }
+      if (!usedIn(excluded, node, resolve)) {
+        found = node.name.text;
+        return;
       }
     }
-    // The props, and the owner, used whole — see `ownerUse`.
+    // A local destructure of something the owner reaches, the value made of one of its names: the names
+    // taken beside it are read here too — `const { id, page } = self.props` with a key made of `id`.
     if (
-      isProps(node as ts.Expression) &&
-      (ts.isIdentifier(node) ? isLocalRead(node) : memberAccess(node) !== undefined)
+      ts.isVariableDeclaration(node) &&
+      !ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
+      excluded.includes(node.initializer) &&
+      usesOwner(node.initializer)
     ) {
-      const read = ownerUse(node, "props");
-      if (read !== undefined) found = read;
+      const beside = leavesOf(node.name).find(
+        (one) => one.dotDotDotToken !== undefined || !usedIn(excluded, one, resolve),
+      );
+      if (beside !== undefined) {
+        found = beside.name.getText();
+        return;
+      }
+    }
+    if (isOwnerUse(node)) {
+      if (!handedAsIs(node)) found = useAt(node);
       return;
-    }
-    if (
-      (node.kind === ts.SyntaxKind.ThisKeyword || (ts.isIdentifier(node) && isLocalRead(node))) &&
-      (isOwner(node as ts.Expression) || isRest(node as ts.Expression))
-    ) {
-      const read = ownerUse(node, "owner");
-      if (read !== undefined) {
-        found = read;
-        return;
-      }
-    }
-    // A name a destructure of the owner took: a signal was read where it was taken — `readByPattern`
-    // asks that once, so a later use of it reads nothing more (fourth review). A field it took runs
-    // when called.
-    if (ts.isIdentifier(node) && isLocalRead(node)) {
-      const member = memberOf(node);
-      // A hook field it took is read where it is USED — and not inside a function handed over.
-      if (member !== undefined && reactive.has(member) && !states.has(member) && !computes.has(member)) {
-        found = node.text;
-        return;
-      }
-      const call = member === undefined ? undefined : callOf(node);
-      if (member !== undefined && call !== undefined && followInto(member, true, true) !== undefined) {
-        found = call.getText();
-        return;
-      }
-    }
-    // A function the walk cannot follow, called through the owner — see `callsOutOfSight`. Counted as a
-    // read, and refused; its arguments are walked as any are.
-    if (ts.isCallExpression(node) && callsOutOfSight(node)) {
-      refused?.(node, "owner");
-      found = node.getText();
-      if (refused === undefined) return;
-    }
-    // A member through the owner, an alias of it or the parameter's rest copy — `.x`, `.#x`, `["x"]`.
-    // A signal is read; a method called or a getter read is followed into, but not as an
-    // assignment's target, which runs the setter. Named as written, a call with its arguments.
-    const access = memberAccess(node);
-    const viaOwner = access !== undefined && isOwner(access.on);
-    if (access !== undefined && (viaOwner || isRest(access.on))) {
-      if (reactive.has(access.name)) {
-        found = node.getText();
-        return;
-      }
-      if (!isAssignedTo(node)) {
-        const call = callOf(node);
-        // `.call(x)`, `.apply(x)` and `.bind(x)()` make `x` the method's `this`: unless `x` is the owner,
-        // only a field — an arrow, which keeps its own — still reads through the owner.
-        const rebound = thisArgOf(node);
-        const keepsOwner = rebound === undefined || (rebound !== null && isOwner(rebound));
-        if (followInto(access.name, call !== undefined, !viaOwner || !keepsOwner) !== undefined) {
-          found = (call ?? node).getText();
-          return;
-        }
-      }
     }
     ts.forEachChild(node, look);
   })(body);
-  // The parameter destructured with a key only known at run time, at any depth: refused, whatever else
-  // the walk found (ninth review).
-  const parameter = followed === undefined && ts.isFunctionLike(body) ? argumentsOf(body)[0] : undefined;
-  if (parameter !== undefined && ts.isObjectBindingPattern(parameter.name) && hasDynamicKey(parameter.name)) {
-    refused?.(parameter, "owner");
-    return found ?? brief(parameter);
-  }
-  if (found !== undefined) return found;
+  return found;
+}
 
-  // The parameter destructured reads what it names AT THE CALL — see `readByPattern`. Asked last, so
-  // a read written out still names itself.
-  if (parameter !== undefined && ts.isObjectBindingPattern(parameter.name)) {
-    return readByPattern(parameter.name, false, undefined);
+/** The names a destructure takes, at any depth. */
+function leavesOf(pattern: ts.BindingPattern): ts.BindingElement[] {
+  return pattern.elements.flatMap((element) => {
+    if (ts.isOmittedExpression(element)) return [];
+    return ts.isIdentifier(element.name) ? [element] : leavesOf(element.name);
+  });
+}
+
+/**
+ * A use of the owner as a reader would name it: the member read off it — down to the prop, under
+ * `props` — and the call, when it is called; the call it is handed to; or the owner itself.
+ */
+function useAt(node: ts.Node): string {
+  let at = node;
+  const step = (): boolean => {
+    const { outer, parent } = outerOf(at);
+    if (
+      (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+      parent.expression === outer
+    ) {
+      at = parent;
+      return true;
+    }
+    return false;
+  };
+  if (step()) {
+    const name = ts.isPropertyAccessExpression(at) ? at.name.text : undefined;
+    if (name === "props") step();
+    const { outer, parent } = outerOf(at);
+    if (ts.isCallExpression(parent) && parent.expression === outer) at = parent;
+  } else {
+    const { outer, parent } = outerOf(node);
+    if (
+      (ts.isCallExpression(parent) || ts.isNewExpression(parent)) &&
+      parent.arguments?.includes(outer as ts.Expression)
+    ) {
+      at = parent;
+    }
   }
-  return undefined;
+  return shorten(at as ts.Expression);
 }
 
 /** The props bag a callback hands back, when it hands back one this can read. */
@@ -708,7 +379,7 @@ export const freshObjectInHookProps = {
   report: {
     severity: "error",
     reportedWhen:
-      "a hook — a context Provider above all — is handed an object or array built inside its props callback, where the callback also reads something reactive, so the value is rebuilt and every consumer of that key wakes with contents that did not change",
+      "a hook — a context Provider above all — is handed an object or array built inside its props callback, where the callback also uses its owner or its props — any use, as any may read something reactive — so the value is rebuilt and every consumer of that key wakes with contents that did not change",
     alsoReportedAs: "RMD022",
     heading: (found) => `${found.length} hook prop(s) rebuilt when the callback runs again:`,
     lines: (issue) => [
@@ -723,7 +394,9 @@ export const freshObjectInHookProps = {
       "consumer reading one key rendered four times over three changes to a DIFFERENT key.\n\n" +
       "The callback itself is not the problem — it is cached on the signals it reads, and one that\n" +
       "reads none is called once at mount, so a literal inside it keeps one identity forever. This\n" +
-      "is reported only where the callback also reads something that can make it run again.\n\n" +
+      "is reported where the callback also uses its owner or its props: any use counts, because\n" +
+      "which ones reach a signal is not something a checker can settle. One that only computes with\n" +
+      "a plain field is reported too, and the same fix answers it.\n\n" +
       "The fix is on the HOOK, which is the thing that knows whether a prop is a value or an\n" +
       'identity: `@StableProps("conf")`. The framework then hands back the identity it already had\n' +
       "while the contents match, and consumers stay asleep.\n\n" +
@@ -808,10 +481,17 @@ export const freshObjectInHookProps = {
               ) {
                 followed.add(declared);
                 if (!madeOf.includes(part.value)) madeOf.push(part.value);
-                // A default is what the binding is when the source has none.
-                if (ts.isBindingElement(declared) && declared.initializer !== undefined) {
-                  if (!madeOf.includes(declared.initializer)) madeOf.push(declared.initializer);
-                }
+              }
+              // A default is what the binding is when the source has none — in the parameter's
+              // destructure too, which has no source here.
+              if (
+                declared !== undefined &&
+                ts.isBindingElement(declared) &&
+                declared.initializer !== undefined &&
+                inCallback(declared) &&
+                !madeOf.includes(declared.initializer)
+              ) {
+                madeOf.push(declared.initializer);
               }
             }
             ts.forEachChild(node, locals);
@@ -918,26 +598,6 @@ function usedIn(nodes: readonly ts.Node[], binding: ts.BindingElement, resolve: 
   return used;
 }
 
-/** The members read off this rest copy inside these nodes: `all.tick` in `conf: ["todo", all.tick]`. */
-function readsThrough(
-  nodes: readonly ts.Node[],
-  rest: ts.BindingElement,
-  resolve: RuleContext["resolve"],
-): Set<string> {
-  const read = new Set<string>();
-  for (const node of nodes) {
-    (function look(at: ts.Node): void {
-      // `.x` and `["x"]` alike (tenth review).
-      const access = memberAccess(at);
-      if (access !== undefined && ts.isIdentifier(access.on) && resolve(access.on)?.declarations?.includes(rest)) {
-        read.add(access.name);
-      }
-      ts.forEachChild(at, look);
-    })(node);
-  }
-  return read;
-}
-
 /** The parent past any parentheses, casts and `!` — what the expression is really handed to. */
 function outerOf(node: ts.Node): { outer: ts.Node; parent: ts.Node } {
   let outer = node;
@@ -952,9 +612,6 @@ function outerOf(node: ts.Node): { outer: ts.Node; parent: ts.Node } {
   }
   return { outer, parent: outer.parent };
 }
-
-/** What each walk found, by the set of what it walked — see `remember`. */
-const answersOf = new WeakMap<Set<ts.Node | string>, Map<ts.Node | string, string | undefined>>();
 
 /** The nearest function around a node. */
 function enclosingFunction(node: ts.Node): ts.Node | undefined {
@@ -1048,25 +705,6 @@ function heldIn(node: ts.Node): ts.Node {
 /** Whether a declaration is a `const`. */
 function isConst(declaration: ts.VariableDeclaration): boolean {
   return ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
-}
-
-/** Whether a destructure takes a key only known at run time, at any depth: `{ [k]: v }`, `{ props: { [k]: v } }`. */
-function hasDynamicKey(pattern: ts.BindingPattern): boolean {
-  return pattern.elements.some((element) => {
-    if (ts.isOmittedExpression(element)) return false;
-    if (ts.isObjectBindingPattern(pattern) && element.dotDotDotToken === undefined && keyOf(element) === undefined) {
-      return true;
-    }
-    return ts.isObjectBindingPattern(element.name) || ts.isArrayBindingPattern(element.name)
-      ? hasDynamicKey(element.name)
-      : false;
-  });
-}
-
-/** Whether an element access's key is only known at run time: `self[k]`, not `self["tick"]`. */
-function isDynamicKey(access: ts.ElementAccessExpression): boolean {
-  const key = unwrap(access.argumentExpression);
-  return !(ts.isStringLiteralLike(key) || ts.isNumericLiteral(key));
 }
 
 /** The object literals a callback hands back: what it returns, or its concise body. */
@@ -1199,97 +837,17 @@ function readsKeysOnly(call: ts.CallExpression | ts.NewExpression, resolve: Rule
 }
 
 /** Whether `at` is an operand of `===`, `!==`, `==` or `!=`. */
-function isComparison(around: ts.Node, at: ts.Node, strictOnly = false): boolean {
+function isComparison(around: ts.Node, at: ts.Node): boolean {
   return (
     ts.isBinaryExpression(around) &&
     (around.left === at || around.right === at) &&
     [
       ts.SyntaxKind.EqualsEqualsEqualsToken,
       ts.SyntaxKind.ExclamationEqualsEqualsToken,
-      ...(strictOnly ? [] : [ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]),
+      ts.SyntaxKind.EqualsEqualsToken,
+      ts.SyntaxKind.ExclamationEqualsToken,
     ].includes(around.operatorToken.kind)
   );
-}
-
-/**
- * Whether an `await` — or a `for await` — always runs when the function does: a statement of its body
- * (`await x;`, `const v = await x;`, `return await x;`). A closed list; an `await` anywhere else may
- * not run, or — in a `try` — a `catch` or `finally` after it may run first.
- */
-function waitsHere(node: ts.Node, fn: ts.Node): boolean {
-  if (!ts.isFunctionLike(fn) || !("body" in fn) || fn.body === undefined || !ts.isBlock(fn.body)) return false;
-  let statement: ts.Node;
-  if (ts.isForOfStatement(node) && node.awaitModifier !== undefined) statement = node;
-  else if (ts.isAwaitExpression(node)) {
-    const { outer, parent } = outerOf(node);
-    if (ts.isExpressionStatement(parent) || ts.isReturnStatement(parent)) statement = parent;
-    else if (ts.isVariableDeclaration(parent) && parent.initializer === outer && ts.isIdentifier(parent.name)) {
-      statement = parent.parent.parent;
-    } else return false;
-  } else return false;
-  // Not inside a `try`: its `catch` and `finally` run before the `await` when something before it
-  // throws (tenth review).
-  return statement.parent === fn.body;
-}
-
-/**
- * The whole expression a node sits in — `holds({ o: self })` rather than `o: self` — up to a statement,
- * a declaration, a function, or a key of the bag.
- */
-function expressionAround(node: ts.Node, bags: readonly ts.Node[]): ts.Node {
-  let at = node;
-  for (;;) {
-    const around = at.parent;
-    if (around === undefined || ts.isFunctionLike(around) || bags.includes(around)) return at;
-    // A key of the bag is where the value starts: `n: holds({ o: self })` is named `holds({ o: self })`.
-    if (ts.isPropertyAssignment(around) && bags.includes(around.parent)) return at;
-    const inside =
-      ts.isExpression(around) ||
-      ts.isPropertyAssignment(around) ||
-      ts.isShorthandPropertyAssignment(around) ||
-      ts.isSpreadAssignment(around);
-    if (!inside) return at;
-    at = around;
-  }
-}
-
-/** A node as written, on one line and short — for a report naming where the owner went. */
-export function brief(node: ts.Node): string {
-  const text = node.getText().replace(/\s+/g, " ");
-  return text.length <= 32 ? text : `${text.slice(0, 29)}…`;
-}
-
-/**
- * The `this` a call through `.call`, `.apply` or `.bind()()` gives what this names — `null` when none
- * is passed — or `undefined` for a plain call, where it is the object the member was taken off.
- */
-function thisArgOf(node: ts.Node): ts.Expression | null | undefined {
-  const { outer, parent } = outerOf(node);
-  if (!ts.isPropertyAccessExpression(parent) || parent.expression !== outer) return undefined;
-  const via = parent.name.text;
-  const invoked = parent.parent;
-  if (!ts.isCallExpression(invoked) || invoked.expression !== parent) return undefined;
-  if (via !== "call" && via !== "apply" && via !== "bind") return undefined;
-  return invoked.arguments[0] ?? null;
-}
-
-/**
- * A member named off an expression — `.x`, `.#x`, or `["x"]` with a literal key, in parentheses or a
- * cast too, as `isDynamicKey` reads it (eleventh review) — or `undefined`.
- */
-function memberAccess(node: ts.Node): { name: string; on: ts.Expression } | undefined {
-  if (ts.isPropertyAccessExpression(node)) {
-    return ts.isIdentifier(node.name) || ts.isPrivateIdentifier(node.name)
-      ? { name: node.name.text, on: node.expression }
-      : undefined;
-  }
-  if (ts.isElementAccessExpression(node)) {
-    const key = unwrap(node.argumentExpression);
-    return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)
-      ? { name: key.text, on: node.expression }
-      : undefined;
-  }
-  return undefined;
 }
 
 /**
@@ -1302,44 +860,4 @@ function keyOf(element: ts.BindingElement): string | undefined {
   if (ts.isIdentifier(key) && key === written) return key.text;
   if (ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)) return key.text;
   return undefined;
-}
-
-/**
- * The call that runs what this names: `x()`, `(x)()`, `x.call(…)`, `x.apply(…)`, `x.bind(…)()` — or
- * `undefined` when it is only read.
- */
-function callOf(node: ts.Node): ts.CallExpression | undefined {
-  const { outer, parent } = outerOf(node);
-  if (ts.isCallExpression(parent) && parent.expression === outer) return parent;
-  if (!ts.isPropertyAccessExpression(parent) || parent.expression !== outer) return undefined;
-  const via = parent.name.text;
-  const invoked = parent.parent;
-  if (!ts.isCallExpression(invoked) || invoked.expression !== parent) return undefined;
-  if (via === "call" || via === "apply") return invoked;
-  if (via === "bind" && ts.isCallExpression(invoked.parent) && invoked.parent.expression === invoked) {
-    return invoked.parent;
-  }
-  return undefined;
-}
-
-/** Whether this is written TO by an `=` — plain, or inside a destructuring assignment's target. */
-function isAssignedTo(node: ts.Node): boolean {
-  let at: ts.Node = node;
-  for (;;) {
-    const parent = at.parent;
-    if (
-      ts.isArrayLiteralExpression(parent) ||
-      ts.isParenthesizedExpression(parent) ||
-      ts.isSpreadElement(parent) ||
-      ts.isSpreadAssignment(parent) ||
-      (ts.isPropertyAssignment(parent) && parent.initializer === at) ||
-      ts.isObjectLiteralExpression(parent)
-    ) {
-      at = parent;
-      continue;
-    }
-    return (
-      ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.left === at
-    );
-  }
 }

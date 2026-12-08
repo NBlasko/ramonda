@@ -15,10 +15,10 @@ class Fresh extends Component {
   plain = 0;
   /* REPORTED — `tick`, the owner's, read through the destructured parameter. */
   read = this.use(Plain, ({ tick }: Fresh) => ({ conf: { dense: true }, n: tick }));
-  /* Not reported: the inner `tick` is the arrow's own parameter. The outer one takes the PLAIN field
-     under that name — destructuring the owner's `tick` would itself read it at the call (measured). */
+  /* Not reported: the inner `tick` is the arrow's own parameter. The outer one is what the key is made
+     of — any other name the parameter takes would itself be read at the call (measured). */
   shadowed = this.use(Plain, ({ plain: tick }: Fresh) => ({
-    conf: { dense: true },
+    conf: ["key", tick],
     n: [1, 2].map((tick) => tick).length,
   }));
   /* Not reported: a `function`'s `this` is its own. */
