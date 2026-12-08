@@ -502,8 +502,11 @@ export class ListEngine<T> {
     let keyedRows = 0;
     /** The keys rows wrote for themselves this pass, for the collision check. */
     let yours: Set<unknown> | undefined;
-    /** The elements the list keyed that rows of this pass show, to tell when two rows hand back one — in development. */
-    let written: Set<unknown> | undefined;
+    /**
+     * The elements rows rebuilt this pass handed back already keyed by the list — kept outside the callback — to
+     * tell, once the pass ends, whether two rows show one: in development.
+     */
+    let kept: Set<unknown> | undefined;
 
     /**
      * The same array as last pass, every position holding a scope — an empty row keeps one: a row of it was invalidated
@@ -675,8 +678,6 @@ export class ListEngine<T> {
             }
             rows++;
             if (existing.keyed) keyedRows++;
-            // An element the list keyed, which a row rebuilt below may hand back too: see `written`.
-            else if (__DEV__) (written ??= new Set()).add(existing.vnode);
             out.push(existing.vnode);
             // Clean only when nothing inside it changed either: a row whose own callback read nothing new
             // can still hold a list that did, and claiming it unopened leaves that list as it was.
@@ -731,20 +732,7 @@ export class ListEngine<T> {
           // nothing behaves exactly as it did.
           const keyed = vnode.attributes.key != null && (vnode as ListKeyed)[LIST_KEYED] !== true;
           if (!keyed) {
-            if (__DEV__) {
-              // One element handed back for two rows — one kept outside the callback — carries one key for both,
-              // the last row's, and the DOM match hands every one of them the same node. See RMD002.
-              const already = (written ??= new Set()).size;
-              written.add(vnode);
-              if (written.size === already) {
-                diagnose(
-                  "RMD002",
-                  `${host.name}:one-element`,
-                  `Two rows rendered by ${host.name} hand back one element, and with it one key.`,
-                  { owner: host.name },
-                );
-              }
-            }
+            if (__DEV__ && (vnode as ListKeyed)[LIST_KEYED] === true) (kept ??= new Set()).add(vnode);
             vnode.attributes.key = key;
             (vnode as ListKeyed)[LIST_KEYED] = true;
           } else {
@@ -815,6 +803,26 @@ export class ListEngine<T> {
     // The last row built, and the last that threw: held past the pass, they would keep their items alive.
     this.lastScope = undefined;
     this.thrown = undefined;
+
+    // One element handed back for two rows — one kept outside the callback — carries one key for both, the last
+    // row's, and the DOM match hands every one of them the same node. Only an element a row was handed back
+    // already keyed can be: the walk is paid for those passes alone. See RMD002.
+    if (__DEV__ && kept !== undefined) {
+      const shown = new Set<unknown>();
+      for (const vnode of out) {
+        if (!kept.has(vnode)) continue;
+        if (shown.has(vnode)) {
+          diagnose(
+            "RMD002",
+            `${host.name}:one-element`,
+            `Two rows rendered by ${host.name} hand back one element, and with it one key.`,
+            { owner: host.name },
+          );
+          break;
+        }
+        shown.add(vnode);
+      }
+    }
 
     // Every row, or none of it counts — see the note on `keyedRows`.
     this.wasKeyed = rows > 0 && keyedRows === rows;

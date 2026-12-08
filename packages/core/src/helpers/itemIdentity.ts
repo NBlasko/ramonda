@@ -116,6 +116,16 @@ export function stampIdentity(item: unknown, id: string): void {
 }
 
 /**
+ * Writes an identity the app named — `merge()` carries it from the app's key — onto an item: given, whatever a
+ * pairing guessed for the item before. `stampIdentity` alone writes onto items that carry none, which no pairing
+ * guessed, and pays nothing for this.
+ */
+export function giveIdentity(item: unknown, id: string): void {
+  if (item !== null && typeof item === "object") stores().guessed.delete(item);
+  stampIdentity(item, id);
+}
+
+/**
  * Carries identity from the array a list is showing to the array replacing it.
  *
  * This is the piece that makes "the same row, changed" expressible at all. A

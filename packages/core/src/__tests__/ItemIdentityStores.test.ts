@@ -41,3 +41,23 @@ test("a copy of core finds a store the copy that made the stores did not keep", 
     shared[STORES] = before;
   }
 });
+
+test("an object a pairing guessed, given an identity by merge(), counts it as given", async () => {
+  const { carryIdentity, givenIdentityOf, stampIdentity } = await import("../helpers/itemIdentity");
+  const { merge } = await import("../base/merge");
+  class Row {
+    constructor(
+      readonly id: number,
+      readonly title: string,
+    ) {}
+  }
+  const shown = new Row(1, "a");
+  stampIdentity(shown, "f-shown");
+  const fetched = new Row(1, "a");
+  carryIdentity([shown], [fetched], () => "f-shown");
+  expect(givenIdentityOf(fetched)).toBe(undefined);
+  const previous = [{ id: 1, title: "old" }];
+  stampIdentity(previous[0], "f-app");
+  const [merged] = merge(previous, [fetched], (row) => (row as { id: number }).id) as unknown[];
+  expect({ same: merged === fetched, given: givenIdentityOf(merged) }).toEqual({ same: true, given: "f-app" });
+});

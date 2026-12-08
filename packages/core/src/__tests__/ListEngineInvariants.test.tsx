@@ -2214,3 +2214,28 @@ describe("a callback whose rebuilt row hands back the element a clean row shows"
     expect(records).toContain("RMD002");
   });
 });
+
+describe("a pass that rebuilds a row and hands back no element a list keyed", () => {
+  test("walks no row for the one-element check", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const moved = new State(0);
+    const builder = (item: Item) => {
+      if (item.id === 2) moved.get();
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, title: String(i + 1) }));
+    engine.build({ each, builder }, host, undefined);
+    moved.set(1);
+    const has = vi.spyOn(Set.prototype, "has");
+    const add = vi.spyOn(Set.prototype, "add");
+    try {
+      engine.build({ each, builder }, host, undefined);
+      // A Set is touched only by what the pass needs for its one rebuilt row, never once a row.
+      expect(has.mock.calls.length + add.mock.calls.length).toBeLessThan(10);
+    } finally {
+      has.mockRestore();
+      add.mockRestore();
+    }
+  });
+});
