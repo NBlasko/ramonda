@@ -1,6 +1,7 @@
 import { Component, Hook, StableProps, bootstrap, compute, createContext, state } from "@ramonda/core";
 
 import { InstalledHook } from "./installed";
+import { readsTickElsewhere } from "./helpers";
 
 const [BaseProvider, Consumer] = createContext({ conf: { dense: false }, n: 0 });
 
@@ -422,8 +423,8 @@ class CodeReviewEdges extends Component<{ id: string; page: number }> {
     return { conf: ["todo", _t], n: 0 };
   });
 
-  // 10 — REPORTED: `props` handed to a function is read by it, as far as anything here can see — the
-  //      function may read any prop (third review: `readsPage(self.props)` was missed).
+  // 10 — REPORTED: `props` handed whole to a parameter that takes them whole — what it reads is not in
+  //      its signature, so it is counted, and refused by `owner-handed-on-in-hook-props`.
   r11 = this.use(Plain, ({ props }: CodeReviewEdges) => ({ conf: { dense: true }, n: holds(props) }));
 
   // REPORTED — a destructure off the parameter's `props` reads the prop it names.
@@ -489,7 +490,7 @@ class SecondReview extends Component<{ id: string; page: number; filter: { kind:
   // s5 — REPORTED: a getter runs on the read, whether or not what it hands back is then called.
   s5 = this.use(Plain, () => ({ conf: { dense: true }, n: this.fnGetter() }));
 
-  // s6 — REPORTED: `self.props` handed to a function, as `({ props })` handed to one is.
+  // s6 — REPORTED: `self.props` handed whole, as `({ props })` is.
   s6 = this.use(Plain, (self: SecondReview) => ({ conf: { dense: true }, n: holds(self.props) }));
 
   // s7 — REPORTED: a local destructure of the owner reads what it names.
@@ -546,7 +547,7 @@ class ThirdReview extends Component<{ id: string; page: number }> {
   }
 
   // ── 1: props or the owner reached by an alias, or handed to a function ──
-  // REPORTED — the function reads what it is handed; nothing here can see it does not.
+  // REPORTED — handed whole to a parameter that takes them whole: counted, and refused.
   t1 = this.use(Plain, (self: ThirdReview) => ({ conf: { dense: true }, n: readsPage(self.props) }));
   // REPORTED — an alias of the props.
   t2 = this.use(Plain, (self: ThirdReview) => {
@@ -631,7 +632,8 @@ class ThirdReview extends Component<{ id: string; page: number }> {
   });
 
   // ── 1, for the owner: handed to a function, or spread ──
-  // REPORTED — the function reads what it is handed: the parameter, `this`, and a spread copy.
+  // REPORTED — handed whole, the parameter and `this` alike: counted, and refused. A spread copies
+  // every `@state`.
   t29 = this.use(Plain, (self: ThirdReview) => ({ conf: { dense: true }, n: readsTick(self) }));
   t30 = this.use(Plain, () => ({ conf: { dense: true }, n: readsTick(this) }));
   t31 = this.use(Plain, (self: ThirdReview) => ({ conf: { dense: true }, n: Object.keys({ ...self }).length }));
@@ -645,3 +647,366 @@ class ThirdReview extends Component<{ id: string; page: number }> {
 }
 
 bootstrap(<ThirdReview id="x" page={1} />, null);
+
+// ── Handed on: only a destructured parameter says what it reads ──
+
+function readsPlain(owner: { plain: number }): number {
+  return owner.plain;
+}
+function readsSecond(_n: number, { tick }: { tick: number }): number {
+  return tick;
+}
+function readsDestructured({ tick: _t }: { tick: number }): number {
+  return 0;
+}
+function readsPlainDestructured({ plain }: { plain: number }): number {
+  return plain;
+}
+function pageOf({ page }: { page: number }): number {
+  return page;
+}
+function holdsProps(_props: unknown): number {
+  return 0;
+}
+class Empty {}
+function noParameter(): number {
+  return 1;
+}
+function takesCounter({ counter: _c }: { counter: unknown }): number {
+  return 0;
+}
+class Takes {
+  constructor({ tick: _t }: { tick: number }) {}
+}
+
+class Handing extends Component<{ page: number }> {
+  @state tick = 0;
+  plain = 1;
+  counter = this.use(Plain, () => ({ conf: 1, n: 0 }));
+
+  // REPORTED — a parameter that takes the owner whole, here or in another file: counted, and refused
+  // by `owner-handed-on-in-hook-props`, as what it reads is not in its signature.
+  h1 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: readsTickElsewhere(self) }));
+  h2 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: readsPlain(self) }));
+  // REPORTED — a destructured parameter names a signal, wherever the parameter is; a constructor's too.
+  h3 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: readsDestructured(self) }));
+  h4 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: readsSecond(1, self) }));
+  h5 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: new Takes(self) ? 1 : 0 }));
+  h6 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: pageOf(self.props) }));
+  // REPORTED — a hook field taken by a helper's signature: the helper's body is not read, so the hook
+  // is handed on whole.
+  h12 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: takesCounter(self) }));
+  // Not reported: a destructured parameter naming only a plain field; a props copy; nothing receives it.
+  h7 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: readsPlainDestructured(self) }));
+  h8 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: holdsProps({ ...self.props }) }));
+  h9 = this.use(Plain, (self: Handing) => ({
+    conf: { dense: true },
+    n: new (Empty as new (...all: unknown[]) => Empty)(self) ? 1 : 0,
+  }));
+  h10 = this.use(Plain, (self: Handing) => ({
+    conf: { dense: true },
+    n: (noParameter as (...all: unknown[]) => number)(self),
+  }));
+  // Not reported: handed over lazily, inside a function in the bag.
+  h11 = this.use(Plain, (self: Handing) => ({ conf: { dense: true }, n: 0, run: () => readsPlain(self) }));
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+class SpreadsNothing extends Component {
+  plain = 1;
+  // Not reported: a spread of an owner with no `@state` copies nothing that moves.
+  a = this.use(Plain, (self: SpreadsNothing) => ({ conf: { dense: true }, n: holdsProps({ ...self }) }));
+
+  render() {
+    return <li />;
+  }
+}
+
+bootstrap(<Handing page={1} />, null);
+bootstrap(<SpreadsNothing />, null);
+
+// ── What RUNS while the callback runs: own methods, and functions written in the callback ──
+
+class Runs extends Component {
+  @state tick = 0;
+  flag = true;
+  counter = this.use(Plain, () => ({ conf: 1, n: 0 }));
+
+  get cur2() {
+    return this.tick;
+  }
+  get reader() {
+    return () => this.tick;
+  }
+  makeReader() {
+    return () => this.tick;
+  }
+  *ticks(): Generator<number> {
+    yield this.tick;
+  }
+  *outer(): Generator<number> {
+    yield* this.ticks();
+  }
+  async afterAwait(): Promise<number> {
+    await 0;
+    return this.tick;
+  }
+  async afterTry(): Promise<number> {
+    try {
+      await 0;
+    } finally {
+      void 0;
+    }
+    return this.tick;
+  }
+  async forAwait(): Promise<number> {
+    for await (const x of [1]) void x;
+    return this.tick;
+  }
+  async forCondition(): Promise<number> {
+    for (let i = 0; await Promise.resolve(i < 0); i++) void i;
+    return this.tick;
+  }
+  async inIf(wait: boolean): Promise<number> {
+    if (wait) await 0;
+    return this.tick;
+  }
+  async inTernary(wait: boolean): Promise<number> {
+    wait ? await 0 : 0;
+    return this.tick;
+  }
+  async inAnd(wait: boolean): Promise<number> {
+    wait && (await 0);
+    return this.tick;
+  }
+  async inWhile(wait: boolean): Promise<number> {
+    while (wait) await 0;
+    return this.tick;
+  }
+  async inFor(): Promise<number> {
+    for (let i = 0; i < 0; i++) await i;
+    return this.tick;
+  }
+  async inForOf(): Promise<number> {
+    for (const x of [1]) await x;
+    return this.tick;
+  }
+  async inCase(k: number): Promise<number> {
+    switch (k) {
+      case 1:
+        await 0;
+    }
+    return this.tick;
+  }
+  async inCatch(): Promise<number> {
+    try {
+      void 0;
+    } catch {
+      await 0;
+    }
+    return this.tick;
+  }
+  async inOptional(f?: (n: unknown) => void): Promise<number> {
+    f?.(await 0);
+    return this.tick;
+  }
+  heldInArray(): number {
+    const fns = [() => this.tick];
+    return fns[0]();
+  }
+  heldInObject(): number {
+    const holder = { read: () => this.tick };
+    return holder.read();
+  }
+  heldAndHanded(): number {
+    const holder = { read: () => this.tick };
+    return [holder].length;
+  }
+  objectHandedOn(): number {
+    const holder = { read: () => this.tick };
+    const run = (h: { read: () => number }): number => h.read();
+    return run(holder);
+  }
+
+  // ── what a destructure already read ──
+  // REPORTED — `self.cur2` runs the getter again, outside the key, though a destructure took it first.
+  w1 = this.use(Plain, (self: Runs) => {
+    const { cur2 } = self;
+    const again = self.cur2;
+    void again;
+    return { conf: ["k", cur2], n: 0 };
+  });
+  // Not reported: the signal was read at the destructure and the key is made of it — a later use reads
+  // nothing more. In a local and in the parameter.
+  w2 = this.use(Plain, (self: Runs) => {
+    const { tick } = self;
+    if (tick < 0) console.info("x");
+    return { conf: ["k", tick], n: 0 };
+  });
+  w3 = this.use(Plain, ({ tick }: Runs) => {
+    if (tick < 0) console.info("x");
+    return { conf: ["k", tick], n: 0 };
+  });
+  // Not reported: a hook field destructured is the hook's reference; used only inside a bag function.
+  w4 = this.use(Plain, ({ counter }: Runs) => ({ conf: { dense: true }, n: 0, run: () => counter }));
+
+  // ── a generator runs when it is iterated ──
+  // Not reported: called and left — a method, and one written in the callback.
+  v1 = this.use(Plain, () => ({ conf: { dense: true }, n: this.ticks() ? 0 : 1 }));
+  v2 = this.use(Plain, (self: Runs) => {
+    const g = function* () {
+      yield self.tick;
+    };
+    void g();
+    return { conf: { dense: true }, n: 0 };
+  });
+  // REPORTED — spread, handed to a call, stepped, `for…of`, an array destructure, through a local, by
+  // `yield*`, and one written in the callback iterated.
+  v3 = this.use(Plain, () => ({ conf: { dense: true }, n: [...this.ticks()].length }));
+  v4 = this.use(Plain, () => ({ conf: { dense: true }, n: Array.from(this.ticks()).length }));
+  v5 = this.use(Plain, () => ({ conf: { dense: true }, n: this.ticks().next().value ?? 0 }));
+  v6 = this.use(Plain, () => {
+    for (const x of this.ticks()) void x;
+    return { conf: { dense: true }, n: 0 };
+  });
+  v7 = this.use(Plain, () => {
+    const [first] = this.ticks();
+    return { conf: { dense: true }, n: first };
+  });
+  v8 = this.use(Plain, () => {
+    const it = this.ticks();
+    return { conf: { dense: true }, n: it.next().value ?? 0 };
+  });
+  v9 = this.use(Plain, () => ({ conf: { dense: true }, n: [...this.outer()].length }));
+  v10 = this.use(Plain, (self: Runs) => {
+    const g = function* () {
+      yield self.tick;
+    };
+    return { conf: { dense: true }, n: [...g()].length };
+  });
+
+  // ── an `await` ends the walk only where it always runs ──
+  // Not reported: after an `await` that always runs — plain, in a `try`, a `for await`, a `for`
+  // condition; and an `async` function written in the callback.
+  v11 = this.use(Plain, () => ({ conf: { dense: true }, n: this.afterAwait() }));
+  v12 = this.use(Plain, () => ({ conf: { dense: true }, n: this.afterTry() }));
+  v13 = this.use(Plain, () => ({ conf: { dense: true }, n: this.forAwait() }));
+  v14 = this.use(Plain, () => ({ conf: { dense: true }, n: this.forCondition() }));
+  v15 = this.use(Plain, (self: Runs) => {
+    void (async () => {
+      await Promise.resolve();
+      return self.tick;
+    })();
+    return { conf: { dense: true }, n: 0 };
+  });
+  // REPORTED — an `await` that may not run: in an `if`, a `?:`, behind `&&`, a `while`, a `for` body, a
+  // `for…of` body, a `case`, a `catch`, an optional call's arguments.
+  v16 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inIf(false) }));
+  v17 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inTernary(false) }));
+  v18 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inAnd(false) }));
+  v19 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inWhile(false) }));
+  v20 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inFor() }));
+  v21 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inForOf() }));
+  v22 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inCase(0) }));
+  v23 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inCatch() }));
+  v24 = this.use(Plain, () => ({ conf: { dense: true }, n: this.inOptional() }));
+
+  // ── a function runs where it is called ──
+  // Not reported: stored in the bag, kept in an object, declared and never called, an arm of `?:`
+  // kept and never called, a statement on its own; a local called only from a bag function.
+  v25 = this.use(Plain, (self: Runs) => {
+    const read = () => self.tick;
+    return { conf: { dense: true }, n: 0, run: read };
+  });
+  v26 = this.use(Plain, (self: Runs) => {
+    const holder = { read: () => self.tick };
+    void holder;
+    return { conf: { dense: true }, n: 0 };
+  });
+  v27 = this.use(Plain, (self: Runs) => {
+    function unused() {
+      return self.tick;
+    }
+    void unused;
+    return { conf: { dense: true }, n: 0 };
+  });
+  v28 = this.use(Plain, (self: Runs) => {
+    const f = self.flag ? () => self.tick : () => 0;
+    void f;
+    return { conf: { dense: true }, n: 1 };
+  });
+  v29 = this.use(Plain, (self: Runs) => {
+    () => self.tick;
+    return { conf: { dense: true }, n: 1 };
+  });
+  v30 = this.use(Plain, (self: Runs) => {
+    function load() {
+      return self.tick;
+    }
+    return { conf: { dense: true }, n: 0, fetch: () => load() };
+  });
+  v31 = this.use(Plain, (self: Runs) => {
+    const load = () => self.tick;
+    return { conf: { dense: true }, n: 0, fetch: () => load() };
+  });
+  // Not reported: an object holding one, put in an array and never called; a getter's and a method's
+  // closure handed back and not called.
+  v32 = this.use(Plain, () => ({ conf: { dense: true }, n: this.heldAndHanded() }));
+  v33 = this.use(Plain, () => ({ conf: { dense: true }, n: this.reader ? 1 : 0 }));
+  v34 = this.use(Plain, () => ({ conf: { dense: true }, n: this.makeReader() ? 1 : 0 }));
+  // REPORTED — a local closure called, through `.call`, invoked on the spot, handed to a call, a local
+  // function declaration called, an arm of `?:` called, a `let` assigned later and called, a `Promise`
+  // executor, an object written in a call to the app's own function.
+  v35 = this.use(Plain, (self: Runs) => {
+    const read = () => self.tick;
+    return { conf: { dense: true }, n: read() };
+  });
+  v36 = this.use(Plain, (self: Runs) => {
+    const read = () => self.tick;
+    return { conf: { dense: true }, n: read.call(null) };
+  });
+  v37 = this.use(Plain, (self: Runs) => ({ conf: { dense: true }, n: (() => self.tick)() }));
+  v38 = this.use(Plain, (self: Runs) => ({ conf: { dense: true }, n: [1].map(() => self.tick)[0] }));
+  v39 = this.use(Plain, (self: Runs) => {
+    function local() {
+      return self.tick;
+    }
+    return { conf: { dense: true }, n: local() };
+  });
+  v40 = this.use(Plain, (self: Runs) => {
+    const f = self.flag ? () => self.tick : () => 0;
+    return { conf: { dense: true }, n: f() };
+  });
+  v41 = this.use(Plain, (self: Runs) => {
+    let f = () => 0;
+    f = () => self.tick;
+    return { conf: { dense: true }, n: f() };
+  });
+  v42 = this.use(Plain, (self: Runs) => {
+    new Promise<void>((done) => {
+      void self.tick;
+      done();
+    });
+    return { conf: { dense: true }, n: 1 };
+  });
+  v43 = this.use(Plain, (self: Runs) => ({
+    conf: { dense: true },
+    n: ((h: { go: () => number }) => h.go())({ go: () => self.tick }),
+  }));
+  // REPORTED — in an own method: a closure in a local array that is used, one called off a local
+  // object, one in an object handed to a call; a getter's closure called, a method's closure called.
+  v44 = this.use(Plain, () => ({ conf: { dense: true }, n: this.heldInArray() }));
+  v45 = this.use(Plain, () => ({ conf: { dense: true }, n: this.heldInObject() }));
+  v46 = this.use(Plain, () => ({ conf: { dense: true }, n: this.objectHandedOn() }));
+  v47 = this.use(Plain, () => ({ conf: { dense: true }, n: this.reader() }));
+  v48 = this.use(Plain, () => ({ conf: { dense: true }, n: this.makeReader()() }));
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+bootstrap(<Runs />, null);

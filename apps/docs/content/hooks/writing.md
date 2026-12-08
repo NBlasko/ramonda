@@ -70,6 +70,35 @@ The parameter earns its keep in two cases. One, if the callback is ever written 
 `function` rather than an arrow, where `this` would be `undefined`. Two, if it moves out of
 the class — a shared helper or a module-level function has no `this` to read.
 
+**Hand a helper values, not the owner.** The callback runs again when something it read
+moves, so what it reads has to be written where it is. A helper given the whole owner reads
+whatever its body reads, so `ramonda-check` refuses it
+([`owner-handed-on-in-hook-props`](/rules/owner-handed-on-in-hook-props)):
+
+```tsx
+class Label extends Hook<{ text: string }> {}
+
+function labelOf(count: number): string {
+  return `#${count}`;
+}
+
+class Tally extends Component {
+  @state count = 0;
+  // Refused: `labelOf(self)` — what it reads would be in its body, not here.
+  label = this.use(Label, (self: Tally) => ({ text: labelOf(self.count) }));
+
+  render() {
+    return <p>{this.count}</p>;
+  }
+}
+```
+
+A helper shared between components can still take the owner, if its signature names what it
+reads: `function labelOf({ count }: { count: number })`. A value one class derives is a
+`@compute` on that class. And a call that needs the owner only later, on a click or after a
+load, goes inside a function in the props (`onReset: () => resetFrom(self)`), which runs
+then, not while the callback does.
+
 ## Props are read-only
 
 A hook's props belong to the caller, exactly like a component's — assigning to one
