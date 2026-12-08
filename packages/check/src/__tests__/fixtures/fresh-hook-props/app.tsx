@@ -891,9 +891,10 @@ class Runs extends Component {
   });
 
   // ── an `await` ends the walk only where it is a statement of the body ──
-  // Not reported: after an `await` that is a statement of the body — plain, in a `try` block, a
-  // `for await`; and an `async` function written in the callback.
+  // Not reported: after an `await` that is a statement of the body — plain, a `for await`; and an
+  // `async` function written in the callback.
   v11 = this.use(Plain, () => ({ conf: { dense: true }, n: this.afterAwait() }));
+  // REPORTED — after an `await` in a `try` block: its `catch` or `finally` may run first (tenth review).
   v12 = this.use(Plain, () => ({ conf: { dense: true }, n: this.afterTry() }));
   v13 = this.use(Plain, () => ({ conf: { dense: true }, n: this.forAwait() }));
   v15 = this.use(Plain, (self: Runs) => {
@@ -950,14 +951,16 @@ class Runs extends Component {
     const load = () => self.tick;
     return { conf: { dense: true }, n: 0, fetch: () => load() };
   });
-  // REPORTED — not on the list, so counted as run though nothing calls it: one kept in a local object;
-  // in an own method, an object holding one put in an array; a getter's and a method's closure handed
-  // back (seventh review: modelling which of these run did not converge).
+  // Not reported: one kept in a local object that is only `void`ed (tenth review: a local holding it in
+  // an object is asked as a local holding it directly).
   v26 = this.use(Plain, (self: Runs) => {
     const holder = { read: () => self.tick };
     void holder;
     return { conf: { dense: true }, n: 0 };
   });
+  // REPORTED — not on the list, so counted as run though nothing calls it: in an own method, an object
+  // holding one put in an array; a getter's and a method's closure handed back (seventh review:
+  // modelling which of these run did not converge).
   v32 = this.use(Plain, () => ({ conf: { dense: true }, n: this.heldAndHanded() }));
   v33 = this.use(Plain, () => ({ conf: { dense: true }, n: this.reader ? 1 : 0 }));
   v34 = this.use(Plain, () => ({ conf: { dense: true }, n: this.makeReader() ? 1 : 0 }));
@@ -1087,3 +1090,56 @@ class NinthReview extends Component {
 }
 
 bootstrap(<NinthReview />, null);
+
+// ── the tenth review ──
+class TenthReview extends Component {
+  @state tick = 0;
+  async catchFirst(): Promise<number> {
+    try {
+      await Promise.resolve();
+    } catch {
+      return this.tick;
+    }
+    return 0;
+  }
+  // REPORTED — a function called inside a getter written in the bag, which reading the bag runs; a
+  // read in a `catch` after an `await` in its `try`; a function declared after an `await`, called
+  // before it.
+  f1 = this.use(Plain, (self: TenthReview) => ({
+    conf: { dense: true },
+    get n() {
+      return [1].map(() => self.tick)[0];
+    },
+  }));
+  f2 = this.use(Plain, (self: TenthReview) => ({
+    conf: { dense: true },
+    get n() {
+      const f = () => self.tick;
+      return f();
+    },
+  }));
+  f3 = this.use(Plain, () => ({ conf: { dense: true }, n: this.catchFirst() }));
+  f4 = this.use(Plain, (self: TenthReview) => {
+    void (async () => {
+      helper();
+      await Promise.resolve();
+      function helper(): number {
+        return self.tick;
+      }
+    })();
+    return { conf: { dense: true }, n: 0 };
+  });
+  // Not reported: a function in a `const` object that is a value in the bag; the rest copy's state read
+  // through a bracketed key inside the value.
+  f5 = this.use(Plain, (self: TenthReview) => {
+    const opts = { run: () => self.tick };
+    return { conf: { dense: true }, n: 0, opts };
+  });
+  f6 = this.use(Plain, ({ ...all }: TenthReview) => ({ conf: ["todo", all["tick"]], n: 0 }));
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+bootstrap(<TenthReview />, null);

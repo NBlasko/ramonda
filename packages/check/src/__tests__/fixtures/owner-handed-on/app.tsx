@@ -157,6 +157,10 @@ class Card extends Component<{ page: number }> {
     return { n: v };
   });
   e6 = this.use(Plain, (self: Card) => ({ n: byKey(self) }));
+  // REPORTED — the tenth review: the props to a signature with a key only known at run time; the owner
+  // to one that also reads `arguments`.
+  g1 = this.use(Plain, (self: Card) => ({ n: pick(self.props) }));
+  g2 = this.use(Plain, (self: Card) => ({ n: labelArgs(self) }));
   set x(_v: number) {}
   get x(): number {
     return 1;
@@ -188,4 +192,11 @@ const keyName = "tick" as "tick" | "x";
 const propKey: "page" = "page";
 function byKey({ props: { [propKey]: v } }: { props: { page: number } }): number {
   return v;
+}
+function pick({ [propKey]: v }: { page: number }): number {
+  return v;
+}
+function labelArgs({ tick }: { tick: number }): number {
+  // biome-ignore lint/complexity/noArguments: the shape under test
+  return tick + arguments.length;
 }

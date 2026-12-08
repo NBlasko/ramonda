@@ -318,7 +318,8 @@ export function reactiveReadIn(
     if (as === "owner" && index === 0 && ownMethodCalledOn(at)) return false;
     const shape = handing(at, index, resolve);
     if (shape.kind === "unreceived") return false;
-    if (shape.kind === "declared" && (as === "props" || declares(shape.pattern))) {
+    // A key only known at run time names nothing, for the props as for the owner (tenth review).
+    if (shape.kind === "declared" && !hasDynamicKey(shape.pattern) && (as === "props" || declares(shape.pattern))) {
       return readByPattern(shape.pattern, as === "props", undefined, true) !== undefined;
     }
     refused?.(at, as);
@@ -408,6 +409,8 @@ export function reactiveReadIn(
     const known = deciding.get(fn);
     if (known !== undefined) return known;
     deciding.set(fn, true);
+    // A getter written in the bag runs when the bag is read, and what it calls runs with it (tenth review).
+    if (ts.isGetAccessorDeclaration(fn) && ts.isObjectLiteralExpression(fn.parent)) return true;
     const named = ts.isFunctionDeclaration(fn) ? fn : undefined;
     const runs =
       named !== undefined
@@ -435,9 +438,13 @@ export function reactiveReadIn(
     }
     if (ts.isVoidExpression(around) || ts.isExpressionStatement(around) || isComparison(around, at)) return false;
     if (inBag(at, bags, resolve)) return false;
-    if (ts.isVariableDeclaration(around) && around.initializer === at && ts.isIdentifier(around.name) && depth < 20) {
-      const name = around.name;
-      return referencesOf(around, name, resolve).some((one) => valueRuns(one, depth + 1));
+    // Held by a local — itself, or inside an object or an array it holds: it runs when a use of the
+    // local runs it. `const opts = { run }` put in the bag does not (tenth review).
+    const root = heldIn(at);
+    const holder = root.parent;
+    if (ts.isVariableDeclaration(holder) && holder.initializer === root && ts.isIdentifier(holder.name) && depth < 20) {
+      const name = holder.name;
+      return referencesOf(holder, name, resolve).some((one) => valueRuns(one, depth + 1));
     }
     return codeRuns(at);
   };
@@ -499,10 +506,11 @@ export function reactiveReadIn(
     // Collecting what is refused walks everything; answering stops at the first read.
     if (found !== undefined && refused === undefined) return;
     // An `async` function walked — an own method, or one written in the callback — runs only up to an
-    // `await` that is a statement of its body, or of a `try` block that is: the one place an `await`
-    // always runs. Any other `await` may not, and the walk goes on.
+    // `await` that is a statement of its body: the one place an `await` always runs first. Any other
+    // `await` may not, and the walk goes on.
     const around = enclosingFunction(node);
-    if (around !== undefined && waited.has(around)) return;
+    // A function DECLARED after it is hoisted, and runs where it is called: asked as any function is.
+    if (around !== undefined && waited.has(around) && !ts.isFunctionDeclaration(node)) return;
     if (around !== undefined && waitsHere(node, around)) {
       look(ts.isAwaitExpression(node) ? node.expression : (node as ts.ForOfStatement).expression);
       waited.add(around);
@@ -882,12 +890,10 @@ function readsThrough(
   const read = new Set<string>();
   for (const node of nodes) {
     (function look(at: ts.Node): void {
-      if (
-        ts.isPropertyAccessExpression(at) &&
-        ts.isIdentifier(at.expression) &&
-        resolve(at.expression)?.declarations?.includes(rest)
-      ) {
-        read.add(at.name.text);
+      // `.x` and `["x"]` alike (tenth review).
+      const access = memberAccess(at);
+      if (access !== undefined && ts.isIdentifier(access.on) && resolve(access.on)?.declarations?.includes(rest)) {
+        read.add(access.name);
       }
       ts.forEachChild(at, look);
     })(node);
@@ -959,6 +965,8 @@ export function handing(
     const collects = parameters.some((one) => one.dotDotDotToken !== undefined) || readsArguments(behind);
     return collects ? { kind: "refused", because: "a rest parameter or `arguments` takes it" } : { kind: "unreceived" };
   }
+  // `arguments` reaches the whole value, whatever the parameter names (tenth review).
+  if (readsArguments(behind)) return { kind: "refused", because: "`arguments` takes it" };
   return ts.isObjectBindingPattern(parameter.name)
     ? { kind: "declared", pattern: parameter.name }
     : { kind: "refused", because: "its parameter takes it whole" };
@@ -1106,6 +1114,27 @@ function isFunctionNode(node: ts.Node): boolean {
     ts.isFunctionDeclaration(node) ||
     ((ts.isMethodDeclaration(node) || ts.isSetAccessorDeclaration(node)) && ts.isObjectLiteralExpression(node.parent))
   );
+}
+
+/** Up from a value through the literals that hold it — an object, an array, a cast — never a call. */
+function heldIn(node: ts.Node): ts.Node {
+  let at = node;
+  for (;;) {
+    const around = at.parent;
+    const holds =
+      ts.isObjectLiteralExpression(around) ||
+      (ts.isPropertyAssignment(around) && around.initializer === at) ||
+      ts.isShorthandPropertyAssignment(around) ||
+      ts.isArrayLiteralExpression(around) ||
+      ts.isSpreadElement(around) ||
+      ts.isSpreadAssignment(around) ||
+      ts.isParenthesizedExpression(around) ||
+      ts.isAsExpression(around) ||
+      ts.isSatisfiesExpression(around) ||
+      ts.isNonNullExpression(around);
+    if (!holds) return at;
+    at = around;
+  }
 }
 
 /** Whether a declaration is a `const`. */
@@ -1277,8 +1306,8 @@ function isComparison(around: ts.Node, at: ts.Node): boolean {
 
 /**
  * Whether an `await` — or a `for await` — always runs when the function does: a statement of its body
- * (`await x;`, `const v = await x;`, `return await x;`), or of a `try` block that is one. A closed list;
- * an `await` anywhere else may not run, and what follows it may run first.
+ * (`await x;`, `const v = await x;`, `return await x;`). A closed list; an `await` anywhere else may
+ * not run, or — in a `try` — a `catch` or `finally` after it may run first.
  */
 function waitsHere(node: ts.Node, fn: ts.Node): boolean {
   if (!ts.isFunctionLike(fn) || !("body" in fn) || fn.body === undefined || !ts.isBlock(fn.body)) return false;
@@ -1291,14 +1320,9 @@ function waitsHere(node: ts.Node, fn: ts.Node): boolean {
       statement = parent.parent.parent;
     } else return false;
   } else return false;
-  const block = statement.parent;
-  if (block === fn.body) return true;
-  return (
-    ts.isBlock(block) &&
-    ts.isTryStatement(block.parent) &&
-    block.parent.tryBlock === block &&
-    block.parent.parent === fn.body
-  );
+  // Not inside a `try`: its `catch` and `finally` run before the `await` when something before it
+  // throws (tenth review).
+  return statement.parent === fn.body;
 }
 
 /**

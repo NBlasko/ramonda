@@ -23,8 +23,8 @@
 
 **What runs while the callback runs** is a closed list. It is not a model of the program. It applies in an own method and in a function written in the callback:
 
-- an `async` function stops at an `await` that is a statement of its body, or of a `try` block that is one. It also stops at a `for await`. Any other `await` lets the walk go on;
-- a function written in the callback does not run when it is a value in the props, at any depth: in an object, an array or markup, or through `Object.keys`. The props are what is returned: through `?:`, `||` or `??`, or a `const` whose one use is the `return`. A getter written in the props does run, because reading the props runs it. It also does not run when every use of the local holding it is `void`, a statement on its own, or a comparison. Every other function counts as run, called or not. A generator counts once it is called;
+- an `async` function stops at an `await` that is a statement of its body, or at a `for await`. Any other `await` lets the walk go on, one in a `try` too, because its `catch` or `finally` may run first. A function declared after the `await` is hoisted, so it counts where it is called;
+- a function written in the callback does not run when it is a value in the props, at any depth: in an object, an array or markup, or through `Object.keys`. The props are what is returned: through `?:`, `||` or `??`, or a `const` whose one use is the `return`. A getter written in the props does run, because reading the props runs it, and so does what it calls. A function held in an object or array in a `const` counts as that `const` is used: put in the props, it does not run. It also does not run when every use of the local holding it is `void`, a statement on its own, or a comparison. Every other function counts as run, called or not. A generator counts once it is called;
 - an object handed to any call may have its functions called, except through `Object.keys`.
 
 **No longer reported:**

@@ -111,6 +111,7 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       ...Array(6).fill("Plain.conf:object <- this.ticks()"),
       "Plain.conf:object <- this.outer()",
       "Plain.conf:object <- self.tick",
+      "Plain.conf:object <- this.afterTry()",
       "Plain.conf:object <- this.forCondition()",
       "Plain.conf:object <- this.inIf(false)",
       "Plain.conf:object <- this.inTernary(false)",
@@ -121,7 +122,6 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- this.inCase(0)",
       "Plain.conf:object <- this.inCatch()",
       "Plain.conf:object <- this.inOptional()",
-      "Plain.conf:object <- self.tick",
       "Plain.conf:object <- this.heldAndHanded()",
       "Plain.conf:object <- this.reader",
       "Plain.conf:object <- this.makeReader()",
@@ -145,6 +145,12 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- q",
       "Plain.conf:object <- holdsProps({ ...self })",
       "Plain.conf:object <- self.read.bind(self)",
+      // The tenth review: a function called in a getter in the bag; a `catch` after an `await` in its
+      // `try`; a function declared after an `await`, called before it.
+      "Plain.conf:object <- self.tick",
+      "Plain.conf:object <- self.tick",
+      "Plain.conf:object <- this.catchFirst()",
+      "Plain.conf:object <- self.tick",
     ]);
   });
 
@@ -160,8 +166,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("this.plain");
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("self.plain");
-    // One hundred and thirteen of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(113);
+    // One hundred and seventeen of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(117);
   });
 
   /**

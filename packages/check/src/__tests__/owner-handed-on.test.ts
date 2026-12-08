@@ -60,6 +60,10 @@ describe("the owner handed whole in a hook's props", () => {
       "152 owner { [keyName]: v, props }: Card",
       "154 owner { props: { [propKey]: v }, } …",
       "159 owner byKey(self)",
+      // The tenth review: the props to a signature with a key only known at run time; the owner to one
+      // that also reads `arguments`.
+      "162 props pick(self.props)",
+      "163 owner labelArgs(self)",
     ]);
   });
 

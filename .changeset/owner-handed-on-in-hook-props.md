@@ -7,7 +7,7 @@ New rule, `owner-handed-on-in-hook-props`: a hook's props callback that uses the
 Write the reads out instead:
 
 - hand over the values, as in `labelOf(self.count)`;
-- a helper shared between components declares what it reads in its signature, as in `function labelOf({ count }: { count: number })`. That is not refused when each name is a value: a `@state`, a `@compute`, a getter, a plain field, or `props` destructured in turn. A method or function field names something whose reads are in its body again;
+- a helper shared between components declares what it reads in its signature, as in `function labelOf({ count }: { count: number })`. That is not refused when each name is a value: a `@state`, a `@compute`, a getter, a plain field, or `props` destructured in turn. No name may be computed at run time, and the helper may not read `arguments`. A method or function field names something whose reads are in its body again;
 - a value one class derives is a `@compute`;
 - a call that needs the owner only later goes inside a function in the props, as in `onReset: () => resetFrom(self)`. It runs then, not while the callback does. The function may sit in a nested object, an array or markup. The props may be chosen by `?:`, `||` or `??`, or held in a `const` whose one use is the `return`.
 
