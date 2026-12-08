@@ -723,9 +723,10 @@ export class ListEngine<T> {
           // nothing behaves exactly as it did.
           rows++;
           countedAt = i;
-          const keyed = vnode.attributes.key != null;
+          const keyed = vnode.attributes.key != null && !listKeyed.has(vnode);
           if (!keyed) {
             vnode.attributes.key = key;
+            listKeyed.add(vnode);
           } else {
             keyedRows++;
             if (__DEV__) {
@@ -1038,6 +1039,12 @@ export class ListEngine<T> {
     this.ids.clear();
   }
 }
+
+/**
+ * The elements a list wrote its own id onto as their key. A callback that hands back an element it kept — one per
+ * item, built once — hands back the key the list wrote, which is the list's, not the callback's.
+ */
+const listKeyed = new WeakSet<object>();
 
 /** The errors of a pass with `error` raised: the first one starts them. */
 function raised(errors: PassErrors | undefined, error: unknown): PassErrors {

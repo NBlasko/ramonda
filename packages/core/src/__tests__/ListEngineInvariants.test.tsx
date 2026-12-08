@@ -1928,3 +1928,28 @@ describe("a list inside a row, whose pass threw", () => {
     }
   });
 });
+
+describe("a list of unkeyed rows whose callback hands back the element it kept for each item", () => {
+  test("keeps its rows through the next refetch", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const tick = new State(0);
+    const kept = new Map<number, JSX.Element>();
+    const builder = (item: Item) => {
+      tick.get();
+      let vnode = kept.get(item.id);
+      if (vnode === undefined) kept.set(item.id, (vnode = <li>{item.title}</li>));
+      return vnode;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each, builder }, host, undefined);
+    const rows = (engine as unknown as Engine).byIndex?.slice();
+    tick.set(1);
+    engine.build({ each, builder }, host, undefined);
+    engine.build({ each: each.map((item) => ({ ...item })), builder }, host, undefined);
+    expect((engine as unknown as Engine).byIndex?.every((row, i) => row === rows?.[i])).toBe(true);
+  });
+});
