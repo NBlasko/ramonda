@@ -1873,6 +1873,44 @@ describe("a list of keyed rows whose new row threw", () => {
   });
 });
 
+describe("a list of keyed rows, one held showing what the page showed after two passes that threw", () => {
+  test("still skips the pairing on the next refetch", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [first, second] = [new State(0), new State(0)];
+    let reads = 0;
+    const builder = (item: Item) => {
+      const value = (item.id === 1 ? first : second).get();
+      if (item.id === 1 && value === 2) throw new Error("a");
+      if (item.id === 2 && value === 1) throw new Error("b");
+      return <li key={item.id}>{value}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each, builder }, host, undefined);
+    first.set(1);
+    second.set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("b");
+    first.set(2);
+    second.set(0);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("a");
+    first.set(0);
+    const counted = (id: number) =>
+      Object.defineProperty({ id }, "title", {
+        enumerable: true,
+        get() {
+          reads++;
+          return String(id);
+        },
+      }) as Item;
+    engine.build({ each: [counted(1), counted(2)], builder }, host, undefined);
+    // The callback reads no title; the pairing would.
+    expect(reads).toBe(0);
+  });
+});
+
 describe("a list inside a row, whose pass threw", () => {
   test("draws what it held back once its owner renders, and once another row above changes", () => {
     type Product = { name: string; price: State<number> };

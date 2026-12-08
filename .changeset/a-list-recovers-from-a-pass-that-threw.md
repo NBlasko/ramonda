@@ -32,7 +32,8 @@ A list holds what it shows after a pass that threw and two items under one ident
 - An object a list gives an id of its own keeps the identity it already carries: that is its row in another
   list, which a refetch there finds by it. A list writes an identity only onto an object that carries none.
   An object whose reads throw — a revoked Proxy — keeps its identity where a frozen one does, and its row
-  waits as any row that threw; two copies of core in one build read the same identities.
+  waits as any row that threw; two copies of core in one build read the same identities, and a list renders
+  in a realm whose global cannot be written.
   An identity given to one object of the array — by `merge()` from the app's own key, by the list that showed
   the object first — finds its row; one given to two objects is no answer for either. For every other object,
   a refetch finds its row through the list's own pairing of the two arrays — the row of the object it replaces, in this list, unless an object

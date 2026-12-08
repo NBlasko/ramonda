@@ -70,14 +70,20 @@ let held: Stores | undefined;
 
 /**
  * The stores, made on first use: importing core writes nothing. Each one is filled in if missing, so a copy of
- * core that keeps one store more than the copy that made them finds it too.
+ * core that keeps one store more than the copy that made them finds it too. In a realm whose global cannot be
+ * written — hardened, as SES does — this copy uses the stores it finds there and keeps the rest itself.
  */
 function stores(): Stores {
   if (held !== undefined) return held;
-  const shared = ((globalThis as { [STORES]?: Partial<Stores> })[STORES] ??= {});
-  shared.frozen ??= new WeakMap();
-  shared.guessed ??= new WeakSet();
-  held = shared as Stores;
+  let shared: Partial<Stores> = {};
+  try {
+    shared = (globalThis as { [STORES]?: Partial<Stores> })[STORES] ??= shared;
+    shared.frozen ??= new WeakMap();
+    shared.guessed ??= new WeakSet();
+  } catch {
+    // Not written: see above.
+  }
+  held = { frozen: shared.frozen ?? new WeakMap(), guessed: shared.guessed ?? new WeakSet() };
   return held;
 }
 

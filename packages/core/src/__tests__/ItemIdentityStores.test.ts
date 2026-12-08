@@ -73,3 +73,28 @@ test("a proxy whose reads throw and whose writes go through keeps an identity it
   stampIdentity(strict, "f-strict");
   expect(identityOf(strict)).toBe("f-strict");
 });
+
+test("in a realm whose global holds hardened stores, a copy of core keeps what is missing itself", async () => {
+  const STORES = Symbol.for("ramonda.item.stores");
+  const shared = globalThis as { [STORES]?: Record<string, unknown> };
+  const before = shared[STORES];
+  const frozen = new WeakMap();
+  shared[STORES] = Object.freeze({ frozen });
+  try {
+    vi.resetModules();
+    const copy = await import("../helpers/itemIdentity");
+    const item = Object.freeze({ id: 1 });
+    copy.stampIdentity(item, "f-hardened");
+    const before_ = [{ id: 1, title: "a" }];
+    const next = [{ id: 1, title: "a" }];
+    copy.stampIdentity(before_[0], "f-row");
+    copy.carryIdentity(before_, next, () => "f-row");
+    expect({ read: copy.identityOf(item), shared: frozen.get(item), given: copy.givenIdentityOf(next[0]) }).toEqual({
+      read: "f-hardened",
+      shared: "f-hardened",
+      given: undefined,
+    });
+  } finally {
+    shared[STORES] = before;
+  }
+});
