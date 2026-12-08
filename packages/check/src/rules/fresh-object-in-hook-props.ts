@@ -1,3 +1,4 @@
+import path from "node:path";
 import ts from "typescript";
 import {
   argumentsOf,
@@ -344,14 +345,18 @@ export function reactiveReadIn(
     }
     const access = memberAccess(unwrap(callee.expression));
     if (access === undefined || !(isOwner(access.on) || isRest(access.on))) return false;
-    return declaring.some((one) =>
-      one.members.some((member) => {
-        if (memberName(member) !== access.name) return false;
+    // The nearest class that names it, as a read finds it: a subclass's field hides the base's method
+    // (twelfth review).
+    const named = declaring
+      .map((one) => one.members.filter((member) => memberName(member) === access.name))
+      .find((members) => members.length > 0);
+    return (
+      named?.some((member) => {
         if (ts.isMethodDeclaration(member)) return member.body !== undefined;
         if (!ts.isPropertyDeclaration(member) || member.initializer === undefined) return false;
         const value = unwrap(member.initializer);
         return ts.isArrowFunction(value) || ts.isFunctionExpression(value);
-      }),
+      }) === true
     );
   };
   /**
@@ -478,7 +483,8 @@ export function reactiveReadIn(
     }
     // A spread into the bag copies every `@state` — a read. Anywhere else the copy carries the hook
     // fields on, out of sight: refused (ninth review). A copy of the props holds values only.
-    if (ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)) {
+    // Into markup as into an object (twelfth review).
+    if (ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent) || ts.isJsxSpreadAttribute(parent)) {
       if (as === "props") return undefined;
       if (inBag(parent.parent, bags, resolve, false)) return states.size > 0 ? node.getText() : undefined;
       const where = expressionAround(parent, bags);
@@ -505,7 +511,8 @@ export function reactiveReadIn(
    * A call through the owner to a function the walk cannot follow: `self.tools.run()`, `self.made.read()`,
    * `self.m().run()`. A closed list (eleventh review): an own method or function field called off the
    * owner is followed, the library's own members run nothing of ours, and a chain through the props or a
-   * hook is a read already; any other call runs code out of sight.
+   * hook is a read already; any other call runs code out of sight. Reached through a name too — a
+   * destructured `tools.run()`, `const t = self.tools; t.run()` (twelfth review).
    */
   const callsOutOfSight = (call: ts.CallExpression): boolean => {
     const callee = unwrap(call.expression);
@@ -523,9 +530,23 @@ export function reactiveReadIn(
     // Down the chain to its root, remembering the member taken straight off it.
     let at: ts.Expression = on;
     let first: string | undefined;
+    let rooted = false;
     for (let hop = 0; hop < 50; hop++) {
       at = unwrap(at);
       if (isOwner(at) || isRest(at)) break;
+      if (ts.isIdentifier(at)) {
+        // A name a destructure of the owner took is that member; a `const` stands for what it holds.
+        const member = memberOf(at);
+        if (member !== undefined) {
+          first = member;
+          rooted = true;
+          break;
+        }
+        const held = aliased(at);
+        if (held === at) return false;
+        at = held;
+        continue;
+      }
       if (ts.isCallExpression(at) || ts.isNonNullExpression(at)) {
         at = at.expression;
         continue;
@@ -535,7 +556,7 @@ export function reactiveReadIn(
       first = access?.name;
       at = (at as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression;
     }
-    if (!(isOwner(at) || isRest(at))) return false;
+    if (!rooted && !(isOwner(at) || isRest(at))) return false;
     if (first === "props") return false;
     return first === undefined || !reactive.has(first) || states.has(first) || computes.has(first);
   };
@@ -981,7 +1002,8 @@ export type Handing =
  *   parameter list that ends before them and never reads `arguments`.
  * - `refused`: anything else — a parameter that takes them whole, a rest parameter, `arguments`, a
  *   spread before them, `.apply`, `.bind`, `.call` making them its `this`, a function nothing here
- *   can name, one held in a `let` or a field that is not `readonly`, or one declared without a body.
+ *   can name, one held in a `let`, a field that is not `readonly`, an object or a method, or one declared without
+ *   a body.
  */
 export function handing(
   at: ts.CallExpression | ts.NewExpression,
@@ -1043,14 +1065,11 @@ function functionBehind(
       // A class with no constructor of its own hands every argument to its base's.
       return constructorIn(declaration, [declaration, ...heritage(declaration, resolve)]);
     }
-    if ((ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) && declaration.body) {
-      return declaration;
-    }
-    // Only a binding nothing writes to again: a `let` or a field may hold another function by the time
-    // it is called (eleventh review).
+    if (ts.isFunctionDeclaration(declaration) && declaration.body) return declaration;
+    // Only a binding nothing writes to again: a `let`, a field, a member of an object or a method may
+    // hold another function by the time it is called (eleventh and twelfth reviews).
     const fixed =
       (ts.isVariableDeclaration(declaration) && isConst(declaration)) ||
-      ts.isPropertyAssignment(declaration) ||
       (ts.isPropertyDeclaration(declaration) &&
         ts.getModifiers(declaration)?.some((one) => one.kind === ts.SyntaxKind.ReadonlyKeyword) === true);
     if (fixed && declaration.initializer !== undefined) {
@@ -1106,10 +1125,23 @@ function constructorIn(
   return extendsSomething ? undefined : "nothing";
 }
 
-/** Whether a name resolves only to the library's declarations — `Function.prototype.call`, not a method of that name. */
+/**
+ * Whether a name resolves only to the language's own library — `Function.prototype.call`, `Map#get` —
+ * not a method of that name. An installed package's `.d.ts` is not it: its methods may run what the
+ * app handed them (twelfth review). The library's files are the `lib.*.d.ts` beside the compiler's
+ * own default library — TypeScript 6 no longer marks them `no-default-lib`.
+ */
 function isLibraryMember(name: ts.MemberName, resolve: RuleContext["resolve"]): boolean {
   const declarations = resolve(name)?.declarations ?? [];
-  return declarations.length > 0 && declarations.every((one) => one.getSourceFile().isDeclarationFile);
+  return declarations.length > 0 && declarations.every((one) => isDefaultLibrary(one.getSourceFile()));
+}
+
+const libraryFolder = path.resolve(path.dirname(ts.getDefaultLibFilePath({})));
+
+/** Whether a file is one of the language's own `lib.*.d.ts`. */
+function isDefaultLibrary(file: ts.SourceFile): boolean {
+  const name = path.resolve(file.fileName);
+  return path.dirname(name) === libraryFolder && path.basename(name).startsWith("lib.");
 }
 
 /** A property name's key — `id`, `"id"`, `["id"]`, `1` alike — or `undefined` when only known at run time. */

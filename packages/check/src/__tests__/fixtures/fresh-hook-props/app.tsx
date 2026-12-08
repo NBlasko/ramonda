@@ -2,6 +2,7 @@ import { Component, Hook, StableProps, bootstrap, compute, createContext, state 
 
 import { InstalledHook } from "./installed";
 import { readsTickElsewhere } from "./helpers";
+import { Emitter } from "./emitter";
 
 const [BaseProvider, Consumer] = createContext({ conf: { dense: false }, n: 0 });
 
@@ -1162,3 +1163,20 @@ class EleventhReview extends Component {
 }
 
 bootstrap(<EleventhReview />, null);
+
+class TwelfthReview extends Component {
+  @state tick = 0;
+  tools = { run: () => this.tick };
+  bus = new Emitter();
+  // REPORTED — a function a plain field holds, called through a destructured name; the owner spread into
+  // markup in the props, which copies every `@state`; a method of an installed package.
+  m1 = this.use(Plain, ({ tools }: TwelfthReview) => ({ conf: { dense: true }, n: tools.run() }));
+  m2 = this.use(Plain, (self: TwelfthReview) => ({ conf: { dense: true }, n: 0, run: <div {...self} /> }));
+  m3 = this.use(Plain, (self: TwelfthReview) => ({ conf: { dense: true }, n: self.bus.emit() }));
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+bootstrap(<TwelfthReview />, null);

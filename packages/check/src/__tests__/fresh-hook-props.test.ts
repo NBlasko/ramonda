@@ -154,6 +154,11 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       // The eleventh review: a function a plain field holds, called through the owner; a key with a cast.
       "Plain.conf:object <- self.tools.run()",
       'Plain.conf:object <- self["tick" as const]',
+      // The twelfth review: a function a plain field holds, called through a destructured name; the owner
+      // spread into markup in the props; a method of an installed package.
+      "Plain.conf:object <- tools.run()",
+      "Plain.conf:object <- self",
+      "Plain.conf:object <- self.bus.emit()",
     ]);
   });
 
@@ -169,8 +174,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("this.plain");
     expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("self.plain");
-    // One hundred and nineteen of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(119);
+    // One hundred and twenty-two of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(122);
   });
 
   /**

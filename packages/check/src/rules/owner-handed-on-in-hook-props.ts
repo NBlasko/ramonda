@@ -32,8 +32,8 @@ import type { Rule } from "./rule";
  * before it, `.apply`, `.bind`, `.call` making it the function's `this`, held inside a literal that
  * is handed on, a function nothing here can name or one declared without a body — the library's
  * included, as `JSON.stringify(self.props)` reads every prop. So does a call through the owner to a
- * function that is not one of its own methods or the library's — `self.tools.run()` — whose reads are
- * in a body the walk cannot reach.
+ * function that is not one of its own methods or the language's built-ins — `self.tools.run()`, or
+ * `tools.run()` destructured — whose reads are in a body the walk cannot reach.
  */
 export interface OwnerHandedOnInHookPropsIssue {
   /** The class writing the `use`. */
@@ -55,7 +55,7 @@ export const ownerHandedOnInHookProps = {
   report: {
     severity: "error",
     reportedWhen:
-      "a hook's props callback uses the whole owner, or all of its props, anywhere but a member read by name, a destructure by name, a `const` alias, a spread into the props, a comparison, `void` or a value in the props — handed to a function whose signature does not say what it reads, or held anywhere else — or calls through it a function that is not one of its own methods or the library's, so what the callback depends on is not written where it is",
+      "a hook's props callback uses the whole owner, or all of its props, anywhere but a member read by name, a destructure by name, a `const` alias, a spread into the props, a comparison, `void` or a value in the props — handed to a function whose signature does not say what it reads, or held anywhere else — or calls through it, or through a name taken from it, a function that is not one of its own methods or the language's built-ins, so what the callback depends on is not written where it is",
     heading: (found) => `${found.length} owner(s) or props used whole in a hook's props:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,

@@ -1,4 +1,5 @@
 import { Component, Hook, bootstrap, state } from "@ramonda/core";
+import { Emitter } from "./emitter";
 
 class Plain extends Hook<{ n: unknown; run?: unknown }> {}
 
@@ -183,6 +184,18 @@ class Card extends Component<{ page: number }> {
   i1 = this.use(Plain, (self: Card) => ({ n: helpers.fixed(self) + constHelper(self) }));
   i2 = this.use(Plain, (self: Card) => ({ n: self.cache.get("a") ?? self.label.toUpperCase() }));
   i3 = this.use(Plain, (self: Card) => ({ n: takesLabel(self) }));
+  // REPORTED — the twelfth review: a helper held in an object or a method of another class, either of
+  // which may be written over; a function a plain field holds, called through a destructured name or a
+  // `const`; the owner spread into markup handed on; a method of an installed package.
+  j1 = this.use(Plain, (self: Card) => ({ n: objHelpers.labelOf(self) + util.labelOf(self) }));
+  j2 = this.use(Plain, ({ tools }: Card) => ({ n: tools.run() }));
+  j3 = this.use(Plain, (self: Card) => {
+    const t = self.tools;
+    return { n: t.run() };
+  });
+  j4 = this.use(Plain, (self: Card) => ({ n: holds(<div {...self} />) }));
+  j5 = this.use(Plain, (self: Card) => ({ n: self.bus.emit() }));
+  bus = new Emitter();
   tools = { run: () => this.tick };
   made = makeReader(this);
   cache = new Map<string, number>();
@@ -203,7 +216,15 @@ class Card extends Component<{ page: number }> {
   }
 }
 
+// REPORTED — the twelfth review: `.call(self)` on a name a subclass holds in a field, not the base's
+// method.
+class SubCard extends Card {
+  override helper = externalHelper;
+  j6 = this.use(Plain, (self: SubCard) => ({ n: self.helper.call(self) }));
+}
+
 bootstrap(<Card page={1} />, null);
+bootstrap(<SubCard page={1} />, null);
 
 function viaProps({ props }: { props: { page: number } }): number {
   return props.page;
@@ -248,4 +269,15 @@ function takesMade({ made }: { made: { read(): number } }): number {
 }
 function takesLabel({ label }: { label: string }): string {
   return label;
+}
+const objHelpers = { labelOf: ({ tick }: { tick: number }): number => tick };
+objHelpers.labelOf = (s: { tick: number }): number => s.tick;
+class Util {
+  labelOf({ tick }: { tick: number }): number {
+    return tick;
+  }
+}
+const util = new Util();
+function externalHelper(this: { tick: number }): string {
+  return `#${this.tick}`;
 }
