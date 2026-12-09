@@ -152,6 +152,10 @@ function labelOf(owner: { plain: number }): string {
  * read a signal, and each found a new way a function taken off the owner runs out of sight — so every
  * shape below is reported by the use itself, and none of them needs the walk to follow anything.
  */
+/** An untyped value whose `arguments` is a plain key, and resolves to nothing. */
+// biome-ignore lint/suspicious/noExplicitAny: the shape under test
+const LOOSE: any = { arguments: 1 };
+
 /** Bags built once, at module load. */
 const MODULE_BAG = { conf: { dense: true }, n: 0 };
 const OTHER_BAG = { conf: { dense: false }, n: 1 };
@@ -437,6 +441,11 @@ class AnyUse extends Component<{ id: string; page: number }> {
   v18 = this.use(Plain, declaredProps);
   // Not reported — the twenty-eighth review: a module's `const` is built once, not by the callback.
   v19 = this.use(Plain, (self) => (self.tick > 0 ? MODULE_BAG : OTHER_BAG));
+  // Not reported — the thirty-first review: `arguments` read off another value is not the callback's.
+  // biome-ignore lint/complexity/useArrowFunction: the shape under test
+  v20 = this.use(Plain, function (_self: AnyUse) {
+    return { conf: { dense: true }, n: LOOSE.arguments };
+  });
   // Not reported: the same, destructured in the parameter; the owner named in a type, which never runs.
   v7 = this.use(Plain, ({ load, plain }: AnyUse) => ({ conf: { dense: true }, n: plain, run: load }));
   v8 = this.use(Plain, (self: AnyUse) => {

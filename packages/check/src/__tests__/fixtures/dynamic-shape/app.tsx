@@ -160,6 +160,8 @@ class Shapes extends Base {
   });
   // Not reported — the twenty-eighth review: core binds a method to the instance, so `this` in one
   // handed as `this.build` IS the owner.
+  // Not reported — the thirty-first review: the owner chosen by a branch in the returned props.
+  v17 = this.use(Plain, (self: Shapes) => ({ n: 0, owner: self.tick > 0 ? self : undefined }));
   v15 = this.use(Plain, this.fromThis);
   // Not followed — the twenty-ninth review: a bound argument shifts the parameters, so `label` is not
   // the owner.

@@ -77,7 +77,7 @@ Each has a plain spelling:
 | Refused | Write |
 |---|---|
 | `arguments[0].tick` | `self.tick` |
-| `super.label()` | `this.label()` |
+| `super.label()` | the base's member under its own name, `this.baseLabel()` |
 | `const { [k]: v } = self` | `const v = self[k]` |
 | a class written in the callback | the class declared in the module |
 | `this.tick` in a `function` callback | an arrow, or `self.tick` |

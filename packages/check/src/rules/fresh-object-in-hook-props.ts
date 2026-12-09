@@ -222,6 +222,8 @@ export function reactiveReadIn(
     // `dynamic-shape-in-hook-props`; counted here so no rule reads it as nothing.
     (ts.isIdentifier(node) &&
       node.text === "arguments" &&
+      // A name read, not `loose.arguments` (thirty-first review).
+      isLocalRead(node) &&
       !ts.isArrowFunction(body) &&
       isCallbacksOwn(node) &&
       resolve(node)?.declarations === undefined) ||
@@ -993,7 +995,7 @@ export function returnedObjects(callback: PropsCallback, resolve: RuleContext["r
 }
 
 /** Up from a value through what only chooses it: parentheses, casts, an arm of `?:`, `||`, `??`, `&&`. */
-function chosenFrom(node: ts.Node): ts.Node {
+export function chosenFrom(node: ts.Node): ts.Node {
   let at = outerOf(node).outer;
   for (;;) {
     const around = at.parent;

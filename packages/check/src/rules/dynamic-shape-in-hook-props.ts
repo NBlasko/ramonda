@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { argumentsOf, hookNamed, isLocalRead, isThisUse, positionOf } from "../syntax";
 import { unwrap } from "./follow-value";
-import { returnedObjects } from "./fresh-object-in-hook-props";
+import { chosenFrom, returnedObjects } from "./fresh-object-in-hook-props";
 import { ownerThisIn, propsCallbackOf } from "./props-callback";
 import type { Rule } from "./rule";
 
@@ -32,7 +32,7 @@ import type { Rule } from "./rule";
  * ## What else is refused, and what to write instead
  *
  * - **`arguments`** in a `function` callback — name the parameter.
- * - **`super`** — call through `this`, or give the base's member its own name.
+ * - **`super`** — give the base's member its own name and call it through `this`; `this.label()` calls an override.
  * - **A computed key in a destructure of the owner itself** — the parameter's top level, or `const
  *   { [key]: value } = self`. Name the member, or read it as `self[key]`. One nested under a member,
  *   `{ props: { [key]: value } }`, reads that member and is not refused, as `const { [key]: value } =
@@ -62,7 +62,7 @@ export interface DynamicShapeInHookPropsIssue {
 
 const INSTEAD: Record<DynamicShapeInHookPropsIssue["shape"], string> = {
   arguments: "name the parameter",
-  super: "call through `this`",
+  super: "give the base's member its own name and call it through `this`",
   "computed key": "name the member, or read it as `self[key]`",
   class: "declare the class in the module",
   value: "read the members it needs, as `self.tick`",
@@ -86,7 +86,7 @@ export const dynamicShapeInHookProps = {
       "the owner's members it uses to know when. These shapes hide that, and each has a plain way to\n" +
       "say the same thing:\n\n" +
       "    arguments[0].tick        →  self.tick\n" +
-      "    super.label()            →  this.label()\n" +
+      "    super.label()            →  this.baseLabel()  (the base's member, named)\n" +
       "    const { [k]: v } = self  →  const v = self[k]\n" +
       "    class Row { … }          →  declared in the module\n" +
       "    const s = self; s.tick   →  self.tick\n" +
@@ -174,11 +174,15 @@ export const dynamicShapeInHookProps = {
         }
         if (ts.isVariableDeclaration(around) && around.initializer === at && !ts.isIdentifier(around.name)) return true;
         // A value in the props the callback returns, as it is: the hook gets the owner, the callback reads
-        // nothing — a provider publishing its owner, `form: this` (the form package does).
+        // nothing — a provider publishing its owner, `form: this` (the form package does). Chosen by a
+        // branch too, `owner: c ? self : undefined`, as `fresh-object-in-hook-props` reads it (thirty-
+        // first review).
+        const value = chosenFrom(at);
+        const holder = value.parent;
         return (
-          ((ts.isPropertyAssignment(around) && around.initializer === at) ||
-            ts.isShorthandPropertyAssignment(around)) &&
-          isReturned(around.parent)
+          ((ts.isPropertyAssignment(holder) && holder.initializer === value) ||
+            (ts.isShorthandPropertyAssignment(holder) && value === at)) &&
+          isReturned(holder.parent)
         );
       };
       /**

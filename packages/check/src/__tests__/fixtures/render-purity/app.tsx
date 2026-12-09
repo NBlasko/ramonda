@@ -245,7 +245,14 @@ class InTheCallback extends Component {
   }
   sharedOnce = this.use(Seeded, stamped);
   sharedTwice = this.use(Seeded, stamped);
+  // A method that is the props callback and is called from the render: one read, reported once
+  // (thirty-first review).
+  bothWays = this.use(Seeded, this.stampNow);
+  stampNow(self: InTheCallback) {
+    return { seed: 1, at: Date.now(), later: self.tick };
+  }
   render() {
+    void this.stampNow(this);
     return <i />;
   }
 }

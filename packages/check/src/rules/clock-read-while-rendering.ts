@@ -108,12 +108,16 @@ export const clockReadWhileRendering = {
 
   read(cls, { self, resolve }) {
     const found: ClockReadWhileRenderingIssue[] = [];
+    // One read, reported once: a callback shared by two `use`s (twenty-ninth review), or a method that
+    // is both the props callback and called from a render (thirty-first review).
+    const reportedAt = new Set<ts.Node>();
 
     walkRenders(cls, {
       resolve,
       visit(node, through) {
         const read = nonDeterministic(node)?.read;
         if (read === undefined) return;
+        reportedAt.add(node);
         found.push({ component: self.name, read, through: [...through], ...positionOf(node) });
       },
     });
@@ -125,7 +129,6 @@ export const clockReadWhileRendering = {
      * reports the random half as RMD021; this read only renders, and was silent on it. A function
      * handed over in the bag is run later, by the hook, and is not the callback's read.
      */
-    const reportedAt = new Set<ts.Node>();
     for (const member of cls.members) {
       if (!ts.isPropertyDeclaration(member) || member.initializer === undefined) continue;
       const call = member.initializer;

@@ -261,6 +261,12 @@ class Cart extends Component {
   /* REPORTED — the field, through a callback declared as a constant elsewhere. */
   namedConst = this.use(Takes, buildProps);
   namedLet = this.use(Takes, letProps);
+  /* NOT reported — the thirty-first review: `this` in a `function` callback is undefined, not the owner;
+     `dynamic-shape-in-hook-props` refuses it, and `@state` would fix nothing. */
+  // biome-ignore lint/complexity/useArrowFunction: the shape under test
+  fnThis = this.use(Takes, function (this: Cart) {
+    return { value: this.rate };
+  });
   /* REPORTED — the field, through a method handed over as the callback. */
   method = this.use(Takes, this.props_);
   /* REPORTED — the field, through a getter. */

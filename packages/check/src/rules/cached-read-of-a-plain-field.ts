@@ -16,7 +16,7 @@ import { hasDecorator, heritage, runsNow } from "./render-reach";
 // The field judgement itself, shared with `row-reads-a-plain-field`: which fields a CACHED reader
 // can go stale on, and which writes count. See `stale-field.ts` for why it is not written twice.
 import { type FieldWrite, fieldWrites, runsIn } from "./stale-field";
-import { projectFunction, propsCallbackOf } from "./props-callback";
+import { ownerThisIn, projectFunction, propsCallbackOf } from "./props-callback";
 import type { Resolver, Rule } from "./rule";
 
 /**
@@ -239,7 +239,18 @@ function readsIn(node: ts.Node, declaring: readonly ts.ClassLikeDeclaration[], r
   const reads: Reads = { fields: new Set(), variables: new Map() };
   // A props callback names its owner as `this`, its parameter, or the parameter destructured — see
   // `callbackOwner`. A method the walk follows into has only `this`, and a free function none.
-  const rootOwner = callbackOwner(node, resolve);
+  // `this` only where the runtime gives the callback one: not in a `function` callback or one written
+  // outside the class, where it is undefined and `@state` fixes nothing (thirty-first review).
+  const roots = callbackOwner(node, resolve);
+  const thisIsOwner =
+    !(ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) ||
+    declaring[0] === undefined ||
+    ownerThisIn(node, declaring[0]);
+  const rootOwner = {
+    ...roots,
+    is: (expression: ts.Expression) =>
+      (thisIsOwner || expression.kind !== ts.SyntaxKind.ThisKeyword) && roots.is(expression),
+  };
   const seen = new Set<ts.Node>();
   /**
    * A declaration local to what the reader runs: inside it, or inside a body it walks — a method's, a
