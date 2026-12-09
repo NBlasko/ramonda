@@ -36,9 +36,19 @@ class Reported extends Component {
 
   // Not reported: a callback that reads nothing is called once, and its function never changes.
   once = this.use(Fetcher, () => ({ fetch: () => 1, n: 0 }));
-  // Not reported: the owner used only in what the function is built of — the nineteenth review. A bound
-  // method reads nothing that could run the callback again.
+  // REPORTED — the cost, accepted: any use of the owner counts, what the function is built of too. A
+  // bound method reads nothing; the advice, hand `self.save` over, answers it (twenty-first review).
   bound = this.use(Fetcher, (self: Reported) => ({ fetch: self.save.bind(self), n: 0 }));
+  // REPORTED — the twenty-first review: a read in a `.map` the function is built from, which runs it;
+  // a call before a `.bind`.
+  mapped = this.use(Fetcher, (self: Reported) => {
+    const t = [0].map(() => self.tick)[0];
+    return { fetch: () => t, n: 0 };
+  });
+  boundCall = this.use(Fetcher, (self: Reported) => ({ fetch: self.pickFor(self.tick).bind(self), n: 0 }));
+  pickFor(_n: number) {
+    return this.save;
+  }
   // REPORTED — the twentieth review: what CHOOSES the function is read, and each run builds a new one.
   chosen = this.use(Fetcher, (self: Reported) => ({ fetch: self.tick > 0 ? () => 1 : () => 2, n: 0 }));
 

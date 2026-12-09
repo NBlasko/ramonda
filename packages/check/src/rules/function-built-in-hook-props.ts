@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { hookNamed, isThisUse, positionOf } from "../syntax";
 import { builtFunctionIn, shorten } from "./follow-value";
-import { bagOf, madeOfValue, reactiveReadIn } from "./fresh-object-in-hook-props";
+import { bagOf, reactiveReadIn } from "./fresh-object-in-hook-props";
 import type { Rule } from "./rule";
 
 /**
@@ -82,6 +82,7 @@ export const functionBuiltInHookProps = {
         -1,
       );
 
+      let rebuiltBecauseOf: string | null | undefined;
       for (const [index, property] of bag.properties.entries()) {
         if (index < lastSpread) continue;
         const name = property.name;
@@ -93,17 +94,12 @@ export const functionBuiltInHookProps = {
           : ts.isPropertyAssignment(property) && builtFunctionIn(property.initializer, resolve, 0) !== undefined;
         if (!built) continue;
 
-        // Asked per prop, and only once a function has been found: a use INSIDE a function the value is
-        // built of, or a `.bind` that builds one, is not counted — `self.pick.bind(self)` reads nothing
-        // that could run the callback again (nineteenth review). What CHOOSES the function is: `self.tick
-        // > 0 ? a : b` builds a new one each time the callback runs (twentieth review).
-        const rebuiltBecauseOf = reactiveReadIn(
-          call.arguments[1],
-          cls,
-          resolve,
-          functionsIn(madeOfValue(property, call.arguments[1], resolve)),
-        );
-        if (rebuiltBecauseOf === undefined) continue;
+        // Asked once per `use`, and only once a function has been found. Any use of the owner where the
+        // callback runs counts, what the function is built of too: excusing it hid a read in a `.map`
+        // and before a `.bind` (twenty-first review). The cost: `self.pick.bind(self)` is reported, and
+        // the advice — hand `self.pick` over — answers it.
+        rebuiltBecauseOf ??= reactiveReadIn(call.arguments[1], cls, resolve) ?? null;
+        if (rebuiltBecauseOf === null) break;
 
         found.push({
           component: self.name,
@@ -119,23 +115,3 @@ export const functionBuiltInHookProps = {
     return found;
   },
 } as const satisfies Rule<FunctionBuiltInHookPropsIssue>;
-
-/** The functions written in these nodes, and the `.bind` calls that build one: what a function is made of. */
-function functionsIn(nodes: readonly ts.Node[]): ts.Node[] {
-  const found: ts.Node[] = [];
-  for (const node of nodes) {
-    (function look(at: ts.Node): void {
-      if (
-        ts.isArrowFunction(at) ||
-        ts.isFunctionExpression(at) ||
-        ts.isMethodDeclaration(at) ||
-        (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression) && at.expression.name.text === "bind")
-      ) {
-        found.push(at);
-        return;
-      }
-      ts.forEachChild(at, look);
-    })(node);
-  }
-  return found;
-}

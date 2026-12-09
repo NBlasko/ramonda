@@ -294,6 +294,16 @@ class AnyUse extends Component<{ id: string; page: number }> {
     return { conf: { dense: true }, n: 0, Marked };
   });
   u28 = this.use(Plain, ({ props: { id, page } = { id: "", page: 0 } }: AnyUse) => ({ conf: ["todo", id], n: 0 }));
+  // REPORTED — the cost, accepted: a method of a class written in the callback counts, though nothing
+  // may call it there. Skipping it would miss `new K().m()`.
+  u31 = this.use(Plain, (self: AnyUse) => {
+    const K = class {
+      m() {
+        return self.tick;
+      }
+    };
+    return { conf: { dense: true }, n: 0, K };
+  });
   // REPORTED — the cost, accepted: a value read off the owner, used again beside the value. It reads
   // nothing more, but any local the owner reaches counts, as any use of the owner does.
   u29 = this.use(Plain, (self: AnyUse) => {
@@ -347,6 +357,16 @@ class AnyUse extends Component<{ id: string; page: number }> {
   v14 = this.use(Plain, (self: AnyUse) => {
     const walk = (n: number): number => (n > 0 ? walk(n - 1) + self.tick : 0);
     return { conf: { dense: true }, n: 0, walk };
+  });
+  // Not reported — the twenty-first review: a name taken off a getter in a literal written there, the
+  // value made of it.
+  v15 = this.use(Plain, (self: AnyUse) => {
+    const { id } = {
+      get id() {
+        return self.props.id;
+      },
+    };
+    return { conf: ["todo", id], n: 0 };
   });
   // Not reported: the same, destructured in the parameter; the owner named in a type, which never runs.
   v7 = this.use(Plain, ({ load, plain }: AnyUse) => ({ conf: { dense: true }, n: plain, run: load }));

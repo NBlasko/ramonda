@@ -131,11 +131,9 @@ export function reactiveReadIn(
     ) {
       if (ts.isFunctionLike(at) && !ts.isArrowFunction(at)) {
         if ("name" in at && at.name === child) continue;
-        // A decorator on the method or on one of its parameters runs as the class is built (eighteenth
-        // review).
-        if (ts.isDecorator(child) || (ts.isParameter(child) && before !== undefined && ts.isDecorator(before))) {
-          continue;
-        }
+        // A decorator on the method runs as the class is built (eighteenth review). Not one on a
+        // parameter: the standard decorators have none, and nothing in this repo can parse one.
+        if (ts.isDecorator(child)) continue;
         return false;
       }
       if (ts.isClassLike(at)) {
@@ -733,6 +731,21 @@ function sourceOfBinding(
         continue;
       }
       const properties = source.properties;
+      // A getter or a method of that key: what the binding is, is what it runs — the whole literal
+      // (twenty-first review: matching nothing took no source, and the value's own read was counted).
+      if (
+        properties.some(
+          (one) =>
+            !ts.isPropertyAssignment(one) &&
+            !ts.isShorthandPropertyAssignment(one) &&
+            !ts.isSpreadAssignment(one) &&
+            one.name !== undefined &&
+            propertyKey(one.name) === key,
+        )
+      ) {
+        done.push(node);
+        continue;
+      }
       let lastMatch = -1;
       properties.forEach((one, index) => {
         if ((ts.isPropertyAssignment(one) || ts.isShorthandPropertyAssignment(one)) && propertyKey(one.name) === key) {
