@@ -847,9 +847,9 @@ export class ListEngine<T> {
     // that array never reached are still the page's: the list keeps them too, for the next pass to find by their
     // items. A pass that finishes lets go of those it does not find.
     const held = cut && !same;
+    // Every row, or none of it counts — see the note on `keyedRows` — and a pass the array cut counted only some.
+    if (!cut) this.wasKeyed = rows > 0 && keyedRows === rows;
     if (!held) {
-      // Every row, or none of it counts — see the note on `keyedRows`.
-      this.wasKeyed = rows > 0 && keyedRows === rows;
       this.byIndex = nextByIndex;
       this.lastEach = each;
     } else this.keepUnreached(next, nextScopes);

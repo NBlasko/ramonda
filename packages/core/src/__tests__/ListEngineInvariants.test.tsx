@@ -2629,6 +2629,42 @@ describe("an array that throws when read in the middle of a pass", () => {
     expect([node.rows[0] === shown[0], node.rows[2] === shown[1]]).toEqual([true, true]);
   });
 
+  test("the same one, cut before its first row, leaves a keyed list keyed", () => {
+    const value = new State(0);
+    let reads = 0;
+    const builder = (item: Item) => <li key={item.id}>{`${item.title}:${value.get()}`}</li>;
+    // Read at position 0 once by the first pass, then by the next one's check that it is the same array, and
+    // then by its first row: that third read throws.
+    let atZero = 0;
+    const each = new Proxy(
+      [
+        { id: 1, title: "a" },
+        { id: 2, title: "b" },
+      ],
+      {
+        get(target, key, receiver) {
+          if (key === "0" && ++atZero === 3) throw new TypeError("revoked");
+          return Reflect.get(target, key, receiver);
+        },
+      },
+    );
+    const engine = new ListEngine<Item>();
+    engine.build({ each, builder }, host, undefined);
+    value.set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("revoked");
+    const counted = (id: number) =>
+      Object.defineProperty({ id }, "title", {
+        enumerable: true,
+        get() {
+          reads++;
+          return String(id);
+        },
+      }) as Item;
+    engine.build({ each: [counted(1), counted(2)], builder }, host, undefined);
+    // The callback reads the titles, once a row; the pairing would read them more.
+    expect(reads).toBeLessThanOrEqual(2);
+  });
+
   test("a row that threw after it went is placed with the item the pass read", async () => {
     const { each, state } = goneAfter([
       { id: 1, title: "a" },
