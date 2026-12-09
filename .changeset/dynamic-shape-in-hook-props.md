@@ -2,14 +2,15 @@
 "@ramonda/check": minor
 ---
 
-New rule, `dynamic-shape-in-hook-props`: a hook's props callback that uses a shape hiding which of the owner's members it reads is refused. The shapes are:
+New rule, `dynamic-shape-in-hook-props`: a hook's props callback that uses a shape hiding which of the owner's members it reads is refused.
+
+The owner, `this` or the callback's parameter, may appear only as `self.member`, `self[key]`, the source of a destructure with named keys, as in `const { save } = self`, or a value in the props the callback returns, written there, as in `form: this`. Anywhere else it is handed on whole and refused, as in `const s = self`, `[self]`, `labelOf(self)`, `owner: self`, `{ ...self }`, a default or a `for … of`. Read the members it needs instead, as in `labelOf(self.tick)`. A type that names it, as in `typeof self.load`, is not refused.
+
+Also refused:
 
 - `arguments`, in a `function` callback. Name the parameter;
 - `super`. Call through `this`;
 - a computed key in a destructure of the owner, as in `const { [k]: v } = self`. Write `self[k]`, or name the member;
-- a class written in the callback. Declare it in the module;
-- a local that holds the owner whole, as in `const s = self`, `const [s] = [self]` or `s = c ? self : other`. Use the parameter or `this` itself.
+- a class written in the callback. Declare it in the module.
 
-A destructure of the owner, as in `const { save } = self`, names what it takes and is not refused.
-
-`fresh-object-in-hook-props`, `function-built-in-hook-props` and `clock-read-while-rendering` read which members a callback uses. Each of these shapes turned a review round into a new branch of that question. Refusing them keeps the set of shapes those rules follow closed.
+`fresh-object-in-hook-props`, `function-built-in-hook-props` and `clock-read-while-rendering` read which members a callback uses. Each of these shapes turned a review round into a new branch of that question, and so did a list of shapes to refuse. A list of where the owner may appear is closed, so the set those rules follow stays closed.

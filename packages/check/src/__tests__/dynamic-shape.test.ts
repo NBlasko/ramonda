@@ -16,7 +16,7 @@ const silentFrom = fixture.findIndex((line) => line.trimStart().startsWith("v1 =
  * are refused, and the set the readers follow stays closed.
  */
 describe("a dynamic shape in a hook's props", () => {
-  test("arguments, super, a computed key of the owner, a class and an alias are refused", () => {
+  test("the owner anywhere but a member read or a destructure, arguments, super, a computed owner key and a class are refused", () => {
     const found = run().findings["dynamic-shape-in-hook-props"];
     expect(found.map((one) => `${one.shape} ${one.written}`)).toEqual([
       "arguments arguments[0]",
@@ -24,17 +24,25 @@ describe("a dynamic shape in a hook's props", () => {
       "computed key [KEY]: v",
       "computed key [KEY]: v",
       "class Row",
-      "alias s = self",
-      "alias [self]",
-      "alias self.tick > 1 ? self : self",
-      "alias s = this",
+      // The owner anywhere but a member read or a destructure's source.
+      "value s = self",
+      "value [self]",
+      "value self.tick > 1 ? self : self",
+      "value s = this",
+      "value [self]",
+      "value s: Shapes = self",
+      "value [self]",
+      "value s = self",
+      "value labelOf(self)",
+      "value owner: self",
+      "value ...self",
     ]);
   });
 
-  test("a destructure of the owner, a member read, the owner handed on, `self[k]` and another's key are not", () => {
+  test("a destructure of the owner, a member read, `self[k]`, another's key and a type are not", () => {
     const found = run().findings["dynamic-shape-in-hook-props"];
     expect(silentFrom).toBeGreaterThan(1);
     expect(found.filter((one) => one.line >= silentFrom)).toEqual([]);
-    expect(found).toHaveLength(9);
+    expect(found).toHaveLength(16);
   });
 });

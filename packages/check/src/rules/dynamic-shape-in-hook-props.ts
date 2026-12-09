@@ -1,29 +1,38 @@
 import ts from "typescript";
 import { argumentsOf, hookNamed, isLocalRead, isThisUse, positionOf } from "../syntax";
+import { unwrap } from "./follow-value";
 import type { Rule } from "./rule";
 
 /**
- * A shape in a hook's props callback that hides which of the owner's members it reads — `arguments`,
- * `super`, a computed key in a destructure of the owner, a class written there, the owner held whole
- * by a local.
+ * A shape in a hook's props callback that hides which of the owner's members it reads — the owner
+ * handed on whole, `arguments`, `super`, a computed key in a destructure of the owner, a class written
+ * there.
  *
  * `fresh-object-in-hook-props`, `function-built-in-hook-props` and `clock-read-while-rendering` ask
  * which of the owner's members a callback uses. Every one of these shapes has a plain way to write the
  * same thing, and each turned a review round into a new branch of that question: four rounds on
  * aliases alone (`const s = self`, `[self][0]`, `c ? self : other`), then `super`, `arguments`, a key
- * computed at run time, a member name or a decorator of a class built in the callback. So the shapes
- * are refused, and the set the readers have to follow stays closed.
+ * computed at run time, a member name or a decorator of a class built in the callback. A list of what
+ * is refused was chased the same way (twenty-third review). So the owner's uses are a list of what is
+ * ALLOWED, closed by definition, and everything else is refused.
  *
- * ## What is refused, and what to write instead
+ * ## Where the owner may appear
+ *
+ * `this` or the callback's parameter only as `self.member` or `self[key]`, as the source of a
+ * destructure with named keys — the parameter's own, or `const { save } = self` — or as a value in the
+ * props the callback returns, written there: `form: this` publishes the owner and reads nothing (the
+ * form package's provider does). Anywhere else it is
+ * handed on whole — `const s = self`, `[self]`, `labelOf(self)`, `owner: self`, `{ ...self }`, a
+ * default, a `for … of` — and refused: read the members it needs, `labelOf(self.tick)`. A type that
+ * names it, `typeof self.load`, runs nothing and is not refused.
+ *
+ * ## What else is refused, and what to write instead
  *
  * - **`arguments`** in a `function` callback — name the parameter.
  * - **`super`** — call through `this`, or give the base's member its own name.
  * - **A computed key in a destructure** of the parameter or of something taken off the owner —
  *   `{ [key]: value }`. Name the member, or read it as `self[key]`.
  * - **A class written in the callback** — declare it in the module.
- * - **The owner held whole by a local** — `const s = self`, `const [s] = [self]`, `s = c ? self :
- *   other` — use the parameter or `this` itself. A destructure of the owner, `const { save } = self`,
- *   names what it takes and is not refused.
  *
  * Everywhere in the callback, a function in the props included: the rule asks about the shape, not
  * about when it runs.
@@ -34,7 +43,7 @@ export interface DynamicShapeInHookPropsIssue {
   /** The hook, as written. */
   hook: string;
   /** Which shape. */
-  shape: "arguments" | "super" | "computed key" | "class" | "alias";
+  shape: "arguments" | "super" | "computed key" | "class" | "value";
   /** What is written there. */
   written: string;
   file: string;
@@ -47,7 +56,7 @@ const INSTEAD: Record<DynamicShapeInHookPropsIssue["shape"], string> = {
   super: "call through `this`",
   "computed key": "name the member, or read it as `self[key]`",
   class: "declare the class in the module",
-  alias: "use the parameter or `this` itself",
+  value: "read the members it needs, as `self.tick`",
 };
 
 export const dynamicShapeInHookProps = {
@@ -56,7 +65,7 @@ export const dynamicShapeInHookProps = {
   report: {
     severity: "error",
     reportedWhen:
-      "a hook's props callback uses `arguments`, `super`, a computed key in a destructure of the owner, a class written there, or a local that holds the owner whole — shapes that hide which members it reads, each with a plain way to write it",
+      "a hook's props callback uses the owner other than as `self.member`, `self[key]` or the source of a destructure with named keys, or uses `arguments`, `super`, a computed key in a destructure of the owner or a class written there — shapes that hide which members it reads, each with a plain way to write it",
     heading: (found) => `${found.length} shape(s) in a hook's props that hide what is read:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
@@ -70,8 +79,11 @@ export const dynamicShapeInHookProps = {
       "    super.label()            →  this.label()\n" +
       "    const { [k]: v } = self  →  const v = self[k]\n" +
       "    class Row { … }          →  declared in the module\n" +
-      "    const s = self; s.tick   →  self.tick\n\n" +
-      "A destructure of the owner, `const { save } = self`, names what it takes and is fine.\n\n",
+      "    const s = self; s.tick   →  self.tick\n" +
+      "    labelOf(self)            →  labelOf(self.tick)\n\n" +
+      "The owner may appear as `self.member`, `self[key]`, the source of a destructure with named\n" +
+      "keys, `const { save } = self`, or a value in the props the callback returns, `form: this`.\n" +
+      "Anywhere else it is handed on whole, and what is read off it is out of sight.\n\n",
   },
 
   read(cls, { self, resolve }) {
@@ -107,64 +119,56 @@ export const dynamicShapeInHookProps = {
         (ts.isIdentifier(node) &&
           isLocalRead(node) &&
           (resolve(node)?.declarations?.some((one) => named.includes(one as ts.ParameterDeclaration)) ?? false));
-      const mentionsOwner = (node: ts.Node): boolean => {
-        let mentions = false;
-        (function look(at: ts.Node): void {
-          if (mentions) return;
-          if (isOwner(at) || (at.kind === ts.SyntaxKind.SuperKeyword && isOwn(at))) mentions = true;
-          else ts.forEachChild(at, look);
-        })(node);
-        return mentions;
-      };
       /**
-       * Whether the owner, used here, is held whole by a local: its value flows — through parentheses,
-       * casts, a branch, `??`/`||`/`&&`, or a literal — into a local, or is assigned to one. Straight into
-       * a destructure, it is named member by member instead.
+       * Where the owner may appear: `self.member`, `self[key]`, or the source of a destructure — the
+       * parameter's own, or `const { save } = self` (its computed keys are refused as such). Through
+       * parentheses and casts. Every other place hands the owner on WHOLE, and is refused: a list of
+       * what is allowed is closed, where a list of what is refused never was (twenty-third review).
        */
-      const heldWhole = (use: ts.Node): boolean => {
-        let inLiteral = false;
+      const allowedUse = (use: ts.Node): boolean => {
         let at = use;
-        for (;;) {
-          const around = at.parent;
-          if (
-            ts.isParenthesizedExpression(around) ||
-            ts.isAsExpression(around) ||
-            ts.isSatisfiesExpression(around) ||
-            ts.isNonNullExpression(around) ||
-            ts.isTypeAssertionExpression(around) ||
-            (ts.isConditionalExpression(around) && at !== around.condition) ||
-            (ts.isBinaryExpression(around) &&
-              (around.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
-                around.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
-                around.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-                (around.operatorToken.kind === ts.SyntaxKind.CommaToken && at === around.right)))
-          ) {
-            at = around;
-            continue;
-          }
-          if (
-            ts.isArrayLiteralExpression(around) ||
-            ts.isSpreadElement(around) ||
-            ts.isObjectLiteralExpression(around) ||
-            (ts.isPropertyAssignment(around) && around.initializer === at) ||
-            ts.isShorthandPropertyAssignment(around)
-          ) {
-            // A literal handed to the hook is the bag, not a local.
-            inLiteral = true;
-            at = around;
-            continue;
-          }
-          if (ts.isVariableDeclaration(around) && around.initializer === at) {
-            return ts.isIdentifier(around.name) || inLiteral;
-          }
-          return (
-            ts.isBinaryExpression(around) &&
-            around.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-            around.right === at
-          );
+        while (
+          ts.isParenthesizedExpression(at.parent) ||
+          ts.isAsExpression(at.parent) ||
+          ts.isSatisfiesExpression(at.parent) ||
+          ts.isNonNullExpression(at.parent) ||
+          ts.isTypeAssertionExpression(at.parent)
+        ) {
+          at = at.parent;
         }
+        const around = at.parent;
+        if (
+          (ts.isPropertyAccessExpression(around) || ts.isElementAccessExpression(around)) &&
+          around.expression === at
+        ) {
+          return true;
+        }
+        if (ts.isVariableDeclaration(around) && around.initializer === at && !ts.isIdentifier(around.name)) return true;
+        // A value in the props the callback returns, as it is: the hook gets the owner, the callback reads
+        // nothing — a provider publishing its owner, `form: this` (the form package does).
+        return (
+          ((ts.isPropertyAssignment(around) && around.initializer === at) ||
+            ts.isShorthandPropertyAssignment(around)) &&
+          isReturned(around.parent)
+        );
       };
-      /** Whether a destructure takes from the owner: the parameter's own, or a local's whose source uses it. */
+      /** Whether an object literal is what the callback returns, written there. */
+      const isReturned = (literal: ts.Node): boolean => {
+        let at = literal;
+        while (
+          ts.isParenthesizedExpression(at.parent) ||
+          ts.isAsExpression(at.parent) ||
+          ts.isSatisfiesExpression(at.parent)
+        ) {
+          at = at.parent;
+        }
+        if (at.parent === callback) return true;
+        if (!ts.isReturnStatement(at.parent)) return false;
+        for (let up = at.parent.parent; up !== undefined; up = up.parent)
+          if (ts.isFunctionLike(up)) return up === callback;
+        return false;
+      };
+      /** Whether a destructure takes from the owner itself: the parameter's, or a local's whose source is it. */
       const takesFromOwner = (pattern: ts.BindingPattern): boolean => {
         let at: ts.Node = pattern;
         while (
@@ -177,8 +181,15 @@ export const dynamicShapeInHookProps = {
         const holder = at.parent;
         if (ts.isParameter(holder)) return parameters.includes(holder);
         return (
-          ts.isVariableDeclaration(holder) && holder.initializer !== undefined && mentionsOwner(holder.initializer)
+          ts.isVariableDeclaration(holder) && holder.initializer !== undefined && isOwner(unwrap(holder.initializer))
         );
+      };
+      /** A type is not run: `typeof self.load` names the owner and hands it nowhere. */
+      const inType = (node: ts.Node): boolean => {
+        for (let at = node.parent; at !== undefined && at !== callback; at = at.parent) {
+          if (ts.isTypeNode(at) && !ts.isExpressionWithTypeArguments(at)) return true;
+        }
+        return false;
       };
 
       (function look(node: ts.Node): void {
@@ -203,8 +214,8 @@ export const dynamicShapeInHookProps = {
           takesFromOwner(node.parent)
         ) {
           report("computed key", node);
-        } else if (isOwner(node) && heldWhole(node)) {
-          report("alias", node.parent);
+        } else if (isOwner(node) && !inType(node) && !allowedUse(node)) {
+          report("value", node.parent);
         }
         ts.forEachChild(node, look);
         // The parameters too: a computed key in the parameter's destructure.

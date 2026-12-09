@@ -81,8 +81,11 @@ Each has a plain spelling:
 | `const { [k]: v } = self` | `const v = self[k]` |
 | a class written in the callback | the class declared in the module |
 | `const s = self; s.tick` | `self.tick` |
+| `labelOf(self)` | `labelOf(self.tick)` |
 
-A destructure of the owner, `const { save } = self`, names what it takes and is fine.
+The owner may appear as `self.member`, `self[key]`, the source of a destructure with named
+keys, `const { save } = self`, or a value in the props the callback returns, `form: this`.
+Anywhere else it is handed on whole, and what is read off it is out of sight.
 
 ## Props are read-only
 

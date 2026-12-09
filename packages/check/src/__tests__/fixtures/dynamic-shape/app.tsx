@@ -3,6 +3,7 @@ import { Component, Hook, bootstrap, state } from "@ramonda/core";
 class Plain extends Hook<{ n: unknown; run?: () => unknown; owner?: unknown; Row?: unknown }> {}
 
 const KEY = "tick";
+const LOOKUP = { a: { tick: 1 }, b: { tick: 2 } };
 
 function labelOf(owner: { tick: number }): string {
   return `#${owner.tick}`;
@@ -35,8 +36,9 @@ class Shapes extends Base {
     class Row {}
     return { n: 0, Row };
   });
-  // REPORTED — the owner held whole by a local: by name, through a literal, through a branch, by an
-  // assignment.
+  // REPORTED — the owner anywhere but `self.member`, `self[key]` or a destructure's source: by name,
+  // through a literal, through a branch, by an assignment, taken back out of a literal, as a default, in
+  // a `for … of`, handed to a function, put in the props, spread.
   l1 = this.use(Plain, (self: Shapes) => {
     const s = self;
     return { n: s.tick };
@@ -54,10 +56,28 @@ class Shapes extends Base {
     s = this;
     return { n: s.tick };
   });
+  l5 = this.use(Plain, (self: Shapes) => ({ n: [self][0].tick }));
+  l6 = this.use(Plain, (self: Shapes, s: Shapes = self) => ({ n: s.tick }));
+  l7 = this.use(Plain, (self: Shapes) => {
+    let n = 0;
+    for (const s of [self]) n = s.tick;
+    return { n };
+  });
+  l8 = this.use(Plain, (self: Shapes) => {
+    const { s = self }: { s?: Shapes } = {};
+    return { n: s.tick };
+  });
+  l9 = this.use(Plain, (self: Shapes) => ({ n: labelOf(self) }));
+  l10 = this.use(Plain, (self: Shapes) => {
+    const bag = { n: 0, owner: self };
+    return bag;
+  });
+  l11 = this.use(Plain, (self: Shapes) => ({ n: 0, ...self }));
 
-  // Not reported: a destructure of the owner names what it takes; a member read off it; the owner
-  // handed to a function, or to the hook; a key read by `self[k]`; a computed key in a destructure of
-  // something else; `arguments` of a function of its own.
+  // Not reported: a destructure of the owner names what it takes; a member read off it; a key read by
+  // `self[k]`; a computed key in a destructure of something else, a table indexed by a prop included;
+  // `arguments` of a function of its own; the owner named in a type; the owner as a value in the props
+  // returned, written there.
   v1 = this.use(Plain, (self: Shapes) => {
     const { tick } = self;
     return { n: tick };
@@ -66,10 +86,10 @@ class Shapes extends Base {
     const t = self.tick;
     return { n: t };
   });
-  v3 = this.use(Plain, (self: Shapes) => ({ n: labelOf(self), owner: self }));
+  v3 = this.use(Plain, ({ tick }: Shapes) => ({ n: tick }));
   v4 = this.use(Plain, (self: Shapes) => ({ n: self[KEY] }));
-  v5 = this.use(Plain, () => {
-    const { [KEY]: x } = { tick: 1 };
+  v5 = this.use(Plain, (self: Shapes) => {
+    const { [KEY]: x } = LOOKUP[self.tick > 0 ? "a" : "b"];
     return { n: x };
   });
   v6 = this.use(Plain, () => ({
@@ -79,6 +99,14 @@ class Shapes extends Base {
       return arguments.length;
     },
   }));
+  v8 = this.use(Plain, (self: Shapes) => ({ n: 0, owner: self as Shapes }));
+  v9 = this.use(Plain, () => {
+    return { n: 0, owner: this };
+  });
+  v7 = this.use(Plain, (self: Shapes) => {
+    const t: typeof self.tick = 0;
+    return { n: t };
+  });
 
   render() {
     return <p>{this.tick}</p>;
