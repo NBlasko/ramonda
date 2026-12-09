@@ -1,7 +1,7 @@
 import path from "node:path";
 import ts from "typescript";
 import { argumentsOf, computedKeyOf, hookNamed, isLocalRead, isThisUse, memberName, positionOf } from "../syntax";
-import { hasDecorator, heritage } from "./render-reach";
+import { heritage } from "./render-reach";
 import { freshnessOf, shorten, unwrap } from "./follow-value";
 import { stablePropsOf } from "./fresh-object-in-props";
 import type { Rule, RuleContext } from "./rule";
@@ -134,15 +134,10 @@ export function reactiveReadIn(
     const known = holding.get(declared);
     if (known !== undefined) return known;
     holding.set(declared, false);
-    let holder: ts.Node = declared;
-    while (ts.isBindingElement(holder) || ts.isObjectBindingPattern(holder) || ts.isArrayBindingPattern(holder)) {
-      holder = holder.parent;
-    }
-    const holds =
-      ts.isVariableDeclaration(holder) &&
-      holder.initializer !== undefined &&
-      excluded.includes(holder.initializer) &&
-      usesOwner(holder.initializer);
+    // What the binding is taken from — `const [s] = [self]` takes `self` (sixteenth review).
+    const part =
+      ts.isVariableDeclaration(declared) || ts.isBindingElement(declared) ? sourceOfBinding(declared) : undefined;
+    const holds = part !== undefined && excluded.includes(part.value) && usesOwner(part.value);
     holding.set(declared, holds);
     return holds;
   };
@@ -155,7 +150,7 @@ export function reactiveReadIn(
   const usesOwner = (node: ts.Node): boolean => {
     let uses = false;
     (function look(at: ts.Node): void {
-      if (uses || ts.isTypeNode(at)) return;
+      if (uses || isTypeOnly(at)) return;
       if (isOwnerUse(at)) uses = true;
       else ts.forEachChild(at, look);
     })(node);
@@ -208,6 +203,9 @@ export function reactiveReadIn(
       return codeRuns(around);
     }
     if (ts.isVoidExpression(around) || ts.isExpressionStatement(around) || isComparison(around, at)) return false;
+    // A getter runs when the bag is read, and reaches every function in its object through `this`:
+    // `{ run: () => self.tick, get n() { return this.run(); } }` (sixteenth review).
+    if (besideAGetter(at, body)) return codeRuns(at);
     if (inBag(at, bags, resolve)) return false;
     // Held by a local — itself, or inside an object or an array it holds: it runs when a use of the
     // local runs it. `const opts = { run }` put in the bag does not.
@@ -224,7 +222,7 @@ export function reactiveReadIn(
   /**
    * Whether reading this member off the owner runs no code and reads no signal: the nearest instance
    * declaration, in source — a `.d.ts` keeps no decorators, so a `@state` there looks plain — is a
-   * method or a plain field. Never `props`, whose every key is a signal.
+   * method or a plain field, by the closed list below. Never `props`, whose every key is a signal.
    */
   const inert = (name: string): boolean => {
     if (name === "props") return false;
@@ -241,18 +239,22 @@ export function reactiveReadIn(
       )
       .find((members) => members.length > 0);
     if (named === undefined) return false;
-    return named.every(
-      (member) =>
-        !member.getSourceFile().isDeclarationFile &&
-        ((ts.isMethodDeclaration(member) && !hasDecorator(member, "compute", resolve)) ||
-          (ts.isPropertyDeclaration(member) &&
-            !hasDecorator(member, "state", resolve) &&
-            !(
-              member.initializer !== undefined &&
-              ts.isCallExpression(member.initializer) &&
-              isThisUse(member.initializer)
-            ))),
-    );
+    // A closed list: a method with no decorator, or a field written with a value and with no decorator,
+    // no `declare` — which emits nothing, so the base's `@state` is what runs — and no `accessor`, whose
+    // getter a decorator may replace (sixteenth review).
+    return named.every((member) => {
+      if (member.getSourceFile().isDeclarationFile) return false;
+      if (ts.canHaveDecorators(member) && (ts.getDecorators(member)?.length ?? 0) > 0) return false;
+      if (ts.isMethodDeclaration(member)) return true;
+      return (
+        ts.isPropertyDeclaration(member) &&
+        member.initializer !== undefined &&
+        !ts
+          .getModifiers(member)
+          ?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword || m.kind === ts.SyntaxKind.AccessorKeyword) &&
+        !(ts.isCallExpression(member.initializer) && isThisUse(member.initializer))
+      );
+    });
   };
   /**
    * Whether a value is handed to the hook as it is: in the props, not called, nothing read off it, and
@@ -297,7 +299,7 @@ export function reactiveReadIn(
   (function look(node: ts.Node): void {
     if (found !== undefined) return;
     // A type is not run: `typeof self.load` reads nothing (fifteenth review).
-    if (ts.isTypeNode(node)) return;
+    if (isTypeOnly(node)) return;
     // A use INSIDE the value is what the value is made of: `key: ["todo", self.props.id]` differs
     // whenever `id` does, which is the point of it.
     if (excluded.includes(node)) return;
@@ -587,49 +589,62 @@ function sourceOfBinding(
     return declared.initializer === undefined ? undefined : { declaration: declared, value: declared.initializer };
   }
   if (!ts.isBindingElement(declared)) return undefined;
-  const pattern = declared.parent;
-  const holder = pattern.parent;
-  // A nested pattern is followed as its outermost source, as before.
-  if (!ts.isVariableDeclaration(holder) || holder.initializer === undefined) {
-    let at: ts.Node = declared;
-    while (ts.isBindingElement(at) || ts.isObjectBindingPattern(at) || ts.isArrayBindingPattern(at)) at = at.parent;
-    return ts.isVariableDeclaration(at) && at.initializer !== undefined
-      ? { declaration: at, value: at.initializer }
-      : undefined;
+  // The path from the declaration down to the binding — one element per level of nesting.
+  const path: ts.BindingElement[] = [];
+  let at: ts.Node = declared;
+  while (ts.isBindingElement(at)) {
+    path.unshift(at);
+    at = at.parent.parent;
   }
-  const source = unwrap(holder.initializer);
-  if (ts.isArrayBindingPattern(pattern)) {
-    const index = pattern.elements.indexOf(declared);
-    // A rest binding is made of every element from its index on, so it keeps the whole source.
-    if (
-      declared.dotDotDotToken === undefined &&
-      ts.isArrayLiteralExpression(source) &&
-      !source.elements.some(ts.isSpreadElement)
-    ) {
-      const element = source.elements[index];
-      return element === undefined ? undefined : { declaration: holder, value: element };
+  if (!ts.isVariableDeclaration(at) || at.initializer === undefined) return undefined;
+  const holder = at;
+  // Down the literal written there, level by level, for as long as it is written out: a nested pattern
+  // taking the whole outer source hid `t: self.tick` beside the part taken (sixteenth review).
+  let value: ts.Node = at.initializer;
+  for (const element of path) {
+    const source = unwrap(value as ts.Expression);
+    const pattern = element.parent;
+    if (ts.isArrayBindingPattern(pattern)) {
+      // A rest binding is made of every element from its index on, so it keeps the whole source.
+      if (
+        element.dotDotDotToken !== undefined ||
+        !ts.isArrayLiteralExpression(source) ||
+        source.elements.some(ts.isSpreadElement)
+      ) {
+        break;
+      }
+      const taken = source.elements[pattern.elements.indexOf(element)];
+      if (taken === undefined) return undefined;
+      value = taken;
+      continue;
     }
-    return { declaration: holder, value: holder.initializer };
-  }
-  // Matched by what the key IS, not how it is written: `"id"`, `["id"]` and `id` are one key (seventh
-  // review: a quoted key matched nothing, and the whole source was taken as made of).
-  const key = keyOf(declared);
-  if (ts.isObjectLiteralExpression(source)) {
+    // Matched by what the key IS, not how it is written: `"id"`, `["id"]` and `id` are one key (seventh
+    // review: a quoted key matched nothing, and the whole source was taken as made of).
+    const key = keyOf(element);
+    if (!ts.isObjectLiteralExpression(source) || source.properties.some(ts.isSpreadAssignment)) break;
     const property = source.properties.find(
       (one): one is ts.PropertyAssignment | ts.ShorthandPropertyAssignment =>
         (ts.isPropertyAssignment(one) || ts.isShorthandPropertyAssignment(one)) &&
         key !== undefined &&
         propertyKey(one.name) === key,
     );
-    if (property !== undefined && !source.properties.some(ts.isSpreadAssignment)) {
-      return {
-        declaration: holder,
-        value: ts.isPropertyAssignment(property) ? property.initializer : property.name,
-      };
-    }
-    return { declaration: holder, value: holder.initializer };
+    if (property === undefined) break;
+    value = ts.isPropertyAssignment(property) ? property.initializer : property.name;
   }
-  return { declaration: holder, value: holder.initializer };
+  return { declaration: holder, value };
+}
+
+/** A type, which never runs — not an instantiation expression, `self.make<number>`, which does. */
+function isTypeOnly(node: ts.Node): boolean {
+  return ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node);
+}
+
+/** Whether an object literal around a node, inside the callback, has a getter. */
+function besideAGetter(node: ts.Node, body: ts.Node): boolean {
+  for (let at = node.parent; at !== undefined && at !== body; at = at.parent) {
+    if (ts.isObjectLiteralExpression(at) && at.properties.some(ts.isGetAccessorDeclaration)) return true;
+  }
+  return false;
 }
 
 /**

@@ -162,6 +162,10 @@ class AnyUse extends Component<{ id: string; page: number }> {
     return this.plain;
   }
 
+  get maker(): <T>(value: T) => T {
+    return (value) => value;
+  }
+
   // REPORTED — a method called, whatever it reads; the owner handed to a function; a function taken off
   // it by a nested destructure, a `let`, or handed to the library; a function written in the callback
   // and run there; a getter in the props; a name the parameter takes beside the value; a name a local
@@ -222,6 +226,27 @@ class AnyUse extends Component<{ id: string; page: number }> {
     const { id, page } = p;
     return { conf: ["todo", id], n: page };
   });
+  // REPORTED — the sixteenth review: an alias taken through a written-out array; a nested destructure
+  // of a written-out object, `self.tick` beside the part taken; an instantiation expression, which runs
+  // the getter; a getter in the props reaching a function beside it through `this`.
+  u17 = this.use(Plain, (self: AnyUse) => {
+    const [s] = [self];
+    return { conf: ["todo", s.props.id], n: s.tick };
+  });
+  u18 = this.use(Plain, (self: AnyUse) => {
+    const {
+      a: { id },
+    }: { a: { id: string }; t: number } = { a: { id: self.props.id }, t: self.tick };
+    return { conf: ["todo", id], n: 0 };
+  });
+  u19 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: 0, f: self.maker<number> }));
+  u20 = this.use(Plain, (self: AnyUse) => ({
+    conf: { dense: true },
+    run: () => self.tick,
+    get n() {
+      return this.run();
+    },
+  }));
 
   // Not reported: the owner used only inside a function in the props, at any depth, or one held in a
   // `const` object put in the props; a function the callback never runs; a default the value is made
@@ -273,3 +298,22 @@ class FromInstalled extends InstalledBase {
 }
 
 bootstrap(<FromInstalled />, null);
+
+/** A decorator of the app's own, which may put a signal behind an `accessor`'s getter. */
+function reactive<T, V>(target: ClassAccessorDecoratorTarget<T, V>, _: ClassAccessorDecoratorContext<T, V>) {
+  return target;
+}
+
+class Base extends Component {
+  @state tick = 0;
+}
+
+class Redeclared extends Base {
+  // REPORTED — the sixteenth review: a `declare` emits nothing, so `tick` is the base's `@state`; an
+  // `accessor` with a decorator of the app's own may read a signal in its getter.
+  declare tick: number;
+  @reactive accessor theme = "dark";
+  x = this.use(Plain, (self: Redeclared) => ({ conf: { dense: true }, n: self.tick }));
+  y = this.use(Plain, (self: Redeclared) => ({ conf: { dense: true }, theme: self.theme }));
+}
+void Redeclared;

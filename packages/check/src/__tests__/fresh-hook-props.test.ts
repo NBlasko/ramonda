@@ -65,7 +65,17 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- this.tick",
       "Plain.conf:array <- s.plain",
       "Plain.conf:array <- page",
+      // The sixteenth review: an alias through a written-out array; a nested destructure of a written-out
+      // object, a read beside the part taken; an instantiation expression; a getter in the props
+      // reaching a function beside it through `this`.
+      "Plain.conf:array <- s.tick",
+      "Plain.conf:array <- self.tick",
+      "Plain.conf:object <- self.maker",
+      "Plain.conf:object <- self.tick",
       "Plain.conf:object <- self.count",
+      // A `declare` re-declaring a base's `@state`, and an `accessor` with a decorator of the app's own.
+      "Plain.conf:object <- self.tick",
+      "Plain.conf:object <- self.theme",
     ]);
   });
 
@@ -105,8 +115,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     ]) {
       expect(lines).not.toContain(lineOf(silent));
     }
-    // Twenty-seven of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(27);
+    // Thirty-three of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(33);
   });
 
   /**
