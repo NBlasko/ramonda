@@ -63,7 +63,11 @@ export function ownerThisIn(callback: PropsCallback, cls: ts.ClassLikeDeclaratio
  * The function a name stands for, when this program declares it. Of an overloaded one, the
  * implementation: the signatures before it have no body to run.
  */
-function projectFunction(name: ts.Identifier, resolve: Resolver): PropsCallback | undefined {
+export function projectFunction(
+  name: ts.Expression,
+  resolve: Resolver,
+  boundArguments = false,
+): PropsCallback | undefined {
   for (const declaration of resolve(name)?.declarations ?? []) {
     const file = declaration.getSourceFile();
     if (file.isDeclarationFile || file.fileName.includes("node_modules")) return undefined;
@@ -73,20 +77,25 @@ function projectFunction(name: ts.Identifier, resolve: Resolver): PropsCallback 
     if (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
       const value = unwrap(declaration.initializer);
       if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
-      const bound = boundFunction(value);
+      const bound = boundFunction(value, boundArguments);
       if (bound !== undefined) return bound;
     }
   }
   return undefined;
 }
 
-/** The `function` in `function () {…}.bind(this)` — one that runs with the `this` around it. */
-function boundFunction(value: ts.Expression): ts.FunctionExpression | undefined {
+/**
+ * The `function` in `function () {…}.bind(this)` — one that runs with the `this` around it. As a props
+ * callback, only `.bind(this)`; `boundArguments` lets a function a reader CALLS be bound with arguments
+ * too — its `this` is the same, and only what reads `this` asks (`cached-read-of-a-plain-field`).
+ */
+export function boundFunction(value: ts.Expression, boundArguments = false): ts.FunctionExpression | undefined {
   if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return undefined;
   // Only `.bind(this)`: a bound argument shifts the parameters, and the owner is no longer the first
   // (twenty-ninth review).
   if (value.expression.name.text !== "bind") return undefined;
-  if (value.arguments.length !== 1 || value.arguments[0].kind !== ts.SyntaxKind.ThisKeyword) return undefined;
+  if (value.arguments[0]?.kind !== ts.SyntaxKind.ThisKeyword) return undefined;
+  if (value.arguments.length !== 1 && !boundArguments) return undefined;
   const fn = unwrap(value.expression.expression);
   return ts.isFunctionExpression(fn) && !bindsThis(fn) ? fn : undefined;
 }

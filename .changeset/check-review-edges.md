@@ -24,7 +24,6 @@ That question has no static answer. Methods, getters, helpers, aliases and `awai
 - one finder for a props callback, shared by every rule that reads one: written at the `use`, or handed by name as a variable holding an arrow or `function`, a declared function (the implementation of an overloaded one), `function () {…}.bind(this)`, or a method, `this.build`. `field-read-before-it-is-declared`, `unknown-hook-option` and `ref-built-where-it-cannot-be-kept` read a callback handed by name now too;
 - one finder for the props a callback returns, so a bag held by a `const` declared in the callback, or chosen by a branch, is checked by `fresh-object-in-hook-props` and `function-built-in-hook-props` too;
 - `this` is taken for the owner only in an arrow written in the class, or in a method handed as `this.build`, which core binds. In a `function` callback, or one written outside the class, it is undefined at run time;
-
 - the parameter destructured, and a local destructure of the owner itself, reads what it names, so a name it takes that the value is not made of counts, and so does a rest copy, under a default too;
 - a local destructure of the owner's props, with the value made of one of its names, counts the names taken beside it;
 - a local the value is made of whose source uses the owner in any way, as in `const s = self`, `const [s] = [self]` or `const s = c ? self : other`, counts where it is used beside the value. A member read off such a local is never taken for a method or plain field handed over as it is: it may hold the props;

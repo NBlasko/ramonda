@@ -21,6 +21,9 @@ theme = "dark";
 const PREFIX = "Total: ";
 
 /* A function this program declares, reading the variable `setLang` writes. */
+// biome-ignore lint/style/useConst: the shape under test
+const castLabel = (() => `${lang}`) as () => string;
+
 function label(): string {
   return `${PREFIX}${lang}`;
 }
@@ -251,6 +254,8 @@ class Cart extends Component {
   overloadedFunction = this.use(Takes, () => ({ value: labelled(1) }));
   /* REPORTED — the variable, read through a function this program declares. */
   throughAFunction = this.use(Takes, () => ({ value: label() }));
+  /* REPORTED — the same, through a function held behind a cast (thirtieth review: one follower). */
+  throughACast = this.use(Takes, () => ({ value: castLabel() }));
   /* REPORTED — the field, through a callback declared as a function elsewhere. */
   named = this.use(Takes, makeProps);
   /* REPORTED — the field, through a callback declared as a constant elsewhere. */

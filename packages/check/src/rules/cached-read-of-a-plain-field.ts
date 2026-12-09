@@ -16,7 +16,7 @@ import { hasDecorator, heritage, runsNow } from "./render-reach";
 // The field judgement itself, shared with `row-reads-a-plain-field`: which fields a CACHED reader
 // can go stale on, and which writes count. See `stale-field.ts` for why it is not written twice.
 import { type FieldWrite, fieldWrites, runsIn } from "./stale-field";
-import { propsCallbackOf } from "./props-callback";
+import { projectFunction, propsCallbackOf } from "./props-callback";
 import type { Resolver, Rule } from "./rule";
 
 /**
@@ -315,7 +315,8 @@ function readsIn(node: ts.Node, declaring: readonly ts.ClassLikeDeclaration[], r
         if (!followed) reads.fields.add(name);
       }
       if (ts.isCallExpression(current) && ts.isIdentifier(current.expression)) {
-        const fn = projectFunction(current.expression, resolve);
+        // One follower with the props finder (thirtieth review); bound with arguments too, as only `this` is asked.
+        const fn = projectFunction(current.expression, resolve, true);
         // A function written INSIDE the reader sees the reader's owner: `self` in `function (self) { const
         // read = () => self.rate; … }` (bug list #12), and `this` as far as `owner.is` allows — an arrow
         // keeps the reader's, a `function` has its own (`bindsThis`). One written elsewhere sees the
@@ -335,35 +336,6 @@ function readsIn(node: ts.Node, declaring: readonly ts.ClassLikeDeclaration[], r
 function runsWhere(expression: ts.Expression): boolean {
   const parent = expression.parent;
   return ts.isCallExpression(parent) && (parent.expression === expression || parent.arguments.includes(expression));
-}
-
-/**
- * The function a name stands for, when this program declares it — or `undefined`. Of an overloaded one,
- * the implementation: the signatures before it have no body to run.
- */
-function projectFunction(name: ts.Expression, resolve: Resolver): ts.FunctionLikeDeclaration | undefined {
-  for (const declaration of resolve(name)?.declarations ?? []) {
-    const file = declaration.getSourceFile();
-    if (file.isDeclarationFile || file.fileName.includes("node_modules")) return undefined;
-    if (ts.isFunctionDeclaration(declaration) && declaration.body !== undefined) return declaration;
-    if (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
-      const value = declaration.initializer;
-      if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
-      // `const read = function () {…}.bind(this)` — the function, bound to the `this` around it.
-      const bound = boundFunction(value);
-      if (bound !== undefined) return bound;
-    }
-  }
-  return undefined;
-}
-
-/** The `function` in `function () {…}.bind(this)` — one `bindsThis` says runs with the `this` around it. */
-function boundFunction(value: ts.Expression): ts.FunctionExpression | undefined {
-  if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return undefined;
-  if (value.expression.name.text !== "bind") return undefined;
-  let fn: ts.Expression = value.expression.expression;
-  while (ts.isParenthesizedExpression(fn)) fn = fn.expression;
-  return ts.isFunctionExpression(fn) && !bindsThis(fn) ? fn : undefined;
 }
 
 /**

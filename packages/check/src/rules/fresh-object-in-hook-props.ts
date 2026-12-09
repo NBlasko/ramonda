@@ -58,7 +58,8 @@ import type { Rule, RuleContext } from "./rule";
  * `@ramonda/query` declares `key` and `invalidates` exactly this way.
  *
  * **A key written before a spread**, which may overwrite it, and **a factory whose body this cannot
- * read** — anything but an arrow or a function expression written at the call site.
+ * read** — anything `propsCallbackOf` cannot name: a parameter, a library's function, a value built
+ * by a call. Written at the `use` or handed by name, it is read.
  */
 export interface FreshObjectInHookPropsIssue {
   /** The class writing the `use`, which is where the reader has to go. */

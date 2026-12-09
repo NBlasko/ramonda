@@ -29,6 +29,7 @@ describe("a cached reader, followed", () => {
       "selfInArrow:rate:bump",
       "overloadedFunction:var lang:setLang",
       "throughAFunction:var lang:setLang",
+      "throughACast:var lang:setLang",
       "named:rate:bump",
       "namedConst:rate:bump",
       "namedLet:rate:bump",
