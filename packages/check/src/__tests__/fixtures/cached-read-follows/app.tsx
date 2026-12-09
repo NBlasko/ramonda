@@ -214,6 +214,9 @@ function makeProps(self: Cart) {
   return { value: self.rate };
 }
 const buildProps = (self: Cart) => ({ value: self.rate });
+// A `let` holding one is followed by what it is given (twenty-eighth review).
+// biome-ignore lint/style/useConst: the shape under test
+let letProps = (self: Cart) => ({ value: self.rate });
 
 /**
  * Cached readers reaching what goes stale by every path a writer can take — and the paths that
@@ -252,6 +255,7 @@ class Cart extends Component {
   named = this.use(Takes, makeProps);
   /* REPORTED — the field, through a callback declared as a constant elsewhere. */
   namedConst = this.use(Takes, buildProps);
+  namedLet = this.use(Takes, letProps);
   /* REPORTED — the field, through a method handed over as the callback. */
   method = this.use(Takes, this.props_);
   /* REPORTED — the field, through a getter. */

@@ -31,6 +31,7 @@ describe("a cached reader, followed", () => {
       "throughAFunction:var lang:setLang",
       "named:rate:bump",
       "namedConst:rate:bump",
+      "namedLet:rate:bump",
       "method:rate:bump",
       "getter:rate:bump",
       "pattern:var first:setFirst",

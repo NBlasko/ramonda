@@ -48,6 +48,8 @@ describe("a dynamic shape in a hook's props", () => {
       // The twenty-seventh review: a `function` callback's `this`, and a method handed as `this.build`.
       "this this.tick",
       "value labelOf(self)",
+      // The twenty-eighth review: a static member of that name does not hide the base's method.
+      "value labelOf(self)",
     ]);
   });
 
@@ -55,6 +57,6 @@ describe("a dynamic shape in a hook's props", () => {
     const found = run().findings["dynamic-shape-in-hook-props"];
     expect(silentFrom).toBeGreaterThan(1);
     expect(found.filter((one) => one.line >= silentFrom)).toEqual([]);
-    expect(found).toHaveLength(23);
+    expect(found).toHaveLength(24);
   });
 });

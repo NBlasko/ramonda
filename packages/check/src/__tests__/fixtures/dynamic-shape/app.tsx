@@ -21,6 +21,9 @@ class Base extends Component {
   label(): string {
     return "base";
   }
+  shared(self: Shapes) {
+    return { n: labelOf(self) };
+  }
 }
 
 class Shapes extends Base {
@@ -114,6 +117,9 @@ class Shapes extends Base {
   build(self: Shapes) {
     return { n: labelOf(self) };
   }
+  // REPORTED — the twenty-eighth review: a static member of that name does not hide the base's method.
+  static shared(): void {}
+  n5 = this.use(Plain, this.shared);
 
   // Not reported: a destructure of the owner names what it takes; a member read off it; a key read by
   // `self[k]`; a computed key in a destructure of something else, a table indexed by a prop included;
@@ -152,6 +158,12 @@ class Shapes extends Base {
     const { [KEY]: v } = self.props as { tick: number };
     return { n: v };
   });
+  // Not reported — the twenty-eighth review: core binds a method to the instance, so `this` in one
+  // handed as `this.build` IS the owner.
+  v15 = this.use(Plain, this.fromThis);
+  fromThis() {
+    return { n: this.tick };
+  }
   v14 = this.use(Plain, (self: Shapes) => {
     const bag = { n: 0, owner: self };
     return bag;

@@ -38,10 +38,10 @@ import type { Rule } from "./rule";
  *   `{ props: { [key]: value } }`, reads that member and is not refused, as `const { [key]: value } =
  *   self.props` is not.
  * - **A class written in the callback** — declare it in the module.
- * - **`this` or `super` where it is not the owner** — in a `function` callback, a method handed as
- *   `this.build`, or a callback written outside the class. The runtime calls the callback as a plain
- *   function, so only an arrow written in the class sees the instance; anywhere else `this` is
- *   undefined. Use the parameter.
+ * - **`this` or `super` where it is not the owner** — in a `function` callback, or one written
+ *   outside the class. The runtime calls the callback as a plain function, so only an arrow written
+ *   in the class, or a method handed as `this.build`, which core binds, sees the instance; anywhere
+ *   else `this` is undefined. Use the parameter.
  *
  * Everywhere in the callback, a function in the props included: the rule asks about the shape, not
  * about when it runs.
@@ -66,7 +66,7 @@ const INSTEAD: Record<DynamicShapeInHookPropsIssue["shape"], string> = {
   "computed key": "name the member, or read it as `self[key]`",
   class: "declare the class in the module",
   value: "read the members it needs, as `self.tick`",
-  this: "only an arrow written in the class has the owner for `this`; use the parameter",
+  this: "only an arrow written in the class, or a method, has the owner for `this`; use the parameter",
 };
 
 export const dynamicShapeInHookProps = {

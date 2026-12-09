@@ -1,5 +1,14 @@
 import ts from "typescript";
-import { argumentsOf, computedKeyOf, hookNamed, isLocalRead, isThisUse, memberName, positionOf } from "../syntax";
+import {
+  argumentsOf,
+  computedKeyOf,
+  contains,
+  hookNamed,
+  isLocalRead,
+  isThisUse,
+  memberName,
+  positionOf,
+} from "../syntax";
 import { heritage } from "./render-reach";
 import { freshnessOf, shorten, unwrap } from "./follow-value";
 import { stablePropsOf } from "./fresh-object-in-props";
@@ -963,6 +972,9 @@ export function returnedObjects(callback: PropsCallback, resolve: RuleContext["r
         ts.isIdentifier(declared.name) &&
         isConst(declared) &&
         declared.initializer !== undefined &&
+        // Declared in the callback: a module's `const` is built once, not by the callback (twenty-
+        // eighth review).
+        contains(callback, declared) &&
         referencesOf(declared, declared.name, resolve).every((one) => one === at)
       ) {
         take(declared.initializer, depth + 1);

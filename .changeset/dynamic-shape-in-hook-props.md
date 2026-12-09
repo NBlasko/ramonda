@@ -12,6 +12,6 @@ Also refused:
 - `super`. Call through `this`;
 - a computed key in a destructure of the owner itself, as in `const { [k]: v } = self` or the parameter's top level. Write `self[k]`, or name the member. One nested under a member, as in `{ props: { [k]: v } }`, is not refused, as `const { [k]: v } = self.props` is not;
 - a class written in the callback. Declare it in the module;
-- `this` or `super` where it is not the owner: in a `function` callback, a method handed as `this.build`, or a callback written outside the class. The runtime calls the callback as a plain function, so `this` there is undefined. Use the parameter.
+- `this` or `super` where it is not the owner: in a `function` callback, or one written outside the class. The runtime calls the callback as a plain function, so `this` there is undefined. Use the parameter. A method handed as `this.build` is bound to the instance and is not refused.
 
 `fresh-object-in-hook-props`, `function-built-in-hook-props` and `clock-read-while-rendering` read which members a callback uses. Each of these shapes turned a review round into a new branch of that question, and so did a list of shapes to refuse. A list of where the owner may appear is closed, so the set those rules follow stays closed.

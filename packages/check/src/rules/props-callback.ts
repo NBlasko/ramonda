@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { bindsThis, memberName } from "../syntax";
+import { bindsThis, isStatic, memberName } from "../syntax";
 import { unwrap } from "./follow-value";
 import { heritage } from "./render-reach";
 import type { Resolver } from "./rule";
@@ -30,7 +30,8 @@ export function propsCallbackOf(
     // implementation. A field holding a function is `arrow-fields`' to refuse.
     const name = at.name.text;
     for (const one of [cls, ...heritage(cls, resolve)]) {
-      const found = one.members.filter((member) => memberName(member) === name);
+      // Not a static member: `this.build` reaches the instance's (twenty-eighth review).
+      const found = one.members.filter((member) => memberName(member) === name && !isStatic(member));
       if (found.length === 0) continue;
       return found.find(
         (each): each is ts.MethodDeclaration => ts.isMethodDeclaration(each) && each.body !== undefined,
@@ -42,12 +43,15 @@ export function propsCallbackOf(
 
 /**
  * Whether `this` in the callback is the owner. The runtime calls the callback as a plain function, so
- * only one that keeps the `this` around it — an arrow, or a `function` bound to it — and is written
- * inside the class sees the instance. A `function`, a method handed as `this.build`, or one written in
- * the module: `this` there is undefined, and the first read off it throws (twenty-sixth and twenty-
- * seventh reviews).
+ * one that keeps the `this` around it — an arrow, or a `function` bound to it — sees the instance only
+ * when it is written inside the class. A method handed as `this.build` sees it too: core binds every
+ * prototype method to the instance before the fields are set (`bindInstanceMethods`; twenty-eighth
+ * review) — not a `#private` one, which that does not list. A `function`, or one written in the
+ * module: `this` there is undefined, and the first read off it throws (twenty-sixth and twenty-seventh
+ * reviews).
  */
 export function ownerThisIn(callback: PropsCallback, cls: ts.ClassLikeDeclaration): boolean {
+  if (ts.isMethodDeclaration(callback)) return !ts.isPrivateIdentifier(callback.name);
   if (!ts.isArrowFunction(callback) && !(ts.isFunctionExpression(callback) && !bindsThis(callback))) return false;
   for (let at: ts.Node | undefined = callback.parent; at !== undefined; at = at.parent) {
     if (at === cls) return true;
@@ -64,11 +68,9 @@ function projectFunction(name: ts.Identifier, resolve: Resolver): PropsCallback 
     const file = declaration.getSourceFile();
     if (file.isDeclarationFile || file.fileName.includes("node_modules")) return undefined;
     if (ts.isFunctionDeclaration(declaration) && declaration.body !== undefined) return declaration;
-    if (
-      ts.isVariableDeclaration(declaration) &&
-      declaration.initializer !== undefined &&
-      (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0
-    ) {
+    // A `let` or `var` too, by what it is given where it is declared, as `cached-read-of-a-plain-field`
+    // always read it (twenty-eighth review).
+    if (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
       const value = unwrap(declaration.initializer);
       if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
       const bound = boundFunction(value);

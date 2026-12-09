@@ -152,6 +152,10 @@ function labelOf(owner: { plain: number }): string {
  * read a signal, and each found a new way a function taken off the owner runs out of sight — so every
  * shape below is reported by the use itself, and none of them needs the walk to follow anything.
  */
+/** Bags built once, at module load. */
+const MODULE_BAG = { conf: { dense: true }, n: 0 };
+const OTHER_BAG = { conf: { dense: false }, n: 1 };
+
 /** A shared `function` reading the owner through `arguments`, and an overloaded one. */
 function sharedArgs(_self: AnyUse) {
   // biome-ignore lint/complexity/noArguments: the shape under test
@@ -335,6 +339,12 @@ class AnyUse extends Component<{ id: string; page: number }> {
     return bag;
   });
   u39 = this.use(Plain, (self) => (self.tick > 0 ? { conf: { dense: true }, n: 1 } : { conf: [1], n: 2 }));
+  // REPORTED — the twenty-eighth review: a method handed as `this.build` reads the owner through
+  // `this`, which core binds.
+  u40 = this.use(Plain, this.withThis);
+  withThis() {
+    return { conf: { dense: true }, n: this.tick };
+  }
   // REPORTED — the cost, accepted: a method of a class written in the callback counts, though nothing
   // may call it there. Skipping it would miss `new K().m()`.
   u31 = this.use(Plain, (self: AnyUse) => {
@@ -425,6 +435,8 @@ class AnyUse extends Component<{ id: string; page: number }> {
   });
   // Not reported — the twenty-sixth review: a declared function handed by name, read as one written here.
   v18 = this.use(Plain, declaredProps);
+  // Not reported — the twenty-eighth review: a module's `const` is built once, not by the callback.
+  v19 = this.use(Plain, (self) => (self.tick > 0 ? MODULE_BAG : OTHER_BAG));
   // Not reported: the same, destructured in the parameter; the owner named in a type, which never runs.
   v7 = this.use(Plain, ({ load, plain }: AnyUse) => ({ conf: { dense: true }, n: plain, run: load }));
   v8 = this.use(Plain, (self: AnyUse) => {
