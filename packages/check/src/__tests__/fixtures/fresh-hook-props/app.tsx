@@ -326,6 +326,14 @@ class AnyUse extends Component<{ id: string; page: number }> {
   });
   // Not reported: a method and a plain field handed over as they are, values in the props.
   v6 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: self.plain, run: self.load }));
+  // Not reported — the nineteenth review: a local destructure of the owner itself, read as the
+  // parameter's is; the owner itself handed over; a method by a quoted key.
+  v9 = this.use(Plain, (self: AnyUse) => {
+    const { props, load } = self;
+    return { conf: ["todo", props.id], n: 1, run: load };
+  });
+  v10 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: 0, owner: self }));
+  v11 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: 0, run: self["load"] }));
   // Not reported: the same, destructured in the parameter; the owner named in a type, which never runs.
   v7 = this.use(Plain, ({ load, plain }: AnyUse) => ({ conf: { dense: true }, n: plain, run: load }));
   v8 = this.use(Plain, (self: AnyUse) => {

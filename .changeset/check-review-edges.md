@@ -11,7 +11,7 @@ That question has no static answer. Methods, getters, helpers, aliases and `awai
 - a use inside what the value is made of, as in `key: ["todo", self.props.id]`, including through locals it is built from and a default it takes;
 - a use inside a function in the props, at any depth: in an object, an array or markup, or held in a `const` object that is put in the props. It runs later, not while the callback does. A getter in the props does run, because reading the props runs it, and so does every function in an object that has a getter, which can reach them through `this`;
 - a function the callback never runs, such as one only under `void`;
-- a method or plain field handed to the hook as it is, as in `onSubmit: this.save`, `key: this.key`, or `onSubmit: save` from a destructured `({ save })`. Reading it runs no code. Only a method with no decorator, or a field written with a value, with no decorator and without `declare` or `accessor`. Never `props`, never under a spread, and never a member an installed base class declares, whose `.d.ts` hides a `@state`;
+- the owner itself handed to the hook as it is, and a method or plain field handed as it is, as in `onSubmit: this.save`, `onSubmit: this["save"]`, `key: this.key`, or `onSubmit: save` from a destructured `({ save })` or `const { save } = self`. Reading it runs no code. Only a method with no decorator, or a field written with a value, with no decorator and without `declare` or `accessor`. Never `props`, never under a spread, and never a member an installed base class declares, whose `.d.ts` hides a `@state`;
 - `this` inside a `function` or class of its own, except where the object or class is built: a method's or member's computed name, a class's `extends`, and a decorator, on the class, a member, a method or a parameter;
 - the owner named in a type, as in `typeof self.load`. An instantiation expression, `self.make<number>`, runs and counts.
 
@@ -19,7 +19,7 @@ That question has no static answer. Methods, getters, helpers, aliases and `awai
 
 **Also:**
 
-- the parameter destructured reads what it names at the call, so a name it takes that the value is not made of counts, and so does a rest copy, under a default too;
+- the parameter destructured, and a local destructure of the owner itself, reads what it names, so a name it takes that the value is not made of counts, and so does a rest copy, under a default too;
 - a local destructure of the owner's props, with the value made of one of its names, counts the names taken beside it;
 - a local the value is made of whose source uses the owner in any way, as in `const s = self`, `const [s] = [self]` or `const s = c ? self : other`, counts where it is used beside the value. A member read off such a local is never taken for a method or plain field handed over as it is: it may hold the props;
 - a destructure of an object or array written out there takes only the part it names, at any depth. A read beside that part counts, and so does a read beside a spread there. A name taken beside the value from something the owner reaches counts, through such a literal too.

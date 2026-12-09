@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { hookNamed, isThisUse, positionOf } from "../syntax";
 import { builtFunctionIn, shorten } from "./follow-value";
-import { bagOf, reactiveReadIn } from "./fresh-object-in-hook-props";
+import { bagOf, madeOfValue, reactiveReadIn } from "./fresh-object-in-hook-props";
 import type { Rule } from "./rule";
 
 /**
@@ -82,7 +82,6 @@ export const functionBuiltInHookProps = {
         -1,
       );
 
-      let rebuiltBecauseOf: string | undefined;
       for (const [index, property] of bag.properties.entries()) {
         if (index < lastSpread) continue;
         const name = property.name;
@@ -94,9 +93,16 @@ export const functionBuiltInHookProps = {
           : ts.isPropertyAssignment(property) && builtFunctionIn(property.initializer, resolve, 0) !== undefined;
         if (!built) continue;
 
-        // Asked once per `use`, and only once a function has been found.
-        rebuiltBecauseOf ??= reactiveReadIn(call.arguments[1], cls, resolve) ?? "";
-        if (rebuiltBecauseOf === "") break;
+        // Asked per prop, and only once a function has been found: a use INSIDE what the function is
+        // built of is not counted, as for a literal — `self.pick.bind(self)` reads nothing that could
+        // run the callback again (nineteenth review).
+        const rebuiltBecauseOf = reactiveReadIn(
+          call.arguments[1],
+          cls,
+          resolve,
+          madeOfValue(property, call.arguments[1], resolve),
+        );
+        if (rebuiltBecauseOf === undefined) continue;
 
         found.push({
           component: self.name,

@@ -100,16 +100,21 @@ export function reactiveReadIn(
   outside?: ts.Node | readonly ts.Node[],
 ): string | undefined {
   const excluded = outside === undefined ? [] : Array.isArray(outside) ? outside : [outside as ts.Node];
-  // What the callback's parameter binds: the owner itself, or every name its destructure takes.
+  // What names the owner: the callback's parameter, and a local that is the owner itself — `const s =
+  // self`, `const { save } = this` — so a destructure of it reads as the parameter's does (nineteenth
+  // review). `bound` is what they bind: the owner itself, or every name a destructure of it takes.
+  const roots = new Set<ts.Node>();
   const bound = new Set<ts.Node>();
+  const bind = (at: ts.ParameterDeclaration | ts.VariableDeclaration | ts.BindingElement): void => {
+    bound.add(at);
+    if (!ts.isIdentifier(at.name)) {
+      for (const element of at.name.elements) if (ts.isBindingElement(element)) bind(element);
+    }
+  };
   const parameters = ts.isFunctionLike(body) ? argumentsOf(body) : [];
   for (const parameter of parameters) {
-    (function bind(at: ts.ParameterDeclaration | ts.BindingElement): void {
-      bound.add(at);
-      if (!ts.isIdentifier(at.name)) {
-        for (const element of at.name.elements) if (ts.isBindingElement(element)) bind(element);
-      }
-    })(parameter);
+    roots.add(parameter);
+    bind(parameter);
   }
   /**
    * Whether a `this` is the callback's: no `function`, method or class of its own stands between. What
@@ -143,6 +148,30 @@ export function reactiveReadIn(
     }
     return true;
   };
+  // A local whose source is the owner itself, through parentheses and casts — to a fixed point, so
+  // `const t = s` with `const s = self` is one too.
+  const locals: ts.VariableDeclaration[] = [];
+  (function collect(at: ts.Node): void {
+    if (ts.isVariableDeclaration(at) && at.initializer !== undefined) locals.push(at);
+    ts.forEachChild(at, collect);
+  })(body);
+  for (let changed = true, pass = 0; changed && pass < 10; pass++) {
+    changed = false;
+    for (const local of locals) {
+      if (roots.has(local) || local.initializer === undefined) continue;
+      const source = unwrap(local.initializer);
+      const isOwner =
+        (source.kind === ts.SyntaxKind.ThisKeyword && isOwnThis(source)) ||
+        (ts.isIdentifier(source) &&
+          isLocalRead(source) &&
+          (resolve(source)?.declarations?.some((one) => roots.has(one)) ?? false));
+      if (isOwner) {
+        roots.add(local);
+        bind(local);
+        changed = true;
+      }
+    }
+  }
   /** Whether a node is one the value is made of, or inside one. */
   const insideExcluded = (node: ts.Node): boolean => {
     for (let at: ts.Node | undefined = node; at !== undefined && at !== body; at = at.parent) {
@@ -306,9 +335,7 @@ export function reactiveReadIn(
   };
   /** A name the parameter's own destructure takes straight off the owner: its key. */
   const topKeyOf = (declared: ts.Node): string | undefined =>
-    ts.isBindingElement(declared) && ts.isParameter(declared.parent.parent) && bound.has(declared.parent.parent)
-      ? keyOf(declared)
-      : undefined;
+    ts.isBindingElement(declared) && roots.has(declared.parent.parent) ? keyOf(declared) : undefined;
   /**
    * Whether a use of the owner hands an inert member to the hook as it is — `onSubmit: this.save`,
    * `key: this.key`, or `onSubmit: save` from `({ save })`: it reads nothing (the gate: the form docs
@@ -318,16 +345,29 @@ export function reactiveReadIn(
     // Directly off the owner only — `this`, the parameter, or a name its destructure takes — never
     // through a local, which may hold the props (eighteenth review: `const p = self.props` and then
     // `p.save`, silent because the OWNER has a `save`).
-    let parameter: ts.Node | undefined;
     if (ts.isIdentifier(use)) {
-      parameter = resolve(use)?.declarations?.find((one) => bound.has(one));
-      if (parameter === undefined) return false;
-      const key = topKeyOf(parameter);
-      if (key !== undefined) return inert(key) && asIsInBag(use);
+      const declared = resolve(use)?.declarations?.find((one) => bound.has(one));
+      if (declared === undefined) return false;
+      if (!roots.has(declared)) {
+        // A name a destructure of the owner takes: inert when its key is. Deeper, it is a prop's value.
+        const key = topKeyOf(declared);
+        return key !== undefined && inert(key) && asIsInBag(use);
+      }
     }
     const { outer, parent } = outerOf(use);
-    if (!ts.isPropertyAccessExpression(parent) || parent.expression !== outer) return false;
-    return inert(parent.name.text) && asIsInBag(parent);
+    // `self.save`, and `self["save"]` — one member however the key is written (nineteenth review).
+    if (ts.isPropertyAccessExpression(parent) && parent.expression === outer) {
+      return inert(parent.name.text) && asIsInBag(parent);
+    }
+    if (
+      ts.isElementAccessExpression(parent) &&
+      parent.expression === outer &&
+      ts.isStringLiteralLike(parent.argumentExpression)
+    ) {
+      return inert(parent.argumentExpression.text) && asIsInBag(parent);
+    }
+    // The owner itself, handed to the hook as it is: reading it reads nothing (nineteenth review).
+    return asIsInBag(use);
   };
 
   let found: string | undefined;
@@ -366,6 +406,12 @@ export function reactiveReadIn(
         return;
       }
     }
+    // A local that is the owner itself: only what it binds is asked, as the parameter's is — its source
+    // is the owner, named, not read.
+    if (ts.isVariableDeclaration(node) && roots.has(node)) {
+      look(node.name);
+      return;
+    }
     // A local destructure: a name taken from something the value is made of that the owner reaches is
     // read here too, when the value is not made of that name — `const { id, page } = self.props` with a
     // key made of `id`, at any depth and through a literal written there (seventeenth review). A rest
@@ -388,6 +434,53 @@ export function reactiveReadIn(
     ts.forEachChild(node, look);
   })(body);
   return found;
+}
+
+/**
+ * What a value in a props callback is made of: the value, and every local in the callback it is built
+ * from, however many deep — one rule for every rule that asks `reactiveReadIn` about a value.
+ */
+export function madeOfValue(written: ts.Node, callback: ts.Node, resolve: RuleContext["resolve"]): ts.Node[] {
+  // The value, and — when it is a local built in the callback, `const key = [...]; return { key }`
+  // — that local's initialiser: what it reads is what it is made of too. Found by review.
+  // Followed through every local it is built from, however many deep: `const id = …; const key =
+  // [id]` is one value made of `id`. The second review found one local was not enough.
+  const madeOf: ts.Node[] = [written];
+  const inCallback = (node: ts.Node) => {
+    for (let at: ts.Node | undefined = node; at !== undefined; at = at.parent) if (at === callback) return true;
+    return false;
+  };
+  // Of a destructure, only what the binding is taken from: the matching element of an array or
+  // object written there, or — for anything else — the source itself; what the pattern takes
+  // BESIDE it is asked by `reactiveReadIn`, at the destructure. Excluding the whole initialiser hid `page` in
+  // `const { id, page } = self.props` and `self.tick` in `const [id, t] = [self.props.id,
+  // self.tick]` (review of fix/trial-findings-4, item 1).
+  const followed = new Set<ts.Node>();
+  for (let index = 0; index < madeOf.length && index < 50; index++) {
+    (function locals(node: ts.Node): void {
+      if (ts.isIdentifier(node)) {
+        const declared = resolve(node)?.declarations?.[0];
+        const part = declared === undefined ? undefined : sourceOfBinding(declared);
+        if (declared !== undefined && part !== undefined && inCallback(part.declaration) && !followed.has(declared)) {
+          followed.add(declared);
+          for (const value of part.values) if (!madeOf.includes(value)) madeOf.push(value);
+        }
+        // A default is what the binding is when the source has none — in the parameter's
+        // destructure too, which has no source here.
+        if (
+          declared !== undefined &&
+          ts.isBindingElement(declared) &&
+          declared.initializer !== undefined &&
+          inCallback(declared) &&
+          !madeOf.includes(declared.initializer)
+        ) {
+          madeOf.push(declared.initializer);
+        }
+      }
+      ts.forEachChild(node, locals);
+    })(madeOf[index]);
+  }
+  return madeOf;
 }
 
 /** The names a destructure takes, at any depth. */
@@ -549,51 +642,7 @@ export const freshObjectInHookProps = {
 
         // Asked per prop, and only once a literal has been found: what can rebuild THIS value is a
         // reactive read outside it — see `reactiveReadIn`.
-        // The value, and — when it is a local built in the callback, `const key = [...]; return { key }`
-        // — that local's initialiser: what it reads is what it is made of too. Found by review.
-        // Followed through every local it is built from, however many deep: `const id = …; const key =
-        // [id]` is one value made of `id`. The second review found one local was not enough.
-        const madeOf: ts.Node[] = [written];
-        const inCallback = (node: ts.Node) => {
-          for (let at: ts.Node | undefined = node; at !== undefined; at = at.parent)
-            if (at === call.arguments[1]) return true;
-          return false;
-        };
-        // Of a destructure, only what the binding is taken from: the matching element of an array or
-        // object written there, or — for anything else — the source itself; what the pattern takes
-        // BESIDE it is asked by `reactiveReadIn`, at the destructure. Excluding the whole initialiser hid `page` in
-        // `const { id, page } = self.props` and `self.tick` in `const [id, t] = [self.props.id,
-        // self.tick]` (review of fix/trial-findings-4, item 1).
-        const followed = new Set<ts.Node>();
-        for (let index = 0; index < madeOf.length && index < 50; index++) {
-          (function locals(node: ts.Node): void {
-            if (ts.isIdentifier(node)) {
-              const declared = resolve(node)?.declarations?.[0];
-              const part = declared === undefined ? undefined : sourceOfBinding(declared);
-              if (
-                declared !== undefined &&
-                part !== undefined &&
-                inCallback(part.declaration) &&
-                !followed.has(declared)
-              ) {
-                followed.add(declared);
-                for (const value of part.values) if (!madeOf.includes(value)) madeOf.push(value);
-              }
-              // A default is what the binding is when the source has none — in the parameter's
-              // destructure too, which has no source here.
-              if (
-                declared !== undefined &&
-                ts.isBindingElement(declared) &&
-                declared.initializer !== undefined &&
-                inCallback(declared) &&
-                !madeOf.includes(declared.initializer)
-              ) {
-                madeOf.push(declared.initializer);
-              }
-            }
-            ts.forEachChild(node, locals);
-          })(madeOf[index]);
-        }
+        const madeOf = madeOfValue(written, call.arguments[1], resolve);
         const rebuiltBecauseOf = reactiveReadIn(call.arguments[1], cls, resolve, madeOf);
         if (rebuiltBecauseOf === undefined) continue;
 
