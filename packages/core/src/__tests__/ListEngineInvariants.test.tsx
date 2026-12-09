@@ -2423,3 +2423,68 @@ describe("a row that threw, let go", () => {
     expect(row.settled).toBe(undefined);
   });
 });
+
+describe("an array that throws when read in the middle of a pass", () => {
+  /** An array whose reads throw once `gone` — a revoked proxy — and that gives up after 100, so a loop ends. */
+  const goneAfter = (items: Item[]) => {
+    const state = { gone: false, reads: 0 };
+    const each = new Proxy(items, {
+      get(target, key, receiver) {
+        if (!state.gone) return Reflect.get(target, key, receiver);
+        if (++state.reads > 100) return key === "length" ? 0 : undefined;
+        throw new TypeError("revoked");
+      },
+    });
+    return { each, state };
+  };
+  const host = { reBuild() {}, name: "Table" };
+
+  test("ends the pass, which throws what the array threw, once", () => {
+    const { each, state } = goneAfter([
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+      { id: 3, title: "c" },
+    ]);
+    const builder = (item: Item) => {
+      if (item.id === 1) state.gone = true;
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [{ id: 9, title: "z" }], builder }, host, undefined);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("revoked");
+    expect(state.reads).toBe(1);
+  });
+
+  test("a row that threw after it went is placed with the item the pass read", async () => {
+    const { each, state } = goneAfter([
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ]);
+    const read = new State(0);
+    const builder = (item: Item) => {
+      read.get();
+      if (item.id === 1) {
+        state.gone = true;
+        throw new Error("row");
+      }
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    engine.build({ each: [{ id: 9, title: "z" }], builder }, host, undefined);
+    // The array's own error comes after the row's: it is reported.
+    const reported: unknown[] = [];
+    const report = (event: ErrorEvent) => {
+      reported.push((event.error as Error).message);
+      event.preventDefault();
+    };
+    window.addEventListener("error", report);
+    try {
+      expect(() => engine.build({ each, builder }, host, undefined)).toThrow("row");
+    } finally {
+      await Promise.resolve();
+      window.removeEventListener("error", report);
+    }
+    engine.dispose();
+    expect({ reported, listening: listening(read) }).toEqual({ reported: ["revoked"], listening: 0 });
+  });
+});

@@ -8,9 +8,10 @@ A list holds what it shows after a pass that threw and two items under one ident
   element — goes on past that row, over the array the list had and over a new one alike, and throws the first
   error once it ends. Each later error unlike every one before it in the pass — another kind, another
   message, or thrown from another place — is reported as an uncaught error is (`reportError`) once the render
-  ends, and on a server, where no page or worker hears it, to the console: a value every row reads that throws is one
-  error, thrown once; an error of another realm is told apart as one of the page's, and one that cannot be
-  read is like no other. That pass never reaches the page, and the rows above a list inside a row open again; the next render draws every row of its array but the
+  ends, and in a server render, where nothing hears it, to the console: a value every row reads that throws is
+  one error, thrown once; an error of another realm is told apart as one of the page's, and one that cannot be
+  read is like no other. An array whose reads throw in the middle of the pass — a revoked Proxy — ends it there.
+  That pass never reaches the page, and the rows above a list inside a row open again; the next render draws every row of its array but the
   ones that threw. A row that threw shows what the page showed — nothing, if it is new to the list, and never what a
   pass that threw built for it — listens to what
   it read, and runs again once that moves or another object takes its place, as a row that finished does: one

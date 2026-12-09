@@ -8,6 +8,7 @@ import { diagnose } from "../debug/diagnostics";
 import { checkRowStability, isStrictRender } from "../debug/renderStability";
 import { identityOf, stampIdentity, carryIdentity } from "./itemIdentity";
 import { reportUncaught } from "./reportUncaught";
+import { getRenderEnv } from "../core/renderEnv";
 import { createId } from "./createId";
 import type { Each, ItemRender } from "../base/list";
 
@@ -558,219 +559,222 @@ export class ListEngine<T> {
     let errors: PassErrors | undefined;
     /** The key of the row at the current position, once it is settled: the catch puts the row that threw there. */
     let rowKey: string | undefined;
-    let i = 0;
-    // Resumed past a row that threw — see the catch.
-    for (;;) {
+    for (let i = 0; ; i++) {
+      // Reading the array is no row's: a throw there — a revoked proxy — ends the pass, as its end does. Read again
+      // after it threw, it would throw for ever.
+      let item: T;
       try {
-        for (; i < each.length; i++) {
-          const item = each[i];
-          // Only this position's row is the row that threw at it.
-          this.lastScope = undefined;
-          this.thrown = undefined;
-          rowKey = undefined;
+        if (i >= each.length) break;
+        item = each[i];
+      } catch (error) {
+        errors = raised(errors, error);
+        break;
+      }
+      // Only this position's row is the row that threw at it.
+      this.lastScope = undefined;
+      this.thrown = undefined;
+      rowKey = undefined;
+      try {
+        let key: string;
+        let existing: ItemScope<T> | undefined;
+        const held = same ? undefined : byIndex?.[i];
+        if (same) {
+          existing = (byIndex as ItemScope<T>[])[i];
+          key = existing.key as string;
+        } else if (held !== undefined && held.alone && held.item === item && held.taken !== pass) {
+          existing = held;
+          key = held.key as string;
+          held.taken = pass;
+          next.set(item, key);
+        } else {
+          // The key is settled BEFORE anything is built — it is what finds the
+          // item's scope, and the whole point is to decide without calling the
+          // mapper at all.
+          //
+          // Which occurrence of this exact item is this? As many as it has ids already.
+          const carried = next.get(item);
+          const had = this.ids.get(item);
+          const occurrence = countOf(carried);
 
-          let key: string;
-          let existing: ItemScope<T> | undefined;
-          const held = same ? undefined : byIndex?.[i];
-          if (same) {
-            existing = (byIndex as ItemScope<T>[])[i];
-            key = existing.key as string;
-          } else if (held !== undefined && held.alone && held.item === item && held.taken !== pass) {
-            existing = held;
-            key = held.key as string;
-            held.taken = pass;
-            next.set(item, key);
-          } else {
-            // The key is settled BEFORE anything is built — it is what finds the
-            // item's scope, and the whole point is to decide without calling the
-            // mapper at all.
-            //
-            // Which occurrence of this exact item is this? As many as it has ids already.
-            const carried = next.get(item);
-            const had = this.ids.get(item);
-            const occurrence = countOf(carried);
+          // Reuse the id this occurrence had last render, or mint a new one.
+          let id: string | undefined = idAt(had, occurrence);
+          /** The identity the item carries — `read` once it was looked at. */
+          let worn: string | undefined;
+          let read = false;
 
-            // Reuse the id this occurrence had last render, or mint a new one.
-            let id: string | undefined = idAt(had, occurrence);
-            /** The identity the item carries — `read` once it was looked at. */
-            let worn: string | undefined;
-            let read = false;
-
-            // The reference missed, so this object is new HERE — but it may be a row
-            // that already exists, handed over as a fresh object by a refetch. Align
-            // the two arrays once, and then the identity is on the item to be read.
-            // Only the first occurrence: a second one is a second row and mints its own.
-            if (id === undefined && occurrence === 0 && !this.wasKeyed) {
-              if (!aligned && before !== undefined) {
-                // The id the list gave the row of each object of the last array: the row at its position, which says
-                // which occurrence it is — unless the array was changed in place since (RMD005): then its first row.
-                // It reads the items' fields, and a getter may throw: the pass goes on with nothing carried.
-                try {
-                  carriedRows = carryIdentity(
-                    before,
-                    each,
-                    (from) => {
-                      const row = (byIndex as (ItemScope<T> | undefined)[])[from];
-                      return row !== undefined && row.item === before[from]
-                        ? row.key
-                        : idAt(this.ids.get(before[from]), 0);
-                    },
-                    host.name,
-                  );
-                } catch (error) {
-                  errors = raised(errors, error);
-                }
-                aligned = true;
+          // The reference missed, so this object is new HERE — but it may be a row
+          // that already exists, handed over as a fresh object by a refetch. Align
+          // the two arrays once, and then the identity is on the item to be read.
+          // Only the first occurrence: a second one is a second row and mints its own.
+          if (id === undefined && occurrence === 0 && !this.wasKeyed) {
+            if (!aligned && before !== undefined) {
+              // The id the list gave the row of each object of the last array: the row at its position, which says
+              // which occurrence it is — unless the array was changed in place since (RMD005): then its first row.
+              // It reads the items' fields, and a getter may throw: the pass goes on with nothing carried.
+              try {
+                carriedRows = carryIdentity(
+                  before,
+                  each,
+                  (from) => {
+                    const row = (byIndex as (ItemScope<T> | undefined)[])[from];
+                    return row !== undefined && row.item === before[from]
+                      ? row.key
+                      : idAt(this.ids.get(before[from]), 0);
+                  },
+                  host.name,
+                );
+              } catch (error) {
+                errors = raised(errors, error);
               }
-              worn = identityOf(item);
-              read = true;
-              // Paired with an object of the last array: that object's row.
-              id = carriedRows?.[i];
-              if (id === undefined && worn !== undefined) {
-                id = worn;
-                // The row the identity it carries names was built for another object, and that object is in this
-                // array too — the row is that object's, found by the object itself — or the pairing gave it to the
-                // object that replaced that one. This one gets an id of its own.
-                const named = this.scopes.get(id)?.item;
-                if (named !== undefined && named !== item && (present ??= new Set(each)).has(named)) id = undefined;
-                else if (carriedRows !== undefined && (pairedRows ??= new Set(carriedRows)).has(id)) id = undefined;
-              }
+              aligned = true;
             }
-
-            // One row per id in a pass. An id a row of this pass already holds — carried by a refetch onto two
-            // objects, or onto an object shown beside the item it was taken from — would hand the one row to two
-            // items, so the second gets an id of its own.
-            if (id === undefined || nextScopes.has(id)) {
-              // From the process-wide counter, not a per-list one. A per-list counter
-              // was right while identity lived in the region: two lists both starting
-              // at `f0` could not see each other, because neither id ever left. It
-              // travels with the ITEM now, so the same object shown in a second list
-              // carries `f0` into a list that has already minted `f0` for a different
-              // row — one key on two rows, and the diff hands one row's node to the
-              // other. A global id cannot collide with one carried in from anywhere.
-              id = `f${createId()}`;
-              // Written onto an item that carries none, so the array that replaces this one can carry it
-              // across — see `carryIdentity`, which writes by the same rule. One it carries is its row in
-              // another list, which a refetch there finds by it.
-              if (!read) worn = identityOf(item);
-              if (worn === undefined) stampIdentity(item, id);
+            worn = identityOf(item);
+            read = true;
+            // Paired with an object of the last array: that object's row.
+            id = carriedRows?.[i];
+            if (id === undefined && worn !== undefined) {
+              id = worn;
+              // The row the identity it carries names was built for another object, and that object is in this
+              // array too — the row is that object's, found by the object itself — or the pairing gave it to the
+              // object that replaced that one. This one gets an id of its own.
+              const named = this.scopes.get(id)?.item;
+              if (named !== undefined && named !== item && (present ??= new Set(each)).has(named)) id = undefined;
+              else if (carriedRows !== undefined && (pairedRows ??= new Set(carriedRows)).has(id)) id = undefined;
             }
-            if (carried === undefined) next.set(item, id);
-            else if (typeof carried === "string") next.set(item, [carried, id]);
-            else carried.push(id);
-            key = id;
-
-            existing = this.scopes.get(key);
           }
-          const scopeKey = key;
-          rowKey = key;
 
-          // Nothing this item's output depends on has changed, it is still the same
-          // object, it has not moved out from under a mapper that reads the position,
-          // and the callback is one that cannot have captured anything new: reuse last
-          // render's vnode untouched. `clean` tells the diff it may skip the subtree
-          // entirely.
-          if (existing && existing.item === item && !existing.dirty && !builderChanged) {
-            // Still nothing: nothing the callback read has moved since it produced none.
-            if (existing.empty) {
-              nextByIndex[i] = existing;
-              if (!same) this.claimScope(nextScopes, scopeKey, existing);
-              continue;
-            }
-            rows++;
-            if (existing.keyed) keyedRows++;
-            out.push(existing.vnode);
-            // Clean only when nothing inside it changed either: a row whose own callback read nothing new
-            // can still hold a list that did, and claiming it unopened leaves that list as it was.
-            clean.push(!existing.dirtyBelow);
-            existing.dirtyBelow = false;
-            rowScopes.push(existing as RowScope);
+          // One row per id in a pass. An id a row of this pass already holds — carried by a refetch onto two
+          // objects, or onto an object shown beside the item it was taken from — would hand the one row to two
+          // items, so the second gets an id of its own.
+          if (id === undefined || nextScopes.has(id)) {
+            // From the process-wide counter, not a per-list one. A per-list counter
+            // was right while identity lived in the region: two lists both starting
+            // at `f0` could not see each other, because neither id ever left. It
+            // travels with the ITEM now, so the same object shown in a second list
+            // carries `f0` into a list that has already minted `f0` for a different
+            // row — one key on two rows, and the diff hands one row's node to the
+            // other. A global id cannot collide with one carried in from anywhere.
+            id = `f${createId()}`;
+            // Written onto an item that carries none, so the array that replaces this one can carry it
+            // across — see `carryIdentity`, which writes by the same rule. One it carries is its row in
+            // another list, which a refetch there finds by it.
+            if (!read) worn = identityOf(item);
+            if (worn === undefined) stampIdentity(item, id);
+          }
+          if (carried === undefined) next.set(item, id);
+          else if (typeof carried === "string") next.set(item, [carried, id]);
+          else carried.push(id);
+          key = id;
+
+          existing = this.scopes.get(key);
+        }
+        const scopeKey = key;
+        rowKey = key;
+
+        // Nothing this item's output depends on has changed, it is still the same
+        // object, it has not moved out from under a mapper that reads the position,
+        // and the callback is one that cannot have captured anything new: reuse last
+        // render's vnode untouched. `clean` tells the diff it may skip the subtree
+        // entirely.
+        if (existing && existing.item === item && !existing.dirty && !builderChanged) {
+          // Still nothing: nothing the callback read has moved since it produced none.
+          if (existing.empty) {
             nextByIndex[i] = existing;
             if (!same) this.claimScope(nextScopes, scopeKey, existing);
             continue;
           }
+          rows++;
+          if (existing.keyed) keyedRows++;
+          out.push(existing.vnode);
+          // Clean only when nothing inside it changed either: a row whose own callback read nothing new
+          // can still hold a list that did, and claiming it unopened leaves that list as it was.
+          clean.push(!existing.dirtyBelow);
+          existing.dirtyBelow = false;
+          rowScopes.push(existing as RowScope);
+          nextByIndex[i] = existing;
+          if (!same) this.claimScope(nextScopes, scopeKey, existing);
+          continue;
+        }
 
-          const vnode = this.buildItem(item, i, existing, render, host);
+        const vnode = this.buildItem(item, i, existing, render, host);
 
-          // Guards production too: skipping a null keeps the list intact instead of
-          // crashing on `.attributes` below.
-          if (vnode === null || vnode === undefined) {
-            if (__DEV__) {
-              diagnose("RMD013", `${host.name}:empty`, `The render callback produced nothing for item ${i}.`);
-            }
-            this.keepEmpty(same, i, scopeKey, nextByIndex, nextScopes);
-            continue;
+        // Guards production too: skipping a null keeps the list intact instead of
+        // crashing on `.attributes` below.
+        if (vnode === null || vnode === undefined) {
+          if (__DEV__) {
+            diagnose("RMD013", `${host.name}:empty`, `The render callback produced nothing for item ${i}.`);
           }
+          this.keepEmpty(same, i, scopeKey, nextByIndex, nextScopes);
+          continue;
+        }
 
-          // One item is one element, because the key is written onto it below and the
-          // key is what the diff matches rows on. Anything else — a string, a number,
-          // an array, a nested `list()` — has no `attributes`, and the assignment used
-          // to throw "Cannot set properties of undefined", which named the line rather
-          // than the mistake. Guards production too: skipping keeps the list rendering.
-          if (typeof vnode !== "object" || (vnode as { attributes?: unknown }).attributes === undefined) {
-            if (__DEV__) {
+        // One item is one element, because the key is written onto it below and the
+        // key is what the diff matches rows on. Anything else — a string, a number,
+        // an array, a nested `list()` — has no `attributes`, and the assignment used
+        // to throw "Cannot set properties of undefined", which named the line rather
+        // than the mistake. Guards production too: skipping keeps the list rendering.
+        if (typeof vnode !== "object" || (vnode as { attributes?: unknown }).attributes === undefined) {
+          if (__DEV__) {
+            diagnose(
+              "RMD031",
+              `${host.name}:not-an-element`,
+              `The render callback returned ${describe(vnode)} for item ${i}.`,
+            );
+          }
+          this.keepEmpty(same, i, scopeKey, nextByIndex, nextScopes);
+          continue;
+        }
+
+        // YOUR key wins, and this only fills in when there is none.
+        //
+        // That order is the whole rule. While the row is the same OBJECT it is
+        // recognised without either — the scope was found by the item itself, up
+        // there. A key matters exactly when the object is new (a refetch, a `for`
+        // and `push` in a `@compute`), and then it is the one thing that still
+        // says which row this is. Overwriting it, which is what this used to do,
+        // threw away the only reliable answer and left the guessing below to
+        // reconstruct it.
+        //
+        // With no key the minted id goes on instead, so a list that declares
+        // nothing behaves exactly as it did.
+        const keyed = vnode.attributes.key != null && (vnode as ListKeyed)[LIST_KEYED] !== true;
+        if (!keyed) {
+          if (__DEV__ && (vnode as ListKeyed)[LIST_KEYED] === true) (kept ??= new Set()).add(vnode);
+          vnode.attributes.key = key;
+          (vnode as ListKeyed)[LIST_KEYED] = true;
+        } else {
+          if (__DEV__) {
+            // Two rows answering the same key. Free to notice — the rows are being
+            // walked anyway — and worth saying loudly, because the field you chose
+            // is not unique and the DOM match it drives will hand one row's node to
+            // another. The row itself is not lost: its scope was found by the OBJECT
+            // above, and the fallback below still has something to say. See RMD002.
+            const already = (yours ??= new Set()).size;
+            yours.add(vnode.attributes.key);
+            if (yours.size === already) {
               diagnose(
-                "RMD031",
-                `${host.name}:not-an-element`,
-                `The render callback returned ${describe(vnode)} for item ${i}.`,
+                "RMD002",
+                `${host.name}:${String(vnode.attributes.key)}`,
+                `Two rows rendered by ${host.name} carry the key "${String(vnode.attributes.key)}".`,
+                { owner: host.name, key: String(vnode.attributes.key) },
               );
             }
-            this.keepEmpty(same, i, scopeKey, nextByIndex, nextScopes);
-            continue;
           }
-
-          // YOUR key wins, and this only fills in when there is none.
-          //
-          // That order is the whole rule. While the row is the same OBJECT it is
-          // recognised without either — the scope was found by the item itself, up
-          // there. A key matters exactly when the object is new (a refetch, a `for`
-          // and `push` in a `@compute`), and then it is the one thing that still
-          // says which row this is. Overwriting it, which is what this used to do,
-          // threw away the only reliable answer and left the guessing below to
-          // reconstruct it.
-          //
-          // With no key the minted id goes on instead, so a list that declares
-          // nothing behaves exactly as it did.
-          const keyed = vnode.attributes.key != null && (vnode as ListKeyed)[LIST_KEYED] !== true;
-          if (!keyed) {
-            if (__DEV__ && (vnode as ListKeyed)[LIST_KEYED] === true) (kept ??= new Set()).add(vnode);
-            vnode.attributes.key = key;
-            (vnode as ListKeyed)[LIST_KEYED] = true;
-          } else {
-            if (__DEV__) {
-              // Two rows answering the same key. Free to notice — the rows are being
-              // walked anyway — and worth saying loudly, because the field you chose
-              // is not unique and the DOM match it drives will hand one row's node to
-              // another. The row itself is not lost: its scope was found by the OBJECT
-              // above, and the fallback below still has something to say. See RMD002.
-              const already = (yours ??= new Set()).size;
-              yours.add(vnode.attributes.key);
-              if (yours.size === already) {
-                diagnose(
-                  "RMD002",
-                  `${host.name}:${String(vnode.attributes.key)}`,
-                  `Two rows rendered by ${host.name} carry the key "${String(vnode.attributes.key)}".`,
-                  { owner: host.name, key: String(vnode.attributes.key) },
-                );
-              }
-            }
-          }
-
-          this.lastScope!.vnode = vnode;
-          this.lastScope!.keyed = keyed;
-          out.push(vnode);
-          clean.push(false);
-          this.lastScope!.empty = false;
-          this.lastScope!.dirtyBelow = false;
-          this.lastScope!.key = scopeKey;
-          rowScopes.push(this.lastScope! as RowScope);
-          nextByIndex[i] = this.lastScope;
-          if (!same) this.claimScope(nextScopes, scopeKey, this.lastScope!);
-          // Counted once it is placed: one that throws before is counted by the catch, by what it shows.
-          rows++;
-          if (keyed) keyedRows++;
         }
-        break;
+
+        this.lastScope!.vnode = vnode;
+        this.lastScope!.keyed = keyed;
+        out.push(vnode);
+        clean.push(false);
+        this.lastScope!.empty = false;
+        this.lastScope!.dirtyBelow = false;
+        this.lastScope!.key = scopeKey;
+        rowScopes.push(this.lastScope! as RowScope);
+        nextByIndex[i] = this.lastScope;
+        if (!same) this.claimScope(nextScopes, scopeKey, this.lastScope!);
+        // Counted once it is placed: one that throws before is counted by the catch, by what it shows.
+        rows++;
+        if (keyed) keyedRows++;
       } catch (error) {
         // The first error is the one the pass throws; a later one is reported as an uncaught error is.
         errors = raised(errors, error);
@@ -784,7 +788,7 @@ export class ListEngine<T> {
           // moves. Run on the next pass, it would throw again, and an owner rendering the list from its
           // `@catchError` would render for ever.
           threw.dirty = false;
-          threw.item = each[i];
+          threw.item = item;
           threw.key = rowKey;
           if (threw.vnode === undefined) threw.empty = true;
           // A row, keyed as what it shows is; an empty one is no row, as when its callback produced nothing: see
@@ -797,7 +801,6 @@ export class ListEngine<T> {
           if (!same) this.claimScope(nextScopes, rowKey as string, threw);
         }
         // The pass goes on, and throws the first error once it ends.
-        i++;
       }
     }
     // The last row built and the last that threw: held past the pass, they would keep their items alive.
@@ -1144,10 +1147,11 @@ class PassErrors {
   /**
    * Reported as an uncaught error is: once the task that threw it has run — after the first, which the pass
    * throws, and outside the render, so no listener runs inside it. A report that throws is an uncaught error of
-   * its own.
+   * its own. Whether the pass is a server render's is read now: once the render's synchronous part ends, it is not.
    */
   report(): void {
-    for (const error of this.later) queueMicrotask(() => reportUncaught(error));
+    const server = getRenderEnv() === "server";
+    for (const error of this.later) queueMicrotask(() => reportUncaught(error, server));
   }
 
   /** Whether an error like this one was raised already; it is, from now. */
