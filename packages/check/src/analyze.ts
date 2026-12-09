@@ -822,6 +822,7 @@ export function analyzeProgram(
         });
       });
     },
+    isDefaultLibrary: (file: ts.SourceFile) => program.isSourceFileDefaultLibrary(file),
     mayBeAForm: (expression: ts.Expression) => {
       // A form, a type that cannot be read, or one a form fits — `Element`, as `querySelector("form")` is typed.
       const type = checker.getTypeAtLocation(expression);

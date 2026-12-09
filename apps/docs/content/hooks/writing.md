@@ -70,6 +70,20 @@ The parameter earns its keep in two cases. One, if the callback is ever written 
 `function` rather than an arrow, where `this` would be `undefined`. Two, if it moves out of
 the class — a shared helper or a module-level function has no `this` to read.
 
+**Write the reads plainly.** The checker reads which of the owner's members a callback uses,
+to know when it runs again, and refuses the shapes that hide them (`dynamic-shape-in-hook-props`).
+Each has a plain spelling:
+
+| Refused | Write |
+|---|---|
+| `arguments[0].tick` | `self.tick` |
+| `super.label()` | `this.label()` |
+| `const { [k]: v } = self` | `const v = self[k]` |
+| a class written in the callback | the class declared in the module |
+| `const s = self; s.tick` | `self.tick` |
+
+A destructure of the owner, `const { save } = self`, names what it takes and is fine.
+
 ## Props are read-only
 
 A hook's props belong to the caller, exactly like a component's — assigning to one

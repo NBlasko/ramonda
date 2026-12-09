@@ -34,6 +34,7 @@ import { linkWithoutADestination } from "./link-without-a-destination";
 import { freshObjectInHookProps } from "./fresh-object-in-hook-props";
 import { unknownHookOption } from "./unknown-hook-option";
 import { functionBuiltInHookProps } from "./function-built-in-hook-props";
+import { dynamicShapeInHookProps } from "./dynamic-shape-in-hook-props";
 import { fieldReadBeforeItIsDeclared } from "./field-read-before-it-is-declared";
 import { freshValueFromAWatchSelector } from "./fresh-value-from-a-watch-selector";
 import { freshObjectInProps } from "./fresh-object-in-props";
@@ -168,6 +169,7 @@ export { linkWithoutADestination, type LinkWithoutADestinationIssue } from "./li
 export { freshObjectInHookProps, type FreshObjectInHookPropsIssue } from "./fresh-object-in-hook-props";
 export { unknownHookOption, type UnknownHookOptionIssue } from "./unknown-hook-option";
 export { functionBuiltInHookProps, type FunctionBuiltInHookPropsIssue } from "./function-built-in-hook-props";
+export { dynamicShapeInHookProps, type DynamicShapeInHookPropsIssue } from "./dynamic-shape-in-hook-props";
 export { fieldReadBeforeItIsDeclared, type FieldReadBeforeItIsDeclaredIssue } from "./field-read-before-it-is-declared";
 export {
   freshValueFromAWatchSelector,
@@ -351,6 +353,7 @@ export const CLASS_RULES = [
   serverEnvInSharedCode,
   freshObjectInHookProps,
   functionBuiltInHookProps,
+  dynamicShapeInHookProps,
   fieldReadBeforeItIsDeclared,
   freshValueFromAWatchSelector,
   unknownHookOption,

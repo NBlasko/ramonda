@@ -83,8 +83,9 @@ describe("the numbers /accessibility spells out", () => {
    * fights the writer, and it would be deleted rather than obeyed. So each number is asserted as a
    * word the page contains, and the neighbouring numbers as words it must not.
    */
-  // Not `\b`: a hyphen is a word boundary to it, so "ninety" would be found inside "ninety-one".
-  const says = (n: number): boolean => new RegExp(`(?<![\\w-])${spelled(n)}(?![\\w-])`).test(page);
+  // Not `\b`: a hyphen is a word boundary to it, so "ninety" would be found inside "ninety-one". And
+  // not followed by " and": "one hundred" is the start of "one hundred and one", not a number of its own.
+  const says = (n: number): boolean => new RegExp(`(?<![\\w-])${spelled(n)}(?![\\w-]| and )`).test(page);
 
   it("says how many accessibility rules it links to, and no other number", () => {
     expect(says(linked.size)).toBe(true);

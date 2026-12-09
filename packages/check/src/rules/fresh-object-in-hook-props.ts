@@ -1,4 +1,3 @@
-import path from "node:path";
 import ts from "typescript";
 import { argumentsOf, computedKeyOf, hookNamed, isLocalRead, isThisUse, memberName, positionOf } from "../syntax";
 import { heritage } from "./render-reach";
@@ -192,14 +191,23 @@ export function reactiveReadIn(
     holding.set(declared, false);
     // What the binding is taken from — `const [s] = [self]` takes `self` (sixteenth review).
     const part =
-      ts.isVariableDeclaration(declared) || ts.isBindingElement(declared) ? sourceOfBinding(declared) : undefined;
+      ts.isVariableDeclaration(declared) || ts.isBindingElement(declared)
+        ? sourceOfBinding(declared, resolve)
+        : undefined;
     const holds = part !== undefined && part.values.some((value) => insideExcluded(value) && usesOwner(value));
     holding.set(declared, holds);
     return holds;
   };
   /** `this`, a name the parameter binds, or a local the value is made of that holds the owner, read here. */
   const isOwnerUse = (node: ts.Node): boolean =>
-    (node.kind === ts.SyntaxKind.ThisKeyword && isOwnThis(node)) ||
+    ((node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) && isOwnThis(node)) ||
+    // `arguments` of a `function` callback holds the owner (twenty-second review). Refused there too, by
+    // `dynamic-shape-in-hook-props`; counted here so no rule reads it as nothing.
+    (ts.isIdentifier(node) &&
+      node.text === "arguments" &&
+      ts.isFunctionExpression(body) &&
+      isOwnThis(node) &&
+      resolve(node)?.declarations === undefined) ||
     (ts.isIdentifier(node) &&
       isLocalRead(node) &&
       (resolve(node)?.declarations?.some((one) => bound.has(one) || holdsOwner(one)) ?? false));
@@ -263,6 +271,8 @@ export function reactiveReadIn(
    * the local runs it; and anywhere else, where that code runs.
    */
   const valueRuns = (node: ts.Node, depth = 0): boolean => {
+    // Named in a type — `ReturnType<typeof f>` — it is not run (twenty-second review).
+    for (let at = node.parent; at !== undefined && at !== body; at = at.parent) if (isTypeOnly(at)) return false;
     const at = chosenFrom(node);
     const around = at.parent;
     if (
@@ -400,6 +410,8 @@ export function reactiveReadIn(
     // the default too. Only the default: the names nested under it are asked as any are (eighteenth
     // review: `{ props: { id, save } = {} }` hid `save`).
     if (ts.isBindingElement(node) && node.initializer !== undefined && usedIn(excluded, node, resolve)) {
+      // A computed key is read at the destructure whatever the default (twenty-second review).
+      if (node.propertyName !== undefined) look(node.propertyName);
       look(node.name);
       return;
     }
@@ -431,7 +443,7 @@ export function reactiveReadIn(
       const beside = leavesOf(node.name).find(
         (one) =>
           (one.dotDotDotToken !== undefined || !usedIn(excluded, one, resolve)) &&
-          (sourceOfBinding(one)?.values.some((value) => insideExcluded(value) && usesOwner(value)) ?? false),
+          (sourceOfBinding(one, resolve)?.values.some((value) => insideExcluded(value) && usesOwner(value)) ?? false),
       );
       if (beside !== undefined) {
         found = beside.name.getText();
@@ -449,9 +461,9 @@ export function reactiveReadIn(
 
 /**
  * What a value in a props callback is made of: the value, and every local in the callback it is built
- * from, however many deep — one rule for every rule that asks `reactiveReadIn` about a value.
+ * from, however many deep.
  */
-export function madeOfValue(written: ts.Node, callback: ts.Node, resolve: RuleContext["resolve"]): ts.Node[] {
+function madeOfValue(written: ts.Node, callback: ts.Node, resolve: RuleContext["resolve"]): ts.Node[] {
   // The value, and — when it is a local built in the callback, `const key = [...]; return { key }`
   // — that local's initialiser: what it reads is what it is made of too. Found by review.
   // Followed through every local it is built from, however many deep: `const id = …; const key =
@@ -471,7 +483,7 @@ export function madeOfValue(written: ts.Node, callback: ts.Node, resolve: RuleCo
     (function locals(node: ts.Node): void {
       if (ts.isIdentifier(node)) {
         const declared = resolve(node)?.declarations?.[0];
-        const part = declared === undefined ? undefined : sourceOfBinding(declared);
+        const part = declared === undefined ? undefined : sourceOfBinding(declared, resolve);
         if (declared !== undefined && part !== undefined && inCallback(part.declaration) && !followed.has(declared)) {
           followed.add(declared);
           for (const value of part.values) if (!madeOf.includes(value)) madeOf.push(value);
@@ -683,6 +695,7 @@ export const freshObjectInHookProps = {
  */
 function sourceOfBinding(
   declared: ts.Declaration,
+  resolve: RuleContext["resolve"],
 ): { declaration: ts.VariableDeclaration; values: ts.Node[] } | undefined {
   if (ts.isVariableDeclaration(declared)) {
     return declared.initializer === undefined ? undefined : { declaration: declared, values: [declared.initializer] };
@@ -740,7 +753,7 @@ function sourceOfBinding(
             !ts.isShorthandPropertyAssignment(one) &&
             !ts.isSpreadAssignment(one) &&
             one.name !== undefined &&
-            propertyKey(one.name) === key,
+            keyText(one.name, resolve) === key,
         )
       ) {
         done.push(node);
@@ -748,7 +761,10 @@ function sourceOfBinding(
       }
       let lastMatch = -1;
       properties.forEach((one, index) => {
-        if ((ts.isPropertyAssignment(one) || ts.isShorthandPropertyAssignment(one)) && propertyKey(one.name) === key) {
+        if (
+          (ts.isPropertyAssignment(one) || ts.isShorthandPropertyAssignment(one)) &&
+          keyText(one.name, resolve) === key
+        ) {
           lastMatch = index;
         }
       });
@@ -849,20 +865,21 @@ function enclosingFunction(node: ts.Node): ts.Node | undefined {
 /**
  * Whether a name resolves only to the language's own library — `Function.prototype.call`, `Map#get` —
  * not a method of that name. An installed package's `.d.ts` is not it: its methods may run what the
- * app handed them (twelfth review). The library's files are the `lib.*.d.ts` beside the compiler's
- * own default library — TypeScript 6 no longer marks them `no-default-lib`.
+ * app handed them (twelfth review). Which files are the library is asked of the program, not of the
+ * checker's own compiler: a program another copy built keeps its library elsewhere (twenty-second
+ * review).
  */
 function isLibraryMember(name: ts.MemberName, resolve: RuleContext["resolve"]): boolean {
   const declarations = resolve(name)?.declarations ?? [];
-  return declarations.length > 0 && declarations.every((one) => isDefaultLibrary(one.getSourceFile()));
+  return declarations.length > 0 && declarations.every((one) => resolve.isDefaultLibrary(one.getSourceFile()));
 }
 
-const libraryFolder = path.resolve(path.dirname(ts.getDefaultLibFilePath({})));
-
-/** Whether a file is one of the language's own `lib.*.d.ts`. */
-function isDefaultLibrary(file: ts.SourceFile): boolean {
-  const name = path.resolve(file.fileName);
-  return path.dirname(name) === libraryFolder && path.basename(name).startsWith("lib.");
+/**
+ * A property name's key as `propertyKey` reads it, and a computed one held by a `const` too — `[k]` with
+ * `const k = "id"` (twenty-second review).
+ */
+function keyText(name: ts.PropertyName, resolve: RuleContext["resolve"]): string | undefined {
+  return propertyKey(name) ?? (ts.isComputedPropertyName(name) ? literalKey(name.expression, resolve) : undefined);
 }
 
 /** A property name's key — `id`, `"id"`, `["id"]`, `1` alike — or `undefined` when only known at run time. */

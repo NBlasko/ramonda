@@ -593,6 +593,11 @@ export interface Resolver {
    */
   mayBeFromTheDom(expression: ts.Expression): boolean;
   /**
+   * Whether a file is the language's own library — asked of the program, so a program another copy of
+   * the compiler built answers too.
+   */
+  isDefaultLibrary(file: ts.SourceFile): boolean;
+  /**
    * Whether this member access reaches the browser's form reset, read off the receiver's TYPE:
    * `reset` — it takes `reset` from a form (`form.reset`, `form["reset"]`, `form[RESET]`,
    * `const { reset } = form`); `maybe` — `reset` on a value whose type cannot be read, or a key that

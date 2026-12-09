@@ -294,6 +294,17 @@ class AnyUse extends Component<{ id: string; page: number }> {
     return { conf: { dense: true }, n: 0, Marked };
   });
   u28 = this.use(Plain, ({ props: { id, page } = { id: "", page: 0 } }: AnyUse) => ({ conf: ["todo", id], n: 0 }));
+  // REPORTED — the twenty-second review: `super`; `arguments` of a `function` callback; a computed key
+  // under a default. Each is refused by `dynamic-shape-in-hook-props` too.
+  u32 = this.use(Plain, () => ({ conf: { dense: true }, n: super.render() }));
+  u33 = this.use(Plain, function (_self: AnyUse) {
+    // biome-ignore lint/complexity/noArguments: the shape under test
+    return { conf: { dense: true }, n: (arguments[0] as AnyUse).tick };
+  });
+  u34 = this.use(Plain, (self: AnyUse) => {
+    const { [self.tick > 0 ? "id" : "id"]: id = "" } = self.props;
+    return { conf: ["todo", id], n: 0 };
+  });
   // REPORTED — the cost, accepted: a method of a class written in the callback counts, though nothing
   // may call it there. Skipping it would miss `new K().m()`.
   u31 = this.use(Plain, (self: AnyUse) => {
@@ -367,6 +378,20 @@ class AnyUse extends Component<{ id: string; page: number }> {
       },
     };
     return { conf: ["todo", id], n: 0 };
+  });
+  // Not reported — the twenty-second review: a key held by a `const`, in a literal written there; a
+  // function named only in a type, which does not run it.
+  v16 = this.use(Plain, (self: AnyUse) => {
+    const k = "id";
+    const { id } = { [k]: self.props.id };
+    return { conf: ["todo", id], n: 0 };
+  });
+  v17 = this.use(Plain, (self: AnyUse) => {
+    function f() {
+      return self.tick;
+    }
+    const t: ReturnType<typeof f> = 0;
+    return { conf: { dense: true }, n: t, run: f };
   });
   // Not reported: the same, destructured in the parameter; the owner named in a type, which never runs.
   v7 = this.use(Plain, ({ load, plain }: AnyUse) => ({ conf: { dense: true }, n: plain, run: load }));
