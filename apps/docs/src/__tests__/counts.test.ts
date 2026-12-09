@@ -85,7 +85,9 @@ describe("the numbers /accessibility spells out", () => {
    */
   // Not `\b`: a hyphen is a word boundary to it, so "ninety" would be found inside "ninety-one". And
   // not followed by " and": "one hundred" is the start of "one hundred and one", not a number of its own.
-  const says = (n: number): boolean => new RegExp(`(?<![\\w-])${spelled(n)}(?![\\w-]| and )`).test(page);
+  // Only after a whole hundred: "thirty-five and …" still says thirty-five.
+  const says = (n: number): boolean =>
+    new RegExp(`(?<![\\w-])${spelled(n)}(?![\\w-]${n % 100 === 0 ? "| and " : ""})`).test(page);
 
   it("says how many accessibility rules it links to, and no other number", () => {
     expect(says(linked.size)).toBe(true);

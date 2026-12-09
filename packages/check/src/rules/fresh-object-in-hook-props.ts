@@ -205,7 +205,7 @@ export function reactiveReadIn(
     // `dynamic-shape-in-hook-props`; counted here so no rule reads it as nothing.
     (ts.isIdentifier(node) &&
       node.text === "arguments" &&
-      ts.isFunctionExpression(body) &&
+      (ts.isFunctionExpression(body) || ts.isFunctionDeclaration(body)) &&
       isOwnThis(node) &&
       resolve(node)?.declarations === undefined) ||
     (ts.isIdentifier(node) &&
@@ -305,6 +305,11 @@ export function reactiveReadIn(
    * Whether reading this member off the owner runs no code and reads no signal: the nearest instance
    * declaration, in source — a `.d.ts` keeps no decorators, so a `@state` there looks plain — is a
    * method or a plain field, by the closed list below. Never `props`, whose every key is a signal.
+   *
+   * A known boundary: it asks the class that writes the `use` and its bases, not the classes below it.
+   * A subclass that redeclares the member as a `@state` or a `@compute` makes reading it read a signal
+   * on that subclass's instances, and that is not seen (twenty-fifth review). Seeing it takes every
+   * class in the program that extends this one.
    */
   const inert = (name: string): boolean => {
     if (name === "props") return false;
@@ -506,6 +511,36 @@ function madeOfValue(written: ts.Node, callback: ts.Node, resolve: RuleContext["
   return madeOf;
 }
 
+/** A hook's props callback: written at the `use`, or one written once and shared, by its name. */
+export type PropsCallback = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration;
+
+/**
+ * The props callback a `use` is handed: written there, or a `const` arrow or a declared function named
+ * there — the shape the hooks docs teach for a callback written once and shared (twenty-fifth review:
+ * one handed by name was read by no rule). One step: a name for a name is not followed.
+ */
+export function propsCallbackOf(
+  argument: ts.Expression | undefined,
+  resolve: RuleContext["resolve"],
+): PropsCallback | undefined {
+  if (argument === undefined) return undefined;
+  const at = unwrap(argument);
+  if (ts.isArrowFunction(at) || ts.isFunctionExpression(at)) return at;
+  if (!ts.isIdentifier(at)) return undefined;
+  const declared = resolve(at)?.declarations?.[0];
+  if (declared === undefined) return undefined;
+  if (ts.isFunctionDeclaration(declared)) return declared.body === undefined ? undefined : declared;
+  if (
+    ts.isVariableDeclaration(declared) &&
+    declared.initializer !== undefined &&
+    (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0
+  ) {
+    const value = unwrap(declared.initializer);
+    if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
+  }
+  return undefined;
+}
+
 /** The names a destructure takes, at any depth. */
 function leavesOf(pattern: ts.BindingPattern): ts.BindingElement[] {
   return pattern.elements.flatMap((element) => {
@@ -549,10 +584,16 @@ function useAt(node: ts.Node): string {
 }
 
 /** The props bag a callback hands back, when it hands back one this can read. */
-export function bagOf(factory: ts.Expression): ts.ObjectLiteralExpression | undefined {
-  if (!ts.isArrowFunction(factory) && !ts.isFunctionExpression(factory)) return undefined;
+export function bagOf(factory: ts.Node | undefined): ts.ObjectLiteralExpression | undefined {
+  if (
+    factory === undefined ||
+    (!ts.isArrowFunction(factory) && !ts.isFunctionExpression(factory) && !ts.isFunctionDeclaration(factory))
+  ) {
+    return undefined;
+  }
 
   const body = factory.body;
+  if (body === undefined) return undefined;
   if (!ts.isBlock(body)) {
     const returned = ts.isParenthesizedExpression(body) ? body.expression : body;
     return ts.isObjectLiteralExpression(returned) ? returned : undefined;
@@ -633,8 +674,9 @@ export const freshObjectInHookProps = {
       if (call.arguments.length < 2) continue;
 
       const hook = hookNamed(call.arguments[0]);
-      const bag = bagOf(call.arguments[1]);
-      if (bag === undefined) continue;
+      const callback = propsCallbackOf(call.arguments[1], resolve);
+      const bag = bagOf(callback);
+      if (callback === undefined || bag === undefined) continue;
       // An installed hook can be judged only where its package's graph says what it declared — a
       // missing declaration and an invisible one are otherwise the same, and neither may be reported.
       if (!declarationIsReadable(hook, resolve) && resolve.installedStableProps(hook) === undefined) continue;
@@ -665,8 +707,8 @@ export const freshObjectInHookProps = {
 
         // Asked per prop, and only once a literal has been found: what can rebuild THIS value is a
         // reactive read outside it — see `reactiveReadIn`.
-        const madeOf = madeOfValue(written, call.arguments[1], resolve);
-        const rebuiltBecauseOf = reactiveReadIn(call.arguments[1], cls, resolve, madeOf);
+        const madeOf = madeOfValue(written, callback, resolve);
+        const rebuiltBecauseOf = reactiveReadIn(callback, cls, resolve, madeOf);
         if (rebuiltBecauseOf === undefined) continue;
 
         found.push({

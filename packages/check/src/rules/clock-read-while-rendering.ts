@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { computedKeyOf, isHandedOver, isThisUse, memberName, positionOf } from "../syntax";
 import { walkRenders } from "./render-reach";
-import { reactiveReadIn } from "./fresh-object-in-hook-props";
+import { propsCallbackOf, reactiveReadIn } from "./fresh-object-in-hook-props";
 import type { Rule } from "./rule";
 
 /**
@@ -128,8 +128,8 @@ export const clockReadWhileRendering = {
       if (!ts.isPropertyDeclaration(member) || member.initializer === undefined) continue;
       const call = member.initializer;
       if (!ts.isCallExpression(call) || !isThisUse(call)) continue;
-      const callback = call.arguments[1];
-      if (callback === undefined || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) continue;
+      const callback = propsCallbackOf(call.arguments[1], resolve);
+      if (callback === undefined) continue;
       const named = memberName(member) ?? "?";
       /**
        * A RANDOM read always: it differs between two calls in one tick, and the runtime reports it either

@@ -10,7 +10,7 @@ Also refused:
 
 - `arguments`, in a `function` callback. Name the parameter;
 - `super`. Call through `this`;
-- a computed key in a destructure of the owner, as in `const { [k]: v } = self`. Write `self[k]`, or name the member;
+- a computed key in a destructure of the owner itself, as in `const { [k]: v } = self` or the parameter's top level. Write `self[k]`, or name the member. One nested under a member, as in `{ props: { [k]: v } }`, is not refused, as `const { [k]: v } = self.props` is not;
 - a class written in the callback. Declare it in the module.
 
 `fresh-object-in-hook-props`, `function-built-in-hook-props` and `clock-read-while-rendering` read which members a callback uses. Each of these shapes turned a review round into a new branch of that question, and so did a list of shapes to refuse. A list of where the owner may appear is closed, so the set those rules follow stays closed.

@@ -9,6 +9,9 @@ function labelOf(owner: { tick: number }): string {
   return `#${owner.tick}`;
 }
 
+/** A props callback written once and shared, handed to `use` by name. */
+const sharedProps = (self: Shapes) => ({ n: labelOf(self) });
+
 class Base extends Component {
   label(): string {
     return "base";
@@ -94,10 +97,14 @@ class Shapes extends Base {
     return { n: first };
   });
 
+  // REPORTED — the twenty-fifth review: a callback handed by name is read as one written here.
+  n1 = this.use(Plain, sharedProps);
+
   // Not reported: a destructure of the owner names what it takes; a member read off it; a key read by
   // `self[k]`; a computed key in a destructure of something else, a table indexed by a prop included;
   // `arguments` of a function of its own; the owner named in a type; the owner as a value in the props
-  // returned, written there, in either arm of a branch.
+  // returned, written there, in either arm of a branch; a computed key or a rest copy nested under a
+  // member, as one of `self.props` is.
   v1 = this.use(Plain, (self: Shapes) => {
     const { tick } = self;
     return { n: tick };
@@ -124,6 +131,12 @@ class Shapes extends Base {
     return { n: 0, owner: this };
   });
   v10 = this.use(Plain, (self: Shapes) => (self.tick > 0 ? { n: 0, owner: self } : { n: 1, owner: null }));
+  v11 = this.use(Plain, ({ props: { [KEY]: v } }: Shapes & { props: { tick: number } }) => ({ n: v }));
+  v12 = this.use(Plain, ({ props: { ...rest } }: Shapes) => ({ n: rest }));
+  v13 = this.use(Plain, (self: Shapes) => {
+    const { [KEY]: v } = self.props as { tick: number };
+    return { n: v };
+  });
   v7 = this.use(Plain, (self: Shapes) => {
     const t: typeof self.tick = 0;
     return { n: t };

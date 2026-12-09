@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { hookNamed, isThisUse, positionOf } from "../syntax";
 import { builtFunctionIn, shorten } from "./follow-value";
-import { bagOf, reactiveReadIn } from "./fresh-object-in-hook-props";
+import { bagOf, propsCallbackOf, reactiveReadIn } from "./fresh-object-in-hook-props";
 import type { Rule } from "./rule";
 
 /**
@@ -74,8 +74,9 @@ export const functionBuiltInHookProps = {
       if (call === undefined || !ts.isCallExpression(call) || !isThisUse(call)) continue;
       if (call.arguments.length < 2) continue;
 
-      const bag = bagOf(call.arguments[1]);
-      if (bag === undefined) continue;
+      const callback = propsCallbackOf(call.arguments[1], resolve);
+      const bag = bagOf(callback);
+      if (callback === undefined || bag === undefined) continue;
       // Everything up to the last spread may be overwritten by it, as in JSX.
       const lastSpread = bag.properties.reduce(
         (at, property, index) => (ts.isSpreadAssignment(property) ? index : at),
@@ -98,7 +99,7 @@ export const functionBuiltInHookProps = {
         // callback runs counts, what the function is built of too: excusing it hid a read in a `.map`
         // and before a `.bind` (twenty-first review). The cost: `self.pick.bind(self)` is reported, and
         // the advice — hand `self.pick` over — answers it.
-        rebuiltBecauseOf ??= reactiveReadIn(call.arguments[1], cls, resolve) ?? null;
+        rebuiltBecauseOf ??= reactiveReadIn(callback, cls, resolve) ?? null;
         if (rebuiltBecauseOf === null) break;
 
         found.push({

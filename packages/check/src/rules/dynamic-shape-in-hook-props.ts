@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { argumentsOf, hookNamed, isLocalRead, isThisUse, positionOf } from "../syntax";
 import { unwrap } from "./follow-value";
+import { propsCallbackOf } from "./fresh-object-in-hook-props";
 import type { Rule } from "./rule";
 
 /**
@@ -31,8 +32,10 @@ import type { Rule } from "./rule";
  *
  * - **`arguments`** in a `function` callback — name the parameter.
  * - **`super`** — call through `this`, or give the base's member its own name.
- * - **A computed key in a destructure** of the parameter or of something taken off the owner —
- *   `{ [key]: value }`. Name the member, or read it as `self[key]`.
+ * - **A computed key in a destructure of the owner itself** — the parameter's top level, or `const
+ *   { [key]: value } = self`. Name the member, or read it as `self[key]`. One nested under a member,
+ *   `{ props: { [key]: value } }`, reads that member and is not refused, as `const { [key]: value } =
+ *   self.props` is not.
  * - **A class written in the callback** — declare it in the module.
  *
  * Everywhere in the callback, a function in the props included: the rule asks about the shape, not
@@ -95,8 +98,8 @@ export const dynamicShapeInHookProps = {
       const call = member.initializer;
       if (call === undefined || !ts.isCallExpression(call) || !isThisUse(call)) continue;
       if (call.arguments.length < 2) continue;
-      const callback = call.arguments[1];
-      if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) continue;
+      const callback = propsCallbackOf(call.arguments[1], resolve);
+      if (callback === undefined) continue;
 
       const hook = hookNamed(call.arguments[0]).getText();
       const report = (shape: DynamicShapeInHookPropsIssue["shape"], at: ts.Node): void => {
@@ -198,17 +201,14 @@ export const dynamicShapeInHookProps = {
           if (ts.isFunctionLike(up)) return up === callback;
         return false;
       };
-      /** Whether a destructure takes from the owner itself: the parameter's, or a local's whose source is it. */
-      const takesFromOwner = (pattern: ts.BindingPattern): boolean => {
-        let at: ts.Node = pattern;
-        while (
-          ts.isBindingElement(at.parent) ||
-          ts.isObjectBindingPattern(at.parent) ||
-          ts.isArrayBindingPattern(at.parent)
-        ) {
-          at = at.parent;
-        }
-        const holder = at.parent;
+      /**
+       * Whether a destructure is the owner's OWN — the parameter's top level, or `const { … } = self` —
+       * not one nested under a member it takes: a computed key or a rest copy is refused only there.
+       * Under `props`, `{ props: { [k]: v } }` reads as `const { [k]: v } = self.props` does (twenty-
+       * fifth review: three spellings of one read got two answers).
+       */
+      const isOwnersOwn = (pattern: ts.BindingPattern): boolean => {
+        const holder = pattern.parent;
         if (ts.isParameter(holder)) return parameters.includes(holder);
         return (
           ts.isVariableDeclaration(holder) && holder.initializer !== undefined && isOwner(unwrap(holder.initializer))
@@ -231,7 +231,7 @@ export const dynamicShapeInHookProps = {
         else if (
           ts.isIdentifier(node) &&
           node.text === "arguments" &&
-          ts.isFunctionExpression(callback) &&
+          !ts.isArrowFunction(callback) &&
           isOwn(node) &&
           isLocalRead(node) &&
           (resolve(node)?.declarations ?? []).length === 0
@@ -241,14 +241,14 @@ export const dynamicShapeInHookProps = {
           ts.isBindingElement(node) &&
           node.propertyName !== undefined &&
           ts.isComputedPropertyName(node.propertyName) &&
-          takesFromOwner(node.parent)
+          isOwnersOwn(node.parent)
         ) {
           report("computed key", node);
         } else if (
           // A rest copy of the owner hands every member on whole; an array destructure reads it by
           // position (twenty-fourth review).
-          (ts.isBindingElement(node) && node.dotDotDotToken !== undefined && takesFromOwner(node.parent)) ||
-          (ts.isArrayBindingPattern(node) && takesFromOwner(node))
+          (ts.isBindingElement(node) && node.dotDotDotToken !== undefined && isOwnersOwn(node.parent)) ||
+          (ts.isArrayBindingPattern(node) && isOwnersOwn(node))
         ) {
           report("value", node);
         } else if (isOwner(node) && !inType(node) && !allowedUse(node)) {

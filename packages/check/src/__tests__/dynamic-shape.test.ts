@@ -42,6 +42,8 @@ describe("a dynamic shape in a hook's props", () => {
       "value ...all",
       "value ...all",
       "value [first]",
+      // The twenty-fifth review: a callback handed by name, reported where it is written.
+      "value labelOf(self)",
     ]);
   });
 
@@ -49,6 +51,6 @@ describe("a dynamic shape in a hook's props", () => {
     const found = run().findings["dynamic-shape-in-hook-props"];
     expect(silentFrom).toBeGreaterThan(1);
     expect(found.filter((one) => one.line >= silentFrom)).toEqual([]);
-    expect(found).toHaveLength(20);
+    expect(found).toHaveLength(21);
   });
 });

@@ -152,6 +152,9 @@ function labelOf(owner: { plain: number }): string {
  * read a signal, and each found a new way a function taken off the owner runs out of sight — so every
  * shape below is reported by the use itself, and none of them needs the walk to follow anything.
  */
+/** A props callback written once and shared, handed to `use` by name. */
+const sharedProps = (self: AnyUse) => ({ conf: { dense: true }, n: self.tick });
+
 class AnyUse extends Component<{ id: string; page: number }> {
   @state tick = 0;
   plain = 1;
@@ -305,6 +308,8 @@ class AnyUse extends Component<{ id: string; page: number }> {
     const { [self.tick > 0 ? "id" : "id"]: id = "" } = self.props;
     return { conf: ["todo", id], n: 0 };
   });
+  // REPORTED — the twenty-fifth review: a callback handed by name is read as one written here.
+  u35 = this.use(Plain, sharedProps);
   // REPORTED — the cost, accepted: a method of a class written in the callback counts, though nothing
   // may call it there. Skipping it would miss `new K().m()`.
   u31 = this.use(Plain, (self: AnyUse) => {
