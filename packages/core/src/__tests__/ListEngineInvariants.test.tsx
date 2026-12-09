@@ -2863,6 +2863,23 @@ describe("a value with a length that is not iterable, holding an object that car
     const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
     expect(node.vnodes).toHaveLength(2);
   });
+
+  test("whose length is no count of rows has the rows its reads find", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const builder = (item: Item) => <li>{item.title}</li>;
+    const x = { id: 1, title: "x" };
+    const y = { id: 2, title: "y" };
+    const count = (length: unknown) =>
+      (
+        new ListEngine<Item>().build(
+          { each: { 0: x, 1: y, length } as unknown as Item[], builder },
+          host,
+          undefined,
+        ) as unknown as Node
+      ).vnodes.length;
+    // Read while the index is below the length, as `for` reads an array.
+    expect([count(-1), count(1.5), count(Number.NaN)]).toEqual([0, 2, 0]);
+  });
 });
 
 describe("a row whose callback throws through a compute", () => {

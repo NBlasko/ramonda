@@ -556,7 +556,8 @@ export class ListEngine<T> {
     const nextScopes = same ? this.scopes : new Map<string, ItemScope<T>>();
     const nextByIndex: (ItemScope<T> | undefined)[] = same
       ? (byIndex as (ItemScope<T> | undefined)[])
-      : new Array(each.length);
+      : // Sized ahead only by a count: a length that is none — negative, a fraction — still has the rows its reads find.
+        new Array(Number.isInteger(each.length) && each.length > 0 ? each.length : 0);
 
     /** The errors this pass raised, once it raised one. */
     let errors: PassErrors | undefined;
@@ -619,7 +620,8 @@ export class ListEngine<T> {
             if (!aligned && before !== undefined) {
               // The id the list gave the row of each object of the last array: the row at its position, which says
               // which occurrence it is — unless the array was changed in place since (RMD005): then its first row.
-              // It reads the items' fields, and a getter may throw: the pass goes on with nothing carried.
+              // It reads the items' fields, and a getter may throw: the pass goes on with nothing carried, and throws
+              // that error at its end, as it throws a row's.
               try {
                 carriedRows = carryIdentity(
                   before,
