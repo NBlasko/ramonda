@@ -8,7 +8,6 @@ import { diagnose } from "../debug/diagnostics";
 import { checkRowStability, isStrictRender } from "../debug/renderStability";
 import { identityOf, stampIdentity, carryIdentity } from "./itemIdentity";
 import { reportUncaught } from "./reportUncaught";
-import { getRenderEnv } from "../core/renderEnv";
 import { createId } from "./createId";
 import type { Each, ItemRender } from "../base/list";
 
@@ -296,6 +295,11 @@ export interface ListHost {
   reBuild(): void;
   /** Names the owner in a diagnostic. */
   name: string;
+  /**
+   * Whether the owner renders on the server — its own side, which a render drained from the queue after a server
+   * render's first part still knows. Where a later error of a pass is reported: see `PassErrors.report`.
+   */
+  server?: boolean;
 }
 
 /**
@@ -459,7 +463,6 @@ export class ListEngine<T> {
       return this.lastNode;
     }
 
-    this.anyDirty = false;
     const before = this.lastEach;
 
     /**
@@ -559,6 +562,8 @@ export class ListEngine<T> {
     let errors: PassErrors | undefined;
     /** The key of the row at the current position, once it is settled: the catch puts the row that threw there. */
     let rowKey: string | undefined;
+    // Cleared only now: an array whose reads throw above ends the pass with what is to draw still to draw.
+    this.anyDirty = false;
     for (let i = 0; ; i++) {
       // Reading the array is no row's: a throw there — a revoked proxy — ends the pass, as its end does. Read again
       // after it threw, it would throw for ever.
@@ -851,7 +856,7 @@ export class ListEngine<T> {
       // A list whose first pass threw is dropped by its caller, which has no node of it to show: what its rows
       // listen to is let go now — once the pass ends, see `dispose`.
       if (this.lastNode === undefined) this.dispose();
-      errors.report();
+      errors.report(host.server === true);
       throw errors.first;
     }
     return this.wrap(owner, out, clean, rowScopes);
@@ -1151,10 +1156,9 @@ class PassErrors {
   /**
    * Reported as an uncaught error is: once the task that threw it has run — after the first, which the pass
    * throws, and outside the render, so no listener runs inside it. A report that throws is an uncaught error of
-   * its own. Whether the pass is a server render's is read now: once the render's synchronous part ends, it is not.
+   * its own. On a server, nothing listens: see `reportUncaught`.
    */
-  report(): void {
-    const server = getRenderEnv() === "server";
+  report(server: boolean): void {
     for (const error of this.later) queueMicrotask(() => reportUncaught(error, server));
   }
 

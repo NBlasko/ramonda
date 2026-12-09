@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { Component, list } from "../index";
+import { Component, catchError, list, mounted, state } from "../index";
 import { renderToString } from "../hydration/ssr";
 
 afterEach(() => {
@@ -33,5 +33,40 @@ test("a server render throws a list's first error, and its second goes to the co
   expect({ runtime: runtime.mock.calls.length, second: logged.includes("second") }).toEqual({
     runtime: 0,
     second: true,
+  });
+});
+
+test("a list a server render draws again from its queue, after its first part, reports its second to the console", async () => {
+  const runtime = vi.fn();
+  vi.stubGlobal("reportError", runtime);
+  const console_ = vi.spyOn(console, "error").mockImplementation(() => {});
+  const caught: string[] = [];
+  class Table extends Component {
+    rows = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    @state broken = false;
+    @mounted breaks() {
+      this.broken = true;
+    }
+    // The first error, which the render throws: taken here, where a drained render's first error goes.
+    @catchError caught(error: unknown): boolean {
+      caught.push((error as Error).message);
+      return true;
+    }
+    row(row: { id: number }) {
+      if (this.broken && row.id === 1) throw new TypeError("first");
+      if (this.broken && row.id === 2) throw new RangeError("second");
+      return <li>{row.id}</li>;
+    }
+    render() {
+      return <ul>{list(this.rows, this.row)}</ul>;
+    }
+  }
+  await renderToString(<Table />);
+  await Promise.resolve();
+  const second = (calls: unknown[][]) => calls.some(([error]) => (error as Error)?.message === "second");
+  expect({ caught, runtime: second(runtime.mock.calls), console: second(console_.mock.calls) }).toEqual({
+    caught: ["first"],
+    runtime: false,
+    console: true,
   });
 });

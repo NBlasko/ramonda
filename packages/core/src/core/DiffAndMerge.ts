@@ -1198,6 +1198,9 @@ export function listHostFor(owner: MaybeComponent): ListHost {
     // "Two rows rendered by …" — and every other use is a dedup key, where either reads the same.
     // The two absences take the same word on purpose: what the rows were rendered by IS a list.
     name: owner?.constructor.name || "a list",
+    // The owner's side, not the module's flag: a render drained after a server render's first part is still the
+    // server's — see `core/renderEnv.ts`.
+    server: owner?.[COMPONENT_RUNTIME]?.env === "server",
   };
 }
 

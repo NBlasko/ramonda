@@ -10,7 +10,8 @@ A list holds what it shows after a pass that threw and two items under one ident
   message, or thrown from another place — is reported as an uncaught error is (`reportError`) once the render
   ends, and in a server render, where nothing hears it, to the console: a value every row reads that throws is
   one error, thrown once; an error of another realm is told apart as one of the page's, and one that cannot be
-  read is like no other. An array whose reads throw in the middle of the pass — a revoked Proxy — ends it there.
+  read is like no other. An array whose reads throw — a revoked Proxy — ends the pass there, and a pass that
+  ends so before its first row leaves what was to draw to the next render.
   That pass never reaches the page, and the rows above a list inside a row open again; the next render draws every row of its array but the
   ones that threw. A row that threw shows what the page showed — nothing, if it is new to the list, and never what a
   pass that threw built for it — listens to what

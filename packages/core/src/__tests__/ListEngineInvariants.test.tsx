@@ -2455,6 +2455,21 @@ describe("an array that throws when read in the middle of a pass", () => {
     expect(state.reads).toBe(1);
   });
 
+  test("handed over again once it throws, after a row changed, throws again and never shows the old rows as drawn", () => {
+    const { each, state } = goneAfter([
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ]);
+    const value = new State(0);
+    const builder = (item: Item) => <li>{`${item.title}:${value.get()}`}</li>;
+    const engine = new ListEngine<Item>();
+    engine.build({ each, builder }, host, undefined);
+    state.gone = true;
+    value.set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("revoked");
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("revoked");
+  });
+
   test("a row that threw after it went is placed with the item the pass read", async () => {
     const { each, state } = goneAfter([
       { id: 1, title: "a" },
