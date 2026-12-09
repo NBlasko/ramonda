@@ -77,7 +77,7 @@ export const clockReadWhileRendering = {
   report: {
     severity: "error",
     reportedWhen:
-      "`Date.now()`, `new Date()` or `Math.random()` is reached from a render, by any path; or read in a hook's props callback — a random read always, a clock where the callback can run again or the project renders on a server",
+      "`Date.now()`, `new Date()` or `Math.random()` is reached from a render, by any path; or read in a hook's props callback — a random read always, a clock where the callback uses its owner or its props in any way, as any use may read a signal, or the project renders on a server",
     alsoReportedAs: "RMD021",
     heading: (found) => `${found.length} clock or random read(s) reached from a render:`,
     lines: (issue) => [
@@ -99,7 +99,10 @@ export const clockReadWhileRendering = {
       "leaves the clock alone — the platform reads the clock behind your back, so a guard on it\n" +
       "reports calls the app never made. `new Date()` is caught by `RMD020` as a fresh identity, and\n" +
       "`Date.now()` only when a hydration disagrees (`RMD007`); in a client-only app nothing catches\n" +
-      "it at all. That gap is what this rule is for.\n\n",
+      "it at all. That gap is what this rule is for.\n\n" +
+      "In a hook's props callback, any use of the owner or its props counts as one that can run it\n" +
+      "again, a plain field too: which uses reach a signal is not something a checker can settle. The\n" +
+      "fix is the same either way — read the clock in `@created`, and hand the hook what it kept.\n\n",
   },
 
   read(cls, { self, resolve }) {

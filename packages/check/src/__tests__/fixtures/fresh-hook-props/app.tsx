@@ -273,6 +273,33 @@ class AnyUse extends Component<{ id: string; page: number }> {
     const Based = class extends (this.tick ? Object : Object) {};
     return { conf: { dense: true }, n: 0, Based };
   });
+  // REPORTED — the eighteenth review: an alias through a conditional; a member read off an alias of the
+  // props, never taken for the owner's method of that name; a decorator on a method of a class built in
+  // the callback; a name nested under a parameter's default.
+  u25 = this.use(Plain, (self: AnyUse) => {
+    const s = self.tick > 100 ? self : self;
+    return { conf: ["todo", s.props.id], n: s.tick };
+  });
+  u26 = this.use(Plain, (self: AnyUse) => {
+    const p = self.props as AnyUse["props"] & { load: () => number };
+    return { conf: ["todo", p.id], run: p.load };
+  });
+  u27 = this.use(Plain, () => {
+    class Marked {
+      @tagged(this.tick)
+      m() {
+        return 1;
+      }
+    }
+    return { conf: { dense: true }, n: 0, Marked };
+  });
+  u28 = this.use(Plain, ({ props: { id, page } = { id: "", page: 0 } }: AnyUse) => ({ conf: ["todo", id], n: 0 }));
+  // REPORTED — the cost, accepted: a value read off the owner, used again beside the value. It reads
+  // nothing more, but any local the owner reaches counts, as any use of the owner does.
+  u29 = this.use(Plain, (self: AnyUse) => {
+    const id = self.props.id;
+    return { conf: ["todo", id], n: id.length };
+  });
 
   // Not reported: the owner used only inside a function in the props, at any depth, or one held in a
   // `const` object put in the props; a function the callback never runs; a default the value is made
@@ -301,11 +328,6 @@ class AnyUse extends Component<{ id: string; page: number }> {
   v6 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: self.plain, run: self.load }));
   // Not reported: the same, destructured in the parameter; the owner named in a type, which never runs.
   v7 = this.use(Plain, ({ load, plain }: AnyUse) => ({ conf: { dense: true }, n: plain, run: load }));
-  // Not reported: a value read off the owner, used again beside the value — it reads nothing more.
-  v9 = this.use(Plain, (self: AnyUse) => {
-    const id = self.props.id;
-    return { conf: ["todo", id], n: id.length };
-  });
   v8 = this.use(Plain, (self: AnyUse) => {
     const t: ReturnType<typeof self.load> = 0;
     return { conf: { dense: true }, n: t };
@@ -329,6 +351,11 @@ class FromInstalled extends InstalledBase {
 }
 
 bootstrap(<FromInstalled />, null);
+
+/** A method decorator taking an argument, evaluated as the class is built. */
+function tagged(_: unknown) {
+  return (_value: unknown, _context: ClassMethodDecoratorContext) => {};
+}
 
 /** A decorator of the app's own, which may put a signal behind an `accessor`'s getter. */
 function reactive<T, V>(target: ClassAccessorDecoratorTarget<T, V>, _: ClassAccessorDecoratorContext<T, V>) {

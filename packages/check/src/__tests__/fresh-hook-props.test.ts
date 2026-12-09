@@ -78,6 +78,14 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:array <- self.tick",
       "Plain.conf:object <- this.tick",
       "Plain.conf:object <- this.tick",
+      // The eighteenth review: an alias through a conditional; a member read off an alias of the props;
+      // a decorator on a method of a class built in the callback; a name under a parameter's default.
+      "Plain.conf:array <- s.tick",
+      "Plain.conf:array <- p.load",
+      "Plain.conf:object <- this.tick",
+      "Plain.conf:array <- page",
+      // The cost, accepted: a value read off the owner used again beside the value.
+      "Plain.conf:array <- id.length",
       "Plain.conf:object <- self.count",
       // A `declare` re-declaring a base's `@state`, and an `accessor` with a decorator of the app's own.
       "Plain.conf:object <- self.tick",
@@ -100,7 +108,7 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     const lines = found.map((issue) => issue.line);
     // `f`, a plain field handed over as it is (`g`, `o`), the keys made of what they read (`r`, `t`,
-    // `u`, `v`), the function handed over (`s2`), and `v1` to `v9` in `AnyUse`.
+    // `u`, `v`), the function handed over (`s2`), and `v1` to `v8` in `AnyUse`.
     for (const silent of [
       "f = ",
       "g = ",
@@ -118,12 +126,11 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "v6 = ",
       "v7 = ",
       "v8 = ",
-      "v9 = ",
     ]) {
       expect(lines).not.toContain(lineOf(silent));
     }
-    // Thirty-seven of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(37);
+    // Forty-two of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(42);
   });
 
   /**

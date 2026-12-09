@@ -126,6 +126,11 @@ export function reactiveReadIn(
     ) {
       if (ts.isFunctionLike(at) && !ts.isArrowFunction(at)) {
         if ("name" in at && at.name === child) continue;
+        // A decorator on the method or on one of its parameters runs as the class is built (eighteenth
+        // review).
+        if (ts.isDecorator(child) || (ts.isParameter(child) && before !== undefined && ts.isDecorator(before))) {
+          continue;
+        }
         return false;
       }
       if (ts.isClassLike(at)) {
@@ -146,11 +151,12 @@ export function reactiveReadIn(
     return false;
   };
   /**
-   * Locals the value is made of that hold the owner or its props — `const s = self`, `const p =
-   * self.props`, `const [s] = [self]` — when the value is made of them: their initialiser is not walked,
-   * so a use of the local outside the value is a use of the owner (fifteenth review). Only those two: a
-   * value read off them, `const id = self.props.id`, reads nothing more where it is used again
-   * (seventeenth review).
+   * Locals the value is made of whose source uses the owner in any way — `const s = self`, `const p =
+   * self.props`, `const [s] = [self]`, `const s = c ? self : other` — when the value is made of them:
+   * their source is not walked, so a use of the local outside the value is a use of the owner (fifteenth
+   * review). Any use, not only the owner itself: which expressions hand the owner on is the same open
+   * question as the calls, and four rounds of review found one more each time (eighteenth review). The
+   * cost: `const id = self.props.id` used again beside the value is counted, though it reads nothing more.
    */
   const holding = new Map<ts.Node, boolean>();
   const holdsOwner = (declared: ts.Node): boolean => {
@@ -160,12 +166,7 @@ export function reactiveReadIn(
     // What the binding is taken from — `const [s] = [self]` takes `self` (sixteenth review).
     const part =
       ts.isVariableDeclaration(declared) || ts.isBindingElement(declared) ? sourceOfBinding(declared) : undefined;
-    const isOwnerOrProps = (value: ts.Node): boolean => {
-      const at = unwrap(value as ts.Expression);
-      if (isOwnerUse(at)) return true;
-      return ts.isPropertyAccessExpression(at) && at.name.text === "props" && isOwnerUse(unwrap(at.expression));
-    };
-    const holds = part !== undefined && part.values.some((value) => insideExcluded(value) && isOwnerOrProps(value));
+    const holds = part !== undefined && part.values.some((value) => insideExcluded(value) && usesOwner(value));
     holding.set(declared, holds);
     return holds;
   };
@@ -314,8 +315,14 @@ export function reactiveReadIn(
    * hand a method over this way).
    */
   const handedAsIs = (use: ts.Node): boolean => {
+    // Directly off the owner only — `this`, the parameter, or a name its destructure takes — never
+    // through a local, which may hold the props (eighteenth review: `const p = self.props` and then
+    // `p.save`, silent because the OWNER has a `save`).
+    let parameter: ts.Node | undefined;
     if (ts.isIdentifier(use)) {
-      const key = topKeyOf(resolve(use)?.declarations?.find((one) => bound.has(one)) ?? use);
+      parameter = resolve(use)?.declarations?.find((one) => bound.has(one));
+      if (parameter === undefined) return false;
+      const key = topKeyOf(parameter);
       if (key !== undefined) return inert(key) && asIsInBag(use);
     }
     const { outer, parent } = outerOf(use);
@@ -339,8 +346,12 @@ export function reactiveReadIn(
       return;
     }
     // A default belongs to its binding: `{ page = self.tick }` with the value made of `page` is made of
-    // the default too.
-    if (ts.isBindingElement(node) && node.initializer !== undefined && usedIn(excluded, node, resolve)) return;
+    // the default too. Only the default: the names nested under it are asked as any are (eighteenth
+    // review: `{ props: { id, save } = {} }` hid `save`).
+    if (ts.isBindingElement(node) && node.initializer !== undefined && usedIn(excluded, node, resolve)) {
+      look(node.name);
+      return;
+    }
     // The parameter destructured reads what it names at the call: a name the value is not made of — a
     // rest copy reads every field, whatever the value takes from it.
     if (ts.isBindingElement(node) && bound.has(node) && ts.isIdentifier(node.name)) {

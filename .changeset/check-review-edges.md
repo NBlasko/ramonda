@@ -12,14 +12,14 @@ That question has no static answer. Methods, getters, helpers, aliases and `awai
 - a use inside a function in the props, at any depth: in an object, an array or markup, or held in a `const` object that is put in the props. It runs later, not while the callback does. A getter in the props does run, because reading the props runs it, and so does every function in an object that has a getter, which can reach them through `this`;
 - a function the callback never runs, such as one only under `void`;
 - a method or plain field handed to the hook as it is, as in `onSubmit: this.save`, `key: this.key`, or `onSubmit: save` from a destructured `({ save })`. Reading it runs no code. Only a method with no decorator, or a field written with a value, with no decorator and without `declare` or `accessor`. Never `props`, never under a spread, and never a member an installed base class declares, whose `.d.ts` hides a `@state`;
-- `this` inside a `function` or class of its own, except where the object or class is built: a method's or member's computed name, a class's `extends`, and a decorator;
+- `this` inside a `function` or class of its own, except where the object or class is built: a method's or member's computed name, a class's `extends`, and a decorator, on the class, a member, a method or a parameter;
 - the owner named in a type, as in `typeof self.load`. An instantiation expression, `self.make<number>`, runs and counts.
 
-**Newly reported:** a callback that uses a plain field any other way, as in `n: self.plain + 1`. A plain field is not a signal, so this callback does not really run again. The fix is the same as for a real read: `@StableProps`, `stableProps` where the context is created, or the literal outside the callback.
+**Newly reported:** a callback that uses a plain field any other way, as in `n: self.plain + 1`, and one that uses a value read off the owner both in the value and beside it, as in `const id = self.props.id` with `conf: ["todo", id]` and `n: id.length`. Neither reads a signal the value does not, so this callback does not really run again. The fix is the same as for a real read: `@StableProps`, `stableProps` where the context is created, or the literal outside the callback. `clock-read-while-rendering` counts uses the same way for a clock read in the callback; its fix stays: read the clock in `@created`.
 
 **Also:**
 
-- the parameter destructured reads what it names at the call, so a name it takes that the value is not made of counts, and so does a rest copy;
+- the parameter destructured reads what it names at the call, so a name it takes that the value is not made of counts, and so does a rest copy, under a default too;
 - a local destructure of the owner's props, with the value made of one of its names, counts the names taken beside it;
-- a local the value is made of that holds the owner itself or its props, as in `const s = self`, `const p = self.props` or `const [s] = [self]`, counts where it is used beside the value. A value read off them, as in `const id = self.props.id`, does not: using it again reads nothing more;
+- a local the value is made of whose source uses the owner in any way, as in `const s = self`, `const [s] = [self]` or `const s = c ? self : other`, counts where it is used beside the value. A member read off such a local is never taken for a method or plain field handed over as it is: it may hold the props;
 - a destructure of an object or array written out there takes only the part it names, at any depth. A read beside that part counts, and so does a read beside a spread there. A name taken beside the value from something the owner reaches counts, through such a literal too.
