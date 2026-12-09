@@ -1,5 +1,6 @@
 import { valueEqual } from "./valueEqual";
 import { diagnose } from "../debug/diagnostics";
+import { unwrapArray } from "../debug/mutationGuard";
 
 /**
  * The identity an item carries WITH it, so a replaced object can still be the
@@ -87,9 +88,23 @@ function stores(): Stores {
   return held;
 }
 
+/**
+ * The object the stores know an item by. In development an item read from a `@state` value is the state guard's
+ * proxy of it, and another list may hand over the object itself: both are one item, as in production, where
+ * there is no guard. A value whose reads throw — a revoked Proxy — is known as it is.
+ */
+function raw(item: object): object {
+  if (!__DEV__) return item;
+  try {
+    return unwrapArray(item);
+  } catch {
+    return item;
+  }
+}
+
 /** The identity given to an item, as opposed to one a pairing guessed — see `Stores`. */
 export function givenIdentityOf(item: unknown): string | undefined {
-  return item !== null && typeof item === "object" && stores().guessed.has(item) ? undefined : identityOf(item);
+  return item !== null && typeof item === "object" && stores().guessed.has(raw(item)) ? undefined : identityOf(item);
 }
 
 export function identityOf(item: unknown): string | undefined {
@@ -102,7 +117,7 @@ export function identityOf(item: unknown): string | undefined {
   } catch {
     // A proxy whose reads throw — a revoked one — throws on the write too: its identity is where a frozen item's is.
   }
-  return own ?? stores().frozen.get(item as object);
+  return own ?? stores().frozen.get(raw(item as object));
 }
 
 /** Writes an identity onto an item. A primitive has nowhere to put one, and needs none. */
@@ -122,7 +137,7 @@ export function stampIdentity(item: unknown, id: string): void {
     // Frozen or sealed.
   }
   // Somewhere else, then — see the note at the top.
-  if (!written) stores().frozen.set(item as object, id);
+  if (!written) stores().frozen.set(raw(item as object), id);
 }
 
 /**
@@ -131,7 +146,7 @@ export function stampIdentity(item: unknown, id: string): void {
  * guessed, and pays nothing for this.
  */
 export function giveIdentity(item: unknown, id: string): void {
-  if (item !== null && typeof item === "object") stores().guessed.delete(item);
+  if (item !== null && typeof item === "object") stores().guessed.delete(raw(item));
   stampIdentity(item, id);
 }
 
@@ -363,7 +378,7 @@ export function carryIdentity(
     const id = identityOf(before[from]);
     if (id !== undefined && identityOf(next[i]) === undefined && !given?.has(id) && !twice?.has(id)) {
       stampIdentity(next[i], id);
-      stores().guessed.add(next[i] as object);
+      stores().guessed.add(raw(next[i] as object));
     }
   }
   return rows;

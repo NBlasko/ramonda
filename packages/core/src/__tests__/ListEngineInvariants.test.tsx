@@ -1830,6 +1830,32 @@ describe("a pass in which more later errors than are reported one by one are unl
   });
 });
 
+describe("a pass with one later error past those reported one by one", () => {
+  test("counts it as one error", async () => {
+    const host = { reBuild() {}, name: "Table" };
+    const items = Array.from({ length: 12 }, (_, k) => ({ id: k + 1, title: String(k + 1) }));
+    const builder = (item: Item): JSX.Element => {
+      throw new Error(`row ${item.id}`);
+    };
+    const reported: string[] = [];
+    const report = (event: ErrorEvent) => {
+      reported.push((event.error as Error).message);
+      event.preventDefault();
+    };
+    window.addEventListener("error", report);
+    try {
+      expect(() => new ListEngine<Item>().build({ each: items, builder }, host, undefined)).toThrow("row 1");
+    } finally {
+      await Promise.resolve();
+      window.removeEventListener("error", report);
+    }
+    expect(reported.at(-1)).toBe(
+      "A list rendered by Table raised 1 more error in one pass, each unlike those before it: the pass threw " +
+        "the first and reported the next 10.",
+    );
+  });
+});
+
 describe("a list of unkeyed rows whose pass took every row as it was", () => {
   test("keeps its rows through the next refetch", () => {
     const host = { reBuild() {}, name: "Table" };
@@ -2583,6 +2609,24 @@ describe("an array that throws when read in the middle of a pass", () => {
     const node = engine.build({ each: [...items], builder: second }, host, undefined) as unknown as Node;
     // Each row built again by the callback it is given now: none shows what the first one built.
     expect(node.vnodes.map((vnode, k) => vnode === before[k])).toEqual([false, false]);
+  });
+
+  test("a new one that reached an item held twice keeps the row of its second place", () => {
+    const builder = (item: Item) => <li>{item.title}</li>;
+    const a = { id: 1, title: "a" };
+    const engine = new ListEngine<Item>();
+    const shown = (engine.build({ each: [a, a], builder }, host, undefined) as unknown as Node).rows;
+    const each = new Proxy([a, a], {
+      get(target, key, receiver) {
+        if (key === "1") throw new TypeError("revoked");
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("revoked");
+    engine.build({ each: [a, a], builder }, host, undefined);
+    // Moved apart: the second is found by the item, as its second occurrence.
+    const node = engine.build({ each: [a, { id: 2, title: "x" }, a], builder }, host, undefined) as unknown as Node;
+    expect([node.rows[0] === shown[0], node.rows[2] === shown[1]]).toEqual([true, true]);
   });
 
   test("a row that threw after it went is placed with the item the pass read", async () => {

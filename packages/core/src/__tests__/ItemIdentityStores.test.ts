@@ -114,3 +114,17 @@ test("an identity two objects of the array were given is written onto no third",
   carryIdentity([old], [x1, x2, y], () => "f-twice", "Table");
   expect(identityOf(y)).toBe(undefined);
 });
+
+test("in development, an item behind a state guard and the item itself are one item to the stores", async () => {
+  const { carryIdentity, givenIdentityOf, stampIdentity } = await import("../helpers/itemIdentity");
+  const { guardArray } = await import("../debug/mutationGuard");
+  const before = [{ id: 1, title: "a" }];
+  stampIdentity(before[0], "f-guarded");
+  const items = [{ id: 1, title: "a" }];
+  // A list over a `@state` array reads its items through the guard.
+  const guarded = guardArray(items, {}) as typeof items;
+  expect(guarded[0]).not.toBe(items[0]);
+  carryIdentity(before, guarded, () => "f-guarded", "Table");
+  // The pairing guessed it for the guarded item; a list handed the item itself finds it guessed too.
+  expect(givenIdentityOf(items[0])).toBe(undefined);
+});

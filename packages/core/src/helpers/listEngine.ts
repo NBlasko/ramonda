@@ -902,7 +902,19 @@ export class ListEngine<T> {
   /** Puts into this pass's maps every row and item of the last pass's that it did not take: see `cut`. */
   private keepUnreached(next: Map<T, Ids>, nextScopes: Map<string, ItemScope<T>>): void {
     for (const [scopeKey, scope] of this.scopes) if (!nextScopes.has(scopeKey)) nextScopes.set(scopeKey, scope);
-    for (const [item, ids] of this.ids) if (!next.has(item)) next.set(item, ids);
+    for (const [item, ids] of this.ids) {
+      const taken = next.get(item);
+      if (taken === undefined) {
+        next.set(item, ids);
+        continue;
+      }
+      // An item held more than once, reached for some of its places: it keeps the rows of the others too, each
+      // still its own, in their order — which occurrence it is says which row it gets.
+      if (typeof ids === "string") continue;
+      const have = typeof taken === "string" ? [taken] : taken;
+      const more = ids.filter((id) => !have.includes(id) && nextScopes.get(id) === this.scopes.get(id));
+      if (more.length > 0) next.set(item, [...have, ...more]);
+    }
   }
 
   /**
@@ -1213,8 +1225,8 @@ class PassErrors {
     for (const error of this.later) queueMicrotask(() => reportUncaught(error, server));
     if (this.more === 0) return;
     const more = new Error(
-      `A list rendered by ${owner} raised ${this.more} more errors in one pass, each unlike those before it: the ` +
-        `pass threw the first and reported the next ${REPORTED}.`,
+      `A list rendered by ${owner} raised ${this.more} more ${this.more === 1 ? "error" : "errors"} in one pass, ` +
+        `each unlike those before it: the pass threw the first and reported the next ${REPORTED}.`,
     );
     queueMicrotask(() => reportUncaught(more, server));
   }
