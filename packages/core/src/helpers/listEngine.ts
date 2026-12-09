@@ -854,7 +854,9 @@ export class ListEngine<T> {
       this.lastEach = each;
     } else this.keepUnreached(next, nextScopes);
     if (!same) this.settle(next, nextScopes);
-    this.lastBuilder = render;
+    // Not past a cut: the rows it did not reach show what the callback before it built, and are taken as they are
+    // only while it is that callback.
+    if (!cut) this.lastBuilder = render;
 
     if (errors !== undefined) {
       // What it built never reaches the page: the next render draws it, and every row but the ones that threw —

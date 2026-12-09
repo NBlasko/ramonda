@@ -71,6 +71,6 @@ export function ownerRuntime(hook: { [GLOBAL_RUNTIME]: Runtime }): ComponentRunt
  * flag above, for the reason `ownerRuntime` gives. A list with no owner is built only inside a root mount, which
  * is the one window the flag holds for.
  */
-export function rendersOnServer(owner: { [COMPONENT_RUNTIME]?: ComponentRuntime } | undefined): boolean {
-  return owner !== undefined ? owner[COMPONENT_RUNTIME]?.env === "server" : current === "server";
+export function rendersOnServer(owner: { [COMPONENT_RUNTIME]?: ComponentRuntime } | null | undefined): boolean {
+  return owner != null ? owner[COMPONENT_RUNTIME]?.env === "server" : current === "server";
 }

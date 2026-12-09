@@ -2563,6 +2563,28 @@ describe("an array that throws when read in the middle of a pass", () => {
     expect(node.rows.map((row, k) => row === shown[k])).toEqual([true, true]);
   });
 
+  test("with a new callback, leaves the rows it did not reach to that callback on the next pass", () => {
+    const items = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const first = (item: Item) => <li>{`1:${item.title}`}</li>;
+    const second = (item: Item) => <li>{`2:${item.title}`}</li>;
+    const engine = new ListEngine<Item>();
+    const before = (engine.build({ each: items, builder: first }, host, undefined) as unknown as Node).vnodes;
+    // The same items, in an array whose read of position 1 throws.
+    const each = new Proxy([...items], {
+      get(target, key, receiver) {
+        if (key === "1") throw new TypeError("revoked");
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    expect(() => engine.build({ each, builder: second }, host, undefined)).toThrow("revoked");
+    const node = engine.build({ each: [...items], builder: second }, host, undefined) as unknown as Node;
+    // Each row built again by the callback it is given now: none shows what the first one built.
+    expect(node.vnodes.map((vnode, k) => vnode === before[k])).toEqual([false, false]);
+  });
+
   test("a row that threw after it went is placed with the item the pass read", async () => {
     const { each, state } = goneAfter([
       { id: 1, title: "a" },
