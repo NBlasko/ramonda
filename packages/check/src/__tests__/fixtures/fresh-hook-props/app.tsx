@@ -247,6 +247,32 @@ class AnyUse extends Component<{ id: string; page: number }> {
       return this.run();
     },
   }));
+  // REPORTED — the seventeenth review: a name taken beside the value through a literal written there; a
+  // read beside a spread in a literal written there; `this` in a class's member name or `extends`, which
+  // run where the class is built.
+  u21 = this.use(Plain, (self: AnyUse) => {
+    const {
+      a: { id, page },
+    } = { a: self.props };
+    return { conf: ["todo", id], n: 0 };
+  });
+  u22 = this.use(Plain, (self: AnyUse) => {
+    const { id }: { id: string; t: number } = { ...self.props, t: self.tick };
+    return { conf: ["todo", id], n: 0 };
+  });
+  u23 = this.use(Plain, () => {
+    class Keyed {
+      // @ts-expect-error — the compiler refuses `this` here; a `.js` file is not checked and runs it.
+      [this.tick]() {
+        return 1;
+      }
+    }
+    return { conf: { dense: true }, n: 0, Keyed };
+  });
+  u24 = this.use(Plain, () => {
+    const Based = class extends (this.tick ? Object : Object) {};
+    return { conf: { dense: true }, n: 0, Based };
+  });
 
   // Not reported: the owner used only inside a function in the props, at any depth, or one held in a
   // `const` object put in the props; a function the callback never runs; a default the value is made
@@ -275,6 +301,11 @@ class AnyUse extends Component<{ id: string; page: number }> {
   v6 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: self.plain, run: self.load }));
   // Not reported: the same, destructured in the parameter; the owner named in a type, which never runs.
   v7 = this.use(Plain, ({ load, plain }: AnyUse) => ({ conf: { dense: true }, n: plain, run: load }));
+  // Not reported: a value read off the owner, used again beside the value — it reads nothing more.
+  v9 = this.use(Plain, (self: AnyUse) => {
+    const id = self.props.id;
+    return { conf: ["todo", id], n: id.length };
+  });
   v8 = this.use(Plain, (self: AnyUse) => {
     const t: ReturnType<typeof self.load> = 0;
     return { conf: { dense: true }, n: t };

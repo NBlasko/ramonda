@@ -112,22 +112,45 @@ export function reactiveReadIn(
     })(parameter);
   }
   /**
-   * Whether a `this` is the callback's: no `function`, method or class of its own stands between — a
-   * method's computed NAME is the exception, evaluated where the object is built (bug list #14).
+   * Whether a `this` is the callback's: no `function`, method or class of its own stands between. What
+   * is evaluated where the object or class is built is the exception: a method's computed NAME (bug
+   * list #14), and a class's `extends`, its decorators, and a member's computed name or decorators
+   * (seventeenth review).
    */
   const isOwnThis = (node: ts.Node): boolean => {
-    for (let child: ts.Node = node, at = node.parent; at !== undefined && at !== body; child = at, at = at.parent) {
-      if ((ts.isFunctionLike(at) && !ts.isArrowFunction(at)) || ts.isClassLike(at)) {
+    let before: ts.Node | undefined;
+    for (
+      let child: ts.Node = node, at = node.parent;
+      at !== undefined && at !== body;
+      before = child, child = at, at = at.parent
+    ) {
+      if (ts.isFunctionLike(at) && !ts.isArrowFunction(at)) {
         if ("name" in at && at.name === child) continue;
+        return false;
+      }
+      if (ts.isClassLike(at)) {
+        if (ts.isHeritageClause(child) || ts.isDecorator(child)) continue;
+        if (ts.isClassElement(child) && before !== undefined && (child.name === before || ts.isDecorator(before))) {
+          continue;
+        }
         return false;
       }
     }
     return true;
   };
+  /** Whether a node is one the value is made of, or inside one. */
+  const insideExcluded = (node: ts.Node): boolean => {
+    for (let at: ts.Node | undefined = node; at !== undefined && at !== body; at = at.parent) {
+      if (excluded.includes(at)) return true;
+    }
+    return false;
+  };
   /**
-   * Locals the value is made of that hold something taken from the owner — `const s = self`, `const p =
-   * self.props` — when the value is made of them: their initialiser is not walked, so a use of the local
-   * outside the value is a use of the owner (fifteenth review).
+   * Locals the value is made of that hold the owner or its props — `const s = self`, `const p =
+   * self.props`, `const [s] = [self]` — when the value is made of them: their initialiser is not walked,
+   * so a use of the local outside the value is a use of the owner (fifteenth review). Only those two: a
+   * value read off them, `const id = self.props.id`, reads nothing more where it is used again
+   * (seventeenth review).
    */
   const holding = new Map<ts.Node, boolean>();
   const holdsOwner = (declared: ts.Node): boolean => {
@@ -137,7 +160,12 @@ export function reactiveReadIn(
     // What the binding is taken from — `const [s] = [self]` takes `self` (sixteenth review).
     const part =
       ts.isVariableDeclaration(declared) || ts.isBindingElement(declared) ? sourceOfBinding(declared) : undefined;
-    const holds = part !== undefined && excluded.includes(part.value) && usesOwner(part.value);
+    const isOwnerOrProps = (value: ts.Node): boolean => {
+      const at = unwrap(value as ts.Expression);
+      if (isOwnerUse(at)) return true;
+      return ts.isPropertyAccessExpression(at) && at.name.text === "props" && isOwnerUse(unwrap(at.expression));
+    };
+    const holds = part !== undefined && part.values.some((value) => insideExcluded(value) && isOwnerOrProps(value));
     holding.set(declared, holds);
     return holds;
   };
@@ -327,17 +355,15 @@ export function reactiveReadIn(
         return;
       }
     }
-    // A local destructure of something the owner reaches, the value made of one of its names: the names
-    // taken beside it are read here too — `const { id, page } = self.props` with a key made of `id`.
-    if (
-      ts.isVariableDeclaration(node) &&
-      !ts.isIdentifier(node.name) &&
-      node.initializer !== undefined &&
-      excluded.includes(node.initializer) &&
-      usesOwner(node.initializer)
-    ) {
+    // A local destructure: a name taken from something the value is made of that the owner reaches is
+    // read here too, when the value is not made of that name — `const { id, page } = self.props` with a
+    // key made of `id`, at any depth and through a literal written there (seventeenth review). A rest
+    // copy reads every field, whatever the value takes from it.
+    if (ts.isVariableDeclaration(node) && !ts.isIdentifier(node.name) && node.initializer !== undefined) {
       const beside = leavesOf(node.name).find(
-        (one) => one.dotDotDotToken !== undefined || !usedIn(excluded, one, resolve),
+        (one) =>
+          (one.dotDotDotToken !== undefined || !usedIn(excluded, one, resolve)) &&
+          (sourceOfBinding(one)?.values.some((value) => insideExcluded(value) && usesOwner(value)) ?? false),
       );
       if (beside !== undefined) {
         found = beside.name.getText();
@@ -540,7 +566,7 @@ export const freshObjectInHookProps = {
                 !followed.has(declared)
               ) {
                 followed.add(declared);
-                if (!madeOf.includes(part.value)) madeOf.push(part.value);
+                for (const value of part.values) if (!madeOf.includes(value)) madeOf.push(value);
               }
               // A default is what the binding is when the source has none — in the parameter's
               // destructure too, which has no source here.
@@ -578,15 +604,17 @@ export const freshObjectInHookProps = {
 } as const satisfies Rule<FreshObjectInHookPropsIssue>;
 
 /**
- * Where a local's value comes from, for `madeOf`: a plain `const id = …` is its initialiser; a
- * binding in a destructure is the matching element when the source is written out there, and
- * otherwise the source itself.
+ * Where a local's value comes from, for `madeOf`: a plain `const id = …` is its initialiser; a binding in
+ * a destructure is followed down a literal written there, level by level, to the part it takes. Where
+ * that cannot be pinned, it is every part that may be it: each spread that may hold the key, and the
+ * property or element that may; a source not written out there is taken whole. Never the literal around
+ * them: what is beside the part taken is read here, not taken (sixteenth and seventeenth reviews).
  */
 function sourceOfBinding(
   declared: ts.Declaration,
-): { declaration: ts.VariableDeclaration; value: ts.Node } | undefined {
+): { declaration: ts.VariableDeclaration; values: ts.Node[] } | undefined {
   if (ts.isVariableDeclaration(declared)) {
-    return declared.initializer === undefined ? undefined : { declaration: declared, value: declared.initializer };
+    return declared.initializer === undefined ? undefined : { declaration: declared, values: [declared.initializer] };
   }
   if (!ts.isBindingElement(declared)) return undefined;
   // The path from the declaration down to the binding — one element per level of nesting.
@@ -598,40 +626,59 @@ function sourceOfBinding(
   }
   if (!ts.isVariableDeclaration(at) || at.initializer === undefined) return undefined;
   const holder = at;
-  // Down the literal written there, level by level, for as long as it is written out: a nested pattern
-  // taking the whole outer source hid `t: self.tick` beside the part taken (sixteenth review).
-  let value: ts.Node = at.initializer;
+  /** Parts the walk stopped at: the binding is taken from inside one of them. */
+  const done: ts.Node[] = [];
+  let current: ts.Node[] = [at.initializer];
   for (const element of path) {
-    const source = unwrap(value as ts.Expression);
-    const pattern = element.parent;
-    if (ts.isArrayBindingPattern(pattern)) {
-      // A rest binding is made of every element from its index on, so it keeps the whole source.
-      if (
-        element.dotDotDotToken !== undefined ||
-        !ts.isArrayLiteralExpression(source) ||
-        source.elements.some(ts.isSpreadElement)
-      ) {
-        break;
+    const next: ts.Node[] = [];
+    for (const node of current) {
+      const source = unwrap(node as ts.Expression);
+      if (ts.isArrayBindingPattern(element.parent)) {
+        // A rest binding is made of every element from its index on, so it keeps the whole source.
+        if (element.dotDotDotToken !== undefined || !ts.isArrayLiteralExpression(source)) {
+          done.push(node);
+          continue;
+        }
+        const index = element.parent.elements.indexOf(element);
+        const firstSpread = source.elements.findIndex(ts.isSpreadElement);
+        if (firstSpread < 0 || index < firstSpread) {
+          const taken = source.elements[index];
+          if (taken !== undefined) next.push(taken);
+          continue;
+        }
+        for (const one of source.elements.slice(firstSpread)) {
+          if (ts.isSpreadElement(one)) done.push(one.expression);
+          else next.push(one);
+        }
+        continue;
       }
-      const taken = source.elements[pattern.elements.indexOf(element)];
-      if (taken === undefined) return undefined;
-      value = taken;
-      continue;
+      // Matched by what the key IS, not how it is written: `"id"`, `["id"]` and `id` are one key
+      // (seventh review: a quoted key matched nothing, and the whole source was taken as made of).
+      const key = keyOf(element);
+      if (element.dotDotDotToken !== undefined || key === undefined || !ts.isObjectLiteralExpression(source)) {
+        done.push(node);
+        continue;
+      }
+      const properties = source.properties;
+      let lastMatch = -1;
+      properties.forEach((one, index) => {
+        if ((ts.isPropertyAssignment(one) || ts.isShorthandPropertyAssignment(one)) && propertyKey(one.name) === key) {
+          lastMatch = index;
+        }
+      });
+      const matched = properties[lastMatch];
+      if (matched !== undefined && (ts.isPropertyAssignment(matched) || ts.isShorthandPropertyAssignment(matched))) {
+        next.push(ts.isPropertyAssignment(matched) ? matched.initializer : matched.name);
+      }
+      // A spread after the last property of that key may carry it instead.
+      properties.forEach((one, index) => {
+        if (index > lastMatch && ts.isSpreadAssignment(one)) done.push(one.expression);
+      });
     }
-    // Matched by what the key IS, not how it is written: `"id"`, `["id"]` and `id` are one key (seventh
-    // review: a quoted key matched nothing, and the whole source was taken as made of).
-    const key = keyOf(element);
-    if (!ts.isObjectLiteralExpression(source) || source.properties.some(ts.isSpreadAssignment)) break;
-    const property = source.properties.find(
-      (one): one is ts.PropertyAssignment | ts.ShorthandPropertyAssignment =>
-        (ts.isPropertyAssignment(one) || ts.isShorthandPropertyAssignment(one)) &&
-        key !== undefined &&
-        propertyKey(one.name) === key,
-    );
-    if (property === undefined) break;
-    value = ts.isPropertyAssignment(property) ? property.initializer : property.name;
+    current = next;
   }
-  return { declaration: holder, value };
+  done.push(...current);
+  return done.length === 0 ? undefined : { declaration: holder, values: done };
 }
 
 /** A type, which never runs — not an instantiation expression, `self.make<number>`, which does. */
