@@ -18,8 +18,9 @@ import type { Rule } from "./rule";
  *
  * ## Where the owner may appear
  *
- * `this` or the callback's parameter only as `self.member` or `self[key]`, as the source of a
- * destructure with named keys — the parameter's own, or `const { save } = self` — or as a value in the
+ * `this` or the callback's parameter only as `self.member` or `self[key]`, as the source of a declared
+ * destructure with named keys and no rest copy — the parameter's own, or `const { save } = self` — or
+ * as a value in the
  * props the callback returns, written there: `form: this` publishes the owner and reads nothing (the
  * form package's provider does). Anywhere else it is
  * handed on whole — `const s = self`, `[self]`, `labelOf(self)`, `owner: self`, `{ ...self }`, a
@@ -107,9 +108,26 @@ export const dynamicShapeInHookProps = {
       const named = parameters.flatMap((one) => (ts.isIdentifier(one.name) ? [one] : []));
 
       /** Whether `this`, `super` or `arguments` here is the callback's: nothing of its own between. */
+      // A method's computed name, and a decorator, are evaluated where the object or class is built, in
+      // the callback: the same exceptions `isOwnThis` in fresh-object-in-hook-props makes (twenty-fourth
+      // review).
       const isOwn = (node: ts.Node): boolean => {
-        for (let at = node.parent; at !== undefined && at !== callback; at = at.parent) {
-          if ((ts.isFunctionLike(at) && !ts.isArrowFunction(at)) || ts.isClassLike(at)) return false;
+        let before: ts.Node | undefined;
+        for (
+          let child: ts.Node = node, at = node.parent;
+          at !== undefined && at !== callback;
+          before = child, child = at, at = at.parent
+        ) {
+          if (ts.isFunctionLike(at) && !ts.isArrowFunction(at)) {
+            if (("name" in at && at.name === child) || ts.isDecorator(child)) continue;
+            return false;
+          }
+          if (ts.isClassLike(at)) {
+            if (ts.isHeritageClause(child) || ts.isDecorator(child)) continue;
+            if (ts.isClassElement(child) && before !== undefined && (child.name === before || ts.isDecorator(before)))
+              continue;
+            return false;
+          }
         }
         return true;
       };
@@ -155,12 +173,24 @@ export const dynamicShapeInHookProps = {
       /** Whether an object literal is what the callback returns, written there. */
       const isReturned = (literal: ts.Node): boolean => {
         let at = literal;
-        while (
-          ts.isParenthesizedExpression(at.parent) ||
-          ts.isAsExpression(at.parent) ||
-          ts.isSatisfiesExpression(at.parent)
-        ) {
-          at = at.parent;
+        // Through casts, and an arm of a branch or of `??`/`||`/`&&` — each arm is the props (twenty-fourth
+        // review).
+        for (;;) {
+          const around = at.parent;
+          if (
+            ts.isParenthesizedExpression(around) ||
+            ts.isAsExpression(around) ||
+            ts.isSatisfiesExpression(around) ||
+            (ts.isConditionalExpression(around) && at !== around.condition) ||
+            (ts.isBinaryExpression(around) &&
+              (around.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+                around.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+                around.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken))
+          ) {
+            at = around;
+            continue;
+          }
+          break;
         }
         if (at.parent === callback) return true;
         if (!ts.isReturnStatement(at.parent)) return false;
@@ -214,6 +244,13 @@ export const dynamicShapeInHookProps = {
           takesFromOwner(node.parent)
         ) {
           report("computed key", node);
+        } else if (
+          // A rest copy of the owner hands every member on whole; an array destructure reads it by
+          // position (twenty-fourth review).
+          (ts.isBindingElement(node) && node.dotDotDotToken !== undefined && takesFromOwner(node.parent)) ||
+          (ts.isArrayBindingPattern(node) && takesFromOwner(node))
+        ) {
+          report("value", node);
         } else if (isOwner(node) && !inType(node) && !allowedUse(node)) {
           report("value", node.parent);
         }

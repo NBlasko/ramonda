@@ -74,10 +74,30 @@ class Shapes extends Base {
   });
   l11 = this.use(Plain, (self: Shapes) => ({ n: 0, ...self }));
 
+  // REPORTED — the twenty-fourth review: the owner handed on in a method's computed name, evaluated as
+  // the object is built; a rest copy of it, in a local and in the parameter; an array destructure of it.
+  m1 = this.use(Plain, () => ({
+    n: 0,
+    run: {
+      [labelOf(this)]() {
+        return 1;
+      },
+    },
+  }));
+  r1 = this.use(Plain, (self: Shapes) => {
+    const { ...all } = self;
+    return { n: labelOf(all) };
+  });
+  r2 = this.use(Plain, ({ ...all }: Shapes) => ({ n: labelOf(all) }));
+  r3 = this.use(Plain, (self: Shapes) => {
+    const [first] = self as unknown as number[];
+    return { n: first };
+  });
+
   // Not reported: a destructure of the owner names what it takes; a member read off it; a key read by
   // `self[k]`; a computed key in a destructure of something else, a table indexed by a prop included;
   // `arguments` of a function of its own; the owner named in a type; the owner as a value in the props
-  // returned, written there.
+  // returned, written there, in either arm of a branch.
   v1 = this.use(Plain, (self: Shapes) => {
     const { tick } = self;
     return { n: tick };
@@ -103,6 +123,7 @@ class Shapes extends Base {
   v9 = this.use(Plain, () => {
     return { n: 0, owner: this };
   });
+  v10 = this.use(Plain, (self: Shapes) => (self.tick > 0 ? { n: 0, owner: self } : { n: 1, owner: null }));
   v7 = this.use(Plain, (self: Shapes) => {
     const t: typeof self.tick = 0;
     return { n: t };

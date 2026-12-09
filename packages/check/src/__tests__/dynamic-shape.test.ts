@@ -36,6 +36,12 @@ describe("a dynamic shape in a hook's props", () => {
       "value labelOf(self)",
       "value owner: self",
       "value ...self",
+      // The twenty-fourth review: in a method's computed name; a rest copy, local and parameter; an
+      // array destructure.
+      "value labelOf(this)",
+      "value ...all",
+      "value ...all",
+      "value [first]",
     ]);
   });
 
@@ -43,6 +49,6 @@ describe("a dynamic shape in a hook's props", () => {
     const found = run().findings["dynamic-shape-in-hook-props"];
     expect(silentFrom).toBeGreaterThan(1);
     expect(found.filter((one) => one.line >= silentFrom)).toEqual([]);
-    expect(found).toHaveLength(16);
+    expect(found).toHaveLength(20);
   });
 });

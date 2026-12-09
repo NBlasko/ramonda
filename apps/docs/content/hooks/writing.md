@@ -83,8 +83,9 @@ Each has a plain spelling:
 | `const s = self; s.tick` | `self.tick` |
 | `labelOf(self)` | `labelOf(self.tick)` |
 
-The owner may appear as `self.member`, `self[key]`, the source of a destructure with named
-keys, `const { save } = self`, or a value in the props the callback returns, `form: this`.
+The owner may appear as `self.member`, `self[key]`, the source of a declared destructure with
+named keys and no rest copy, `const { save } = self`, or a value in the props the callback
+returns, `form: this`.
 Anywhere else it is handed on whole, and what is read off it is out of sight.
 
 ## Props are read-only
