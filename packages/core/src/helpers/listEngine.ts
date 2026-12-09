@@ -564,7 +564,8 @@ export class ListEngine<T> {
       // after it threw, it would throw for ever.
       let item: T;
       try {
-        if (i >= each.length) break;
+        // Not `i >= each.length`: a value that is not an array has no length, and has no rows.
+        if (!(i < each.length)) break;
         item = each[i];
       } catch (error) {
         errors = raised(errors, error);
@@ -737,11 +738,12 @@ export class ListEngine<T> {
         //
         // With no key the minted id goes on instead, so a list that declares
         // nothing behaves exactly as it did.
-        const keyed = vnode.attributes.key != null && (vnode as ListKeyed)[LIST_KEYED] !== true;
+        const written = (vnode as ListKeyed)[LIST_KEYED];
+        const keyed = vnode.attributes.key != null && vnode.attributes.key !== written;
         if (!keyed) {
-          if (__DEV__ && (vnode as ListKeyed)[LIST_KEYED] === true) (kept ??= new Set()).add(vnode);
+          if (__DEV__ && written !== undefined && vnode.attributes.key === written) (kept ??= new Set()).add(vnode);
           vnode.attributes.key = key;
-          (vnode as ListKeyed)[LIST_KEYED] = true;
+          (vnode as ListKeyed)[LIST_KEYED] = key;
         } else {
           if (__DEV__) {
             // Two rows answering the same key. Free to notice — the rows are being
@@ -875,7 +877,7 @@ export class ListEngine<T> {
       if (scope.vnode === vnode) continue;
       scope.vnode = vnode as VNode;
       // Keyed as when it was placed: an element the list keyed carries the list's mark.
-      scope.keyed = vnode !== undefined && (vnode as ListKeyed)[LIST_KEYED] !== true;
+      scope.keyed = vnode !== undefined && vnode.attributes.key !== (vnode as ListKeyed)[LIST_KEYED];
       scope.empty = vnode === undefined;
       scope.dirty = true;
     }
@@ -1102,8 +1104,10 @@ export class ListEngine<T> {
 }
 
 /**
- * Marks an element a list wrote its own id onto as its key. A callback that hands back an element it kept — one
- * per item, built once — hands back the key the list wrote, which is the list's, not the callback's. From the
+ * Marks an element a list wrote its own id onto as its key, with that key. A callback that hands back an element it
+ * kept — one per item, built once — hands back the key the list wrote, which is the list's, not the callback's;
+ * one that copies such an element and writes a key of its own hands back its own, and the copy carries the mark
+ * with a key that is no longer the element's. From the
  * global symbol registry, as `ITEM_ID`: two copies of core in one build read one mark. On the element itself, so
  * it goes with it: measured beside a module WeakSet on 10,000 rows (Node 24, the old Linux laptop, median of 300,
  * two runs), 0.1–0.2 ms to mark them against 3.7–3.9 ms, and about 39 bytes a row while the row lives — none
@@ -1112,7 +1116,7 @@ export class ListEngine<T> {
 const LIST_KEYED = Symbol.for("ramonda.list.keyed");
 
 interface ListKeyed {
-  [LIST_KEYED]?: true;
+  [LIST_KEYED]?: unknown;
 }
 
 /** The errors of a pass with `error` raised: the first one starts them. */

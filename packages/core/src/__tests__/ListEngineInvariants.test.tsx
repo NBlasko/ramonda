@@ -2488,3 +2488,94 @@ describe("an array that throws when read in the middle of a pass", () => {
     expect({ reported, listening: listening(read) }).toEqual({ reported: ["revoked"], listening: 0 });
   });
 });
+
+describe("a value that is not an array, handed over as one", () => {
+  test("has no rows, as on main", () => {
+    const host = { reBuild() {}, name: "Table" };
+    let reads = 0;
+    // Its length is undefined, and becomes 0 after 100 reads, so a pass that never stops ends.
+    const each = {
+      get length() {
+        return ++reads > 100 ? 0 : undefined;
+      },
+    } as unknown as Item[];
+    let built = 0;
+    const builder = (item: Item) => {
+      built++;
+      return <li>{String(item)}</li>;
+    };
+    const node = new ListEngine<Item>().build({ each, builder }, host, undefined) as unknown as Node;
+    expect({ built, rows: node.vnodes.length }).toEqual({ built: 0, rows: 0 });
+  });
+});
+
+describe("an element copied from one the list keyed, with a key of the callback's own", () => {
+  test("keeps that key", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const kept = new Map<number, JSX.Element>();
+    const copy = new State(false);
+    const builder = (item: Item) => {
+      if (!kept.has(item.id)) kept.set(item.id, <li>{item.title}</li>);
+      const element = kept.get(item.id) as unknown as { attributes: Record<string, unknown> };
+      if (!copy.get()) return element as unknown as JSX.Element;
+      return { ...element, attributes: { ...element.attributes, key: `own-${item.id}` } } as unknown as JSX.Element;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each, builder }, host, undefined);
+    copy.set(true);
+    const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
+    const keys = node.vnodes.map((vnode) => (vnode as unknown as { attributes: { key: unknown } }).attributes.key);
+    expect(keys).toEqual(["own-1", "own-2"]);
+  });
+});
+
+describe("copies with keys of their own, one held showing what the page showed after two passes that threw", () => {
+  test("count as keyed, and the next refetch skips the pairing", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const [first, second, copy] = [new State(0), new State(0), new State(false)];
+    const kept = new Map<number, JSX.Element>();
+    let reads = 0;
+    const builder = (item: Item) => {
+      const value = (item.id === 1 ? first : second).get();
+      if (item.id === 1 && value === 2) throw new Error("a");
+      if (item.id === 2 && value === 1) throw new Error("b");
+      if (!kept.has(item.id)) kept.set(item.id, <li>{item.id}</li>);
+      const element = kept.get(item.id) as unknown as { attributes: Record<string, unknown> };
+      if (!copy.get()) return element as unknown as JSX.Element;
+      return {
+        ...element,
+        attributes: { ...element.attributes, key: `own-${item.id}-${value}` },
+      } as unknown as JSX.Element;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each, builder }, host, undefined);
+    copy.set(true);
+    engine.build({ each, builder }, host, undefined);
+    first.set(1);
+    second.set(1);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("b");
+    first.set(2);
+    second.set(0);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("a");
+    first.set(0);
+    const counted = (id: number) =>
+      Object.defineProperty({ id }, "title", {
+        enumerable: true,
+        get() {
+          reads++;
+          return String(id);
+        },
+      }) as Item;
+    engine.build({ each: [counted(1), counted(2)], builder }, host, undefined);
+    // The callback reads no title; the pairing would.
+    expect(reads).toBe(0);
+  });
+});
