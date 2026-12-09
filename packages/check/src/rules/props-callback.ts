@@ -83,7 +83,10 @@ function projectFunction(name: ts.Identifier, resolve: Resolver): PropsCallback 
 /** The `function` in `function () {…}.bind(this)` — one that runs with the `this` around it. */
 function boundFunction(value: ts.Expression): ts.FunctionExpression | undefined {
   if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return undefined;
+  // Only `.bind(this)`: a bound argument shifts the parameters, and the owner is no longer the first
+  // (twenty-ninth review).
   if (value.expression.name.text !== "bind") return undefined;
+  if (value.arguments.length !== 1 || value.arguments[0].kind !== ts.SyntaxKind.ThisKeyword) return undefined;
   const fn = unwrap(value.expression.expression);
   return ts.isFunctionExpression(fn) && !bindsThis(fn) ? fn : undefined;
 }

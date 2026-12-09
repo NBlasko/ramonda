@@ -224,6 +224,8 @@ class OverridesIt extends OverriddenBase {
  * runtime reports the random half as RMD021, measured; this rule read only renders.
  */
 class Seeded extends Hook<{ seed: unknown; at?: unknown; later?: unknown }> {}
+/** One callback shared by two `use`s: one read, reported once (twenty-ninth review). */
+const stamped = (self: InTheCallback) => ({ seed: 1, at: Date.now(), later: self.tick });
 class InTheCallback extends Component {
   @state tick = 0;
   // REPORTED, both — read while the callback builds the props, in a callback that runs again.
@@ -241,6 +243,8 @@ class InTheCallback extends Component {
   currentTick() {
     return this.tick;
   }
+  sharedOnce = this.use(Seeded, stamped);
+  sharedTwice = this.use(Seeded, stamped);
   render() {
     return <i />;
   }

@@ -81,7 +81,7 @@ export const functionBuiltInHookProps = {
       let rebuiltBecauseOf: string | null | undefined;
       // Every literal the callback may hand back, by the one bag finder (twenty-seventh review).
       for (const bag of returnedObjects(callback, resolve)) {
-        if (!ts.isObjectLiteralExpression(bag)) continue;
+        if (!ts.isObjectLiteralExpression(bag) || rebuiltBecauseOf === null) continue;
         // Everything up to the last spread may be overwritten by it, as in JSX.
         const lastSpread = bag.properties.reduce(
           (at, property, index) => (ts.isSpreadAssignment(property) ? index : at),
@@ -103,7 +103,8 @@ export const functionBuiltInHookProps = {
           // callback runs counts, what the function is built of too: excusing it hid a read in a `.map`
           // and before a `.bind` (twenty-first review). The cost: `self.pick.bind(self)` is reported, and
           // the advice — hand `self.pick` over — answers it.
-          rebuiltBecauseOf ??= reactiveReadIn(callback, cls, resolve) ?? null;
+          // `null` is the answer "nothing": asked once, not once per bag (twenty-ninth review).
+          if (rebuiltBecauseOf === undefined) rebuiltBecauseOf = reactiveReadIn(callback, cls, resolve) ?? null;
           if (rebuiltBecauseOf === null) break;
 
           found.push({

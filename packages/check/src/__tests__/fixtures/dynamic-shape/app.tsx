@@ -161,6 +161,15 @@ class Shapes extends Base {
   // Not reported — the twenty-eighth review: core binds a method to the instance, so `this` in one
   // handed as `this.build` IS the owner.
   v15 = this.use(Plain, this.fromThis);
+  // Not followed — the twenty-ninth review: a bound argument shifts the parameters, so `label` is not
+  // the owner.
+  // biome-ignore lint/complexity/useArrowFunction: the shape under test
+  v16 = this.use(
+    Plain,
+    function (label: string) {
+      return { n: [label] };
+    }.bind(this, "x"),
+  );
   fromThis() {
     return { n: this.tick };
   }

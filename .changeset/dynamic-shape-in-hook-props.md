@@ -4,7 +4,7 @@
 
 New rule, `dynamic-shape-in-hook-props`: a hook's props callback that uses a shape hiding which of the owner's members it reads is refused.
 
-The owner, `this` or the callback's parameter, may appear only as `self.member`, `self[key]`, the source of a declared destructure with named keys and no rest copy, as in `const { save } = self`, or a value in the props the callback returns, as in `form: this`: written at the return, in either arm of a branch, or held by a `const` whose one use is the return. Anywhere else it is handed on whole and refused, as in `const s = self`, `[self]`, `labelOf(self)`, `owner: self`, `{ ...self }`, a default or a `for … of`. Read the members it needs instead, as in `labelOf(self.tick)`. A type that names it, as in `typeof self.load`, is not refused.
+The owner, `this` or the callback's parameter, may appear only as `self.member`, `self[key]`, the source of a declared destructure with named keys and no rest copy, as in `const { save } = self`, or a value in the props the callback returns, as in `form: this`: written at the return, in either arm of a branch, or held by a `const` whose one use is the return. Anywhere else it is handed on whole and refused, as in `const s = self`, `[self]`, `labelOf(self)`, `labelOf({ owner: self })`, `{ ...self }`, a default or a `for … of`. Read the members it needs instead, as in `labelOf(self.tick)`. A type that names it, as in `typeof self.load`, is not refused.
 
 Also refused:
 

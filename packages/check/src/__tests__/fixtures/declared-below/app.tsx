@@ -58,6 +58,12 @@ class Silent extends Base {
   // before this class's fields, and the other is `undefined` wherever it is declared.
   e = this.use(Uses, (self: Silent) => ({ on: self.props }));
   f = this.use(Uses, (self: Silent) => ({ on: self.typedOnly }));
+  // A `function` callback's `this` is not the owner: undefined, and moving `late` fixes nothing
+  // (twenty-ninth review; `dynamic-shape-in-hook-props` refuses it).
+  // biome-ignore lint/complexity/useArrowFunction: the shape under test
+  g = this.use(Uses, function (this: Silent) {
+    return { on: this.late };
+  });
 
   // `@persist` alone defines nothing: `draft` is `undefined` wherever it is declared.
   h = this.use(Uses, (self: Silent) => ({ on: self.draft }));

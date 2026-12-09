@@ -25,7 +25,7 @@ import type { Rule } from "./rule";
  * as a value in the
  * props the callback returns, written there: `form: this` publishes the owner and reads nothing (the
  * form package's provider does). Anywhere else it is
- * handed on whole — `const s = self`, `[self]`, `labelOf(self)`, `owner: self`, `{ ...self }`, a
+ * handed on whole — `const s = self`, `[self]`, `labelOf(self)`, `labelOf({ owner: self })`, `{ ...self }`, a
  * default, a `for … of` — and refused: read the members it needs, `labelOf(self.tick)`. A type that
  * names it, `typeof self.load`, runs nothing and is not refused.
  *

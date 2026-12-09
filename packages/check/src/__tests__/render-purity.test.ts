@@ -91,6 +91,8 @@ describe("a clock or a random number reached from a render", () => {
       "Math.random() via the props callback of random",
       // `tick` read one method away still runs the callback again (review of fix/trial-findings-4).
       "Date.now() via the props callback of throughAMethod",
+      // One callback shared by two `use`s is reported once (twenty-ninth review).
+      "Date.now() via the props callback of sharedOnce",
     ]);
   });
 
@@ -135,7 +137,7 @@ describe("a clock or a random number reached from a render", () => {
    * DOES rather than where it came from.
    */
   test("parsing a timestamp and a deterministic import are not reported", () => {
-    expect(run().findings["clock-read-while-rendering"]).toHaveLength(13);
+    expect(run().findings["clock-read-while-rendering"]).toHaveLength(14);
   });
 });
 
