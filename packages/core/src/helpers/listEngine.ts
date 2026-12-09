@@ -842,15 +842,18 @@ export class ListEngine<T> {
       }
     }
 
-    // Every row, or none of it counts — see the note on `keyedRows`.
-    this.wasKeyed = rows > 0 && keyedRows === rows;
-    this.byIndex = nextByIndex;
-
-    // The rows of the positions an array that threw never reached are still the page's: the list keeps them, for the
-    // next pass to find by their items. A pass that finishes lets go of those it does not find.
-    if (cut && !same) this.keepUnreached(next, nextScopes);
+    // A new array whose reads threw before its end is not one the list can hold: it keeps the array it had — what
+    // the next array is paired with — where its rows stood, and whether they were keyed. The rows of the positions
+    // that array never reached are still the page's: the list keeps them too, for the next pass to find by their
+    // items. A pass that finishes lets go of those it does not find.
+    const held = cut && !same;
+    if (!held) {
+      // Every row, or none of it counts — see the note on `keyedRows`.
+      this.wasKeyed = rows > 0 && keyedRows === rows;
+      this.byIndex = nextByIndex;
+      this.lastEach = each;
+    } else this.keepUnreached(next, nextScopes);
     if (!same) this.settle(next, nextScopes);
-    this.lastEach = each;
     this.lastBuilder = render;
 
     if (errors !== undefined) {
@@ -1129,7 +1132,7 @@ export class ListEngine<T> {
  * it goes with it: measured beside a module WeakSet on 10,000 rows (Node 24, the old Linux laptop, median of 300,
  * two runs), 0.1–0.2 ms to mark them against 3.7–3.9 ms, and about 39 bytes a row while the row lives — none
  * once it goes, where a WeakSet's table stays grown. An element that takes no new property — a frozen one, kept
- * and handed back — is marked in `frozenMarks` instead.
+ * and handed back — is marked in `frozenMarks` instead, which is this copy's alone.
  */
 const LIST_KEYED = Symbol.for("ramonda.list.keyed");
 

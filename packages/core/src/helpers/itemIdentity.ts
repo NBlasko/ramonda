@@ -290,7 +290,9 @@ export function carryIdentity(
   const common = new Set<string>();
   {
     const seen = new Map<string, number>();
-    for (const item of before) {
+    // By index, as a list reads the array: a value with a length need not be iterable.
+    for (let k = 0; k < before.length; k++) {
+      const item = before[k];
       if (item === null || typeof item !== "object") continue;
       for (const [key, value] of Object.entries(item as Record<string, unknown>)) {
         if (value !== null && typeof value === "object") continue;

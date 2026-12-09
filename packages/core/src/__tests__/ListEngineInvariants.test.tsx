@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { ListEngine } from "../helpers/listEngine";
 import { State } from "../reactivity/State";
 import { identityOf, stampIdentity } from "../helpers/itemIdentity";
-import { Component, bootstrap, catchError, list, state, unmount } from "../index";
+import { Component, bootstrap, catchError, compute, list, state, unmount } from "../index";
 import { flushSync } from "../testing";
 
 /**
@@ -2532,6 +2532,37 @@ describe("an array that throws when read in the middle of a pass", () => {
     expect(node.rows.map((row, k) => row === shown[k])).toEqual([true, true, true]);
   });
 
+  test("a new one is not held: the next array, a refetch, is paired with the one before it", () => {
+    const builder = (item: Item) => <li>{item.title}</li>;
+    const engine = new ListEngine<Item>();
+    const shown = (
+      engine.build(
+        {
+          each: [
+            { id: 1, title: "a" },
+            { id: 2, title: "b" },
+          ],
+          builder,
+        },
+        host,
+        undefined,
+      ) as unknown as Node
+    ).rows;
+    const each = new Proxy([{ id: 1, title: "a" }], {
+      get(target, key, receiver) {
+        if (key === "0" || key === "1") throw new TypeError("revoked");
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("revoked");
+    const refetched = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const node = engine.build({ each: refetched, builder }, host, undefined) as unknown as Node;
+    expect(node.rows.map((row, k) => row === shown[k])).toEqual([true, true]);
+  });
+
   test("a row that threw after it went is placed with the item the pass read", async () => {
     const { each, state } = goneAfter([
       { id: 1, title: "a" },
@@ -2692,6 +2723,32 @@ describe("a frozen element a callback keeps and hands back", () => {
 });
 
 describe("a value with a length that is not iterable, holding an object that carries another's identity", () => {
+  test("refetched as another such value of new objects, keeps its rows", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const builder = (item: Item) => <li>{item.title}</li>;
+    const engine = new ListEngine<Item>();
+    const like = (items: Item[]) => ({ ...items, length: items.length }) as unknown as Item[];
+    const shown = (
+      engine.build(
+        {
+          each: like([
+            { id: 1, title: "a" },
+            { id: 2, title: "b" },
+          ]),
+          builder,
+        },
+        host,
+        undefined,
+      ) as unknown as Node
+    ).rows;
+    const refetched = like([
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ]);
+    const node = engine.build({ each: refetched, builder }, host, undefined) as unknown as Node;
+    expect(node.rows.map((row, k) => row === shown[k])).toEqual([true, true]);
+  });
+
   test("is read by index throughout", () => {
     const host = { reBuild() {}, name: "Table" };
     const builder = (item: Item) => <li>{item.title}</li>;
@@ -2703,5 +2760,50 @@ describe("a value with a length that is not iterable, holding an object that car
     const each = { 0: x, 1: copy, length: 2 } as unknown as Item[];
     const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
     expect(node.vnodes).toHaveLength(2);
+  });
+});
+
+describe("a row whose callback throws through a compute", () => {
+  test("runs again once what the compute read moves", () => {
+    type Row = { title: string };
+    class Table extends Component {
+      rows: Row[] = [{ title: "a" }];
+      @state mode = 0;
+      @state ready = false;
+      @compute get price(): string {
+        if (this.mode === 1 && !this.ready) throw new Error("not ready");
+        return `m${this.mode}`;
+      }
+      @catchError caught(): boolean {
+        return true;
+      }
+      row(row: Row) {
+        return <li>{`${row.title}:${this.price}`}</li>;
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    let table: Table | undefined;
+    class Held extends Table {
+      constructor(...args: ConstructorParameters<typeof Table>) {
+        super(...args);
+        table = this;
+      }
+    }
+    bootstrap(<Held />, container);
+    const shown = () => Array.from(container.querySelectorAll("li"), (li) => li.textContent);
+    try {
+      (table as Table).mode = 1;
+      flushSync();
+      (table as Table).ready = true;
+      flushSync();
+      expect(shown()).toEqual(["a:m1"]);
+    } finally {
+      unmount(container);
+      container.remove();
+    }
   });
 });

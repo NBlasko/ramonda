@@ -12,7 +12,7 @@ A list holds what it shows after a pass that threw and two items under one ident
   one error, thrown once; an error of another realm is told apart as one of the page's, and one that cannot be
   read is like no other. The first ten such errors are reported one by one, and one more report counts the
   rest: a message that holds each row's data makes every row's error unlike the others. An array whose reads throw — a revoked Proxy — ends the pass there: the list keeps the
-  rows it did not reach, and a pass that ends so before its first row leaves what was to draw to the next render.
+  array it had and the rows it did not reach, and a pass that ends so before its first row leaves what was to draw to the next render.
   That pass never reaches the page, and the rows above a list inside a row open again; the next render draws every row of its array but the
   ones that threw. A row that threw shows what the page showed — nothing, if it is new to the list, and never what a
   pass that threw built for it — listens to what
@@ -22,6 +22,8 @@ A list holds what it shows after a pass that threw and two items under one ident
   first pass throws is dropped with its rows, and built anew on the next render of its owner. When a refetched
   object throws as the list reads it to find its row, the list carries no identity onto that array: each new
   object gets a row of its own, and the error is thrown once the pass ends.
+- A `@compute` whose getter throws passes what it read before it threw to whoever read it: a row, a render or an
+  effect that read it runs again once one of those moves, as a row that threw waits for.
 - A list takes a row as keyed by the key its callback wrote, never by the id the list wrote in its place: a
   list whose rows carry no key keeps them through a refetch after a render that took every row as it was, and
   one whose every row is keyed stays so after a row throws. An element copied from one the list keyed, with a
