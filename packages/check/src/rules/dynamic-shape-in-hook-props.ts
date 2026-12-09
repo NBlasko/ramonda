@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { argumentsOf, hookNamed, isLocalRead, isThisUse, positionOf } from "../syntax";
 import { unwrap } from "./follow-value";
-import { propsCallbackOf } from "./fresh-object-in-hook-props";
+import { propsCallbackOf, returnedObjects } from "./fresh-object-in-hook-props";
 import type { Rule } from "./rule";
 
 /**
@@ -37,6 +37,8 @@ import type { Rule } from "./rule";
  *   `{ props: { [key]: value } }`, reads that member and is not refused, as `const { [key]: value } =
  *   self.props` is not.
  * - **A class written in the callback** — declare it in the module.
+ * - **`this` or `super` in a callback written outside the class** and handed by name — it is not the
+ *   owner there, and in a module it is undefined. Use the parameter.
  *
  * Everywhere in the callback, a function in the props included: the rule asks about the shape, not
  * about when it runs.
@@ -47,7 +49,7 @@ export interface DynamicShapeInHookPropsIssue {
   /** The hook, as written. */
   hook: string;
   /** Which shape. */
-  shape: "arguments" | "super" | "computed key" | "class" | "value";
+  shape: "arguments" | "super" | "computed key" | "class" | "value" | "this";
   /** What is written there. */
   written: string;
   file: string;
@@ -61,6 +63,7 @@ const INSTEAD: Record<DynamicShapeInHookPropsIssue["shape"], string> = {
   "computed key": "name the member, or read it as `self[key]`",
   class: "declare the class in the module",
   value: "read the members it needs, as `self.tick`",
+  this: "a callback written outside the class has no owner `this`; use the parameter",
 };
 
 export const dynamicShapeInHookProps = {
@@ -108,6 +111,11 @@ export const dynamicShapeInHookProps = {
         found.push({ component: self.name, hook, shape, written, ...positionOf(at) });
       };
       const parameters = argumentsOf(callback);
+      /** A callback declared outside the class — handed by name — has no owner `this`. */
+      const writtenInClass = (() => {
+        for (let at: ts.Node | undefined = callback; at !== undefined; at = at.parent) if (at === cls) return true;
+        return false;
+      })();
       const named = parameters.flatMap((one) => (ts.isIdentifier(one.name) ? [one] : []));
 
       /** Whether `this`, `super` or `arguments` here is the callback's: nothing of its own between. */
@@ -136,7 +144,7 @@ export const dynamicShapeInHookProps = {
       };
       /** The owner itself: an own `this`, or the parameter that names it. */
       const isOwner = (node: ts.Node): boolean =>
-        (node.kind === ts.SyntaxKind.ThisKeyword && isOwn(node)) ||
+        (node.kind === ts.SyntaxKind.ThisKeyword && writtenInClass && isOwn(node)) ||
         (ts.isIdentifier(node) &&
           isLocalRead(node) &&
           (resolve(node)?.declarations?.some((one) => named.includes(one as ts.ParameterDeclaration)) ?? false));
@@ -173,34 +181,13 @@ export const dynamicShapeInHookProps = {
           isReturned(around.parent)
         );
       };
-      /** Whether an object literal is what the callback returns, written there. */
-      const isReturned = (literal: ts.Node): boolean => {
-        let at = literal;
-        // Through casts, and an arm of a branch or of `??`/`||`/`&&` — each arm is the props (twenty-fourth
-        // review).
-        for (;;) {
-          const around = at.parent;
-          if (
-            ts.isParenthesizedExpression(around) ||
-            ts.isAsExpression(around) ||
-            ts.isSatisfiesExpression(around) ||
-            (ts.isConditionalExpression(around) && at !== around.condition) ||
-            (ts.isBinaryExpression(around) &&
-              (around.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
-                around.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
-                around.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken))
-          ) {
-            at = around;
-            continue;
-          }
-          break;
-        }
-        if (at.parent === callback) return true;
-        if (!ts.isReturnStatement(at.parent)) return false;
-        for (let up = at.parent.parent; up !== undefined; up = up.parent)
-          if (ts.isFunctionLike(up)) return up === callback;
-        return false;
-      };
+      /**
+       * Whether an object literal is the props the callback returns — the one `fresh-object-in-hook-props`
+       * takes for them: written at the return, an arm of a branch or of `??`/`||`/`&&`, or a `const` whose
+       * one use is the return (twenty-sixth review: two rules gave one bag two answers).
+       */
+      const bags = returnedObjects(callback, resolve);
+      const isReturned = (literal: ts.Node): boolean => bags.includes(literal);
       /**
        * Whether a destructure is the owner's OWN — the parameter's top level, or `const { … } = self` —
        * not one nested under a member it takes: a computed key or a rest copy is refused only there.
@@ -227,7 +214,15 @@ export const dynamicShapeInHookProps = {
           report("class", node.name ?? node);
           return;
         }
-        if (node.kind === ts.SyntaxKind.SuperKeyword && isOwn(node)) report("super", node.parent);
+        if (
+          (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) &&
+          !writtenInClass &&
+          isOwn(node)
+        ) {
+          // Not the owner: in a module it is undefined, and the first read off it throws (twenty-sixth
+          // review).
+          report("this", node.kind === ts.SyntaxKind.ThisKeyword ? node.parent : node);
+        } else if (node.kind === ts.SyntaxKind.SuperKeyword && isOwn(node)) report("super", node.parent);
         else if (
           ts.isIdentifier(node) &&
           node.text === "arguments" &&

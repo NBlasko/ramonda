@@ -11,6 +11,11 @@ function labelOf(owner: { tick: number }): string {
 
 /** A props callback written once and shared, handed to `use` by name. */
 const sharedProps = (self: Shapes) => ({ n: labelOf(self) });
+/** One that reads `this`, which is not the owner outside the class. */
+// biome-ignore lint/complexity/useArrowFunction: the shape under test
+const sharedThis = function (this: { tick: number } | undefined) {
+  return { n: this?.tick };
+};
 
 class Base extends Component {
   label(): string {
@@ -71,10 +76,6 @@ class Shapes extends Base {
     return { n: s.tick };
   });
   l9 = this.use(Plain, (self: Shapes) => ({ n: labelOf(self) }));
-  l10 = this.use(Plain, (self: Shapes) => {
-    const bag = { n: 0, owner: self };
-    return bag;
-  });
   l11 = this.use(Plain, (self: Shapes) => ({ n: 0, ...self }));
 
   // REPORTED — the twenty-fourth review: the owner handed on in a method's computed name, evaluated as
@@ -99,11 +100,13 @@ class Shapes extends Base {
 
   // REPORTED — the twenty-fifth review: a callback handed by name is read as one written here.
   n1 = this.use(Plain, sharedProps);
+  // REPORTED — the twenty-sixth review: `this` in a callback written outside the class.
+  n2 = this.use(Plain, sharedThis);
 
   // Not reported: a destructure of the owner names what it takes; a member read off it; a key read by
   // `self[k]`; a computed key in a destructure of something else, a table indexed by a prop included;
   // `arguments` of a function of its own; the owner named in a type; the owner as a value in the props
-  // returned, written there, in either arm of a branch; a computed key or a rest copy nested under a
+  // returned, written there, in either arm of a branch, or held by a `const` whose one use is the return; a computed key or a rest copy nested under a
   // member, as one of `self.props` is.
   v1 = this.use(Plain, (self: Shapes) => {
     const { tick } = self;
@@ -136,6 +139,10 @@ class Shapes extends Base {
   v13 = this.use(Plain, (self: Shapes) => {
     const { [KEY]: v } = self.props as { tick: number };
     return { n: v };
+  });
+  v14 = this.use(Plain, (self: Shapes) => {
+    const bag = { n: 0, owner: self };
+    return bag;
   });
   v7 = this.use(Plain, (self: Shapes) => {
     const t: typeof self.tick = 0;

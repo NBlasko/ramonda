@@ -34,7 +34,6 @@ describe("a dynamic shape in a hook's props", () => {
       "value [self]",
       "value s = self",
       "value labelOf(self)",
-      "value owner: self",
       "value ...self",
       // The twenty-fourth review: in a method's computed name; a rest copy, local and parameter; an
       // array destructure.
@@ -44,6 +43,8 @@ describe("a dynamic shape in a hook's props", () => {
       "value [first]",
       // The twenty-fifth review: a callback handed by name, reported where it is written.
       "value labelOf(self)",
+      // The twenty-sixth review: `this` in a callback written outside the class.
+      "this this?.tick",
     ]);
   });
 

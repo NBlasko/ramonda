@@ -152,6 +152,11 @@ function labelOf(owner: { plain: number }): string {
  * read a signal, and each found a new way a function taken off the owner runs out of sight — so every
  * shape below is reported by the use itself, and none of them needs the walk to follow anything.
  */
+/** A declared function handed by name, with a function in its props that runs later. */
+function declaredProps(self: AnyUse) {
+  return { conf: { dense: true }, n: 0, run: () => self.tick };
+}
+
 /** A props callback written once and shared, handed to `use` by name. */
 const sharedProps = (self: AnyUse) => ({ conf: { dense: true }, n: self.tick });
 
@@ -398,6 +403,8 @@ class AnyUse extends Component<{ id: string; page: number }> {
     const t: ReturnType<typeof f> = 0;
     return { conf: { dense: true }, n: t, run: f };
   });
+  // Not reported — the twenty-sixth review: a declared function handed by name, read as one written here.
+  v18 = this.use(Plain, declaredProps);
   // Not reported: the same, destructured in the parameter; the owner named in a type, which never runs.
   v7 = this.use(Plain, ({ load, plain }: AnyUse) => ({ conf: { dense: true }, n: plain, run: load }));
   v8 = this.use(Plain, (self: AnyUse) => {

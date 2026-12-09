@@ -21,7 +21,7 @@ That question has no static answer. Methods, getters, helpers, aliases and `awai
 
 **Also:**
 
-- a props callback written once and handed to `use` by name, a `const` arrow or a declared function, is read as one written there, by all four hook-props rules;
+- a props callback written once and handed to `use` by name, a `const` arrow or a declared function, is read as one written there, by `fresh-object-in-hook-props`, `function-built-in-hook-props`, `clock-read-while-rendering` and `dynamic-shape-in-hook-props`. `this` in one written outside the class is not taken for the owner;
 
 - the parameter destructured, and a local destructure of the owner itself, reads what it names, so a name it takes that the value is not made of counts, and so does a rest copy, under a default too;
 - a local destructure of the owner's props, with the value made of one of its names, counts the names taken beside it;

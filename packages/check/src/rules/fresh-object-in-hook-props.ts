@@ -121,7 +121,14 @@ export function reactiveReadIn(
    * list #14), and a class's `extends`, its decorators, and a member's computed name or decorators
    * (seventeenth review).
    */
+  // A callback declared outside the class has no owner `this`: in a module, it is undefined (twenty-sixth
+  // review). Refused by `dynamic-shape-in-hook-props`; not taken for the owner here.
+  const writtenInClass = (() => {
+    for (let at: ts.Node | undefined = body; at !== undefined; at = at.parent) if (at === cls) return true;
+    return false;
+  })();
   const isOwnThis = (node: ts.Node): boolean => {
+    if (!writtenInClass) return false;
     let before: ts.Node | undefined;
     for (
       let child: ts.Node = node, at = node.parent;
@@ -984,8 +991,12 @@ function isConst(declaration: ts.VariableDeclaration): boolean {
 }
 
 /** The object literals a callback hands back: what it returns, or its concise body. */
-function returnedObjects(callback: ts.Node, resolve: RuleContext["resolve"]): ts.Node[] {
-  if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return [];
+export function returnedObjects(callback: ts.Node, resolve: RuleContext["resolve"]): ts.Node[] {
+  // A declared function handed by name is a props callback too (twenty-sixth review).
+  if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback) && !ts.isFunctionDeclaration(callback)) {
+    return [];
+  }
+  if (callback.body === undefined) return [];
   const found: ts.Node[] = [];
   // A closed list (eighth review): the literal returned, an arm of `?:`, `||`, `??` or `&&` around it,
   // or a `const` whose ONE use is the return. A local used anywhere else may have its functions called.

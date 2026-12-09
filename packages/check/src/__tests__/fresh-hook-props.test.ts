@@ -116,7 +116,7 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     const lines = found.map((issue) => issue.line);
     // `f`, a plain field handed over as it is (`g`, `o`), the keys made of what they read (`r`, `t`,
-    // `u`, `v`), the function handed over (`s2`), and `v1` to `v17` in `AnyUse`.
+    // `u`, `v`), the function handed over (`s2`), and `v1` to `v18` in `AnyUse`.
     for (const silent of [
       "f = ",
       "g = ",
@@ -143,6 +143,7 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "v15 = ",
       "v16 = ",
       "v17 = ",
+      "v18 = ",
     ]) {
       expect(lines).not.toContain(lineOf(silent));
     }
