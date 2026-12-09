@@ -102,6 +102,18 @@ class Shapes extends Base {
   n1 = this.use(Plain, sharedProps);
   // REPORTED — the twenty-sixth review: `this` in a callback written outside the class.
   n2 = this.use(Plain, sharedThis);
+  // REPORTED — the twenty-seventh review: `this` in a `function` callback written here is not the
+  // owner either; the runtime calls it as a plain function.
+  // biome-ignore lint/complexity/useArrowFunction: the shape under test
+  n3 = this.use(Plain, function (this: Shapes) {
+    return { n: this.tick };
+  });
+  // REPORTED — and a method handed as `this.build` is read like one written here.
+  n4 = this.use(Plain, this.build);
+
+  build(self: Shapes) {
+    return { n: labelOf(self) };
+  }
 
   // Not reported: a destructure of the owner names what it takes; a member read off it; a key read by
   // `self[k]`; a computed key in a destructure of something else, a table indexed by a prop included;

@@ -16,6 +16,7 @@ import { hasDecorator, heritage, runsNow } from "./render-reach";
 // The field judgement itself, shared with `row-reads-a-plain-field`: which fields a CACHED reader
 // can go stale on, and which writes count. See `stale-field.ts` for why it is not written twice.
 import { type FieldWrite, fieldWrites, runsIn } from "./stale-field";
+import { propsCallbackOf } from "./props-callback";
 import type { Resolver, Rule } from "./rule";
 
 /**
@@ -386,30 +387,6 @@ function arrowSeesTheInstance(fn: ts.FunctionLikeDeclaration, declaring: readonl
   return false;
 }
 
-/** The function a `this.use` call's second argument is — written there, named, or a method. */
-function propsCallback(
-  argument: ts.Expression | undefined,
-  declaring: readonly ts.ClassLikeDeclaration[],
-  resolve: Resolver,
-): ts.Node | undefined {
-  if (argument === undefined) return undefined;
-  if (ts.isArrowFunction(argument) || ts.isFunctionExpression(argument)) return argument;
-  if (ts.isIdentifier(argument)) return projectFunction(argument, resolve);
-  if (
-    ts.isPropertyAccessExpression(argument) &&
-    argument.expression.kind === ts.SyntaxKind.ThisKeyword &&
-    ts.isIdentifier(argument.name)
-  ) {
-    // The nearest declaration of that name — the one an instance has — and of an overloaded method, the
-    // implementation, the one with a body. A field holding a function is `arrow-fields`' to refuse.
-    const name = argument.name.text;
-    return nearestMembers(declaring, name).find(
-      (each): each is ts.MethodDeclaration => ts.isMethodDeclaration(each) && each.body !== undefined,
-    );
-  }
-  return undefined;
-}
-
 export const cachedReadOfAPlainField = {
   id: "cached-read-of-a-plain-field",
 
@@ -515,7 +492,7 @@ export const cachedReadOfAPlainField = {
       const call = member.initializer;
       if (!ts.isCallExpression(call) || !isThisUse(call)) continue;
 
-      const factory = propsCallback(call.arguments[1], declaring, resolve);
+      const factory = propsCallbackOf(call.arguments[1], cls, resolve);
       if (factory === undefined) continue;
 
       const named = memberName(member);

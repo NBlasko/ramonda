@@ -1,7 +1,8 @@
 import ts from "typescript";
 import { computedKeyOf, isHandedOver, isThisUse, memberName, positionOf } from "../syntax";
 import { walkRenders } from "./render-reach";
-import { propsCallbackOf, reactiveReadIn } from "./fresh-object-in-hook-props";
+import { reactiveReadIn } from "./fresh-object-in-hook-props";
+import { propsCallbackOf } from "./props-callback";
 import type { Rule } from "./rule";
 
 /**
@@ -128,7 +129,7 @@ export const clockReadWhileRendering = {
       if (!ts.isPropertyDeclaration(member) || member.initializer === undefined) continue;
       const call = member.initializer;
       if (!ts.isCallExpression(call) || !isThisUse(call)) continue;
-      const callback = propsCallbackOf(call.arguments[1], resolve);
+      const callback = propsCallbackOf(call.arguments[1], cls, resolve);
       if (callback === undefined) continue;
       const named = memberName(member) ?? "?";
       /**

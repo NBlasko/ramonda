@@ -11,6 +11,7 @@ import {
   positionOf,
 } from "../syntax";
 import { hasDecorator } from "./render-reach";
+import { propsCallbackOf } from "./props-callback";
 import type { Rule } from "./rule";
 
 /**
@@ -82,8 +83,10 @@ export const fieldReadBeforeItIsDeclared = {
       if (!ts.isPropertyDeclaration(member) || member.initializer === undefined) continue;
       const call = member.initializer;
       if (!ts.isCallExpression(call) || !isThisUse(call)) continue;
-      const callback = call.arguments[1];
-      if (callback === undefined || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) continue;
+      // Written at the `use` or handed by name: the one finder every props reader shares (twenty-
+      // seventh review — a shared callback reading a field below was not read here).
+      const callback = propsCallbackOf(call.arguments[1], cls, resolve);
+      if (callback === undefined) continue;
 
       /** The fields declared below this one — the ones not set yet when the callback runs. */
       const later = new Map<string, ts.PropertyDeclaration>();

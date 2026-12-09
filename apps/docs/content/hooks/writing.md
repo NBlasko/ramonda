@@ -80,6 +80,7 @@ Each has a plain spelling:
 | `super.label()` | `this.label()` |
 | `const { [k]: v } = self` | `const v = self[k]` |
 | a class written in the callback | the class declared in the module |
+| `this.tick` in a `function` callback | an arrow, or `self.tick` |
 | `const s = self; s.tick` | `self.tick` |
 | `labelOf(self)` | `labelOf(self.tick)` |
 

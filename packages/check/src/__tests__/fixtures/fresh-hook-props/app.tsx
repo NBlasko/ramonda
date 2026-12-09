@@ -152,6 +152,17 @@ function labelOf(owner: { plain: number }): string {
  * read a signal, and each found a new way a function taken off the owner runs out of sight — so every
  * shape below is reported by the use itself, and none of them needs the walk to follow anything.
  */
+/** A shared `function` reading the owner through `arguments`, and an overloaded one. */
+function sharedArgs(_self: AnyUse) {
+  // biome-ignore lint/complexity/noArguments: the shape under test
+  return { conf: { dense: true }, n: (arguments[0] as AnyUse).tick };
+}
+function overloaded(self: AnyUse): { conf: { dense: boolean }; n: number };
+function overloaded(self: AnyUse | undefined): { conf: { dense: boolean }; n: number };
+function overloaded(self: AnyUse | undefined) {
+  return { conf: { dense: true }, n: self?.tick ?? 0 };
+}
+
 /** A declared function handed by name, with a function in its props that runs later. */
 function declaredProps(self: AnyUse) {
   return { conf: { dense: true }, n: 0, run: () => self.tick };
@@ -315,6 +326,15 @@ class AnyUse extends Component<{ id: string; page: number }> {
   });
   // REPORTED — the twenty-fifth review: a callback handed by name is read as one written here.
   u35 = this.use(Plain, sharedProps);
+  // REPORTED — the twenty-seventh review: `arguments` in a shared `function`; an overloaded function;
+  // a bag held by a `const`; and both arms of a branch.
+  u36 = this.use(Plain, sharedArgs);
+  u37 = this.use(Plain, overloaded);
+  u38 = this.use(Plain, (self) => {
+    const bag = { conf: { dense: true }, n: self.tick };
+    return bag;
+  });
+  u39 = this.use(Plain, (self) => (self.tick > 0 ? { conf: { dense: true }, n: 1 } : { conf: [1], n: 2 }));
   // REPORTED — the cost, accepted: a method of a class written in the callback counts, though nothing
   // may call it there. Skipping it would miss `new K().m()`.
   u31 = this.use(Plain, (self: AnyUse) => {

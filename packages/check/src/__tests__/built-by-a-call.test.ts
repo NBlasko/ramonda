@@ -76,6 +76,8 @@ describe("a function built in a hook's props", () => {
       "Fetcher.fetch: self.pickFor(self.tick).bind(… <- self.pickFor(self.tick)",
       // What chooses the function is read where the callback runs: a new one each run.
       "Fetcher.fetch: self.tick > 0 ? () => 1 : () … <- self.tick",
+      // A bag held by a `const` (twenty-seventh review).
+      "Fetcher.fetch: () => 3 <- self.tick",
       // What runs the callback again is the shared reader's answer: a method, a destructure.
       "Fetcher.fetch: () => 1 <- this.currentTick()",
       "Fetcher.fetch: () => 1 <- _unused",

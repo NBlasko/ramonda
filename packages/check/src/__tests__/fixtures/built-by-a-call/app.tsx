@@ -52,6 +52,12 @@ class Reported extends Component {
   // REPORTED — the twentieth review: what CHOOSES the function is read, and each run builds a new one.
   chosen = this.use(Fetcher, (self: Reported) => ({ fetch: self.tick > 0 ? () => 1 : () => 2, n: 0 }));
 
+  // REPORTED — the twenty-seventh review: a bag held by a `const` is the bag too.
+  held = this.use(Fetcher, (self: Reported) => {
+    const bag = { fetch: () => 3, n: self.tick };
+    return bag;
+  });
+
   // REPORTED — the callback runs again because a method it calls reads `tick`.
   throughAMethod = this.use(Fetcher, () => ({ fetch: () => 1, n: this.currentTick() }));
   currentTick() {

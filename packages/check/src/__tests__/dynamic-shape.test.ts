@@ -45,6 +45,9 @@ describe("a dynamic shape in a hook's props", () => {
       "value labelOf(self)",
       // The twenty-sixth review: `this` in a callback written outside the class.
       "this this?.tick",
+      // The twenty-seventh review: a `function` callback's `this`, and a method handed as `this.build`.
+      "this this.tick",
+      "value labelOf(self)",
     ]);
   });
 
@@ -52,6 +55,6 @@ describe("a dynamic shape in a hook's props", () => {
     const found = run().findings["dynamic-shape-in-hook-props"];
     expect(silentFrom).toBeGreaterThan(1);
     expect(found.filter((one) => one.line >= silentFrom)).toEqual([]);
-    expect(found).toHaveLength(21);
+    expect(found).toHaveLength(23);
   });
 });

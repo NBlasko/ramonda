@@ -1,7 +1,8 @@
 import ts from "typescript";
 import { argumentsOf, hookNamed, isLocalRead, isThisUse, positionOf } from "../syntax";
 import { unwrap } from "./follow-value";
-import { propsCallbackOf, returnedObjects } from "./fresh-object-in-hook-props";
+import { returnedObjects } from "./fresh-object-in-hook-props";
+import { ownerThisIn, propsCallbackOf } from "./props-callback";
 import type { Rule } from "./rule";
 
 /**
@@ -37,8 +38,10 @@ import type { Rule } from "./rule";
  *   `{ props: { [key]: value } }`, reads that member and is not refused, as `const { [key]: value } =
  *   self.props` is not.
  * - **A class written in the callback** — declare it in the module.
- * - **`this` or `super` in a callback written outside the class** and handed by name — it is not the
- *   owner there, and in a module it is undefined. Use the parameter.
+ * - **`this` or `super` where it is not the owner** — in a `function` callback, a method handed as
+ *   `this.build`, or a callback written outside the class. The runtime calls the callback as a plain
+ *   function, so only an arrow written in the class sees the instance; anywhere else `this` is
+ *   undefined. Use the parameter.
  *
  * Everywhere in the callback, a function in the props included: the rule asks about the shape, not
  * about when it runs.
@@ -63,7 +66,7 @@ const INSTEAD: Record<DynamicShapeInHookPropsIssue["shape"], string> = {
   "computed key": "name the member, or read it as `self[key]`",
   class: "declare the class in the module",
   value: "read the members it needs, as `self.tick`",
-  this: "a callback written outside the class has no owner `this`; use the parameter",
+  this: "only an arrow written in the class has the owner for `this`; use the parameter",
 };
 
 export const dynamicShapeInHookProps = {
@@ -101,7 +104,7 @@ export const dynamicShapeInHookProps = {
       const call = member.initializer;
       if (call === undefined || !ts.isCallExpression(call) || !isThisUse(call)) continue;
       if (call.arguments.length < 2) continue;
-      const callback = propsCallbackOf(call.arguments[1], resolve);
+      const callback = propsCallbackOf(call.arguments[1], cls, resolve);
       if (callback === undefined) continue;
 
       const hook = hookNamed(call.arguments[0]).getText();
@@ -111,11 +114,8 @@ export const dynamicShapeInHookProps = {
         found.push({ component: self.name, hook, shape, written, ...positionOf(at) });
       };
       const parameters = argumentsOf(callback);
-      /** A callback declared outside the class — handed by name — has no owner `this`. */
-      const writtenInClass = (() => {
-        for (let at: ts.Node | undefined = callback; at !== undefined; at = at.parent) if (at === cls) return true;
-        return false;
-      })();
+      /** Only an arrow (or a bound `function`) written in the class has the owner for `this`. */
+      const thisIsOwner = ownerThisIn(callback, cls);
       const named = parameters.flatMap((one) => (ts.isIdentifier(one.name) ? [one] : []));
 
       /** Whether `this`, `super` or `arguments` here is the callback's: nothing of its own between. */
@@ -144,7 +144,7 @@ export const dynamicShapeInHookProps = {
       };
       /** The owner itself: an own `this`, or the parameter that names it. */
       const isOwner = (node: ts.Node): boolean =>
-        (node.kind === ts.SyntaxKind.ThisKeyword && writtenInClass && isOwn(node)) ||
+        (node.kind === ts.SyntaxKind.ThisKeyword && thisIsOwner && isOwn(node)) ||
         (ts.isIdentifier(node) &&
           isLocalRead(node) &&
           (resolve(node)?.declarations?.some((one) => named.includes(one as ts.ParameterDeclaration)) ?? false));
@@ -216,7 +216,7 @@ export const dynamicShapeInHookProps = {
         }
         if (
           (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) &&
-          !writtenInClass &&
+          !thisIsOwner &&
           isOwn(node)
         ) {
           // Not the owner: in a module it is undefined, and the first read off it throws (twenty-sixth

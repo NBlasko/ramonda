@@ -1,7 +1,8 @@
 import ts from "typescript";
 import { hookNamed, isThisUse, positionOf } from "../syntax";
 import { builtFunctionIn, shorten } from "./follow-value";
-import { bagOf, propsCallbackOf, reactiveReadIn } from "./fresh-object-in-hook-props";
+import { reactiveReadIn, returnedObjects } from "./fresh-object-in-hook-props";
+import { propsCallbackOf } from "./props-callback";
 import type { Rule } from "./rule";
 
 /**
@@ -74,42 +75,46 @@ export const functionBuiltInHookProps = {
       if (call === undefined || !ts.isCallExpression(call) || !isThisUse(call)) continue;
       if (call.arguments.length < 2) continue;
 
-      const callback = propsCallbackOf(call.arguments[1], resolve);
-      const bag = bagOf(callback);
-      if (callback === undefined || bag === undefined) continue;
-      // Everything up to the last spread may be overwritten by it, as in JSX.
-      const lastSpread = bag.properties.reduce(
-        (at, property, index) => (ts.isSpreadAssignment(property) ? index : at),
-        -1,
-      );
+      const callback = propsCallbackOf(call.arguments[1], cls, resolve);
+      if (callback === undefined) continue;
 
       let rebuiltBecauseOf: string | null | undefined;
-      for (const [index, property] of bag.properties.entries()) {
-        if (index < lastSpread) continue;
-        const name = property.name;
-        if (name === undefined || !ts.isIdentifier(name)) continue;
+      // Every literal the callback may hand back, by the one bag finder (twenty-seventh review).
+      for (const bag of returnedObjects(callback, resolve)) {
+        if (!ts.isObjectLiteralExpression(bag)) continue;
+        // Everything up to the last spread may be overwritten by it, as in JSX.
+        const lastSpread = bag.properties.reduce(
+          (at, property, index) => (ts.isSpreadAssignment(property) ? index : at),
+          -1,
+        );
 
-        // A method written in the bag — `fetch() { … }` — is a function built there too.
-        const built = ts.isMethodDeclaration(property)
-          ? true
-          : ts.isPropertyAssignment(property) && builtFunctionIn(property.initializer, resolve, 0) !== undefined;
-        if (!built) continue;
+        for (const [index, property] of bag.properties.entries()) {
+          if (index < lastSpread) continue;
+          const name = property.name;
+          if (name === undefined || !ts.isIdentifier(name)) continue;
 
-        // Asked once per `use`, and only once a function has been found. Any use of the owner where the
-        // callback runs counts, what the function is built of too: excusing it hid a read in a `.map`
-        // and before a `.bind` (twenty-first review). The cost: `self.pick.bind(self)` is reported, and
-        // the advice — hand `self.pick` over — answers it.
-        rebuiltBecauseOf ??= reactiveReadIn(callback, cls, resolve) ?? null;
-        if (rebuiltBecauseOf === null) break;
+          // A method written in the bag — `fetch() { … }` — is a function built there too.
+          const built = ts.isMethodDeclaration(property)
+            ? true
+            : ts.isPropertyAssignment(property) && builtFunctionIn(property.initializer, resolve, 0) !== undefined;
+          if (!built) continue;
 
-        found.push({
-          component: self.name,
-          hook: hookNamed(call.arguments[0]).getText(),
-          prop: name.text,
-          written: ts.isPropertyAssignment(property) ? shorten(property.initializer) : `${name.text}() { … }`,
-          rebuiltBecauseOf,
-          ...positionOf(property),
-        });
+          // Asked once per `use`, and only once a function has been found. Any use of the owner where the
+          // callback runs counts, what the function is built of too: excusing it hid a read in a `.map`
+          // and before a `.bind` (twenty-first review). The cost: `self.pick.bind(self)` is reported, and
+          // the advice — hand `self.pick` over — answers it.
+          rebuiltBecauseOf ??= reactiveReadIn(callback, cls, resolve) ?? null;
+          if (rebuiltBecauseOf === null) break;
+
+          found.push({
+            component: self.name,
+            hook: hookNamed(call.arguments[0]).getText(),
+            prop: name.text,
+            written: ts.isPropertyAssignment(property) ? shorten(property.initializer) : `${name.text}() { … }`,
+            rebuiltBecauseOf,
+            ...positionOf(property),
+          });
+        }
       }
     }
 

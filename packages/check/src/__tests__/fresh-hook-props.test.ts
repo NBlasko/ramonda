@@ -90,6 +90,13 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:array <- self.tick",
       // The twenty-fifth review: a callback handed by name.
       "Plain.conf:object <- self.tick",
+      // The twenty-seventh review: `arguments` in a shared `function`, an overloaded function, a bag
+      // held by a `const`, and both arms of a branch.
+      "Plain.conf:object <- arguments[0]",
+      "Plain.conf:object <- self?.tick",
+      "Plain.conf:object <- self.tick",
+      "Plain.conf:object <- self.tick",
+      "Plain.conf:array <- self.tick",
       // The cost, accepted: a method of a class written in the callback (twenty-first review).
       "Plain.conf:object <- self.tick",
       // The cost, accepted: a value read off the owner used again beside the value.
@@ -147,8 +154,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     ]) {
       expect(lines).not.toContain(lineOf(silent));
     }
-    // Forty-seven of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(47);
+    // Fifty-two of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(52);
   });
 
   /**
