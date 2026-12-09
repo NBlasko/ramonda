@@ -1,6 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { Component, catchError, list, mounted, state } from "../index";
-import { renderToString } from "../hydration/ssr";
+import { renderPage, renderToString } from "../hydration/ssr";
+import { Portal } from "../base/Portal";
+import { PORTAL_TARGET_ATTR, portalTarget } from "../base/portalTarget";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -66,6 +68,55 @@ test("a list a server render draws again from its queue, after its first part, r
   const second = (calls: unknown[][]) => calls.some(([error]) => (error as Error)?.message === "second");
   expect({ caught, runtime: second(runtime.mock.calls), console: second(console_.mock.calls) }).toEqual({
     caught: ["first"],
+    runtime: false,
+    console: true,
+  });
+});
+
+test("a list a server render draws in a portal reports its second to the console", async () => {
+  const runtime = vi.fn();
+  vi.stubGlobal("reportError", runtime);
+  const console_ = vi.spyOn(console, "error").mockImplementation(() => {});
+  const row = (row: { id: number }) => {
+    if (row.id === 1) throw new TypeError("first");
+    if (row.id === 2) throw new RangeError("second");
+    return <li>{row.id}</li>;
+  };
+  class Page extends Component {
+    portal = this.use(Portal, () => ({
+      children: <ul>{list([{ id: 1 }, { id: 2 }, { id: 3 }], row)}</ul>,
+      target: portalTarget("reports"),
+    }));
+    render() {
+      return <p>page</p>;
+    }
+  }
+  try {
+    await expect(renderPage(<Page />)).rejects.toThrow("first");
+    await Promise.resolve();
+  } finally {
+    for (const node of document.querySelectorAll(`[${PORTAL_TARGET_ATTR}]`)) node.remove();
+  }
+  const second = (calls: unknown[][]) => calls.some(([error]) => (error as Error)?.message === "second");
+  expect({ runtime: second(runtime.mock.calls), console: second(console_.mock.calls) }).toEqual({
+    runtime: false,
+    console: true,
+  });
+});
+
+test("a list with no owner, at the root of a server render, reports its second to the console", async () => {
+  const runtime = vi.fn();
+  vi.stubGlobal("reportError", runtime);
+  const console_ = vi.spyOn(console, "error").mockImplementation(() => {});
+  const row = (row: { id: number }) => {
+    if (row.id === 1) throw new TypeError("first");
+    if (row.id === 2) throw new RangeError("second");
+    return <li>{row.id}</li>;
+  };
+  await expect(renderToString(<ul>{list([{ id: 1 }, { id: 2 }, { id: 3 }], row)}</ul>)).rejects.toThrow("first");
+  await Promise.resolve();
+  const second = (calls: unknown[][]) => calls.some(([error]) => (error as Error)?.message === "second");
+  expect({ runtime: second(runtime.mock.calls), console: second(console_.mock.calls) }).toEqual({
     runtime: false,
     console: true,
   });

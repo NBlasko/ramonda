@@ -63,3 +63,12 @@ export function setRenderEnv(env: RenderEnv): void {
 export function ownerRuntime(hook: { [GLOBAL_RUNTIME]: Runtime }): ComponentRuntime {
   return hook[GLOBAL_RUNTIME].owner[COMPONENT_RUNTIME];
 }
+
+/**
+ * Whether what an owner renders — a list's rows, a block's — is a server render's: the owner's own side, never the
+ * flag above, for the reason `ownerRuntime` gives. A list with no owner is built only inside a root mount, which
+ * is the one window the flag holds for.
+ */
+export function rendersOnServer(owner: { [COMPONENT_RUNTIME]?: ComponentRuntime } | undefined): boolean {
+  return owner !== undefined ? owner[COMPONENT_RUNTIME]?.env === "server" : current === "server";
+}
