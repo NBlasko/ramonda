@@ -644,7 +644,7 @@ export class ListEngine<T> {
               // array too — the row is that object's, found by the object itself — or the pairing gave it to the
               // object that replaced that one. This one gets an id of its own.
               const named = this.scopes.get(id)?.item;
-              if (named !== undefined && named !== item && (present ??= new Set(each)).has(named)) id = undefined;
+              if (named !== undefined && named !== item && (present ??= itemsOf(each)).has(named)) id = undefined;
               else if (carriedRows !== undefined && (pairedRows ??= new Set(carriedRows)).has(id)) id = undefined;
             }
           }
@@ -743,12 +743,12 @@ export class ListEngine<T> {
         //
         // With no key the minted id goes on instead, so a list that declares
         // nothing behaves exactly as it did.
-        const written = (vnode as ListKeyed)[LIST_KEYED];
+        const written = markOf(vnode);
         const keyed = vnode.attributes.key != null && vnode.attributes.key !== written;
         if (!keyed) {
           if (__DEV__ && written !== undefined && vnode.attributes.key === written) (kept ??= new Set()).add(vnode);
           vnode.attributes.key = key;
-          (vnode as ListKeyed)[LIST_KEYED] = key;
+          mark(vnode, key);
         } else {
           if (__DEV__) {
             // Two rows answering the same key. Free to notice — the rows are being
@@ -882,7 +882,7 @@ export class ListEngine<T> {
       if (scope.vnode === vnode) continue;
       scope.vnode = vnode as VNode;
       // Keyed as when it was placed: an element the list keyed carries the list's mark.
-      scope.keyed = vnode !== undefined && vnode.attributes.key !== (vnode as ListKeyed)[LIST_KEYED];
+      scope.keyed = vnode !== undefined && vnode.attributes.key !== markOf(vnode);
       scope.empty = vnode === undefined;
       scope.dirty = true;
     }
@@ -1116,12 +1116,34 @@ export class ListEngine<T> {
  * global symbol registry, as `ITEM_ID`: two copies of core in one build read one mark. On the element itself, so
  * it goes with it: measured beside a module WeakSet on 10,000 rows (Node 24, the old Linux laptop, median of 300,
  * two runs), 0.1–0.2 ms to mark them against 3.7–3.9 ms, and about 39 bytes a row while the row lives — none
- * once it goes, where a WeakSet's table stays grown.
+ * once it goes, where a WeakSet's table stays grown. An element that takes no new property — a frozen one, kept
+ * and handed back — is marked in `frozenMarks` instead.
  */
 const LIST_KEYED = Symbol.for("ramonda.list.keyed");
 
 interface ListKeyed {
   [LIST_KEYED]?: unknown;
+}
+
+/** The marks of elements that take no new property: see `LIST_KEYED`. Made by the first such element. */
+let frozenMarks: WeakMap<object, unknown> | undefined;
+
+/** The key the list wrote onto `vnode`, if it wrote one: see `LIST_KEYED`. */
+function markOf(vnode: VNode): unknown {
+  return frozenMarks?.get(vnode) ?? (vnode as ListKeyed)[LIST_KEYED];
+}
+
+/** Marks `vnode` as keyed by the list with `key`: see `LIST_KEYED`. */
+function mark(vnode: VNode, key: unknown): void {
+  if (Object.isExtensible(vnode)) (vnode as ListKeyed)[LIST_KEYED] = key;
+  else (frozenMarks ??= new WeakMap()).set(vnode, key);
+}
+
+/** The items of `each`, read by index as a pass reads them: a value that has a length need not be iterable. */
+function itemsOf<T>(each: readonly T[]): Set<T> {
+  const items = new Set<T>();
+  for (let k = 0; k < each.length; k++) items.add(each[k]);
+  return items;
 }
 
 /** The errors of a pass with `error` raised: the first one starts them. */

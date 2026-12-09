@@ -14,7 +14,9 @@ export type RenderEnv = "client" | "server";
  * The contract — enforced by how it is used, not by types:
  *
  * 1. Only `createComponent` reads it, and only when the component has **no
- *    parent**, i.e. a root mount.
+ *    parent**, i.e. a root mount — and `rendersOnServer`, only for a list or a
+ *    block with **no owner**, which is built only inside a root mount: with no
+ *    owner to schedule, nothing builds it again later.
  * 2. A root mount is fully synchronous: `renderToString` sets the flag, calls
  *    `mountRoot`, and restores it before its first `await`. JavaScript is
  *    single-threaded, so no other render can run inside that window.

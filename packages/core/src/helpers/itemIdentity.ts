@@ -337,8 +337,9 @@ export function carryIdentity(
   // paired as the others are.
   let given: Set<string> | undefined;
   let twice: Set<string> | undefined;
-  for (const item of next) {
-    const id = givenIdentityOf(item);
+  // By index, as a list reads the array: a value with a length need not be iterable.
+  for (let i = 0; i < next.length; i++) {
+    const id = givenIdentityOf(next[i]);
     if (id === undefined) continue;
     if (given?.has(id)) (twice ??= new Set()).add(id);
     else (given ??= new Set()).add(id);

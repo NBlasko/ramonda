@@ -2594,3 +2594,52 @@ describe("copies with keys of their own, one held showing what the page showed a
     expect(reads).toBe(0);
   });
 });
+
+describe("a frozen element a callback keeps and hands back", () => {
+  test("is keyed by the list, pass after pass, and counts as no key of the callback's", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const value = new State(0);
+    const kept = new Map<number, JSX.Element>();
+    let reads = 0;
+    const builder = (item: Item) => {
+      value.get();
+      if (!kept.has(item.id)) kept.set(item.id, Object.freeze(<li>{item.id}</li>));
+      return kept.get(item.id) as JSX.Element;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    engine.build({ each, builder }, host, undefined);
+    value.set(1);
+    const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
+    expect(node.vnodes).toHaveLength(2);
+    const counted = (id: number) =>
+      Object.defineProperty({ id }, "title", {
+        enumerable: true,
+        get() {
+          reads++;
+          return String(id);
+        },
+      }) as Item;
+    engine.build({ each: [counted(1), counted(2)], builder }, host, undefined);
+    // Rows that carry no key of their own are paired, and the pairing reads the titles.
+    expect(reads).toBeGreaterThan(0);
+  });
+});
+
+describe("a value with a length that is not iterable, holding an object that carries another's identity", () => {
+  test("is read by index throughout", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const builder = (item: Item) => <li>{item.title}</li>;
+    const engine = new ListEngine<Item>();
+    const x = { id: 1, title: "x" };
+    engine.build({ each: [x, { id: 2, title: "y" }], builder }, host, undefined);
+    const copy = { id: 1, title: "x'" };
+    stampIdentity(copy, identityOf(x) as string);
+    const each = { 0: x, 1: copy, length: 2 } as unknown as Item[];
+    const node = engine.build({ each, builder }, host, undefined) as unknown as Node;
+    expect(node.vnodes).toHaveLength(2);
+  });
+});
