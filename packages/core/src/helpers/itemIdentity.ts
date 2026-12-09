@@ -215,6 +215,8 @@ export function carryIdentity(
   idAt: (index: number) => string | undefined,
   owner = "list",
 ): (string | undefined)[] | undefined {
+  before = rowsOf(before);
+  next = rowsOf(next);
   if (before.length === 0 || next.length === 0) return undefined;
 
   /** For each index in `next`, the index in `before` it was paired with. */
@@ -422,6 +424,17 @@ export function carryIdentity(
  * every field is a flag its neighbours share, cannot be told from its siblings by
  * anything, and no amount of new data will change that.
  */
+/**
+ * The items of a value a list is given, as an array: one that is not an array — an array-like — is read by index
+ * while the index is below its length, as the list reads it, so its length here is the count of its rows.
+ */
+function rowsOf(value: readonly unknown[]): readonly unknown[] {
+  if (Array.isArray(value)) return value;
+  const rows: unknown[] = [];
+  for (let k = 0; k < value.length; k++) rows.push(value[k]);
+  return rows;
+}
+
 function reportUnidentifiable(item: unknown, common: Set<string>, owner: string): void {
   if (item === null || typeof item !== "object") return;
 

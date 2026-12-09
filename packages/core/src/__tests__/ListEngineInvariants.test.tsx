@@ -2880,6 +2880,18 @@ describe("a value with a length that is not iterable, holding an object that car
     // Read while the index is below the length, as `for` reads an array.
     expect([count(-1), count(1.5), count(Number.NaN)]).toEqual([0, 2, 0]);
   });
+
+  test("whose length is no count of rows is paired, as the new value and as the last", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const builder = (item: Item) => <li>{item.title}</li>;
+    const engine = new ListEngine<Item>();
+    const fresh = () => ({ 0: { id: 1, title: "x" }, 1: { id: 2, title: "y" } });
+    const rows = (each: unknown) =>
+      (engine.build({ each: each as Item[], builder }, host, undefined) as unknown as Node).vnodes.length;
+    // A refetch handed over with a fractional length, and one after a value with a negative length.
+    expect([rows(Object.values(fresh())), rows({ ...fresh(), length: 1.5 }), rows({ length: -1 })]).toEqual([2, 2, 0]);
+    expect(rows(Object.values(fresh()))).toBe(2);
+  });
 });
 
 describe("a row whose callback throws through a compute", () => {
