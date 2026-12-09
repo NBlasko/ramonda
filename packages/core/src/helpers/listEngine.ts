@@ -938,6 +938,8 @@ export class ListEngine<T> {
   private releaseScope(scope: ItemScope<T>): void {
     for (const dep of scope.deps) dep[detach](scope.id);
     scope.deps.clear();
+    // What a row that threw last read when it finished: let go with the rest, or it keeps those signals alive.
+    scope.settled = undefined;
     scope.alone = false;
   }
 
@@ -1079,6 +1081,7 @@ export class ListEngine<T> {
     for (const scope of this.scopes.values()) {
       for (const dep of scope.deps) dep[detach](scope.id);
       scope.deps.clear();
+      scope.settled = undefined;
     }
     this.scopes.clear();
     this.thrown = undefined;
@@ -1099,8 +1102,9 @@ export class ListEngine<T> {
  * Marks an element a list wrote its own id onto as its key. A callback that hands back an element it kept — one
  * per item, built once — hands back the key the list wrote, which is the list's, not the callback's. From the
  * global symbol registry, as `ITEM_ID`: two copies of core in one build read one mark. On the element itself, so
- * it goes with it: measured beside a module WeakSet on 10,000 rows, 0.1–0.2 ms to mark them against 3.7 ms,
- * and about 39 bytes a row while the row lives.
+ * it goes with it: measured beside a module WeakSet on 10,000 rows (Node 24, the old Linux laptop, median of 300,
+ * two runs), 0.1–0.2 ms to mark them against 3.7–3.9 ms, and about 39 bytes a row while the row lives — none
+ * once it goes, where a WeakSet's table stays grown.
  */
 const LIST_KEYED = Symbol.for("ramonda.list.keyed");
 

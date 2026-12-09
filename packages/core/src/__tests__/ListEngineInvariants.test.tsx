@@ -2388,3 +2388,38 @@ describe("a row a pass that threw emptied", () => {
     expect({ a: node.vnodes[0] === shown[0], count: node.vnodes.length }).toEqual({ a: true, count: 2 });
   });
 });
+
+describe("a row that threw, let go", () => {
+  const setUp = () => {
+    const host = { reBuild() {}, name: "Table" };
+    const broken = new State(false);
+    const builder = (item: Item) => {
+      if (item.id === 2 && broken.get()) throw new Error("b");
+      return <li>{item.title}</li>;
+    };
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const row = (engine.build({ each, builder }, host, undefined) as unknown as Node).rows[1] as {
+      settled?: unknown;
+    };
+    broken.set(true);
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("b");
+    expect(row.settled).not.toBe(undefined);
+    return { engine, each, builder, host, row };
+  };
+
+  test("when its item leaves, keeps nothing it read", () => {
+    const { engine, each, builder, host, row } = setUp();
+    engine.build({ each: [each[0]], builder }, host, undefined);
+    expect(row.settled).toBe(undefined);
+  });
+
+  test("when the list goes, keeps nothing it read", () => {
+    const { engine, row } = setUp();
+    engine.dispose();
+    expect(row.settled).toBe(undefined);
+  });
+});
