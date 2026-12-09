@@ -230,17 +230,33 @@ export function reactiveReadIn(
    * it; it DOES run everywhere else, called or not. A getter written in the bag runs when the bag is
    * read, and what it calls runs with it.
    */
+  // A function being decided does not run by its own call, inside itself: only a call from outside it
+  // makes it run (twentieth review: a recursive helper only handed over was counted). An answer of
+  // "does not run" reached through such a cut is not kept, as the cut may have hidden a caller.
+  const pending = new Set<ts.Node>();
+  let cut = false;
   const functionRuns = (fn: ts.Node): boolean => {
     const known = deciding.get(fn);
     if (known !== undefined) return known;
-    deciding.set(fn, true);
-    if (ts.isGetAccessorDeclaration(fn) && ts.isObjectLiteralExpression(fn.parent)) return true;
+    if (pending.has(fn)) {
+      cut = true;
+      return false;
+    }
+    if (ts.isGetAccessorDeclaration(fn) && ts.isObjectLiteralExpression(fn.parent)) {
+      deciding.set(fn, true);
+      return true;
+    }
+    pending.add(fn);
+    const cutBefore = cut;
+    cut = false;
     const named = ts.isFunctionDeclaration(fn) ? fn : undefined;
     const runs =
       named !== undefined
         ? named.name === undefined || referencesOf(named, named.name, resolve).some((one) => valueRuns(one))
         : valueRuns(fn);
-    deciding.set(fn, runs);
+    pending.delete(fn);
+    if (runs || !cut) deciding.set(fn, runs);
+    cut = cutBefore || cut;
     return runs;
   };
   /**
@@ -359,12 +375,9 @@ export function reactiveReadIn(
     if (ts.isPropertyAccessExpression(parent) && parent.expression === outer) {
       return inert(parent.name.text) && asIsInBag(parent);
     }
-    if (
-      ts.isElementAccessExpression(parent) &&
-      parent.expression === outer &&
-      ts.isStringLiteralLike(parent.argumentExpression)
-    ) {
-      return inert(parent.argumentExpression.text) && asIsInBag(parent);
+    if (ts.isElementAccessExpression(parent) && parent.expression === outer) {
+      const key = literalKey(parent.argumentExpression, resolve);
+      return key !== undefined && inert(key) && asIsInBag(parent);
     }
     // The owner itself, handed to the hook as it is: reading it reads nothing (nineteenth review).
     return asIsInBag(use);
@@ -741,6 +754,27 @@ function sourceOfBinding(
   return done.length === 0 ? undefined : { declaration: holder, values: done };
 }
 
+/**
+ * A key written as a string, or held by a `const` that holds one — `self["save"]` and `self[k]` with
+ * `const k = "save"` name one member (twentieth review).
+ */
+function literalKey(expression: ts.Expression, resolve: RuleContext["resolve"]): string | undefined {
+  const at = unwrap(expression);
+  if (ts.isStringLiteralLike(at)) return at.text;
+  if (!ts.isIdentifier(at)) return undefined;
+  const declared = resolve(at)?.declarations?.[0];
+  if (
+    declared === undefined ||
+    !ts.isVariableDeclaration(declared) ||
+    declared.initializer === undefined ||
+    (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0
+  ) {
+    return undefined;
+  }
+  const value = unwrap(declared.initializer);
+  return ts.isStringLiteralLike(value) ? value.text : undefined;
+}
+
 /** A type, which never runs — not an instantiation expression, `self.make<number>`, which does. */
 function isTypeOnly(node: ts.Node): boolean {
   return ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node);
@@ -866,17 +900,7 @@ function heldIn(node: ts.Node): ts.Node {
   let at = node;
   for (;;) {
     const around = at.parent;
-    const holds =
-      ts.isObjectLiteralExpression(around) ||
-      (ts.isPropertyAssignment(around) && around.initializer === at) ||
-      ts.isShorthandPropertyAssignment(around) ||
-      ts.isArrayLiteralExpression(around) ||
-      ts.isSpreadElement(around) ||
-      ts.isSpreadAssignment(around) ||
-      ts.isParenthesizedExpression(around) ||
-      ts.isAsExpression(around) ||
-      ts.isSatisfiesExpression(around) ||
-      ts.isNonNullExpression(around);
+    const holds = holdsAsValue(around, at);
     if (!holds) return at;
     at = around;
   }
@@ -967,27 +991,7 @@ function inBag(
     if (bags.includes(at)) return true;
     const around = at.parent;
     if (around === undefined) return false;
-    const holds =
-      ts.isObjectLiteralExpression(around) ||
-      (ts.isPropertyAssignment(around) && around.initializer === at) ||
-      ts.isShorthandPropertyAssignment(around) ||
-      ts.isArrayLiteralExpression(around) ||
-      ts.isSpreadElement(around) ||
-      ts.isSpreadAssignment(around) ||
-      ts.isParenthesizedExpression(around) ||
-      ts.isAsExpression(around) ||
-      ts.isSatisfiesExpression(around) ||
-      ts.isNonNullExpression(around) ||
-      (ts.isConditionalExpression(around) && at !== around.condition) ||
-      ts.isJsxExpression(around) ||
-      ts.isJsxAttribute(around) ||
-      ts.isJsxAttributes(around) ||
-      ts.isJsxSpreadAttribute(around) ||
-      ts.isJsxOpeningElement(around) ||
-      ts.isJsxSelfClosingElement(around) ||
-      ts.isJsxElement(around) ||
-      ts.isJsxFragment(around) ||
-      false;
+    const holds = holdsAsValue(around, at);
     // Handed to `Object.keys`, which reads keys and runs nothing: whatever its result then does, what
     // the object holds is never run.
     if (
@@ -1001,6 +1005,35 @@ function inBag(
     if (!holds) return false;
     at = around;
   }
+}
+
+/**
+ * Whether a node holds what is in it as a value, running nothing: an object, an array, a spread, a
+ * cast, a branch of a conditional, and the markup. One list for the bag and for a local, so a handler
+ * in markup held by a local is held as it is in the bag (twentieth review).
+ */
+function holdsAsValue(around: ts.Node, at: ts.Node): boolean {
+  return (
+    ts.isObjectLiteralExpression(around) ||
+    (ts.isPropertyAssignment(around) && around.initializer === at) ||
+    ts.isShorthandPropertyAssignment(around) ||
+    ts.isArrayLiteralExpression(around) ||
+    ts.isSpreadElement(around) ||
+    ts.isSpreadAssignment(around) ||
+    ts.isParenthesizedExpression(around) ||
+    ts.isAsExpression(around) ||
+    ts.isSatisfiesExpression(around) ||
+    ts.isNonNullExpression(around) ||
+    (ts.isConditionalExpression(around) && at !== around.condition) ||
+    ts.isJsxExpression(around) ||
+    ts.isJsxAttribute(around) ||
+    ts.isJsxAttributes(around) ||
+    ts.isJsxSpreadAttribute(around) ||
+    ts.isJsxOpeningElement(around) ||
+    ts.isJsxSelfClosingElement(around) ||
+    ts.isJsxElement(around) ||
+    ts.isJsxFragment(around)
+  );
 }
 
 /** `Object.keys(…)` — the library's — which reads an object's keys and runs nothing on it. */

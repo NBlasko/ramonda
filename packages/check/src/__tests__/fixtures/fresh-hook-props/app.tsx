@@ -334,6 +334,20 @@ class AnyUse extends Component<{ id: string; page: number }> {
   });
   v10 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: 0, owner: self }));
   v11 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: 0, run: self["load"] }));
+  // Not reported — the twentieth review: a handler in markup held by a local; a method by a `const` key;
+  // a recursive helper only handed over, which calls itself only once something else calls it.
+  v12 = this.use(Plain, (self: AnyUse) => {
+    const el = <button onclick={() => self.load()}>x</button>;
+    return { conf: { dense: true }, n: 0, el };
+  });
+  v13 = this.use(Plain, (self: AnyUse) => {
+    const k = "load" as const;
+    return { conf: { dense: true }, n: 0, run: self[k] };
+  });
+  v14 = this.use(Plain, (self: AnyUse) => {
+    const walk = (n: number): number => (n > 0 ? walk(n - 1) + self.tick : 0);
+    return { conf: { dense: true }, n: 0, walk };
+  });
   // Not reported: the same, destructured in the parameter; the owner named in a type, which never runs.
   v7 = this.use(Plain, ({ load, plain }: AnyUse) => ({ conf: { dense: true }, n: plain, run: load }));
   v8 = this.use(Plain, (self: AnyUse) => {
