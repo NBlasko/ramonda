@@ -1795,6 +1795,41 @@ describe("a pass in which later errors are alike one another", () => {
   });
 });
 
+describe("a pass in which more later errors than are reported one by one are unlike one another", () => {
+  test("reports the first ten, then one that counts the rest, and counts none alike", async () => {
+    const host = { reBuild() {}, name: "Table" };
+    const items = Array.from({ length: 16 }, (_, k) => ({ id: k + 1, title: String(k + 1) }));
+    // Every message holds the row: each error is unlike the others, but the last, thrown again.
+    const thrown = items.slice(0, 15).map((item) => new Error(`row ${item.id}`));
+    thrown.push(thrown[2]);
+    const builder = (item: Item): JSX.Element => {
+      throw thrown[item.id - 1];
+    };
+    const reported: unknown[] = [];
+    const report = (event: ErrorEvent) => {
+      reported.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener("error", report);
+    try {
+      expect(() => new ListEngine<Item>().build({ each: items, builder }, host, undefined)).toThrow("row 1");
+    } finally {
+      await Promise.resolve();
+      window.removeEventListener("error", report);
+    }
+    expect({
+      one: reported.slice(0, 10),
+      count: reported.slice(10).map((error) => (error as Error).message),
+    }).toEqual({
+      one: thrown.slice(1, 11),
+      count: [
+        "A list rendered by Table raised 4 more errors in one pass, each unlike those before it: the pass threw " +
+          "the first and reported the next 10.",
+      ],
+    });
+  });
+});
+
 describe("a list of unkeyed rows whose pass took every row as it was", () => {
   test("keeps its rows through the next refetch", () => {
     const host = { reBuild() {}, name: "Table" };

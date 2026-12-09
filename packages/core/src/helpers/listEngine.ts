@@ -856,7 +856,7 @@ export class ListEngine<T> {
       // A list whose first pass threw is dropped by its caller, which has no node of it to show: what its rows
       // listen to is let go now — once the pass ends, see `dispose`.
       if (this.lastNode === undefined) this.dispose();
-      errors.report(host.server === true);
+      errors.report(host.server === true, host.name);
       throw errors.first;
     }
     return this.wrap(owner, out, clean, rowScopes);
@@ -1159,9 +1159,18 @@ function raised(errors: PassErrors | undefined, error: unknown): PassErrors {
  * with the same message, thrown from the same place: a value every row reads throws in every row, and is one
  * fault; two faults of one message — a property read of `undefined` — are thrown from two places.
  */
+/**
+ * How many of a pass's later errors are reported one by one. A callback whose message holds the row's data — "row
+ * 7 has no price" — raises one unlike the others for every row, and a list of 10,000 such rows would report 9,999
+ * on every render that throws. Past these, one report counts the rest.
+ */
+const REPORTED = 10;
+
 class PassErrors {
   readonly first: unknown;
   private readonly later: unknown[] = [];
+  /** The later errors past `REPORTED`, each unlike every one before it: counted, not reported one by one. */
+  private more = 0;
   private readonly values = new Set<unknown>();
   /** For each message, for each stack, the classes of the errors raised with both. */
   private readonly errors = new Map<unknown, Map<unknown, unknown[]>>();
@@ -1172,16 +1181,24 @@ class PassErrors {
   }
 
   add(error: unknown): void {
-    if (!this.known(error)) this.later.push(error);
+    if (this.known(error)) return;
+    if (this.later.length < REPORTED) this.later.push(error);
+    else this.more++;
   }
 
   /**
    * Reported as an uncaught error is: once the task that threw it has run — after the first, which the pass
    * throws, and outside the render, so no listener runs inside it. A report that throws is an uncaught error of
-   * its own. On a server, nothing listens: see `reportUncaught`.
+   * its own. On a server, nothing listens: see `reportUncaught`. Past `REPORTED`, one report says how many more.
    */
-  report(server: boolean): void {
+  report(server: boolean, owner: string): void {
     for (const error of this.later) queueMicrotask(() => reportUncaught(error, server));
+    if (this.more === 0) return;
+    const more = new Error(
+      `A list rendered by ${owner} raised ${this.more} more errors in one pass, each unlike those before it: the ` +
+        `pass threw the first and reported the next ${REPORTED}.`,
+    );
+    queueMicrotask(() => reportUncaught(more, server));
   }
 
   /** Whether an error like this one was raised already; it is, from now. */
