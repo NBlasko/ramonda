@@ -11,8 +11,8 @@ A list holds what it shows after a pass that threw and two items under one ident
   ends, and in a server render, where nothing hears it, to the console: a value every row reads that throws is
   one error, thrown once; an error of another realm is told apart as one of the page's, and one that cannot be
   read is like no other. The first ten such errors are reported one by one, and one more report counts the
-  rest: a message that holds each row's data makes every row's error unlike the others. An array whose reads throw — a revoked Proxy — ends the pass there, and a pass that
-  ends so before its first row leaves what was to draw to the next render.
+  rest: a message that holds each row's data makes every row's error unlike the others. An array whose reads throw — a revoked Proxy — ends the pass there: the list keeps the
+  rows it did not reach, and a pass that ends so before its first row leaves what was to draw to the next render.
   That pass never reaches the page, and the rows above a list inside a row open again; the next render draws every row of its array but the
   ones that threw. A row that threw shows what the page showed — nothing, if it is new to the list, and never what a
   pass that threw built for it — listens to what

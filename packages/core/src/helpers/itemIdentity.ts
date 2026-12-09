@@ -357,9 +357,9 @@ export function carryIdentity(
     // Only an identity the engine actually minted travels. An old item that was
     // never rendered has none, and inventing one here would hand the new item an
     // id no region knows.
-    // Nor one an object of this array was given: two objects would carry it.
+    // Nor one an object of this array was given — to one object, or to two: one more would carry it.
     const id = identityOf(before[from]);
-    if (id !== undefined && identityOf(next[i]) === undefined && (given === undefined || !given.has(id))) {
+    if (id !== undefined && identityOf(next[i]) === undefined && !given?.has(id) && !twice?.has(id)) {
       stampIdentity(next[i], id);
       stores().guessed.add(next[i] as object);
     }

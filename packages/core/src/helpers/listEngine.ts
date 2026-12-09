@@ -562,6 +562,8 @@ export class ListEngine<T> {
     let errors: PassErrors | undefined;
     /** The key of the row at the current position, once it is settled: the catch puts the row that threw there. */
     let rowKey: string | undefined;
+    /** Whether reading the array ended the pass before its end. */
+    let cut = false;
     // Cleared only now: an array whose reads throw above ends the pass with what is to draw still to draw.
     this.anyDirty = false;
     for (let i = 0; ; i++) {
@@ -574,6 +576,7 @@ export class ListEngine<T> {
         item = each[i];
       } catch (error) {
         errors = raised(errors, error);
+        cut = true;
         break;
       }
       // Only this position's row is the row that threw at it.
@@ -843,6 +846,9 @@ export class ListEngine<T> {
     this.wasKeyed = rows > 0 && keyedRows === rows;
     this.byIndex = nextByIndex;
 
+    // The rows of the positions an array that threw never reached are still the page's: the list keeps them, for the
+    // next pass to find by their items. A pass that finishes lets go of those it does not find.
+    if (cut && !same) this.keepUnreached(next, nextScopes);
     if (!same) this.settle(next, nextScopes);
     this.lastEach = each;
     this.lastBuilder = render;
@@ -886,6 +892,12 @@ export class ListEngine<T> {
       scope.empty = vnode === undefined;
       scope.dirty = true;
     }
+  }
+
+  /** Puts into this pass's maps every row and item of the last pass's that it did not take: see `cut`. */
+  private keepUnreached(next: Map<T, Ids>, nextScopes: Map<string, ItemScope<T>>): void {
+    for (const [scopeKey, scope] of this.scopes) if (!nextScopes.has(scopeKey)) nextScopes.set(scopeKey, scope);
+    for (const [item, ids] of this.ids) if (!next.has(item)) next.set(item, ids);
   }
 
   /**
@@ -1154,18 +1166,19 @@ function raised(errors: PassErrors | undefined, error: unknown): PassErrors {
 }
 
 /**
- * The errors one pass raised: the first, which the pass throws once it ends, and each later one unlike every one
- * before it, which is reported as an uncaught error is. Alike is the same value, or an error of the same class
- * with the same message, thrown from the same place: a value every row reads throws in every row, and is one
- * fault; two faults of one message — a property read of `undefined` — are thrown from two places.
- */
-/**
  * How many of a pass's later errors are reported one by one. A callback whose message holds the row's data — "row
  * 7 has no price" — raises one unlike the others for every row, and a list of 10,000 such rows would report 9,999
  * on every render that throws. Past these, one report counts the rest.
  */
 const REPORTED = 10;
 
+/**
+ * The errors one pass raised: the first, which the pass throws once it ends, and each later one unlike every one
+ * before it, which is reported as an uncaught error is — the first `REPORTED` of them, and a count of the rest.
+ * Alike is the same value, or an error of the same class with the same message, thrown from the same place: a
+ * value every row reads throws in every row, and is one fault; two faults of one message — a property read of
+ * `undefined` — are thrown from two places.
+ */
 class PassErrors {
   readonly first: unknown;
   private readonly later: unknown[] = [];

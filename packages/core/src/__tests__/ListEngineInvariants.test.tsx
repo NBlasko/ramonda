@@ -2505,6 +2505,33 @@ describe("an array that throws when read in the middle of a pass", () => {
     expect(() => engine.build({ each, builder }, host, undefined)).toThrow("revoked");
   });
 
+  test("a new one keeps the rows it did not reach: they listen, and the next array finds them", () => {
+    let rebuilds = 0;
+    const counting = { reBuild: () => rebuilds++, name: "Table" };
+    const value = new State(0);
+    const items = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+      { id: 3, title: "c" },
+    ];
+    const builder = (item: Item) => <li>{`${item.title}:${value.get()}`}</li>;
+    // A new array of the same items, whose reads from position 1 on throw.
+    const each = new Proxy([...items], {
+      get(target, key, receiver) {
+        if (key === "1" || key === "2") throw new TypeError("revoked");
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const engine = new ListEngine<Item>();
+    const shown = (engine.build({ each: items, builder }, counting, undefined) as unknown as Node).rows;
+    expect(() => engine.build({ each, builder }, counting, undefined)).toThrow("revoked");
+    // The page still shows b and c: they hear what they read.
+    value.set(1);
+    expect(rebuilds).toBeGreaterThan(0);
+    const node = engine.build({ each: [...items], builder }, counting, undefined) as unknown as Node;
+    expect(node.rows.map((row, k) => row === shown[k])).toEqual([true, true, true]);
+  });
+
   test("a row that threw after it went is placed with the item the pass read", async () => {
     const { each, state } = goneAfter([
       { id: 1, title: "a" },

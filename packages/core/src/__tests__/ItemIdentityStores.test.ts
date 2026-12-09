@@ -98,3 +98,19 @@ test("in a realm whose global holds hardened stores, a copy of core keeps what i
     shared[STORES] = before;
   }
 });
+
+test("an identity two objects of the array were given is written onto no third", async () => {
+  const { carryIdentity, giveIdentity, identityOf, stampIdentity } = await import("../helpers/itemIdentity");
+  const old = { id: 1, title: "a" };
+  stampIdentity(old, "f-twice");
+  const [x1, x2] = [
+    { id: 8, title: "p" },
+    { id: 9, title: "q" },
+  ];
+  giveIdentity(x1, "f-twice");
+  giveIdentity(x2, "f-twice");
+  // Paired with the old object by its fields.
+  const y = { id: 1, title: "a" };
+  carryIdentity([old], [x1, x2, y], () => "f-twice", "Table");
+  expect(identityOf(y)).toBe(undefined);
+});
