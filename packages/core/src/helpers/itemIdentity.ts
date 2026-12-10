@@ -94,12 +94,15 @@ function stores(): Stores {
  * there is no guard. A value whose reads throw — a revoked Proxy — is known as it is.
  */
 function raw(item: object): object {
-  if (!__DEV__) return item;
-  try {
-    return unwrapArray(item);
-  } catch {
-    return item;
+  // `if (__DEV__) { … }`, never `if (!__DEV__) return`: see the note in `helpers/common.ts`.
+  if (__DEV__) {
+    try {
+      return unwrapArray(item);
+    } catch {
+      // Known as it is.
+    }
   }
+  return item;
 }
 
 /** The identity given to an item, as opposed to one a pairing guessed — see `Stores`. */
