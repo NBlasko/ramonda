@@ -141,8 +141,8 @@ export function stampIdentity(item: unknown, id: string): void {
 }
 
 /**
- * Writes an identity the app named — `merge()` carries it from the app's key — onto an item: given, whatever a
- * pairing guessed for the item before. `stampIdentity` alone writes onto items that carry none, which no pairing
+ * Writes the identity `merge()` carries onto an item — the row's it was paired with, by the app's key or, with no
+ * key, by position: given, whatever a pairing guessed for the item before. `stampIdentity` alone writes onto items that carry none, which no pairing
  * guessed, and pays nothing for this.
  */
 export function giveIdentity(item: unknown, id: string): void {

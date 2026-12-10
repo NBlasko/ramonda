@@ -880,7 +880,9 @@ export class ListEngine<T> {
    * row runs again on the next pass. Handed over as unchanged, it would stay as the page shows it.
    */
   private withhold(rowScopes: RowScope[], clean: boolean[], rows: readonly (ItemScope<T> | undefined)[]): void {
-    for (let k = 0; k < rowScopes.length; k++) if (!clean[k]) rowScopes[k].dirty = true;
+    // A row it opened is opened again: what changed inside it never reached the page. Its callback, which read
+    // nothing new, does not run — a row it built is run again below, if what it built is not what the page shows.
+    for (let k = 0; k < rowScopes.length; k++) if (!clean[k]) rowScopes[k].dirtyBelow = true;
     // A row it built or emptied shows what the page shows until it runs again: one that throws then is held
     // showing that, never an element no page showed. The page shows the last node the list handed over — a row
     // not in it, nothing — so the pass that finishes pays nothing for this.

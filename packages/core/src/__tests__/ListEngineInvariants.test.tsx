@@ -2938,3 +2938,68 @@ describe("a row whose callback throws through a compute", () => {
     }
   });
 });
+
+describe("a row only reopened in a pass that threw", () => {
+  test("is reopened on the next pass, and its callback does not run again", () => {
+    type Row = { id: number };
+    const label = new State("a");
+    const broken = new State(false);
+    const held: { page?: Page; ran: number } = { ran: 0 };
+    class Page extends Component {
+      @state rows: Row[] = [{ id: 1 }, { id: 2 }];
+      @state other = 0;
+      inner: Row[] = [{ id: 10 }];
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.page = this;
+      }
+      cell() {
+        return <i>{label.get()}</i>;
+      }
+      row(row: Row) {
+        if (row.id === 1) {
+          held.ran++;
+          return <li>{list(this.inner, this.cell)}</li>;
+        }
+        if (broken.get()) throw new Error("row 2");
+        return <li>b</li>;
+      }
+      render() {
+        return (
+          <div>
+            <b>{this.other}</b>
+            <ul>{list(this.rows, this.row)}</ul>
+          </div>
+        );
+      }
+      @catchError caught(): boolean {
+        return true;
+      }
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const flush = () => {
+      try {
+        flushSync();
+      } catch {
+        // What the owner's boundary did not take.
+      }
+    };
+    try {
+      bootstrap(<Page />, container);
+      flush();
+      // Row 1's inner list moves, and row 2 throws, in one pass.
+      label.set("b");
+      broken.set(true);
+      flush();
+      const ran = held.ran;
+      // The owner renders for another reason: row 1 has nothing new of its own to read.
+      (held.page as Page).other++;
+      flush();
+      expect({ ran: held.ran - ran, cell: container.querySelector("i")?.textContent }).toEqual({ ran: 0, cell: "b" });
+    } finally {
+      unmount(container);
+      container.remove();
+    }
+  });
+});
