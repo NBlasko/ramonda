@@ -46,10 +46,10 @@ import type { Rule } from "./rule";
  *   its key, wherever that is, so which of them run while the callback does is a question of every
  *   use. A getter at the top of the props the callback returns is allowed: core reads it inside
  *   `use()` (measured), and every rule counts it as run. Make the others methods of the class.
- * - **`this` in a method of an object written in the callback** — a getter at the top of the props
- *   included. It is that object, and reaches every other member through it: running one may run any.
- *   Make it a method of the class, or call the other function by name. A `function` handed elsewhere —
- *   an element's handler, whose `this` is the element — is not this shape.
+ * - **`this` in the getter at the top of the props** — core reads it inside `use()`, and its `this`
+ *   reaches the other members, which no rule follows from there. Call the other function by name, or
+ *   make the getter a method of the class. A method of a local object may use `this`: a call of any of
+ *   its members already counts them all as run. A handler gets its `this` from whoever calls it.
  *
  * The last two were cut out of the run model `fresh-object-in-hook-props` shares (`runModelOf`): seven
  * review rounds on fix/hook-props-followups found faults in nothing but these shapes — a setter written
@@ -81,7 +81,7 @@ const INSTEAD: Record<DynamicShapeInHookPropsIssue["shape"], string> = {
   value: "read the members it needs, as `self.tick`",
   this: "only an arrow written in the class, or a method, has the owner for `this`; use the parameter",
   accessor: "make it a method of the class, and hand it over or call it",
-  "object this": "make it a method of the class, where `this` is the owner, or call the other function by name",
+  "object this": "call the other function by name, or make the getter a method of the class",
 };
 
 export const dynamicShapeInHookProps = {
@@ -90,7 +90,7 @@ export const dynamicShapeInHookProps = {
   report: {
     severity: "error",
     reportedWhen:
-      "a hook's props callback uses the owner other than as `self.member`, `self[key]` or the source of a destructure with named keys, or uses `arguments`, `super`, a computed key in a destructure of the owner, a class written there, a getter or setter in an object written there (but a getter at the top of the props), or `this` in a method of an object written there — shapes that hide which members it reads or what runs, each with a plain way to write it",
+      "a hook's props callback uses the owner other than as `self.member`, `self[key]` or the source of a destructure with named keys, or uses `arguments`, `super`, a computed key in a destructure of the owner, a class written there, a getter or setter in an object written there (but a getter at the top of the props), or `this` in the getter at the top of the props — shapes that hide which members it reads or what runs, each with a plain way to write it",
     heading: (found) => `${found.length} shape(s) in a hook's props that hide what is read:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
@@ -249,13 +249,15 @@ export const dynamicShapeInHookProps = {
       };
 
       /**
-       * A method or an accessor written in an object literal: its `this` is that object. Not a
-       * `function` value there — a handler map's `click: function () { this.blur() }` is called by
-       * whoever it is handed to, with that caller's `this` (round 4 of fix/router-lock-and-shapes).
+       * The getter at the top of the props: core reads it inside `use()`, and its `this` is the props
+       * object, so it runs whichever sibling it reaches — which no rule follows. Only that one. A method
+       * anywhere else needs nothing: a call of any member of a local object already counts them all as
+       * run, and a method or `function` in the props, or a handler map, runs later, with whatever `this`
+       * its caller gives it (rounds 3–5 of fix/router-lock-and-shapes).
        */
-      const isObjectMethod = (fn: ts.Node): boolean =>
-        (ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent);
-      /** Each method is reported once, at its first `this`. */
+      const isPropsGetter = (fn: ts.Node): boolean =>
+        ts.isGetAccessorDeclaration(fn) && ts.isObjectLiteralExpression(fn.parent) && isReturned(fn.parent);
+      /** Each getter is reported once, at its first `this`. */
       const reportedMethods = new Set<ts.Node>();
       /** An accessor refused as `accessor`: in an object written in the callback, but a getter at the top of the props. */
       const refusedAccessor = (fn: ts.Node): fn is ts.AccessorDeclaration =>
@@ -269,17 +271,8 @@ export const dynamicShapeInHookProps = {
           return;
         }
         if (refusedAccessor(node)) report("accessor", node.name);
-        // Only a method of an object written in the callback: its `this` is that object, and reaches every
-        // other member. A `function` handed elsewhere — a handler, whose `this` is the element — is not
-        // this shape (round 3 of fix/router-lock-and-shapes). An accessor already refused as one is not
-        // reported twice; a getter at the top of the props, allowed, is.
         const owning = node.kind === ts.SyntaxKind.ThisKeyword && !inType(node) ? ownFunctionOf(node) : undefined;
-        if (
-          owning !== undefined &&
-          isObjectMethod(owning) &&
-          !refusedAccessor(owning) &&
-          !reportedMethods.has(owning)
-        ) {
+        if (owning !== undefined && isPropsGetter(owning) && !reportedMethods.has(owning)) {
           reportedMethods.add(owning);
           // `this.x` quoted whole; a bare `this` as itself (round 1 of fix/router-lock-and-shapes).
           const access =

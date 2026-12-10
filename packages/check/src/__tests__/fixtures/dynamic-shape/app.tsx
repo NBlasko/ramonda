@@ -147,29 +147,17 @@ class Shapes extends Base {
     o.v = 1;
     return { n: 0 };
   });
-  o4 = this.use(Plain, (self: Shapes) => {
-    const o = {
-      now: () => self.tick,
-      at() {
-        return this.now() + this.now(); // reported once, for the method
-      },
-    };
-    return { n: o.at() };
-  });
-  o7 = this.use(Plain, (self: Shapes) => ({
-    run: () => self.tick,
+  o4 = this.use(Plain, (self: Shapes) => ({
+    now: () => self.tick,
     get n() {
-      return this.run();
+      return this.now() + this.now(); // reported once, for the getter
     },
   }));
-  o6 = this.use(Plain, () => {
-    const o = {
-      at() {
-        return labelOf(this as unknown as Shapes);
-      },
-    };
-    return { n: o.at() };
-  });
+  o6 = this.use(Plain, () => ({
+    get n() {
+      return labelOf(this as unknown as Shapes);
+    },
+  }));
 
   // Not reported: a destructure of the owner names what it takes; a member read off it; a key read by
   // `self[k]`; a computed key in a destructure of something else, a table indexed by a prop included;
@@ -259,6 +247,25 @@ class Shapes extends Base {
   v21 = this.use(Plain, () => ({
     n: {
       click: function (this: HTMLElement) {
+        this.blur();
+      },
+    },
+  }));
+  // Not reported — a method of a local object using `this`: a call of any member already counts them
+  // all as run; and a handler map written with shorthand, as `v21` is with `function` (round 5 of
+  // fix/router-lock-and-shapes).
+  v22 = this.use(Plain, (self: Shapes) => {
+    const o = {
+      now: () => self.tick,
+      at() {
+        return this.now();
+      },
+    };
+    return { n: o.at() };
+  });
+  v23 = this.use(Plain, () => ({
+    n: {
+      click(this: HTMLElement) {
         this.blur();
       },
     },

@@ -84,7 +84,7 @@ Each has a plain spelling:
 | `const s = self; s.tick` | `self.tick` |
 | `labelOf(self)` | `labelOf(self.tick)` |
 | `const o = { get v() { … } }` | a method of the class |
-| `{ at() { return this.now(); } }` | a method of the class, or `now()` by name |
+| `return { get at() { return this.now(); } }` | `now()` by name, or a method of the class |
 
 The owner may appear as `self.member`, `self[key]`, the source of a declared destructure with
 named keys and no rest copy, `const { save } = self`, or a value in the props the callback

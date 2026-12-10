@@ -295,6 +295,20 @@ class InTheCallback extends Component {
   // REPORTED — a KNOWN BOUNDARY: `o.now` is only handed over, but `o.id()` is called, and a call of any
   // member counts them all as run (round 3 of fix/router-lock-and-shapes: following each by its key
   // missed a sibling run unseen in every round).
+  // REPORTED — a member taken into a local and called there runs (round 5 of fix/router-lock-and-shapes).
+  memberHeldCalled = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    const f = o.now;
+    return { seed: f(), later: self.tick };
+  });
+  // NOT reported — a member only READ, in a condition: it runs nothing (round 5 of
+  // fix/router-lock-and-shapes).
+  dataRead = this.use(Seeded, (self: InTheCallback) => {
+    const o = { size: 2, now: () => Date.now() };
+    const label = `${o.size > 1 ? "many" : "one"}`;
+    if (o.size) void label;
+    return { seed: 1, at: o.now, later: self.tick, label };
+  });
   besideCalled = this.use(Seeded, (self: InTheCallback) => {
     const o = { now: () => Date.now(), id: () => 1 };
     return { seed: o.id(), at: o.now, later: self.tick };

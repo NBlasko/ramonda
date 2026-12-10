@@ -334,12 +334,6 @@ describe("the types a Vite project needs", () => {
    * reads it.
    */
   /**
-   * A failed SSR load forgets Vite's module graph, so the next request loads afresh. Found by the
-   * second trial and measured on Vite 8.3.4 alone: an import written before its file failed, and went
-   * on failing after the file was created, until the dev server restarted — `invalidateAll()` was
-   * what made the next load succeed.
-   */
-  /**
    * A static host redirects `/x` to `/x/`, and the Router strips the slash before it matches. The
    * server's own static lookup did not, so `/about/` skipped the baked file and rendered live on every
    * request. The path is cut by a scan, not `\/+$`, which backtracks quadratically on a run of slashes.
@@ -348,11 +342,20 @@ describe("the types a Vite project needs", () => {
     const server = make("ssr", []).read("server.mjs");
     const at = server.indexOf('const raw = url.split("?")[0];');
     expect(at).toBeGreaterThan(-1);
-    const head = server.slice(at, at + 200);
+    const head = server.slice(at, at + 600);
     expect(head).toContain('raw[end - 1] === "/"');
     expect(server.indexOf("staticSet.has(path)")).toBeGreaterThan(at);
+    // Files and the bundle's 404 take the path as asked: `/assets/` is not a page.
+    expect(server).toContain("clientFile(raw)");
+    expect(server).toContain('raw.startsWith("/assets/")');
   });
 
+  /**
+   * A failed SSR load forgets Vite's module graph, so the next request loads afresh. Found by the
+   * second trial and measured on Vite 8.3.4 alone: an import written before its file failed, and went
+   * on failing after the file was created, until the dev server restarted — `invalidateAll()` was
+   * what made the next load succeed.
+   */
   test("the dev server recovers from a failed SSR load on the next request", () => {
     const server = make("ssr", []).read("server.mjs");
     const failed = server.slice(

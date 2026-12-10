@@ -620,8 +620,12 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
    * way for a sibling to be run unseen (rounds 4–7 of fix/hook-props-followups, 1–3 of fix/router-lock-
    * and-shapes). The cost is a known boundary: `o.id()` counts `o.now` as run, though only `o.now`
    * handed over is reported then.
+   *
+   * `member`: the node is a member read off such an object, `o.k`, or a local holding one. Reading it
+   * runs nothing; calling it, or handing it to a call, runs every function in `o` — an
+   * `if (o.size > 1)` does not (round 5 of fix/router-lock-and-shapes).
    */
-  const valueRuns = (node: ts.Node, depth = 0): boolean => {
+  const valueRuns = (node: ts.Node, depth = 0, member = false): boolean => {
     // Named in a type — `ReturnType<typeof f>` — it is not run (twenty-second review).
     for (let at = node.parent; at !== undefined && at !== body; at = at.parent) if (isTypeOnly(at)) return false;
     const at = chosenFrom(node);
@@ -629,12 +633,12 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     // `Object.freeze` hands back what it is given, and runs nothing in it: what it is, the freeze is
     // (round 2 of fix/hook-props-followups).
     if (ts.isCallExpression(around) && around.arguments[0] === at && isFreeze(around, resolve) && depth < 20) {
-      return valueRuns(around, depth + 1);
+      return valueRuns(around, depth + 1, member);
     }
     // A member read off a local object runs nothing by itself: `o.run` handed over is handed over, and
     // `o.run()` runs (round 2 of fix/hook-props-followups) — and so does every member of `o`, above.
     if (ts.isPropertyAccessExpression(around) && around.expression === at && depth < 20) {
-      return valueRuns(around, depth + 1);
+      return valueRuns(around, depth + 1, true);
     }
     if (
       ((ts.isCallExpression(around) || ts.isNewExpression(around)) &&
@@ -656,9 +660,10 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     const holder = root.parent;
     if (ts.isVariableDeclaration(holder) && holder.initializer === root && ts.isIdentifier(holder.name) && depth < 20) {
       const name = holder.name;
-      return referencesOf(holder, name, resolve).some((one) => valueRuns(one, depth + 1));
+      return referencesOf(holder, name, resolve).some((one) => valueRuns(one, depth + 1, member));
     }
-    return codeRuns(at);
+    // A member only read — in a condition, a sum, a template — runs nothing.
+    return member ? false : codeRuns(at);
   };
 
   const model: RunModel = { bags, functionRuns, codeRuns };
