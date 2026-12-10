@@ -26,8 +26,8 @@ import type { ElementRule, TextEdit } from "./rule";
  *   which was wrong twice over, because the component never receives it to do anything with.
  *
  * Otherwise the cost is that the source does not say what the element gets. It fails the run like
- * every rule: the fix is one word, and a deliberate exception is written down with
- * `ramonda-check-ignore`.
+ * every rule, and the fix is one word: there is no design `class` serves that `className` does not, so
+ * a `ramonda-check-ignore` here is only for a line being fixed, never a way to keep it.
  *
  * The framework reports it at runtime as `RMD039` — but only for markup that renders. This is the
  * same fault found in a branch nobody has opened.

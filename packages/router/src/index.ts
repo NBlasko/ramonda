@@ -6,17 +6,15 @@ export type {
   HashParamsUpdater,
   StateUpdater,
 } from "./types";
-export {
-  parseUrlString,
-  buildUrl,
-  sanitizeHref,
-} from "./urlUtils";
+// `parseUrlString`, `buildUrl` and `matchParams` are the router's own: they take and give unchecked
+// strings, a second way beside the typed routes and `params` (design audit, 2026-12-10). No app used
+// them. `sanitizeHref` stays — the guard an app needs for an href it builds from data.
+export { sanitizeHref } from "./urlUtils";
 // The module-level `routerStore` / `router` / `updateState` singletons are gone
 // on purpose: a module global is shared across concurrent server renders. The
 // store now lives on the <Router> instance — reach it with `this.use(Navigator)`.
 export type { RouterNavigator } from "./store";
 export {
-  matchParams,
   createRoutes,
   matchCompiled,
   routePaths,
