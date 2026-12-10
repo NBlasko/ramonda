@@ -132,7 +132,7 @@ private rows = this.use(Portal, () => ({
 ```
 
 Reordering moves each row's node, with the component state on it, rather than a neighbour
-taking its contents. There is no key to write — see [lists](/lists).
+taking its contents — each row found by its item, and by its key — see [lists](/lists).
 
 ## Events follow the DOM, not where you wrote it
 

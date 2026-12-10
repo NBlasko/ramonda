@@ -597,17 +597,10 @@ export class ListEngine<T> {
           // Reuse the id this occurrence had last render, or mint a new one.
           let id: string | undefined = idAt(had, occurrence);
 
-          // One row per id in a pass. An id a row of this pass already holds — carried by a refetch onto two
-          // objects, or onto an object shown beside the item it was taken from — would hand the one row to two
-          // items, so the second gets an id of its own.
+          // One row per id in a pass: an id a row of this pass already holds is never handed to a second.
           if (id === undefined || nextScopes.has(id)) {
-            // From the process-wide counter, not a per-list one. A per-list counter
-            // was right while identity lived in the region: two lists both starting
-            // at `f0` could not see each other, because neither id ever left. It
-            // travels with the ITEM now, so the same object shown in a second list
-            // carries `f0` into a list that has already minted `f0` for a different
-            // row — one key on two rows, and the diff hands one row's node to the
-            // other. A global id cannot collide with one carried in from anywhere.
+            // From the process-wide counter: an id is the engine's own, never written on an item or as a key, and
+            // one counter keeps any two of them apart without asking which list minted them.
             id = `f${createId()}`;
           }
           if (carried === undefined) next.set(item, id);
@@ -704,7 +697,6 @@ export class ListEngine<T> {
         rowScopes.push(this.lastScope! as RowScope);
         nextByIndex[i] = this.lastScope;
         if (!same) this.claimScope(nextScopes, scopeKey, this.lastScope!);
-        // Counted once it is placed: one that throws before is counted by the catch, by what it shows.
       } catch (error) {
         // The first error is the one the pass throws; a later one is reported as an uncaught error is.
         errors = raised(errors, error);
@@ -721,8 +713,7 @@ export class ListEngine<T> {
           threw.item = item;
           threw.key = rowKey;
           if (threw.vnode === undefined) threw.empty = true;
-          // A row, keyed as what it shows is; an empty one is no row, as when its callback produced nothing: see
-          // the note on `keyedRows`.
+          // It keeps its id; an empty one shows nothing, as when its callback produced nothing.
           nextByIndex[i] = threw;
           if (!same) this.claimScope(nextScopes, rowKey as string, threw);
         }
@@ -734,7 +725,7 @@ export class ListEngine<T> {
     this.thrown = undefined;
 
     // A new array whose reads threw before its end is not one the list can hold: it keeps the array it had — what
-    // the next array is paired with — where its rows stood, and whether they were keyed. The rows of the positions
+    // the next array is paired with — and where its rows stood. The rows of the positions
     // that array never reached are still the page's: the list keeps them too, for the next pass to find by their
     // items. A pass that finishes lets go of those it does not find.
     const held = cut && !same;

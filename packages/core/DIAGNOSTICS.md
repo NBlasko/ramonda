@@ -1078,7 +1078,7 @@ identity — whether the key is one you wrote or one the list filled in.
 the framework, naming neither the list nor what to write instead.
 
 **The case it is really about.** A list of pages, each page a list of rows. The inner `list()` is a
-descriptor, not an element, and nesting goes through a **component** — `(page) => <PageView item={page} />` — whose host
+descriptor, not an element, and nesting goes through a **component** — `(page) => <PageView key={page.id} item={page} />` — whose host
 element wraps the inner rows and takes the key. `content/lists/nested.md` teaches that; a docs
 example that did the other thing was a live crash until this check was written.
 

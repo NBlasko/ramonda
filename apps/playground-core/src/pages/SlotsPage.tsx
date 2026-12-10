@@ -112,8 +112,7 @@ export class SlotsPage extends Component {
             <button onclick={this.reverseGuests}>reverse</button>
           </div>
           <p className="muted small">
-            No <code>key</code> written anywhere — the list mints identity from the guest object itself. Reverse and the
-            counters travel with their chips.
+            Each chip keyed by its guest's name. Reverse and the counters travel with their chips.
           </p>
           <ArrayPanel>
             {list(this.guests, (guest: Guest) => (

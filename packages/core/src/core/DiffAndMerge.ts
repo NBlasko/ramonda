@@ -1579,9 +1579,10 @@ export function reconcileEntries(
             clean[i] === true &&
             before !== undefined &&
             before.definition === rawVchild.name &&
-            // Written from this very vnode — or unmarked, as one the client adopted from server markup is. One of a
-            // key two rows answer, written from the other's, is reconciled as a changed row is.
-            ((before as WrittenFrom)[WRITTEN_FROM] === undefined || (before as WrittenFrom)[WRITTEN_FROM] === rawVchild)
+            // Written from this very vnode. One of a key two rows answer, written from the other's — or a region the
+            // client adopted from server markup, which carries no mark — is reconciled as a changed row is: with
+            // props equal to its own, that renders nothing.
+            (before as WrittenFrom)[WRITTEN_FROM] === rawVchild
           ) {
             before.parent = parent;
             region = before;

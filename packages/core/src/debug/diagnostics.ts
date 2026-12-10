@@ -255,7 +255,7 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     // Warning, not error: the page renders, and the fault only shows when the rows move.
     severity: "warning",
     title: "Children built from an array need a key",
-    fix: "Give each one a `key` from your data — an id, not the array index, which IS the position and so changes nothing. Without a key these rows are matched by POSITION, so inserting or removing anywhere but the end hands every row below it the previous row's state and DOM: a half-typed input, an open menu, a scroll position, all one row off, while the page still looks right. Rows built this way cannot be confused with the siblings around them — that boundary holds with or without a key — so what is at stake is only which row inside the array is which. `list(items, (item) => …)` is the same thing without the eager build (a 500-row table's render is 0.04% of its commit, because the descriptor is rebuilt and the rows are not), and a key is good practice there too.",
+    fix: "Give each one a `key` from your data — an id, not the array index, which IS the position and so changes nothing. Without a key these rows are matched by POSITION, so inserting or removing anywhere but the end hands every row below it the previous row's state and DOM: a half-typed input, an open menu, a scroll position, all one row off, while the page still looks right. Rows built this way cannot be confused with the siblings around them — that boundary holds with or without a key — so what is at stake is only which row inside the array is which. `list(items, (item) => …)` is the same thing without the eager build (a 500-row table's render is 0.04% of its commit, because the descriptor is rebuilt and the rows are not), and there a key is required (RMD067).",
   },
   RMD030: {
     // error, not warning: the panel then shows values the app did not have, to the reader least
@@ -375,7 +375,7 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     // error, not warning: the item is dropped, so the list on screen is shorter than `each`.
     severity: "error",
     title: "A list item that is not an element",
-    fix: "One item has to become exactly one element, because an element is what carries the row's key and what the diff matches on. A string or a number is not one: wrap it, `list(names, (name) => <li>{name}</li>)`. A nested `list()` is not one either, and it is the common case — a list of pages, each holding a list of rows. Put a COMPONENT between them: `list(pages, (page) => <PageView item={page} />)`, because the component's host element is what wraps the inner rows. The item is skipped rather than rendered, so the page is missing a row wherever this fires.",
+    fix: "One item has to become exactly one element, because an element is what carries the row's key and what the diff matches on. A string or a number is not one: wrap it, `list(names, (name) => <li key={name}>{name}</li>)`. A nested `list()` is not one either, and it is the common case — a list of pages, each holding a list of rows. Put a COMPONENT between them: `list(pages, (page) => <PageView key={page.id} item={page} />)`, because the component's host element is what wraps the inner rows. The item is skipped rather than rendered, so the page is missing a row wherever this fires.",
   },
   RMD047: {
     thrown: true,

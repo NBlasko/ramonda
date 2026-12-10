@@ -26,12 +26,8 @@ Give the component the item as a prop:
 list(this.tasks, (task) => <TaskRow key={task.id} item={task} />);
 ```
 
-If the rows are replaced by fresh objects and you want a key, it goes on the component — not on a
-tag inside it, which the row's own render owns and you cannot reach:
-
-```tsx
-list(this.tasks, (task) => <TaskRow key={task.id} item={task} />);
-```
+The key goes on the component — not on a tag inside it, which the row's own render owns and you
+cannot reach.
 
 ```tsx
 class TaskRow extends Component<{ item: Task }> {

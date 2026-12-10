@@ -21,9 +21,9 @@ import type { ElementContext, ElementRule, JsxElementLike } from "./rule";
  *
  * ## Why only `.map`
  *
- * `list()` hands its callback ONE argument — there is no index to reach for, deliberately, and the
- * framework derives an identity from the row instead. So this fault can only be written on a
- * `.map` or a `.flatMap`, which is where this rule looks.
+ * `list()` hands its callback ONE argument — there is no index to reach for, deliberately, and every
+ * row's key is computed from the item. So this fault can only be written on a `.map` or a
+ * `.flatMap`, which is where this rule looks.
  *
  * ## What makes it provable
  *
@@ -139,8 +139,8 @@ export const indexAsKey = {
       "half-typed input, an open menu, a checked box, all one row off, and the page still looks\n" +
       "right.\n\n" +
       "Use whatever makes the row itself different — an id from the data, or a field combination\n" +
-      "that is unique among siblings. If the rows have nothing of the kind, `list()` derives an\n" +
-      "identity from the row rather than from its position, which is the whole reason it exists.\n\n",
+      "that is unique among siblings. If the rows have nothing of the kind, give them an id where\n" +
+      "the data is made: a key is what tells two rows apart, in a `.map` and in `list()` alike.\n\n",
   },
 
   read(element, { tag, resolve }) {

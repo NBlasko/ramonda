@@ -12,7 +12,7 @@ interface RowData {
 
 let nextRowId = 3;
 function makeRow(label: string): RowData {
-  // Fresh cell objects → the list gives each its own identity, no keys written.
+  // Fresh cell objects: each a row of its own, keyed by its value.
   return {
     label,
     cells: [{ value: `${label}·1` }, { value: `${label}·2` }, { value: `${label}·3` }],

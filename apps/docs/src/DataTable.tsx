@@ -11,6 +11,12 @@ interface DataTableProps {
   rows: readonly (readonly Cell[])[];
 }
 
+/** A heading with its column. */
+interface Heading {
+  cell: Cell;
+  column: number;
+}
+
 /** A row, with its column headings alongside — everything one `<tr>` needs, and nothing more. */
 interface Row {
   cells: readonly Cell[];
@@ -52,9 +58,13 @@ export class DataTable extends Component<DataTableProps> {
     return this.props.rows.map((cells) => ({ cells, labels }));
   }
 
-  /** A heading, keyed by its column: a heading is often empty, and two empty ones are two columns. */
-  private headerCell(column: Cell): VNode {
-    return __h("th", { key: this.props.columns.indexOf(column) }, ...spread(column));
+  /** The headings, each with its column — its key: a heading is often empty, and two empty ones are two columns. */
+  @compute private get headings(): Heading[] {
+    return this.props.columns.map((cell, column) => ({ cell, column }));
+  }
+
+  private headerCell(heading: Heading): VNode {
+    return __h("th", { key: heading.column }, ...spread(heading.cell));
   }
 
   render(): RamondaNode {
@@ -62,7 +72,7 @@ export class DataTable extends Component<DataTableProps> {
       <div className="table-wrap">
         <table>
           <thead>
-            <tr>{list(this.props.columns, this.headerCell)}</tr>
+            <tr>{list(this.headings, this.headerCell)}</tr>
           </thead>
           <tbody>
             {list(this.items, (item) => (
