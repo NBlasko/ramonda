@@ -763,6 +763,8 @@ export function analyzeProgram(
    */
   /** Whether this program renders on a server — set where the imports are read, below. */
   const serverRendering = { found: false };
+  /** base → the classes that extend it directly; built on the first `subclassesOf`. */
+  let subclassMap: Map<ts.ClassLikeDeclaration, ts.ClassLikeDeclaration[]> | undefined;
   const resolver: Resolver = Object.assign(resolve, {
     coreName: (id: ts.Node) => coreExportName(id, resolveLocal, resolveStep, resolve),
     fromPackage: (id: ts.Node, pkg: string, exportedAs?: string) =>
@@ -823,6 +825,15 @@ export function analyzeProgram(
       });
     },
     isDefaultLibrary: (file: ts.SourceFile) => program.isSourceFileDefaultLibrary(file),
+    subclassesOf: (cls: ts.ClassLikeDeclaration) => {
+      subclassMap ??= directSubclasses(program, resolve);
+      const found: ts.ClassLikeDeclaration[] = [];
+      for (let index = -1; index < found.length; index++) {
+        const at = index < 0 ? cls : found[index];
+        for (const sub of subclassMap.get(at) ?? []) if (sub !== cls && !found.includes(sub)) found.push(sub);
+      }
+      return found;
+    },
     mayBeAForm: (expression: ts.Expression) => {
       // A form, a type that cannot be read, or one a form fits — `Element`, as `querySelector("form")` is typed.
       const type = checker.getTypeAtLocation(expression);
@@ -5020,4 +5031,60 @@ function insideAnExport(node: ts.Node): boolean {
     if (declared !== undefined && (ts.getCombinedModifierFlags(declared) & ts.ModifierFlags.Export) !== 0) return true;
   }
   return false;
+}
+
+/** Each class in the program's own source, by the class it extends — one walk of every file. */
+function directSubclasses(
+  program: ts.Program,
+  resolve: (id: ts.Node) => ts.Symbol | undefined,
+): Map<ts.ClassLikeDeclaration, ts.ClassLikeDeclaration[]> {
+  const map = new Map<ts.ClassLikeDeclaration, ts.ClassLikeDeclaration[]>();
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile || file.fileName.includes("node_modules")) continue;
+    (function look(node: ts.Node): void {
+      if (ts.isClassLike(node)) {
+        const base = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]
+          ?.expression;
+        // The base is a class, or a `const` holding a class expression (round 3 of
+        // fix/hook-props-followups). A mixin — `extends withX(Base)` — is not followed: a boundary.
+        const declared = base === undefined ? undefined : classBehind(base, resolve);
+        if (declared !== undefined) map.set(declared, [...(map.get(declared) ?? []), node]);
+      }
+      ts.forEachChild(node, look);
+    })(file);
+  }
+  return map;
+}
+
+function stripParens(node: ts.Expression): ts.Expression {
+  let at = node;
+  while (
+    ts.isParenthesizedExpression(at) ||
+    ts.isAsExpression(at) ||
+    ts.isSatisfiesExpression(at) ||
+    ts.isNonNullExpression(at) ||
+    ts.isTypeAssertionExpression(at)
+  )
+    at = at.expression;
+  return at;
+}
+
+/** The class a base expression names: through casts, and through `const`s holding one, an alias too. */
+function classBehind(
+  expression: ts.Expression,
+  resolve: (id: ts.Node) => ts.Symbol | undefined,
+): ts.ClassLikeDeclaration | undefined {
+  let at = stripParens(expression);
+  for (let hops = 0; hops < 20; hops++) {
+    if (ts.isClassLike(at)) return at;
+    const declarations = resolve(at)?.declarations ?? [];
+    const declared = declarations.find((one): one is ts.ClassLikeDeclaration => ts.isClassLike(one));
+    if (declared !== undefined) return declared;
+    const held = declarations.find(
+      (one): one is ts.VariableDeclaration => ts.isVariableDeclaration(one) && one.initializer !== undefined,
+    );
+    if (held?.initializer === undefined) return undefined;
+    at = stripParens(held.initializer);
+  }
+  return undefined;
 }

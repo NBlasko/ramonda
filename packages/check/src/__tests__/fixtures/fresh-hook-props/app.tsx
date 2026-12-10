@@ -1,4 +1,4 @@
-import { Component, Hook, StableProps, bootstrap, compute, createContext, state } from "@ramonda/core";
+import { Component, Hook, StableProps, bootstrap, compute, createContext, persist, state } from "@ramonda/core";
 
 import { InstalledBase } from "./base";
 import { InstalledHook } from "./installed";
@@ -155,6 +155,9 @@ function labelOf(owner: { plain: number }): string {
 /** An untyped value whose `arguments` is a plain key, and resolves to nothing. */
 // biome-ignore lint/suspicious/noExplicitAny: the shape under test
 const LOOSE: any = { arguments: 1 };
+
+/** A lookup a value is taken from by a computed key. */
+const BY_ID: Record<string, number> = { a: 1 };
 
 /** Bags built once, at module load. */
 const MODULE_BAG = { conf: { dense: true }, n: 0 };
@@ -321,16 +324,13 @@ class AnyUse extends Component<{ id: string; page: number }> {
     return { conf: { dense: true }, n: 0, Marked };
   });
   u28 = this.use(Plain, ({ props: { id, page } = { id: "", page: 0 } }: AnyUse) => ({ conf: ["todo", id], n: 0 }));
-  // REPORTED — the twenty-second review: `super`; `arguments` of a `function` callback; a computed key
-  // under a default. Each is refused by `dynamic-shape-in-hook-props` too.
+  // REPORTED — the twenty-second review: `super`; `arguments` of a `function` callback. Each is refused
+  // by `dynamic-shape-in-hook-props` too. (Its computed key under a default is `v25` now: the key is
+  // what the value is made of.)
   u32 = this.use(Plain, () => ({ conf: { dense: true }, n: super.render() }));
   u33 = this.use(Plain, function (_self: AnyUse) {
     // biome-ignore lint/complexity/noArguments: the shape under test
     return { conf: { dense: true }, n: (arguments[0] as AnyUse).tick };
-  });
-  u34 = this.use(Plain, (self: AnyUse) => {
-    const { [self.tick > 0 ? "id" : "id"]: id = "" } = self.props;
-    return { conf: ["todo", id], n: 0 };
   });
   // REPORTED — the twenty-fifth review: a callback handed by name is read as one written here.
   u35 = this.use(Plain, sharedProps);
@@ -346,6 +346,12 @@ class AnyUse extends Component<{ id: string; page: number }> {
   // REPORTED — the twenty-eighth review: a method handed as `this.build` reads the owner through
   // `this`, which core binds.
   u40 = this.use(Plain, this.withThis);
+  // REPORTED — round 4: a bag returned through a `let` is the bag.
+  u43 = this.use(Plain, (self) => {
+    // biome-ignore lint/style/useConst: the shape under test
+    let p = { conf: { dense: true }, n: self.tick };
+    return p;
+  });
   withThis() {
     return { conf: { dense: true }, n: this.tick };
   }
@@ -441,6 +447,94 @@ class AnyUse extends Component<{ id: string; page: number }> {
   v18 = this.use(Plain, declaredProps);
   // Not reported — the twenty-eighth review: a module's `const` is built once, not by the callback.
   v19 = this.use(Plain, (self) => (self.tick > 0 ? MODULE_BAG : OTHER_BAG));
+  // Not reported — TODO item 6a: a value built by a function declared in the callback is made of what
+  // that function reads; 6b: the computed key a value is taken by is part of it.
+  v21 = this.use(Plain, (self) => {
+    function mk() {
+      return { dense: self.tick > 0 };
+    }
+    return { conf: mk(), n: 0 };
+  });
+  v22 = this.use(Plain, (self) => {
+    const { [self.props.id]: picked } = BY_ID;
+    return { conf: [picked], n: 0 };
+  });
+  // Not reported — round 1 of fix/hook-props-followups: a condition that chooses the value is part of
+  // it, as `{ dense: c }` is (TODO item 6c was wrong: the content moves when the condition does); and a
+  // computed key the value is taken by, under a default too.
+  v23 = this.use(Plain, (self) => ({ conf: self.tick > 0 ? { dense: true } : { dense: false }, n: 0 }));
+  v24 = this.use(Plain, (self) => ({ conf: self.tick > 0 && { dense: true }, n: 0 }));
+  // Not reported — round 5: an `if` choosing a helper's return is part of the value; and a `let`
+  // helper given another function before the call is all its functions.
+  v26 = this.use(Plain, (self) => {
+    const mk = () => {
+      if (self.tick > 0) return { dense: true };
+      return { dense: false };
+    };
+    return { conf: mk(), n: 0 };
+  });
+  v27 = this.use(Plain, (self) => {
+    let mk = () => ({ dense: true });
+    mk = () => ({ dense: self.tick > 0 });
+    return { conf: mk(), n: 0 };
+  });
+  // Not reported — a called helper is made of its whole body, a side read included, `function` or
+  // `const` alike; and what shapes a returned local — a `let` set under an `if`, an `Object.assign`
+  // (round 6 of fix/hook-props-followups: taking only the return was undone).
+  v28 = this.use(Plain, (self) => {
+    function mk() {
+      void self.tick;
+      return { dense: true };
+    }
+    return { conf: mk(), n: 0 };
+  });
+  v29 = this.use(Plain, (self) => {
+    const mk = () => {
+      void self.tick;
+      return { dense: true };
+    };
+    return { conf: mk(), n: 0 };
+  });
+  v30 = this.use(Plain, (self) => {
+    const mk = () => {
+      let dense = false;
+      if (self.tick > 0) dense = true;
+      return { dense };
+    };
+    return { conf: mk(), n: 0 };
+  });
+  v31 = this.use(Plain, (self) => {
+    const mk = () => {
+      const o = {};
+      Object.assign(o, { dense: self.tick > 0 });
+      return o;
+    };
+    return { conf: mk(), n: 0 };
+  });
+  // Not reported — round 7: a getter nested below the top of the props, and one in a local nobody
+  // reads: core never runs either, so the callback never reads `tick`.
+  v32 = this.use(Plain, (self) => ({
+    conf: { dense: true },
+    n: 0,
+    deep: {
+      get x() {
+        return self.tick;
+      },
+    },
+  }));
+  v33 = this.use(Plain, (self) => {
+    const o = {
+      get x() {
+        return self.tick;
+      },
+    };
+    void o;
+    return { conf: { dense: true }, n: 0 };
+  });
+  v25 = this.use(Plain, (self: AnyUse) => {
+    const { [self.tick > 0 ? "id" : "id"]: id = "" } = self.props;
+    return { conf: ["todo", id], n: 0 };
+  });
   // Not reported — the thirty-first review: `arguments` read off another value is not the callback's.
   // biome-ignore lint/complexity/useArrowFunction: the shape under test
   v20 = this.use(Plain, function (_self: AnyUse) {
@@ -495,3 +589,72 @@ class Redeclared extends Base {
   y = this.use(Plain, (self: Redeclared) => ({ conf: { dense: true }, theme: self.theme }));
 }
 void Redeclared;
+
+/**
+ * TODO item 7: a plain field handed over as it is, `mode: self.mode`, on a class one of whose SUBCLASSES
+ * redeclares it as a `@state`. On the subclass's instances, reading it reads a signal. (A method cannot
+ * be redeclared as a getter: TypeScript refuses it, TS2423.)
+ */
+class Overridable extends Component {
+  mode = "a";
+  // REPORTED — `mode` is a signal on an `Overriding`.
+  z = this.use(Plain, (self: Overridable) => ({ conf: { dense: true }, n: 0, mode: self.mode }));
+}
+class Overriding extends Overridable {
+  @state override mode = "b";
+}
+void Overriding;
+
+/** A subclass that only narrows the type, `declare`, emits nothing: still a plain field. */
+class Narrowed extends Component {
+  mode = "a";
+  // Not reported — round 1 of fix/hook-props-followups.
+  z = this.use(Plain, (self: Narrowed) => ({ conf: { dense: true }, n: 0, mode: self.mode }));
+}
+class Narrowing extends Narrowed {
+  declare mode: "a";
+}
+void Narrowing;
+
+/** `@persist` alone defines nothing: a subclass's `@persist` redeclaration is still a plain field. */
+class Kept extends Component {
+  mode = "a";
+  // Not reported — round 2 of fix/hook-props-followups.
+  z = this.use(Plain, (self: Kept) => ({ conf: { dense: true }, n: 0, mode: self.mode }));
+}
+class Keeping extends Kept {
+  @persist override mode = "b";
+}
+void Keeping;
+
+/** A subclass reached through a `const` holding a class is seen too (round 3 of fix/hook-props-followups). */
+class Held extends Component {
+  mode = "a";
+  z = this.use(Plain, (self: Held) => ({ conf: { dense: true }, n: 0, mode: self.mode }));
+}
+const Between = class extends Held {};
+class Holding extends Between {
+  @state override mode = "b";
+}
+void Holding;
+
+/** A subclass naming its base through a cast is seen too (round 4). */
+class Cast extends Component {
+  mode = "a";
+  z = this.use(Plain, (self: Cast) => ({ conf: { dense: true }, n: 0, mode: self.mode }));
+}
+class Casting extends (Cast as typeof Cast) {
+  @state override mode = "b";
+}
+void Casting;
+
+/** A subclass naming its base through a `const` alias of a class (round 5). */
+class Aliased extends Component {
+  mode = "a";
+  z = this.use(Plain, (self: Aliased) => ({ conf: { dense: true }, n: 0, mode: self.mode }));
+}
+const Alias = Aliased as typeof Aliased;
+class Aliasing extends Alias {
+  @state override mode = "b";
+}
+void Aliasing;

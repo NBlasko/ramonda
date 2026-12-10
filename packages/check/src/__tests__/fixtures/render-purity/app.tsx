@@ -248,6 +248,134 @@ class InTheCallback extends Component {
   // A method that is the props callback and is called from the render: one read, reported once
   // (thirty-first review).
   bothWays = this.use(Seeded, this.stampNow);
+  // REPORTED — one run model (TODO item 5): a function held in a local object and called runs.
+  heldAndCalled = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    return { seed: 1, at: o.now(), later: self.tick };
+  });
+  // NOT reported — a function in an array in the props is handed to the hook, not run.
+  inAnArray = this.use(Seeded, (self: InTheCallback) => ({ seed: 1, at: [() => Date.now()], later: self.tick }));
+  // NOT reported — a member of a local object handed over, and a frozen bag (round 2 of
+  // fix/hook-props-followups). The getter IS: it runs inside `use()`, and its value is kept (round 3).
+  memberHanded = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    return { seed: 1, at: o.now, later: self.tick };
+  });
+  // REPORTED — round 5: a member reached through `this` from one that runs; a getter at the top of a
+  // bag returned through a local used twice; a getter under a compound write.
+  thisReach = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      now: () => Date.now(),
+      at() {
+        return this.now();
+      },
+    };
+    return { seed: 1, at: o.at(), later: self.tick };
+  });
+  returnedTwice = this.use(Seeded, (self: InTheCallback) => {
+    const bag = {
+      seed: 1,
+      get at() {
+        return Date.now();
+      },
+      later: self.tick,
+    };
+    void bag.seed;
+    return bag;
+  });
+  compound = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      get at() {
+        return Date.now();
+      },
+      set at(_x: number) {},
+    };
+    o.at += 1;
+    return { seed: 1, later: self.tick };
+  });
+  // REPORTED — round 6: a getter using `this` in a local spread into the props; a shorthand member
+  // holding a `function` that uses `this`.
+  spreadThis = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      base: 1,
+      get at() {
+        return this.base + Date.now();
+      },
+    };
+    return { seed: 1, ...o, later: self.tick };
+  });
+  shorthandThis = this.use(Seeded, (self: InTheCallback) => {
+    function run(this: { now(): number }) {
+      return this.now();
+    }
+    const o = { now: () => Date.now(), run };
+    return { seed: o.run(), later: self.tick };
+  });
+  // REPORTED — round 7: a getter in a literal spread where it is written, and a local spread into markup.
+  inlineSpread = this.use(Seeded, (self: InTheCallback) => ({
+    seed: 1,
+    ...{
+      get at() {
+        return Date.now();
+      },
+    },
+    later: self.tick,
+  }));
+  markupSpread = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      get title() {
+        return String(Date.now());
+      },
+    };
+    return { seed: <i {...o} />, later: self.tick };
+  });
+  // NOT reported — KNOWN BOUNDARIES (round 7 of fix/hook-props-followups): a setter written by a
+  // destructuring assignment, and a `this` method copied in by a spread. Each runs the clock.
+  destructuredSetter = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      set at(_x: number) {
+        void Date.now();
+      },
+    };
+    ({ v: o.at } = { v: 1 });
+    return { seed: 1, later: self.tick };
+  });
+  spreadMethod = this.use(Seeded, (self: InTheCallback) => {
+    const base = {
+      run(this: { now(): number }) {
+        return this.now();
+      },
+    };
+    const o = { ...base, now: () => Date.now() };
+    return { seed: o.run(), later: self.tick };
+  });
+  // NOT reported — round 5: an object put in another local, and that local's member read, not the
+  // getter's own key.
+  nestedUnread = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      get at() {
+        return Date.now();
+      },
+    };
+    const w = { o };
+    void w.o;
+    return { seed: 1, later: self.tick };
+  });
+  // NOT reported — round 4: a member handed over beside another that is called.
+  besideCalled = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now(), id: () => 1 };
+    return { seed: o.id(), at: o.now, later: self.tick };
+  });
+  frozen = this.use(Seeded, (self: InTheCallback) =>
+    Object.freeze({ seed: 1, at: () => Date.now(), later: self.tick }),
+  );
+  getter = this.use(Seeded, (self: InTheCallback) => ({
+    seed: 1,
+    get at() {
+      return Date.now();
+    },
+    later: self.tick,
+  }));
   stampNow(self: InTheCallback) {
     return { seed: 1, at: Date.now(), later: self.tick };
   }

@@ -16,6 +16,7 @@ import { hasDecorator, heritage, runsNow } from "./render-reach";
 // The field judgement itself, shared with `row-reads-a-plain-field`: which fields a CACHED reader
 // can go stale on, and which writes count. See `stale-field.ts` for why it is not written twice.
 import { type FieldWrite, fieldWrites, runsIn } from "./stale-field";
+import { type RunModel, runModelOf } from "./fresh-object-in-hook-props";
 import { ownerThisIn, projectFunction, propsCallbackOf } from "./props-callback";
 import type { Resolver, Rule } from "./rule";
 
@@ -235,7 +236,13 @@ function outerVariable(
  * fix with neighbours of its own; which of those shapes to follow, to forbid, or to mark unknown in the
  * Ramonda graph is decided shape by shape, toward one way of writing each thing.
  */
-function readsIn(node: ts.Node, declaring: readonly ts.ClassLikeDeclaration[], resolve: Resolver): Reads {
+function readsIn(
+  node: ts.Node,
+  declaring: readonly ts.ClassLikeDeclaration[],
+  resolve: Resolver,
+  /** For a props callback, the run model every props-callback walk shares (TODO item 5). */
+  runs?: RunModel,
+): Reads {
   const reads: Reads = { fields: new Set(), variables: new Map() };
   // A props callback names its owner as `this`, its parameter, or the parameter destructured — see
   // `callbackOwner`. A method the walk follows into has only `this`, and a free function none.
@@ -288,7 +295,15 @@ function readsIn(node: ts.Node, declaring: readonly ts.ClassLikeDeclaration[], r
     // somebody else's `self`.
     const owner = at === node || contains(node, at) ? rootOwner : callbackOwner(at, resolve, false);
     (function look(current: ts.Node): void {
-      if (current !== at) {
+      if (current !== at && runs !== undefined && contains(node, current) && ts.isFunctionLike(current)) {
+        // In a props callback, what runs is the shared run model's answer: a function held in a local
+        // object and called runs; one handed to the hook does not, and only its computed key is read.
+        if (!runs.functionRuns(current)) {
+          const key = computedKeyOf(current);
+          if (key !== undefined) look(key);
+          return;
+        }
+      } else if (current !== at) {
         // Built, not run: a function returned, stored or handed over in an object, or an accessor of one.
         if ((ts.isArrowFunction(current) || ts.isFunctionExpression(current)) && !runsNow(current)) return;
         // Of a method or accessor handed over, the computed key is still read, while the object is built.
@@ -421,8 +436,13 @@ export const cachedReadOfAPlainField = {
     const found: CachedReadOfAPlainFieldIssue[] = [];
 
     /** One reported read, whichever kind of cached reader found it. */
-    const report = (node: ts.Node, reader: CachedReadOfAPlainFieldIssue["reader"], named: string): void => {
-      const reads = readsIn(node, declaring, resolve);
+    const report = (
+      node: ts.Node,
+      reader: CachedReadOfAPlainFieldIssue["reader"],
+      named: string,
+      runs?: RunModel,
+    ): void => {
+      const reads = readsIn(node, declaring, resolve, runs);
       for (const field of reads.fields) {
         const writer = writesTo.get(field)?.[0]?.writer;
         if (writer === undefined) continue;
@@ -479,7 +499,7 @@ export const cachedReadOfAPlainField = {
       if (factory === undefined) continue;
 
       const named = memberName(member);
-      if (named !== undefined) report(factory, "a props callback", named);
+      if (named !== undefined) report(factory, "a props callback", named, runModelOf(factory, resolve));
     }
 
     return found;

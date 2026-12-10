@@ -87,7 +87,6 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       // The twenty-second review: `super`, `arguments`, a computed key under a default.
       "Plain.conf:object <- super.render()",
       "Plain.conf:object <- arguments[0]",
-      "Plain.conf:array <- self.tick",
       // The twenty-fifth review: a callback handed by name.
       "Plain.conf:object <- self.tick",
       // The twenty-seventh review: `arguments` in a shared `function`, an overloaded function, a bag
@@ -99,6 +98,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:array <- self.tick",
       // The twenty-eighth review: a method handed as `this.build`, `this` bound by core.
       "Plain.conf:object <- this.tick",
+      // Round 4 of fix/hook-props-followups: a bag returned through a `let`.
+      "Plain.conf:object <- self.tick",
       // The cost, accepted: a method of a class written in the callback (twenty-first review).
       "Plain.conf:object <- self.tick",
       // The cost, accepted: a value read off the owner used again beside the value.
@@ -107,6 +108,11 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       // A `declare` re-declaring a base's `@state`, and an `accessor` with a decorator of the app's own.
       "Plain.conf:object <- self.tick",
       "Plain.conf:object <- self.theme",
+      // TODO item 7: a subclass redeclares the plain field handed over as a `@state`.
+      "Plain.conf:object <- self.mode",
+      "Plain.conf:object <- self.mode",
+      "Plain.conf:object <- self.mode",
+      "Plain.conf:object <- self.mode",
     ]);
   });
 
@@ -125,7 +131,7 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     const lines = found.map((issue) => issue.line);
     // `f`, a plain field handed over as it is (`g`, `o`), the keys made of what they read (`r`, `t`,
-    // `u`, `v`), the function handed over (`s2`), and `v1` to `v20` in `AnyUse`.
+    // `u`, `v`), the function handed over (`s2`), and `v1` to `v33` in `AnyUse`.
     for (const silent of [
       "f = ",
       "g = ",
@@ -155,11 +161,24 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "v18 = ",
       "v19 = ",
       "v20 = ",
+      "v21 = ",
+      "v22 = ",
+      "v23 = ",
+      "v24 = ",
+      "v25 = ",
+      "v26 = ",
+      "v27 = ",
+      "v28 = ",
+      "v29 = ",
+      "v30 = ",
+      "v31 = ",
+      "v32 = ",
+      "v33 = ",
     ]) {
       expect(lines).not.toContain(lineOf(silent));
     }
-    // Fifty-three of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(53);
+    // Fifty-seven of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(57);
   });
 
   /**

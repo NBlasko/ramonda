@@ -33,6 +33,8 @@ describe("a cached reader, followed", () => {
       "named:rate:bump",
       "namedConst:rate:bump",
       "namedLet:rate:bump",
+      "getterRead:rate:bump",
+      "heldAndCalled:rate:bump",
       "method:rate:bump",
       "getter:rate:bump",
       "pattern:var first:setFirst",

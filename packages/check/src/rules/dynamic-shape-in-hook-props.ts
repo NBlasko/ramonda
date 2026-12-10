@@ -187,8 +187,9 @@ export const dynamicShapeInHookProps = {
       };
       /**
        * Whether an object literal is the props the callback returns — the one `fresh-object-in-hook-props`
-       * takes for them: written at the return, an arm of a branch or of `??`/`||`/`&&`, or a `const` whose
-       * one use is the return (twenty-sixth review: two rules gave one bag two answers).
+       * takes for them: written at the return, an arm of a branch or of `??`/`||`/`&&`, through
+       * `Object.freeze`, or a `const` or `let` whose one use is the return (twenty-sixth review: two
+       * rules gave one bag two answers).
        */
       const bags = returnedObjects(callback, resolve);
       const isReturned = (literal: ts.Node): boolean => bags.includes(literal);
