@@ -248,6 +248,13 @@ class InTheCallback extends Component {
   // A method that is the props callback and is called from the render: one read, reported once
   // (thirty-first review).
   bothWays = this.use(Seeded, this.stampNow);
+  // REPORTED — one run model (TODO item 5): a function held in a local object and called runs.
+  heldAndCalled = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    return { seed: 1, at: o.now(), later: self.tick };
+  });
+  // NOT reported — a function in an array in the props is handed to the hook, not run.
+  inAnArray = this.use(Seeded, (self: InTheCallback) => ({ seed: 1, at: [() => Date.now()], later: self.tick }));
   stampNow(self: InTheCallback) {
     return { seed: 1, at: Date.now(), later: self.tick };
   }

@@ -1,7 +1,7 @@
 import ts from "typescript";
-import { computedKeyOf, isHandedOver, isThisUse, memberName, positionOf } from "../syntax";
+import { computedKeyOf, isThisUse, memberName, positionOf } from "../syntax";
 import { walkRenders } from "./render-reach";
-import { reactiveReadIn } from "./fresh-object-in-hook-props";
+import { reactiveReadIn, runModelOf } from "./fresh-object-in-hook-props";
 import { propsCallbackOf } from "./props-callback";
 import type { Rule } from "./rule";
 
@@ -144,9 +144,12 @@ export const clockReadWhileRendering = {
        * callback is for. Three reviews disagreed about this; each case above is one of theirs.
        */
       let twice: boolean | undefined;
+      // What runs is the one run model every props-callback walk shares (TODO item 5).
+      const runs = runModelOf(callback, resolve);
       (function look(node: ts.Node): void {
-        // Of a method handed over, the computed key is still read, while the bag is built.
-        if (node !== callback && isHandedOver(node)) {
+        // A function that does not run while the callback does: only its computed key is read, while the
+        // object is built.
+        if (node !== callback && ts.isFunctionLike(node) && !runs.functionRuns(node)) {
           const key = computedKeyOf(node);
           if (key !== undefined) look(key);
           return;

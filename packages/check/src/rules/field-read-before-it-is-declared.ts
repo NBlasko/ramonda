@@ -4,13 +4,13 @@ import {
   callbackOwner,
   computedKeyOf,
   hookNamed,
-  isHandedOver,
   isLocalRead,
   isThisUse,
   memberName,
   positionOf,
 } from "../syntax";
 import { hasDecorator } from "./render-reach";
+import { runModelOf } from "./fresh-object-in-hook-props";
 import { ownerThisIn, propsCallbackOf } from "./props-callback";
 import type { Rule } from "./rule";
 
@@ -34,7 +34,7 @@ import type { Rule } from "./rule";
  *
  * A field declared above; a method or a getter, which live on the prototype and are there from the
  * start; a base class's field, set before this class's; and a read inside a function HANDED OVER in
- * the bag (`run: () => self.late`), which runs later, when everything is set — see `isHandedOver`.
+ * the bag (`run: () => self.late`), which runs later, when everything is set — see `runModelOf`.
  *
  * A call to a method that itself reads a later field is not followed. That is the next shape to plant
  * if it turns up.
@@ -152,9 +152,12 @@ export const fieldReadBeforeItIsDeclared = {
         ts.forEachChild(node, rest);
       })(callback);
 
+      // What runs is the one run model every props-callback walk shares (TODO item 5): a function held
+      // in a local object and called runs at once, and its read is too early.
+      const runs = runModelOf(callback, resolve);
       (function look(node: ts.Node): void {
-        // Of a method handed over, the computed key is still read, while the bag is built.
-        if (node !== callback && isHandedOver(node)) {
+        // A function that does not run while the callback does: only its computed key is read.
+        if (node !== callback && ts.isFunctionLike(node) && !runs.functionRuns(node)) {
           const key = computedKeyOf(node);
           if (key !== undefined) look(key);
           return;

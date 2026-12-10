@@ -30,6 +30,11 @@ class Reported extends Base {
   g = this.use(Uses, ({ ...all }: Reported) => ({ on: () => all.total }));
   // A callback handed by name reads the same field too early (twenty-seventh review).
   h = this.use(Uses, sharedOn);
+  // A function held in a local object and called runs at once (TODO item 5).
+  i = this.use(Uses, (self: Reported) => {
+    const o = { run: () => self.limit };
+    return { on: o.run() };
+  });
 
   browser = this.use(Ready);
   limit = 10;
