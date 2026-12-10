@@ -268,6 +268,14 @@ class Cart extends Component {
       return self.rate;
     },
   }));
+  /* NOT reported — a getter nested in the bag: core reads only the top level (round 4). */
+  nestedGetter = this.use(Takes, (self: Cart) => ({
+    value: {
+      get v() {
+        return self.rate;
+      },
+    },
+  }));
   heldAndCalled = this.use(Takes, (self: Cart) => {
     const o = { read: () => self.rate };
     return { value: o.read() };

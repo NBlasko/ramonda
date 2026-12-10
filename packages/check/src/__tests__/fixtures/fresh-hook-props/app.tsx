@@ -356,6 +356,12 @@ class AnyUse extends Component<{ id: string; page: number }> {
     return { conf: mk(), n: 0 };
   });
   // REPORTED — round 3: the same helper held by a `const` answers the same.
+  // REPORTED — round 4: a bag returned through a `let` is the bag.
+  u43 = this.use(Plain, (self) => {
+    // biome-ignore lint/style/useConst: the shape under test
+    let p = { conf: { dense: true }, n: self.tick };
+    return p;
+  });
   u42 = this.use(Plain, (self) => {
     const mk = () => {
       void self.tick;
@@ -581,3 +587,13 @@ class Holding extends Between {
   @state override mode = "b";
 }
 void Holding;
+
+/** A subclass naming its base through a cast is seen too (round 4). */
+class Cast extends Component {
+  mode = "a";
+  z = this.use(Plain, (self: Cast) => ({ conf: { dense: true }, n: 0, mode: self.mode }));
+}
+class Casting extends (Cast as typeof Cast) {
+  @state override mode = "b";
+}
+void Casting;

@@ -5050,7 +5050,7 @@ function directSubclasses(
         const declared =
           base === undefined
             ? undefined
-            : resolve(base)
+            : resolve(stripParens(base))
                 ?.declarations?.map((one) =>
                   ts.isVariableDeclaration(one) && one.initializer !== undefined ? stripParens(one.initializer) : one,
                 )

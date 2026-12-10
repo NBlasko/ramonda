@@ -261,6 +261,11 @@ class InTheCallback extends Component {
     const o = { now: () => Date.now() };
     return { seed: 1, at: o.now, later: self.tick };
   });
+  // NOT reported — round 4: a member handed over beside another that is called.
+  besideCalled = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now(), id: () => 1 };
+    return { seed: o.id(), at: o.now, later: self.tick };
+  });
   frozen = this.use(Seeded, (self: InTheCallback) =>
     Object.freeze({ seed: 1, at: () => Date.now(), later: self.tick }),
   );
