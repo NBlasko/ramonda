@@ -782,6 +782,13 @@ export function analyzeProgram(
         ts.TypeFlags.Void;
       return (type.isUnion() ? type.types : [type]).every((member) => (member.flags & TEXT) !== 0);
     },
+    mayBeAFunction: (expression: ts.Expression) => {
+      const type = checker.getTypeAtLocation(expression);
+      return (type.isUnion() ? type.types : [type]).some(
+        (member) =>
+          (member.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || member.getCallSignatures().length > 0,
+      );
+    },
     propertyNames: (expression: ts.Expression) => propertyNames(checker.getTypeAtLocation(expression), checker),
     hookOptions: (hook: ts.Expression) => hookOptions(checker.getTypeAtLocation(hook), checker),
     rendersOnServer: () => serverRendering.found,

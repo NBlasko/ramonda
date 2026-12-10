@@ -664,9 +664,12 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     const holder = root.parent;
     if (ts.isVariableDeclaration(holder) && holder.initializer === root && ts.isIdentifier(holder.name) && depth < 20) {
       const name = holder.name;
-      // The keys it is under in this local, then the ones it was under before (round 5).
-      const under = keys === undefined || path === null ? null : [...keys, ...path];
-      return referencesOf(holder, name, resolve).some((one) => valueRuns(one, depth + 1, under));
+      // The keys it is under in this local, then the ones it was under before (round 5) — unless a member
+      // of the local is written after it is built, `o.run = modRun`, which may bring any function
+      // (round 2 of fix/router-lock-and-shapes).
+      const uses = referencesOf(holder, name, resolve);
+      const under = keys === undefined || path === null || uses.some(writesAMember) ? null : [...keys, ...path];
+      return uses.some((one) => valueRuns(one, depth + 1, under));
     }
     return codeRuns(at);
   };
@@ -1083,7 +1086,7 @@ function heldIn(node: ts.Node, resolve: RuleContext["resolve"]): { root: ts.Node
     const frozen = ts.isCallExpression(around) && around.arguments[0] === at && isFreeze(around, resolve);
     if (!frozen && !holdsAsValue(around, at)) return { root: at, keys };
     if (keys !== undefined) {
-      if (ts.isObjectLiteralExpression(around) && !everyMemberWrittenHere(around)) {
+      if (ts.isObjectLiteralExpression(around) && !noFunctionFromElsewhere(around, resolve)) {
         // A spread, or a member taken by a name, may bring a function written elsewhere that uses its
         // own `this` and reaches the others — refused only where it is written in the callback. So its
         // key is not followed: any member may run (round 1 of fix/router-lock-and-shapes).
@@ -1115,21 +1118,53 @@ function heldIn(node: ts.Node, resolve: RuleContext["resolve"]): { root: ts.Node
 }
 
 /**
- * Whether every member of an object literal is written in it: no spread, and every value a literal, an
- * arrow, a `function` or a method — nothing taken by a name, which may hold a function from elsewhere.
+ * Whether no member of an object literal can be a function written elsewhere — one that may use its own
+ * `this` and reach the others, refused only where it is written in the callback. A closed answer, by
+ * TYPE (round 2 of fix/router-lock-and-shapes: a list of shapes missed `c ? modRun : modRun`): a
+ * method, an arrow or a `function` written there, or a name holding an arrow, which has no `this` of
+ * its own, is safe; so is any value whose type is not a function. A spread, or any other value that may
+ * be a function, is not.
  */
-function everyMemberWrittenHere(literal: ts.ObjectLiteralExpression): boolean {
+function noFunctionFromElsewhere(literal: ts.ObjectLiteralExpression, resolve: RuleContext["resolve"]): boolean {
+  const safe = (value: ts.Expression): boolean => {
+    const at = unwrap(value);
+    if (ts.isArrowFunction(at) || ts.isFunctionExpression(at)) return true;
+    if (ts.isIdentifier(at)) {
+      const declared = resolve(at)?.declarations?.[0];
+      if (
+        declared !== undefined &&
+        ts.isVariableDeclaration(declared) &&
+        isConstDeclaration(declared) &&
+        declared.initializer !== undefined &&
+        ts.isArrowFunction(unwrap(declared.initializer))
+      ) {
+        return true;
+      }
+    }
+    return !resolve.mayBeAFunction(at);
+  };
   return literal.properties.every((member) => {
-    if (ts.isSpreadAssignment(member) || ts.isShorthandPropertyAssignment(member)) return false;
-    if (!ts.isPropertyAssignment(member)) return true;
-    const value = unwrap(member.initializer);
-    return !(
-      ts.isIdentifier(value) ||
-      ts.isPropertyAccessExpression(value) ||
-      ts.isElementAccessExpression(value) ||
-      ts.isCallExpression(value)
-    );
+    if (ts.isSpreadAssignment(member)) return false;
+    if (ts.isShorthandPropertyAssignment(member)) return safe(member.name);
+    if (ts.isPropertyAssignment(member)) return safe(member.initializer);
+    return true;
   });
+}
+
+/** Whether a use of a local writes one of its members: `o.k = v`, `o[k] = v`, `o.k += v`, `delete o.k`. */
+function writesAMember(use: ts.Node): boolean {
+  const { outer, parent } = outerOf(use);
+  if (!(ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) || parent.expression !== outer) {
+    return false;
+  }
+  const member = outerOf(parent);
+  return (
+    (ts.isBinaryExpression(member.parent) &&
+      member.parent.left === member.outer &&
+      member.parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      member.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment) ||
+    ts.isDeleteExpression(member.parent)
+  );
 }
 
 /** Whether a variable is declared `const`. */

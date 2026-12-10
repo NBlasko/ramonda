@@ -102,6 +102,8 @@ describe("a clock or a random number reached from a render", () => {
       // A member taken by a name, or a spread: its key is not followed.
       "Date.now() via the props callback of namedThis",
       "Date.now() via the props callback of spreadThis",
+      "Date.now() via the props callback of branchThis",
+      "Date.now() via the props callback of attachedLater",
       "Date.now() via the props callback of getter",
     ]);
   });
@@ -147,7 +149,7 @@ describe("a clock or a random number reached from a render", () => {
    * DOES rather than where it came from.
    */
   test("parsing a timestamp and a deterministic import are not reported", () => {
-    expect(run().findings["clock-read-while-rendering"]).toHaveLength(19);
+    expect(run().findings["clock-read-while-rendering"]).toHaveLength(21);
   });
 });
 

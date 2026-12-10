@@ -540,6 +540,11 @@ export interface Resolver {
    */
   holdsOnlyText(expression: ts.Expression): boolean;
   /**
+   * Whether this expression's TYPE allows a function: a call signature in any member of it, or `any` /
+   * `unknown`, which may be one.
+   */
+  mayBeAFunction(expression: ts.Expression): boolean;
+  /**
    * The strings this expression can be, read off its TYPE: `this.props.type` typed `"text" | "email"`
    * is those two. `undefined` when its type is not a union of string literals — `string` included. A
    * member that is `undefined` or `null` leaves the attribute off, which reads as `absentAs` where the

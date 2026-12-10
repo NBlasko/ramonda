@@ -1,4 +1,5 @@
 import type { VNode } from "@ramonda/core";
+import { normalizePathname } from "./urlUtils";
 
 export type RouteParams = Record<string, string>;
 
@@ -288,8 +289,11 @@ export function matchCompiled(
   pathname: string,
   config: RouteConfig,
 ): { vnode: VNode | undefined; params: RouteParams; key: string } {
+  // The Router strips a trailing slash before it matches; a server asking which route a request is
+  // must get the same answer, or `/players/8/` is a 404 that renders the player.
+  const path = normalizePathname(pathname);
   for (const route of config.compiled) {
-    const values = route.regex.exec(pathname);
+    const values = route.regex.exec(path);
     if (values) {
       const params: RouteParams = {};
       route.paramNames.forEach((name, i) => {

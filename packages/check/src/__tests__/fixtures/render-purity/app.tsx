@@ -283,6 +283,24 @@ class InTheCallback extends Component {
     const o = { ...sharedBase, now: () => Date.now() };
     return { seed: o.run(), later: self.tick };
   });
+  // REPORTED — round 2: such a function chosen by a branch, and one attached after the object is built.
+  branchThis = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now(), run: self.tick > 0 ? modRun : modRun };
+    return { seed: o.run(), later: self.tick };
+  });
+  attachedLater = this.use(Seeded, (self: InTheCallback) => {
+    const o: { now(): number; run?: (this: { now(): number }) => number } = { now: () => Date.now() };
+    o.run = modRun;
+    return { seed: o.run(), later: self.tick };
+  });
+  // NOT reported — round 2: members taken by name that hold arrows, which have no `this` of their own;
+  // the key is followed, and `now` is only handed over.
+  shorthandArrows = this.use(Seeded, (self: InTheCallback) => {
+    const now = () => Date.now();
+    const id = () => 1;
+    const o = { now, id };
+    return { seed: o.id(), at: o.now, later: self.tick };
+  });
   besideCalled = this.use(Seeded, (self: InTheCallback) => {
     const o = { now: () => Date.now(), id: () => 1 };
     return { seed: o.id(), at: o.now, later: self.tick };

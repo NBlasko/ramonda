@@ -95,6 +95,17 @@ class Silent extends Base {
     void o.id();
     return { on: o.run };
   });
+  // A getter at the top of the props that does not use `this`: it runs, and reaches nothing beside it.
+  r = this.use(
+    Uses,
+    (self: Silent) =>
+      ({
+        on: () => self.late,
+        get n() {
+          return 1;
+        },
+      }) as { on: unknown },
+  );
   // A `function` callback's `this` is not the owner: undefined, and moving `late` fixes nothing
   // (twenty-ninth review; `dynamic-shape-in-hook-props` refuses it).
   // biome-ignore lint/complexity/useArrowFunction: the shape under test
