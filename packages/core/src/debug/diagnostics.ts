@@ -99,7 +99,8 @@ export type DiagnosticCode =
   | "RMD061"
   | "RMD062"
   | "RMD063"
-  | "RMD065";
+  | "RMD065"
+  | "RMD066";
 interface DiagnosticSpec {
   /**
    * The rule, and it is about the OUTCOME rather than how bad the code looks:
@@ -157,7 +158,7 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
   RMD002: {
     severity: "error",
     title: "Duplicate key in a child list",
-    fix: "Keys must be unique among siblings. Two children with the same key means only one can be matched — the other is treated as new, so state and DOM silently go to the wrong node. Use a stable id from your data, not the array index.",
+    fix: "Keys must be unique among siblings. Two children with the same key means only one can be matched — the other is treated as new, so state and DOM silently go to the wrong node. Use a stable id from your data, not the array index. A list row callback that hands back one element for two rows — one kept outside the callback — gives both the same key too: build the element in the callback.",
   },
   RMD003: {
     // An error, not a warning, for one concrete reason: the devtools panel only raises its alert
@@ -465,6 +466,13 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     severity: "error",
     title: "A class extends Active",
     fix: "`Active` is used as it is: `private selection = this.use(Active, () => ({ value: this.selectedId }))`, then `this.selection.is(item.id)` in a row. It reads its value itself, in its owner's update, so `this.props` holds nothing a subclass could follow. What a subclass would add belongs in the owner — a `@compute` for a value derived from the selection, a method for what a row asks.",
+  },
+  RMD066: {
+    thrown: true,
+    // An error, and it THROWS in every build — see `ListEngine.build` and `flushSync`.
+    severity: "error",
+    title: "The renders run from inside a list row",
+    fix: "A row's callback runs while its list is being built, so the renders it runs at once — `flushSync()`, in a test — would build that list again inside its own build, and hand the rows it holds to the items of the inner one. Run them after the render instead: in the test, after the call that rendered; in the app, from a handler or `@mounted`. A row's callback reads and returns markup, and writes nothing (RMD001).",
   },
   RMD060: {
     // error: nothing renders. The component's output is a promise, so the diff is handed an object

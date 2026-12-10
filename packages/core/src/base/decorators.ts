@@ -1746,10 +1746,12 @@ export function compute<T, R>(
           computePhase.label = `${displayName(this)}.${String(context.name)}`;
         }
 
+        let threw = true;
         try {
           // Run the original getter — this is where cache.deps gets filled.
           cache.value = originalMethod.call(this);
           cache.isDirty = false;
+          threw = false;
 
           // RMD024: recomputing to the same answer, over and over, means the cache is doing
           // nothing — see computeChurn.ts for why neither RMD020 nor RMD022 can see it.
@@ -1759,6 +1761,10 @@ export function compute<T, R>(
           // reads, where an inner one would otherwise steal the outer's deps.
           trackerContainer.current = prevTracker;
           if (__DEV__) computePhase.label = prevComputePhase;
+          // A getter that threw read what it read before it threw, and whoever read it depends on that too: it
+          // runs again once one of those moves — a row whose callback threw waits for exactly that. The cache
+          // stays dirty, so the next read computes again.
+          if (threw) for (const dep of cache.deps) trackDependency(dep);
         }
 
         // Subscribe to the new dependencies synchronously, so a later write

@@ -92,6 +92,7 @@ so a component that misuses the same property on every render reports once.
 | `RMD062` | warning | A field read its model while a commit ran |
 | `RMD063` | error | A hook used after its owner was constructed |
 | `RMD065` | error | A class extends Active |
+| `RMD066` | error | The renders run from inside a list row |
 
 ### RMD052 — A component among JSX children, where an element was meant
 
@@ -227,7 +228,8 @@ Fix: `@compute` for derived values, `@watchProp` to sync from props, or write fr
 
 Two children with the same key means only one can be matched; the other is treated
 as new, so state and DOM go to the wrong node. Use a stable id from the data, not
-the array index.
+the array index. A list row callback that hands back one element for two rows — one
+kept outside the callback — gives both the same key too: build the element in the callback.
 
 Mixing keyed and non-keyed children is **not** reported — `<ul><li>Header</li>{items.map(...)}</ul>`
 is legitimate, and reconciliation handles it.
@@ -334,6 +336,20 @@ class Selection extends Active {} // ✗ throws when it is used
 props for it, so `this.props` in a subclass holds the value of its first read and nothing after. What
 a subclass would add belongs in the owner: a `@compute` for a value derived from the selection, a
 method for what a row asks.
+
+### RMD066 — The renders run from inside a list row
+
+```tsx
+row(item: Item) {
+  flushSync(); // ✗ throws: the list is being built
+  return <li key={item.id}>{item.label}</li>;
+}
+```
+
+**It THROWS**, in every build. A row's callback runs while its list is being built, so renders run from
+it at once would build the same list again inside its own build. `fireEvent` and a synchronous `act()`
+from `@ramonda/testing-library` run them too, after the event or the callback has run. Run them after the render: in a test, after the call that
+rendered; in an app, from a handler or `@mounted`.
 
 ### RMD057 — A context consumed above the provider on the same component
 

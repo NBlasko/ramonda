@@ -10,6 +10,7 @@ import {
   reparentRegions,
 } from "./DiffAndMerge";
 import { addTaskToQueue } from "./Task";
+import { rendersOnServer } from "./renderEnv";
 import { queuePostCommit } from "./commit";
 import { hydrateLevel, isSplitRemainder, type HydrationWalk } from "../hydration/hydrate";
 import { reportBlockLengthMismatch } from "../debug/hydrationMismatch";
@@ -161,6 +162,7 @@ export class ChildrenRegion {
     this.listHost = {
       reBuild: () => this.invalidate(),
       name,
+      server: rendersOnServer(owner),
     };
   }
 

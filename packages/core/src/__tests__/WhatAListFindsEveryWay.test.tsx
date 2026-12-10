@@ -499,10 +499,8 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
       "text b a a d | rows 2,1,3,4 | created 0 destroyed 0 rendered 0 | listeners 4 ids 3 scopes 4",
     "one replaced by a different entity":
       "text a n5 a d | rows 1,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 3 scopes 4",
-    // WRONG on main too, pinned as it is: a row subscribed to nothing — both copies of `a` carry its
-    // identity, and the second shadows the first's scope. In the TODO.
     "a refetch of the same data":
-      "text a b a d | rows 5,2,6,4 | created 2 destroyed 2 rendered 6 | listeners 3 ids 4 scopes 3",
+      "text a b a d | rows 1,2,3,4 | created 0 destroyed 0 rendered 4 | listeners 4 ids 4 scopes 4",
     "a page of other entities": "text n6 n7 | rows 5,6 | created 2 destroyed 4 rendered 2 | listeners 2 ids 2 scopes 2",
     emptied: "text  | rows  | created 0 destroyed 4 rendered 0 | listeners 0 ids 0 scopes 0",
     "a copy of the first added at the end":
@@ -511,19 +509,13 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
     "the first removed in place":
       "text b a d | rows 2,1,4 | created 0 destroyed 1 rendered 0 | listeners 3 ids 3 scopes 3",
     "a refetch, then the first removed":
-      "text b a d | rows 2,5,4 | created 1 destroyed 2 rendered 4 | listeners 3 ids 3 scopes 3",
-    // WRONG on main too, pinned as it is: a row subscribed to nothing — both copies of `a` carry its
-    // identity, and the second shadows the first's scope. In the TODO.
+      "text b a d | rows 2,3,4 | created 0 destroyed 1 rendered 4 | listeners 3 ids 3 scopes 3",
     "a refetch, then reversed":
-      "text d a b a | rows 4,6,2,7 | created 3 destroyed 3 rendered 7 | listeners 3 ids 4 scopes 3",
-    // WRONG on main too, pinned as it is: a row subscribed to nothing — both copies of `a` carry its
-    // identity, and the second shadows the first's scope. In the TODO.
+      "text d a b a | rows 4,3,2,1 | created 0 destroyed 0 rendered 4 | listeners 4 ids 4 scopes 4",
     "a refetch, then the first put in once more at the end":
-      "text a b a d a | rows 6,2,8,4,7 | created 4 destroyed 3 rendered 9 | listeners 4 ids 4 scopes 4",
-    // WRONG on main too, pinned as it is: a row subscribed to nothing — both copies of `a` carry its
-    // identity, and the second shadows the first's scope. In the TODO.
+      "text a b a d a | rows 1,2,3,4,5 | created 1 destroyed 0 rendered 5 | listeners 5 ids 4 scopes 5",
     "a refetch, then the third put in front":
-      "text a a b a d | rows 6,8,2,7,4 | created 4 destroyed 3 rendered 8 | listeners 4 ids 4 scopes 4",
+      "text a a b a d | rows 3,1,2,5,4 | created 1 destroyed 0 rendered 5 | listeners 5 ids 4 scopes 5",
     "a nested list changed in one row":
       "text at b a d | rows 5,2,1,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 4 scopes 4",
   },
@@ -661,18 +653,19 @@ describe("a pass that throws part-way", () => {
   test("leaves an item held twice to the maps, and on the list", () => {
     const x = make(1, "x");
     const y = make(2, "y");
-    let boom = false;
+    // Read by the row that throws: its moving runs that row again.
+    const boom = new State(false);
     const engine = new ListEngine<Item>();
     const host = { reBuild() {}, name: "Table" };
     const builder = (item: Item) => {
-      if (boom && item === y) throw new Error("boom");
+      if (boom.get() && item === y) throw new Error("boom");
       return <li>{item.title}</li>;
     };
     const ids = () => (engine as unknown as Engine).ids;
     engine.build({ each: [x, x], builder }, host, undefined);
-    boom = true;
+    boom.set(true);
     expect(() => engine.build({ each: [x, x, y], builder }, host, undefined)).toThrow("boom");
-    boom = false;
+    boom.set(false);
     const node = engine.build({ each: [x, y], builder }, host, undefined) as unknown as { vnodes: unknown[] };
     expect({ rows: node.vnodes.length, holdsX: ids().has(x), holdsY: ids().has(y) }).toEqual({
       rows: 2,
@@ -764,106 +757,10 @@ describe("a pass that throws part-way", () => {
 });
 
 /**
- * A row callback that flushes the queue can run a pass of the same list inside the one that called it. The
- * inner pass marks the rows it takes with its own number; the outer one still keeps its rows subscribed,
- * and still gives an item it holds twice two rows.
- */
-describe("a pass of the list inside another", () => {
-  // One listener is held in a field of its own; more, in a map.
-  const listening = (signal: State<number>) => {
-    const held = signal as unknown as { _listener?: unknown; _listeners?: Map<unknown, unknown> };
-    return held._listeners?.size ?? (held._listener === undefined ? 0 : 1);
-  };
-
-  test("leaves the rows the outer pass kept listening", () => {
-    const shared = new State(0);
-    const [a, b, c, d] = [make(1, "a"), make(2, "b"), make(3, "c"), make(4, "d")];
-    const engine = new ListEngine<Item>();
-    const host = { reBuild() {}, name: "Table" };
-    let inside = false;
-    const builder = (item: Item) => {
-      shared.get();
-      if (inside && item === d) {
-        inside = false;
-        engine.build({ each: [a, b, c, d], builder }, host, undefined);
-      }
-      return <li key={item.id}>{item.title}</li>;
-    };
-    engine.build({ each: [a, b, c], builder }, host, undefined);
-    inside = true;
-    engine.build({ each: [a, b, c, d], builder }, host, undefined);
-    expect(listening(shared)).toBe(4);
-  });
-
-  test("that finished does not hide that the outer one threw", () => {
-    const [a, b, c, d, x] = [make(1, "a"), make(2, "b"), make(3, "c"), make(4, "d"), make(9, "x")];
-    const engine = new ListEngine<Item>();
-    const host = { reBuild() {}, name: "Table" };
-    let inside = false;
-    const builder = (item: Item) => {
-      if (inside && item === x) {
-        inside = false;
-        engine.build({ each: [a, b, c], builder }, host, undefined);
-      }
-      if (item === d) throw new Error("boom");
-      return <li>{item.title}</li>;
-    };
-    engine.build({ each: [a, b, c], builder }, host, undefined);
-    inside = true;
-    expect(() => engine.build({ each: [a, x, c, d], builder }, host, undefined)).toThrow("boom");
-    expect((engine as unknown as { unfinished: boolean }).unfinished).toBe(true);
-  });
-
-  test("over another array leaves a row it let go to be built again", () => {
-    const [a, x, y] = [make(1, "a"), make(2, "x"), make(3, "y")];
-    const signals = new Map([a, x, y].map((item) => [item, new State(0)]));
-    const engine = new ListEngine<Item>();
-    const host = { reBuild() {}, name: "Table" };
-    let inside = false;
-    const builder = (item: Item) => {
-      (signals.get(item) as State<number>).get();
-      if (inside && item === a) {
-        inside = false;
-        engine.build({ each: [a, y], builder }, host, undefined);
-      }
-      return <li key={item.id}>{item.title}</li>;
-    };
-    const each = [a, x, y];
-    engine.build({ each, builder }, host, undefined);
-    // `a`'s row is rebuilt in a pass over the same array, and builds the list without `x` inside it.
-    inside = true;
-    (signals.get(a) as State<number>).set(1);
-    engine.build({ each, builder }, host, undefined);
-    // `x` back where it was.
-    engine.build({ each: [a, x, y], builder }, host, undefined);
-    expect(listening(signals.get(x) as State<number>)).toBe(1);
-  });
-
-  test("gives an item held twice two rows", () => {
-    const [a, b, c, x] = [make(1, "a"), make(2, "b"), make(3, "c"), make(9, "x")];
-    const engine = new ListEngine<Item>();
-    const host = { reBuild() {}, name: "Table" };
-    let inside = false;
-    const builder = (item: Item) => {
-      if (inside && item === x) {
-        inside = false;
-        engine.build({ each: [a, b, c], builder }, host, undefined);
-      }
-      return <li>{item.title}</li>;
-    };
-    engine.build({ each: [a, b, c], builder }, host, undefined);
-    inside = true;
-    engine.build({ each: [c, x, c], builder }, host, undefined);
-    const rows = (engine as unknown as { byIndex: unknown[] }).byIndex;
-    expect({ rows: rows.length, apart: rows[0] !== rows[2] }).toEqual({ rows: 3, apart: true });
-  });
-});
-
-/**
  * What the position rule is for: in a new array where one row changed, a row that did not move goes into
  * this pass's maps as it is, and last pass's maps are not read to find it. Counted as map reads, writes and
  * deletes made while the engine builds, per row, as the difference between a list of 1,000 rows and one of
- * 10: four for a row that stayed where it was, against seven for a row looked up — every row of a reversed
+ * 10: three for a row that stayed where it was, against seven for a row looked up — every row of a reversed
  * list.
  *
  * Keyed rows, as js-framework-benchmark's. A list whose rows carry no key also aligns the old array with
@@ -913,6 +810,6 @@ describe("the rows that did not move", () => {
     };
     const reversed = (items: Item[]) => [...items].reverse();
     const perRow = (edit: (items: Item[]) => Item[]) => (mapWork(1000, edit) - mapWork(10, edit)) / 990;
-    expect({ stayed: perRow(oneEdited), looked: perRow(reversed) }).toEqual({ stayed: 4, looked: 7 });
+    expect({ stayed: perRow(oneEdited), looked: perRow(reversed) }).toEqual({ stayed: 3, looked: 7 });
   });
 });

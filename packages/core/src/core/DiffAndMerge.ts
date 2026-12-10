@@ -49,7 +49,7 @@ import { seedWatchProps } from "../helpers/watchProps";
 import type { Context } from "../types/commonTypes";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, finishConstruction } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
-import { getRenderEnv } from "./renderEnv";
+import { getRenderEnv, rendersOnServer } from "./renderEnv";
 import { getServerWorkCollector } from "./serverWork";
 import {
   ListEngine,
@@ -1198,6 +1198,7 @@ export function listHostFor(owner: MaybeComponent): ListHost {
     // "Two rows rendered by …" — and every other use is a dedup key, where either reads the same.
     // The two absences take the same word on purpose: what the rows were rendered by IS a list.
     name: owner?.constructor.name || "a list",
+    server: rendersOnServer(owner),
   };
 }
 

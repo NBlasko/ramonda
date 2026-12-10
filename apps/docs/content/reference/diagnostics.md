@@ -2115,3 +2115,36 @@ class Table extends Component {
   }
 }
 ```
+
+## RMD066 — The renders run from inside a list row
+
+```tsx
+import { Component, list, state } from "@ramonda/core";
+import { flushSync } from "@ramonda/core/testing";
+
+interface Item {
+  id: number;
+  label: string;
+}
+
+class Items extends Component {
+  @state items: Item[] = [{ id: 1, label: "Milk" }];
+
+  renderItem(item: Item) {
+    flushSync();   // ✗ throws: the list is being built
+    return <li key={item.id}>{item.label}</li>;
+  }
+
+  render() {
+    return <ul>{list(this.items, this.renderItem)}</ul>;
+  }
+}
+```
+
+A row's callback runs while its list is being built. The renders run from there would build that
+same list again, inside its own build, so it throws, in every build. `fireEvent` and a synchronous `act()` from
+`@ramonda/testing-library` run them too, after the event or the callback has run.
+
+Run the renders after the render: in a test, call `flushSync()` after the call that rendered; in an
+app, the updates run on their own, and work that needs the page drawn goes in a handler or
+`@mounted`.

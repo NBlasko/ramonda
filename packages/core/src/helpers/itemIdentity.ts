@@ -1,5 +1,6 @@
 import { valueEqual } from "./valueEqual";
 import { diagnose } from "../debug/diagnostics";
+import { unwrapArray } from "../debug/mutationGuard";
 
 /**
  * The identity an item carries WITH it, so a replaced object can still be the
@@ -44,11 +45,8 @@ import { diagnose } from "../debug/diagnostics";
 /**
  * From the GLOBAL symbol registry, not a fresh symbol.
  *
- * `@ramonda/lens` writes the same marker, and it does not — and should not —
- * depend on core to do it. `Symbol.for` is what lets two packages name the same
- * thing without one importing the other, and it also survives a build that ends
- * up with two copies of core, where a fresh symbol would quietly give the same
- * row two identities.
+ * `Symbol.for` survives a build that ends up with two copies of core, where a
+ * fresh symbol would quietly give the same row two identities.
  */
 export const ITEM_ID = Symbol.for("ramonda.item");
 
@@ -56,19 +54,76 @@ interface Identified {
   [ITEM_ID]?: string;
 }
 
-/** For items that cannot be written to. Weak, so an item that goes takes its entry. */
-const frozenIds = new WeakMap<object, string>();
+interface Stores {
+  /** For items that cannot be written to. Weak, so an item that goes takes its entry. */
+  frozen: WeakMap<object, string>;
+  /**
+   * The items whose identity a list's pairing of two arrays guessed — see `carryIdentity` — rather than one
+   * given to it: by the list that showed it first, by `merge()` from the identity the app named. Weak, as
+   * `frozen`.
+   */
+  guessed: WeakSet<object>;
+}
+
+/** From the global symbol registry, as `ITEM_ID`: two copies of core in one build share one set of stores. */
+const STORES = Symbol.for("ramonda.item.stores");
+let held: Stores | undefined;
+
+/**
+ * The stores, made on first use: importing core writes nothing. Each one is filled in if missing, so a copy of
+ * core that keeps one store more than the copy that made them finds it too. In a realm whose global cannot be
+ * written — hardened, as SES does — this copy uses the stores it finds there and keeps the rest itself.
+ */
+function stores(): Stores {
+  if (held !== undefined) return held;
+  let shared: Partial<Stores> = {};
+  try {
+    shared = (globalThis as { [STORES]?: Partial<Stores> })[STORES] ??= shared;
+    shared.frozen ??= new WeakMap();
+    shared.guessed ??= new WeakSet();
+  } catch {
+    // Not written: see above.
+  }
+  held = { frozen: shared.frozen ?? new WeakMap(), guessed: shared.guessed ?? new WeakSet() };
+  return held;
+}
+
+/**
+ * The object the stores know an item by. In development an item read from a `@state` value is the state guard's
+ * proxy of it, and another list may hand over the object itself: both are one item, as in production, where
+ * there is no guard. A value whose reads throw — a revoked Proxy — is known as it is.
+ */
+function raw(item: object): object {
+  if (!__DEV__) return item;
+  try {
+    return unwrapArray(item);
+  } catch {
+    return item;
+  }
+}
+
+/** The identity given to an item, as opposed to one a pairing guessed — see `Stores`. */
+export function givenIdentityOf(item: unknown): string | undefined {
+  return item !== null && typeof item === "object" && stores().guessed.has(raw(item)) ? undefined : identityOf(item);
+}
 
 export function identityOf(item: unknown): string | undefined {
   if (item === null || typeof item !== "object") return undefined;
   // The property first: it is where all but the frozen ones keep it, and a miss
   // is the only thing that pays for the second lookup.
-  return (item as Identified)[ITEM_ID] ?? frozenIds.get(item as object);
+  let own: string | undefined;
+  try {
+    own = (item as Identified)[ITEM_ID];
+  } catch {
+    // A proxy whose reads throw — a revoked one — throws on the write too: its identity is where a frozen item's is.
+  }
+  return own ?? stores().frozen.get(raw(item as object));
 }
 
 /** Writes an identity onto an item. A primitive has nowhere to put one, and needs none. */
 export function stampIdentity(item: unknown, id: string): void {
   if (item === null || typeof item !== "object") return;
+  let written = false;
   try {
     Object.defineProperty(item, ITEM_ID, {
       value: id,
@@ -76,10 +131,45 @@ export function stampIdentity(item: unknown, id: string): void {
       configurable: true,
       writable: true,
     });
+    // Read back: a proxy whose reads throw takes the write and never gives it back — see `identityOf`.
+    written = (item as Identified)[ITEM_ID] === id;
   } catch {
-    // Frozen or sealed. Somewhere else, then — see the note at the top.
-    frozenIds.set(item as object, id);
+    // Frozen or sealed.
   }
+  // Somewhere else, then — see the note at the top.
+  if (!written) stores().frozen.set(raw(item as object), id);
+}
+
+/**
+ * Writes the identity `merge()` carries onto an item — the row's it was paired with, by the app's key or, with no
+ * key, by position: given, whatever a pairing guessed for the item before. `stampIdentity` alone writes onto items that carry none, which no pairing
+ * guessed, and pays nothing for this.
+ */
+export function giveIdentity(item: unknown, id: string): void {
+  if (item !== null && typeof item === "object") stores().guessed.delete(raw(item));
+  stampIdentity(item, id);
+}
+
+/**
+ * How many rows a value a list is given has room for, from its `length`: a count, or none for a length that is no
+ * count — negative, a fraction. A length no array can have throws, as building an array of it does: read up to
+ * it, the list would read for ever.
+ */
+export function rowCount(length: number): number {
+  if (length > 4294967295) throw new RangeError("Invalid array length");
+  return Number.isInteger(length) && length > 0 ? length : 0;
+}
+
+/**
+ * The items of a value a list is given, as an array: one that is not an array — an array-like — is read by index
+ * while the index is below its length, as the list reads it, so its length here is the count of its rows.
+ */
+function rowsOf(value: readonly unknown[]): readonly unknown[] {
+  if (Array.isArray(value)) return value;
+  rowCount(value.length);
+  const rows: unknown[] = [];
+  for (let k = 0; k < value.length; k++) rows.push(value[k]);
+  return rows;
 }
 
 /**
@@ -132,9 +222,24 @@ export function stampIdentity(item: unknown, id: string): void {
  * edited at once — a `.map` adding a cell to each — so every row rebuilt and
  * every cell inside it lost its state. Removing it changed nothing about
  * pagination, which was never carried by the anchors.
+ *
+ * Two answers, for each object of `next` paired with one of `before`. Written onto the object, if it carries
+ * none: the identity the old object carries, which every list showing it finds its row by — a guess, which an
+ * identity given to an object outranks (see `Stores`). Handed back, at its position: the id THIS list gave
+ * the row of the old object — `idAt` answers it for a position of `before` — which a list mints for an object
+ * it holds twice, or beside one carrying the same identity, and no other list knows. None for an object that
+ * carries an identity it was given, which finds its row; nor for one whose pairing names the row such an
+ * object finds.
  */
-export function carryIdentity(before: readonly unknown[], next: readonly unknown[], owner = "list"): void {
-  if (before.length === 0 || next.length === 0) return;
+export function carryIdentity(
+  before: readonly unknown[],
+  next: readonly unknown[],
+  idAt: (index: number) => string | undefined,
+  owner = "list",
+): (string | undefined)[] | undefined {
+  before = rowsOf(before);
+  next = rowsOf(next);
+  if (before.length === 0 || next.length === 0) return undefined;
 
   /** For each index in `next`, the index in `before` it was paired with. */
   const pairedTo = new Int32Array(next.length).fill(-1);
@@ -164,7 +269,7 @@ export function carryIdentity(before: readonly unknown[], next: readonly unknown
 
   // Every row accounted for by reference: nothing to carry, and the whole value
   // pass is skipped. This is the shape of a list nothing external touched.
-  if (unpaired === 0) return;
+  if (unpaired === 0) return undefined;
 
   // Anchors by VALUE, for the rows a refetch replaced. Bucketed by a cheap
   // signature so this is one linear pass rather than every-against-every.
@@ -224,7 +329,9 @@ export function carryIdentity(before: readonly unknown[], next: readonly unknown
   const common = new Set<string>();
   {
     const seen = new Map<string, number>();
-    for (const item of before) {
+    // By index, as a list reads the array: a value with a length need not be iterable.
+    for (let k = 0; k < before.length; k++) {
+      const item = before[k];
       if (item === null || typeof item !== "object") continue;
       for (const [key, value] of Object.entries(item as Record<string, unknown>)) {
         if (value !== null && typeof value === "object") continue;
@@ -265,15 +372,40 @@ export function carryIdentity(before: readonly unknown[], next: readonly unknown
   }
   pairRun(lastPairedNext + 1, next.length, lastPairedBefore + 1, before.length);
 
+  // The identities objects of `next` were given — by `merge()` from the app's own key, by the list that showed
+  // them first — each of which finds its row before any pairing does: one object given it. Two given one — a
+  // `merge()` of two copies a refetch carried one identity onto — say nothing about which is its row, and are
+  // paired as the others are.
+  let given: Set<string> | undefined;
+  let twice: Set<string> | undefined;
+  // By index, as a list reads the array: a value with a length need not be iterable.
+  for (let i = 0; i < next.length; i++) {
+    const id = givenIdentityOf(next[i]);
+    if (id === undefined) continue;
+    if (given?.has(id)) (twice ??= new Set()).add(id);
+    else (given ??= new Set()).add(id);
+  }
+  if (twice !== undefined) for (const id of twice) given!.delete(id);
+  const rows: (string | undefined)[] = new Array(next.length);
   for (let i = 0; i < next.length; i++) {
     const from = pairedTo[i];
     if (from === -1) continue;
-    const id = identityOf(before[from]);
+    const own = givenIdentityOf(next[i]);
+    if (own === undefined || twice?.has(own)) {
+      const row = idAt(from);
+      if (row === undefined || given === undefined || !given.has(row)) rows[i] = row;
+    }
     // Only an identity the engine actually minted travels. An old item that was
     // never rendered has none, and inventing one here would hand the new item an
     // id no region knows.
-    if (id !== undefined && identityOf(next[i]) === undefined) stampIdentity(next[i], id);
+    // Nor one an object of this array was given — to one object, or to two: one more would carry it.
+    const id = identityOf(before[from]);
+    if (id !== undefined && identityOf(next[i]) === undefined && !given?.has(id) && !twice?.has(id)) {
+      stampIdentity(next[i], id);
+      stores().guessed.add(raw(next[i] as object));
+    }
   }
+  return rows;
 }
 
 /**
