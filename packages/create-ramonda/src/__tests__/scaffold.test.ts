@@ -339,6 +339,20 @@ describe("the types a Vite project needs", () => {
    * on failing after the file was created, until the dev server restarted — `invalidateAll()` was
    * what made the next load succeed.
    */
+  /**
+   * A static host redirects `/x` to `/x/`, and the Router strips the slash before it matches. The
+   * server's own static lookup did not, so `/about/` skipped the baked file and rendered live on every
+   * request. The path is cut by a scan, not `\/+$`, which backtracks quadratically on a run of slashes.
+   */
+  test("the server strips a trailing slash before it looks a path up", () => {
+    const server = make("ssr", []).read("server.mjs");
+    const at = server.indexOf('const raw = url.split("?")[0];');
+    expect(at).toBeGreaterThan(-1);
+    const head = server.slice(at, at + 200);
+    expect(head).toContain('raw[end - 1] === "/"');
+    expect(server.indexOf("staticSet.has(path)")).toBeGreaterThan(at);
+  });
+
   test("the dev server recovers from a failed SSR load on the next request", () => {
     const server = make("ssr", []).read("server.mjs");
     const failed = server.slice(

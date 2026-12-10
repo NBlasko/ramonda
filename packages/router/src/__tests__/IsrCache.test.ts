@@ -37,6 +37,19 @@ describe("the three answers", () => {
     expect(await isr.serve("/hello/ada")).toBeUndefined();
   });
 
+  /**
+   * The Router strips a trailing slash before it matches, and so does `matchCompiled`. A request for
+   * `/about/` — a static host redirects to it — was not an ISR route here, so it fell through to a full
+   * render on every request, never cached (round 4 of fix/router-lock-and-shapes).
+   */
+  test("a trailing slash is the same route, and the same cached page", async () => {
+    let baked = 0;
+    const isr = createIsrCache({ plan, store: memoryStore(), render: async () => `<p>bake ${++baked}</p>` });
+    expect((await isr.serve("/about/"))?.mode).toBe("isr-cold");
+    expect((await isr.serve("/about"))?.mode).toBe("isr-hit");
+    expect(baked).toBe(1);
+  });
+
   test("cold renders inline, then hits the cache until the window passes", async () => {
     const time = clock();
     let baked = 0;

@@ -151,7 +151,7 @@ class Shapes extends Base {
     const o = {
       now: () => self.tick,
       at() {
-        return this.now();
+        return this.now() + this.now(); // reported once, for the method
       },
     };
     return { n: o.at() };
@@ -253,6 +253,15 @@ class Shapes extends Base {
         x
       </button>
     ),
+  }));
+  // Not reported — a `function` value in a handler map: called by whoever it is handed to, with that
+  // caller's `this` (round 4 of fix/router-lock-and-shapes).
+  v21 = this.use(Plain, () => ({
+    n: {
+      click: function (this: HTMLElement) {
+        this.blur();
+      },
+    },
   }));
   v19 = this.use(Plain, (self: Shapes) => {
     const o = {

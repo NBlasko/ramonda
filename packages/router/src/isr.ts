@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { matchParams } from "./match";
+import { normalizePathname } from "./urlUtils";
 import type { RoutePlan } from "./server";
 
 /**
@@ -428,7 +429,10 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
   }
 
   return {
-    async serve(path: string): Promise<IsrPage | undefined> {
+    async serve(requested: string): Promise<IsrPage | undefined> {
+      // One page for `/about` and `/about/`, as the Router and `matchCompiled` have it: matched and
+      // cached under the one path (round 4 of fix/router-lock-and-shapes).
+      const path = normalizePathname(requested);
       const ttl = ttlFor(path);
       if (ttl === undefined) return undefined;
 

@@ -178,7 +178,12 @@ function clientFile(path) {
 
 async function renderProd(req, res) {
   const url = req.url ?? "/";
-  const path = url.split("?")[0];
+  // A trailing slash is the same route, as the Router has it: a static host redirects `/x` to `/x/`.
+  // A loop, not a regex — `\/+$` backtracks quadratically on a long run of slashes.
+  const raw = url.split("?")[0];
+  let end = raw.length;
+  while (end > 1 && raw[end - 1] === "/") end--;
+  const path = raw.slice(0, end);
 
   const file = clientFile(path);
   if (file !== undefined) {

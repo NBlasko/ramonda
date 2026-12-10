@@ -248,12 +248,15 @@ export const dynamicShapeInHookProps = {
         return undefined;
       };
 
-      /** A method, an accessor, or a `function` value written in an object literal. */
+      /**
+       * A method or an accessor written in an object literal: its `this` is that object. Not a
+       * `function` value there — a handler map's `click: function () { this.blur() }` is called by
+       * whoever it is handed to, with that caller's `this` (round 4 of fix/router-lock-and-shapes).
+       */
       const isObjectMethod = (fn: ts.Node): boolean =>
-        ((ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent)) ||
-        (ts.isFunctionExpression(fn) &&
-          ts.isPropertyAssignment(chosenFrom(fn).parent) &&
-          ts.isObjectLiteralExpression(chosenFrom(fn).parent.parent));
+        (ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent);
+      /** Each method is reported once, at its first `this`. */
+      const reportedMethods = new Set<ts.Node>();
       /** An accessor refused as `accessor`: in an object written in the callback, but a getter at the top of the props. */
       const refusedAccessor = (fn: ts.Node): fn is ts.AccessorDeclaration =>
         ts.isAccessor(fn) &&
@@ -271,7 +274,13 @@ export const dynamicShapeInHookProps = {
         // this shape (round 3 of fix/router-lock-and-shapes). An accessor already refused as one is not
         // reported twice; a getter at the top of the props, allowed, is.
         const owning = node.kind === ts.SyntaxKind.ThisKeyword && !inType(node) ? ownFunctionOf(node) : undefined;
-        if (owning !== undefined && isObjectMethod(owning) && !refusedAccessor(owning)) {
+        if (
+          owning !== undefined &&
+          isObjectMethod(owning) &&
+          !refusedAccessor(owning) &&
+          !reportedMethods.has(owning)
+        ) {
+          reportedMethods.add(owning);
           // `this.x` quoted whole; a bare `this` as itself (round 1 of fix/router-lock-and-shapes).
           const access =
             (ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent)) &&
