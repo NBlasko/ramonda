@@ -1,6 +1,7 @@
 import { UNEDITED_INPUT_TYPES } from "@ramonda/dom-facts";
 import { diagnose } from "../debug/diagnostics";
 import { reportFault } from "../debug/fault";
+import { reportUncaught } from "../helpers/reportUncaught";
 import type { EnhancedHTMLNode } from "../types/vdom";
 import { writeValue } from "./Attribute";
 import { afterTheDrain, drainSync, drainingNow } from "./Task";
@@ -544,24 +545,6 @@ export function answerEdit(control: FieldControl, event: Event): void {
     if (asked !== undefined) handled = control.own("change", as(event, "change", {}, asked)) || handled;
     return handled;
   });
-}
-
-/**
- * An error reported as the platform reports an uncaught one: `reportError` where there is one — an
- * `error` event on the window, then the console unless a listener took it — and the same by hand
- * where there is not.
- */
-function reportUncaught(error: unknown): void {
-  if (typeof reportError === "function") {
-    reportError(error);
-    return;
-  }
-  const message = error instanceof Error ? error.message : String(error);
-  const unheard =
-    typeof window === "undefined" ||
-    typeof ErrorEvent === "undefined" ||
-    window.dispatchEvent(new ErrorEvent("error", { error, message, cancelable: true }));
-  if (unheard) console.error(error);
 }
 
 /**

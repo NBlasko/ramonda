@@ -2174,11 +2174,12 @@ describe("Active", () => {
       held.built = 0;
       held.table.pick = Object.defineProperty({}, "id", { get: failingRead }) as { id: number };
       flushSync();
-      // The boundary's own write renders the owner again; no source of the value moved, so no row is built.
-      expect([held.caught, held.built]).toEqual([1, 1]);
+      // Each of the four rows reads it and throws, in one pass, which throws the first error. The boundary's own
+      // write renders the owner again; no source of the value moved, so no row that threw runs again.
+      expect([held.caught, held.built]).toEqual([1, 4]);
       held.table.other = 1;
       flushSync();
-      expect([held.caught, held.built]).toEqual([1, 1]);
+      expect([held.caught, held.built]).toEqual([1, 4]);
     });
 
     test.each([

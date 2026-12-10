@@ -167,12 +167,12 @@ async function build(mode: Mode): Promise<Build> {
  *
  * Every one is deliberate, for three different reasons:
  *
- * - `RMD004` / `RMD015` / `RMD055` / `RMD056` / `RMD063` / `RMD065` — writing to props, handing `use()`
- *   a props object instead of a callback, mounting one context's Provider twice on one component,
- *   using a hook after its owner was constructed, and extending `Active`, THROW in every build rather
- *   than only in development. Read-only inputs, a reactive bag, one provider per context per
- *   component, a hook made with its owner and `Active` used as it is are rules, not warnings, so the
- *   error and its code ship.
+ * - `RMD004` / `RMD015` / `RMD055` / `RMD056` / `RMD063` / `RMD065` / `RMD066` — writing to props,
+ *   handing `use()` a props object instead of a callback, mounting one context's Provider twice on one
+ *   component, using a hook after its owner was constructed, extending `Active`, and building a list
+ *   inside its own build, THROW in every build rather than only in development. Read-only inputs, a
+ *   reactive bag, one provider per context per component, a hook made with its owner, `Active` used
+ *   as it is and one pass of a list at a time are rules, not warnings, so the error and its code ship.
  *   Dropping the code from the message would leave a developer with a thrown string and
  *   nothing to search for. The prose stays behind: each throw carries one sentence, and the
  *   fix text is in `SPECS`, which development prints beside it.
@@ -206,6 +206,7 @@ const ALLOWED_CODES: Record<string, string> = {
   RMD062: "render after its last edit",
   RMD063: "after it was constructed",
   RMD065: "extends Active",
+  RMD066: "built again while it was being built",
 };
 
 /** What must never reach a production build, with a name for the failure message. */

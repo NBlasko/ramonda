@@ -36,8 +36,12 @@ import { stateLabel } from "./stateLabels";
 
 const ARRAY_MUTATORS = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"]);
 
-/** Reads back the value behind a guard proxy; absent on everything else. */
-const RAW = Symbol("ramondaRaw");
+/**
+ * Reads back the value behind a guard proxy; absent on everything else. In the global registry: with two copies
+ * of core in one page, each reads back the value behind the other's proxy — the stores of item identity are
+ * shared by both, and know the value, not the proxy.
+ */
+const RAW = Symbol.for("ramonda.raw");
 
 /** One proxy per guarded value — see "Identity" above. */
 const guarded = new WeakMap<object, object>();

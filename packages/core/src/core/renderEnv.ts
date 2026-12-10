@@ -14,7 +14,9 @@ export type RenderEnv = "client" | "server";
  * The contract — enforced by how it is used, not by types:
  *
  * 1. Only `createComponent` reads it, and only when the component has **no
- *    parent**, i.e. a root mount.
+ *    parent**, i.e. a root mount — and `rendersOnServer`, only for a list or a
+ *    block with **no owner**, which is built only inside a root mount: with no
+ *    owner to schedule, nothing builds it again later.
  * 2. A root mount is fully synchronous: `renderToString` sets the flag, calls
  *    `mountRoot`, and restores it before its first `await`. JavaScript is
  *    single-threaded, so no other render can run inside that window.
@@ -62,4 +64,13 @@ export function setRenderEnv(env: RenderEnv): void {
  */
 export function ownerRuntime(hook: { [GLOBAL_RUNTIME]: Runtime }): ComponentRuntime {
   return hook[GLOBAL_RUNTIME].owner[COMPONENT_RUNTIME];
+}
+
+/**
+ * Whether what an owner renders — a list's rows, a block's — is a server render's: the owner's own side, never the
+ * flag above, for the reason `ownerRuntime` gives. A list with no owner is built only inside a root mount, which
+ * is the one window the flag holds for.
+ */
+export function rendersOnServer(owner: { [COMPONENT_RUNTIME]?: ComponentRuntime } | null | undefined): boolean {
+  return owner != null ? owner[COMPONENT_RUNTIME]?.env === "server" : current === "server";
 }

@@ -1,4 +1,4 @@
-import { ITEM_ID, identityOf, stampIdentity } from "../helpers/itemIdentity";
+import { ITEM_ID, giveIdentity, identityOf } from "../helpers/itemIdentity";
 
 /**
  * Keeps the previous value where the new one is equal to it, so an answer that did not change
@@ -203,7 +203,7 @@ function mergeArray(
       // destroying the component sitting on it. An unchanged row needs none of
       // this: it came back as the same object, identity and all.
       const id = identityOf(was);
-      if (id !== undefined) stampIdentity(merged[i], id);
+      if (id !== undefined) giveIdentity(merged[i], id);
     } else if (from !== i) {
       // Same object, different position: shared, but the array did move.
       allSame = false;
