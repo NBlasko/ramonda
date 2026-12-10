@@ -230,6 +230,10 @@ const stamped = (self: InTheCallback) => ({ seed: 1, at: Date.now(), later: self
 function modRun(this: { now(): number }): number {
   return this.now();
 }
+/** A tag that calls each value in its holes. */
+function callEach(_parts: TemplateStringsArray, ...fns: Array<() => number>): number {
+  return fns.reduce((sum, f) => sum + f(), 0);
+}
 const sharedBase = {
   run(this: { now(): number }): number {
     return this.now();
@@ -298,13 +302,29 @@ class InTheCallback extends Component {
     const f = o.now;
     return { seed: f(), later: self.tick };
   });
-  // NOT reported — a member only READ, in a condition: it runs nothing (round 5 of
+  // NOT reported — a member only TESTED, in a condition, `!` or `typeof`: it runs nothing (round 5 of
   // fix/router-lock-and-shapes).
   dataRead = this.use(Seeded, (self: InTheCallback) => {
     const o = { size: 2, now: () => Date.now() };
-    const label = `${o.size > 1 ? "many" : "one"}`;
-    if (o.size) void label;
+    const label = o.size ? "many" : "one";
+    if (!o.size || typeof o.size === "string") void label;
     return { seed: 1, at: o.now, later: self.tick, label };
+  });
+  // REPORTED — a member converted or handed on, where an object's `toString` or a tag may run: a
+  // template, a tagged template, `??=` (round 7 of fix/router-lock-and-shapes).
+  memberInTemplate = this.use(Seeded, (self: InTheCallback) => {
+    const o = { label: { toString: () => String(Date.now()) } };
+    return { seed: `${o.label}`.length, later: self.tick };
+  });
+  memberTagged = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    return { seed: callEach`${o.now}`, later: self.tick };
+  });
+  memberLogicalAssign = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    let f: (() => number) | undefined;
+    f ??= o.now;
+    return { seed: f(), later: self.tick };
   });
   // REPORTED — a member read, then run where no read is only a read (round 6 of
   // fix/router-lock-and-shapes): an element called, a loop, a local holding it, a nested arrow.
