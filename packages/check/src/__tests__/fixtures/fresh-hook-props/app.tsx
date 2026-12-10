@@ -258,7 +258,8 @@ class AnyUse extends Component<{ id: string; page: number }> {
   });
   // REPORTED — the sixteenth review: an alias taken through a written-out array; a nested destructure
   // of a written-out object, `self.tick` beside the part taken; an instantiation expression, which runs
-  // the getter; a getter in the props reaching a function beside it through `this`.
+  // the getter. (A getter in the props reaching a function beside it through `this` is refused by
+  // `dynamic-shape-in-hook-props` now.)
   u17 = this.use(Plain, (self: AnyUse) => {
     const [s] = [self];
     return { conf: ["todo", s.props.id], n: s.tick };
@@ -270,13 +271,6 @@ class AnyUse extends Component<{ id: string; page: number }> {
     return { conf: ["todo", id], n: 0 };
   });
   u19 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: 0, f: self.maker<number> }));
-  u20 = this.use(Plain, (self: AnyUse) => ({
-    conf: { dense: true },
-    run: () => self.tick,
-    get n() {
-      return this.run();
-    },
-  }));
   // REPORTED — the seventeenth review: a name taken beside the value through a literal written there; a
   // read beside a spread in a literal written there; `this` in a class's member name or `extends`, which
   // run where the class is built.
@@ -419,16 +413,6 @@ class AnyUse extends Component<{ id: string; page: number }> {
     const walk = (n: number): number => (n > 0 ? walk(n - 1) + self.tick : 0);
     return { conf: { dense: true }, n: 0, walk };
   });
-  // Not reported — the twenty-first review: a name taken off a getter in a literal written there, the
-  // value made of it.
-  v15 = this.use(Plain, (self: AnyUse) => {
-    const { id } = {
-      get id() {
-        return self.props.id;
-      },
-    };
-    return { conf: ["todo", id], n: 0 };
-  });
   // Not reported — the twenty-second review: a key held by a `const`, in a literal written there; a
   // function named only in a type, which does not run it.
   v16 = this.use(Plain, (self: AnyUse) => {
@@ -510,26 +494,6 @@ class AnyUse extends Component<{ id: string; page: number }> {
       return o;
     };
     return { conf: mk(), n: 0 };
-  });
-  // Not reported — round 7: a getter nested below the top of the props, and one in a local nobody
-  // reads: core never runs either, so the callback never reads `tick`.
-  v32 = this.use(Plain, (self) => ({
-    conf: { dense: true },
-    n: 0,
-    deep: {
-      get x() {
-        return self.tick;
-      },
-    },
-  }));
-  v33 = this.use(Plain, (self) => {
-    const o = {
-      get x() {
-        return self.tick;
-      },
-    };
-    void o;
-    return { conf: { dense: true }, n: 0 };
   });
   v25 = this.use(Plain, (self: AnyUse) => {
     const { [self.tick > 0 ? "id" : "id"]: id = "" } = self.props;

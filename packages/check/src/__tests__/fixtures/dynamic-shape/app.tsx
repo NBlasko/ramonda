@@ -120,6 +120,49 @@ class Shapes extends Base {
   // REPORTED — the twenty-eighth review: a static member of that name does not hide the base's method.
   static shared(): void {}
   n5 = this.use(Plain, this.shared);
+  // REPORTED — a getter or setter in an object written in the callback, but at the top of the props;
+  // and `this` in a function written there: a method, a `function` reached by shorthand (both cut out
+  // of the run model, after review rounds on fix/hook-props-followups found faults in nothing else).
+  o1 = this.use(Plain, (self: Shapes) => {
+    const o = {
+      get v() {
+        return self.tick;
+      },
+    };
+    return { n: o.v };
+  });
+  o2 = this.use(Plain, (self: Shapes) => ({
+    n: {
+      get v() {
+        return self.tick;
+      },
+    },
+  }));
+  o3 = this.use(Plain, (self: Shapes) => {
+    const o = {
+      set v(_x: number) {
+        void self.tick;
+      },
+    };
+    o.v = 1;
+    return { n: 0 };
+  });
+  o4 = this.use(Plain, (self: Shapes) => {
+    const o = {
+      now: () => self.tick,
+      at() {
+        return this.now();
+      },
+    };
+    return { n: o.at() };
+  });
+  o5 = this.use(Plain, (self: Shapes) => {
+    function run(this: { now(): number }) {
+      return this.now();
+    }
+    const o = { now: () => self.tick, run };
+    return { n: o.run() };
+  });
 
   // Not reported: a destructure of the owner names what it takes; a member read off it; a key read by
   // `self[k]`; a computed key in a destructure of something else, a table indexed by a prop included;
@@ -182,6 +225,21 @@ class Shapes extends Base {
   v7 = this.use(Plain, (self: Shapes) => {
     const t: typeof self.tick = 0;
     return { n: t };
+  });
+  // Not reported — a getter at the top of the props (core reads it inside `use()`, and every rule counts
+  // it as run); a method in a local object that does not use `this`.
+  v18 = this.use(Plain, (self: Shapes) => ({
+    get n() {
+      return self.tick;
+    },
+  }));
+  v19 = this.use(Plain, (self: Shapes) => {
+    const o = {
+      at() {
+        return self.tick;
+      },
+    };
+    return { n: o.at() };
   });
 
   render() {

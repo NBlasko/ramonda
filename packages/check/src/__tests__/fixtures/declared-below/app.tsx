@@ -36,44 +36,8 @@ class Reported extends Base {
       return self.limit;
     },
   }));
-  // An accessor of a local object runs by its own key: a setter written to, a getter read, and a getter
-  // under a spread, which reads every key (round 4 of fix/hook-props-followups).
-  k = this.use(Uses, (self: Reported) => {
-    const o = {
-      set x(_v: number) {
-        void self.limit;
-      },
-    };
-    o.x = 1;
-    return { on: 1 };
-  });
-  l = this.use(Uses, (self: Reported) => {
-    const o = {
-      get v() {
-        return self.limit;
-      },
-    };
-    return { on: o.v };
-  });
-  m = this.use(Uses, (self: Reported) => {
-    const o = {
-      get v() {
-        return self.limit;
-      },
-    };
-    return { on: { ...o } };
-  });
-  // An object put in another local keeps its key: `w.o.v = 1` writes the setter (round 5).
-  n = this.use(Uses, (self: Reported) => {
-    const o = {
-      set v(_x: number) {
-        void self.limit;
-      },
-    };
-    const w = { o };
-    w.o.v = 1;
-    return { on: 1 };
-  });
+  // (A getter or setter in an object written in the callback, and `this` in a function written
+  // there, are refused by `dynamic-shape-in-hook-props` now; their cases are in its fixture.)
   // A function held in a local object and called runs at once (TODO item 5).
   i = this.use(Uses, (self: Reported) => {
     const o = { run: () => self.limit };
@@ -121,9 +85,7 @@ class Silent extends Base {
     return { on: o.run };
   });
   m = this.use(Uses, (self: Silent) => Object.freeze({ on: () => self.late }));
-  // Round 4: a frozen local whose member is handed over; a member beside one that is called; a getter
-  // nested in the bag, which core never reads; a function beside a getter that does not use `this`; a
-  // setter nothing writes; and a bag returned through `let`.
+  // Round 4: a frozen local whose member is handed over; a member beside one that is called.
   o = this.use(Uses, (self: Silent) => {
     const o = Object.freeze({ run: () => self.late });
     return { on: o.run };
@@ -132,31 +94,6 @@ class Silent extends Base {
     const o = { run: () => self.late, id: () => 1 };
     void o.id();
     return { on: o.run };
-  });
-  q = this.use(Uses, (self: Silent) => ({
-    on: {
-      get v() {
-        return self.late;
-      },
-    },
-  }));
-  r = this.use(
-    Uses,
-    (self: Silent) =>
-      ({
-        on: () => self.late,
-        get n() {
-          return 1;
-        },
-      }) as { on: unknown },
-  );
-  s = this.use(Uses, (self: Silent) => {
-    const o = {
-      set x(_v: number) {
-        void self.late;
-      },
-    };
-    return { on: o };
   });
   // A `function` callback's `this` is not the owner: undefined, and moving `late` fixes nothing
   // (twenty-ninth review; `dynamic-shape-in-hook-props` refuses it).

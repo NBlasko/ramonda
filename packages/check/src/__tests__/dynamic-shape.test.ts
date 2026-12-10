@@ -16,7 +16,7 @@ const silentFrom = fixture.findIndex((line) => line.trimStart().startsWith("v1 =
  * are refused, and the set the readers follow stays closed.
  */
 describe("a dynamic shape in a hook's props", () => {
-  test("the owner anywhere but a member read or a destructure, arguments, super, a computed owner key and a class are refused", () => {
+  test("the owner anywhere but a member read or a destructure, arguments, super, a computed owner key, a class, a nested accessor and an object's this are refused", () => {
     const found = run().findings["dynamic-shape-in-hook-props"];
     expect(found.map((one) => `${one.shape} ${one.written}`)).toEqual([
       "arguments arguments[0]",
@@ -50,6 +50,13 @@ describe("a dynamic shape in a hook's props", () => {
       "value labelOf(self)",
       // The twenty-eighth review: a static member of that name does not hide the base's method.
       "value labelOf(self)",
+      // Cut out of the run model: an accessor in an object written in the callback, but at the top of
+      // the props; `this` in a function written there.
+      "accessor v",
+      "accessor v",
+      "accessor v",
+      "object this this.now",
+      "object this this.now",
     ]);
   });
 
@@ -57,6 +64,6 @@ describe("a dynamic shape in a hook's props", () => {
     const found = run().findings["dynamic-shape-in-hook-props"];
     expect(silentFrom).toBeGreaterThan(1);
     expect(found.filter((one) => one.line >= silentFrom)).toEqual([]);
-    expect(found).toHaveLength(24);
+    expect(found).toHaveLength(29);
   });
 });
