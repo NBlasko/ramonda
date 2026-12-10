@@ -293,6 +293,24 @@ class InTheCallback extends Component {
     o.at += 1;
     return { seed: 1, later: self.tick };
   });
+  // REPORTED — round 6: a getter using `this` in a local spread into the props; a shorthand member
+  // holding a `function` that uses `this`.
+  spreadThis = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      base: 1,
+      get at() {
+        return this.base + Date.now();
+      },
+    };
+    return { seed: 1, ...o, later: self.tick };
+  });
+  shorthandThis = this.use(Seeded, (self: InTheCallback) => {
+    function run(this: { now(): number }) {
+      return this.now();
+    }
+    const o = { now: () => Date.now(), run };
+    return { seed: o.run(), later: self.tick };
+  });
   // NOT reported — round 5: an object put in another local, and that local's member read, not the
   // getter's own key.
   nestedUnread = this.use(Seeded, (self: InTheCallback) => {

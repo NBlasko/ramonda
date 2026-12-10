@@ -346,28 +346,11 @@ class AnyUse extends Component<{ id: string; page: number }> {
   // REPORTED — the twenty-eighth review: a method handed as `this.build` reads the owner through
   // `this`, which core binds.
   u40 = this.use(Plain, this.withThis);
-  // REPORTED — round 2 of fix/hook-props-followups: a side read in a called local function is not
-  // what the value is made of; only what it returns is.
-  u41 = this.use(Plain, (self) => {
-    function mk() {
-      void self.tick;
-      return { dense: true };
-    }
-    return { conf: mk(), n: 0 };
-  });
-  // REPORTED — round 3: the same helper held by a `const` answers the same.
   // REPORTED — round 4: a bag returned through a `let` is the bag.
   u43 = this.use(Plain, (self) => {
     // biome-ignore lint/style/useConst: the shape under test
     let p = { conf: { dense: true }, n: self.tick };
     return p;
-  });
-  u42 = this.use(Plain, (self) => {
-    const mk = () => {
-      void self.tick;
-      return { dense: true };
-    };
-    return { conf: mk(), n: 0 };
   });
   withThis() {
     return { conf: { dense: true }, n: this.tick };
@@ -482,8 +465,7 @@ class AnyUse extends Component<{ id: string; page: number }> {
   v23 = this.use(Plain, (self) => ({ conf: self.tick > 0 ? { dense: true } : { dense: false }, n: 0 }));
   v24 = this.use(Plain, (self) => ({ conf: self.tick > 0 && { dense: true }, n: 0 }));
   // Not reported — round 5: an `if` choosing a helper's return is part of the value; and a `let`
-  // helper given another function before the call is all its functions. (A boundary, on main too: the
-  // condition around such a write is not part of the value.)
+  // helper given another function before the call is all its functions.
   v26 = this.use(Plain, (self) => {
     const mk = () => {
       if (self.tick > 0) return { dense: true };
@@ -494,6 +476,39 @@ class AnyUse extends Component<{ id: string; page: number }> {
   v27 = this.use(Plain, (self) => {
     let mk = () => ({ dense: true });
     mk = () => ({ dense: self.tick > 0 });
+    return { conf: mk(), n: 0 };
+  });
+  // Not reported — a called helper is made of its whole body, a side read included, `function` or
+  // `const` alike; and what shapes a returned local — a `let` set under an `if`, an `Object.assign`
+  // (round 6 of fix/hook-props-followups: taking only the return was undone).
+  v28 = this.use(Plain, (self) => {
+    function mk() {
+      void self.tick;
+      return { dense: true };
+    }
+    return { conf: mk(), n: 0 };
+  });
+  v29 = this.use(Plain, (self) => {
+    const mk = () => {
+      void self.tick;
+      return { dense: true };
+    };
+    return { conf: mk(), n: 0 };
+  });
+  v30 = this.use(Plain, (self) => {
+    const mk = () => {
+      let dense = false;
+      if (self.tick > 0) dense = true;
+      return { dense };
+    };
+    return { conf: mk(), n: 0 };
+  });
+  v31 = this.use(Plain, (self) => {
+    const mk = () => {
+      const o = {};
+      Object.assign(o, { dense: self.tick > 0 });
+      return o;
+    };
     return { conf: mk(), n: 0 };
   });
   v25 = this.use(Plain, (self: AnyUse) => {

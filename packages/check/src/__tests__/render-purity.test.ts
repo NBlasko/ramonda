@@ -102,6 +102,9 @@ describe("a clock or a random number reached from a render", () => {
       "Date.now() via the props callback of thisReach",
       "Date.now() via the props callback of returnedTwice",
       "Date.now() via the props callback of compound",
+      // Round 6: a `this` getter spread; a shorthand `function` using `this`.
+      "Date.now() via the props callback of spreadThis",
+      "Date.now() via the props callback of shorthandThis",
       // A getter in the props runs inside `use()` and is kept (round 3, measured).
       "Date.now() via the props callback of getter",
     ]);
@@ -148,7 +151,7 @@ describe("a clock or a random number reached from a render", () => {
    * DOES rather than where it came from.
    */
   test("parsing a timestamp and a deterministic import are not reported", () => {
-    expect(run().findings["clock-read-while-rendering"]).toHaveLength(20);
+    expect(run().findings["clock-read-while-rendering"]).toHaveLength(22);
   });
 });
 
