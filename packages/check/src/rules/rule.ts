@@ -598,6 +598,11 @@ export interface Resolver {
    */
   isDefaultLibrary(file: ts.SourceFile): boolean;
   /**
+   * Every class in this program's own source that extends this one, at any depth — what an instance of
+   * it may really be. Built once per program. A dependency's classes are not read.
+   */
+  subclassesOf(cls: ts.ClassLikeDeclaration): readonly ts.ClassLikeDeclaration[];
+  /**
    * Whether this member access reaches the browser's form reset, read off the receiver's TYPE:
    * `reset` — it takes `reset` from a form (`form.reset`, `form["reset"]`, `form[RESET]`,
    * `const { reset } = form`); `maybe` — `reset` on a value whose type cannot be read, or a key that

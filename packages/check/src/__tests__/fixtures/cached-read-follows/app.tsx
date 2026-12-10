@@ -261,6 +261,25 @@ class Cart extends Component {
   /* REPORTED — the field, through a callback declared as a constant elsewhere. */
   namedConst = this.use(Takes, buildProps);
   namedLet = this.use(Takes, letProps);
+  /* REPORTED — one run model (TODO item 5): a function held in a local object and called runs. */
+  /* REPORTED — a getter in the bag runs inside `use()`, and its value is kept (round 3, measured). */
+  getterRead = this.use(Takes, (self: Cart) => ({
+    get value() {
+      return self.rate;
+    },
+  }));
+  /* NOT reported — a getter nested in the bag: core reads only the top level (round 4). */
+  nestedGetter = this.use(Takes, (self: Cart) => ({
+    value: {
+      get v() {
+        return self.rate;
+      },
+    },
+  }));
+  heldAndCalled = this.use(Takes, (self: Cart) => {
+    const o = { read: () => self.rate };
+    return { value: o.read() };
+  });
   /* NOT reported — the thirty-first review: `this` in a `function` callback is undefined, not the owner;
      `dynamic-shape-in-hook-props` refuses it, and `@state` would fix nothing. */
   // biome-ignore lint/complexity/useArrowFunction: the shape under test

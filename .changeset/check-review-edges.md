@@ -15,8 +15,6 @@ That question has no static answer. Methods, getters, helpers, aliases and `awai
 - `this` inside a `function` or class of its own, except where the object or class is built: a method's or member's computed name, a class's `extends`, and a decorator, on the class, a member or a method;
 - the owner named in a type, as in `typeof self.load`. An instantiation expression, `self.make<number>`, runs and counts.
 
-**A known boundary:** a method or plain field handed over as it is is judged on the class that writes the `use` and its bases. A subclass that redeclares it as a `@state` or a `@compute` is not seen.
-
 **Newly reported:** a callback that uses a plain field any other way, as in `n: self.plain + 1`, and one that uses a value read off the owner both in the value and beside it, as in `const id = self.props.id` with `conf: ["todo", id]` and `n: id.length`. Neither reads a signal the value does not, so this callback does not really run again. The fix is the same as for a real read: `@StableProps`, `stableProps` where the context is created, or the literal outside the callback. Also newly reported: `onPick: self.pick.bind(self)` in `function-built-in-hook-props` — hand `self.pick` over, as its advice says; and a use inside a method of a class written in the callback, which counts as if it ran, since `new K().m()` may run it. `clock-read-while-rendering` counts uses the same way for a clock read in the callback; its fix stays: read the clock in `@created`.
 
 **Also:**
