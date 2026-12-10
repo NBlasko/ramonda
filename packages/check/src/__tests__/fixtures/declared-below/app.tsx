@@ -63,6 +63,17 @@ class Reported extends Base {
     };
     return { on: { ...o } };
   });
+  // An object put in another local keeps its key: `w.o.v = 1` writes the setter (round 5).
+  n = this.use(Uses, (self: Reported) => {
+    const o = {
+      set v(_x: number) {
+        void self.limit;
+      },
+    };
+    const w = { o };
+    w.o.v = 1;
+    return { on: 1 };
+  });
   // A function held in a local object and called runs at once (TODO item 5).
   i = this.use(Uses, (self: Reported) => {
     const o = { run: () => self.limit };

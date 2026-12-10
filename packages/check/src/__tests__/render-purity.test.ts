@@ -98,6 +98,10 @@ describe("a clock or a random number reached from a render", () => {
       "Date.now() via the props callback of sharedOnce",
       // One run model (TODO item 5): held in a local object and called.
       "Date.now() via the props callback of heldAndCalled",
+      // Round 5: `this` from a member that runs; a getter returned through a local; a compound write.
+      "Date.now() via the props callback of thisReach",
+      "Date.now() via the props callback of returnedTwice",
+      "Date.now() via the props callback of compound",
       // A getter in the props runs inside `use()` and is kept (round 3, measured).
       "Date.now() via the props callback of getter",
     ]);
@@ -144,7 +148,7 @@ describe("a clock or a random number reached from a render", () => {
    * DOES rather than where it came from.
    */
   test("parsing a timestamp and a deterministic import are not reported", () => {
-    expect(run().findings["clock-read-while-rendering"]).toHaveLength(17);
+    expect(run().findings["clock-read-while-rendering"]).toHaveLength(20);
   });
 });
 

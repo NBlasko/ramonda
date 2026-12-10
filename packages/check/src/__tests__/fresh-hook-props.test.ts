@@ -115,6 +115,7 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- self.mode",
       "Plain.conf:object <- self.mode",
       "Plain.conf:object <- self.mode",
+      "Plain.conf:object <- self.mode",
     ]);
   });
 
@@ -133,7 +134,7 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     const found = run().findings["fresh-object-in-hook-props"];
     const lines = found.map((issue) => issue.line);
     // `f`, a plain field handed over as it is (`g`, `o`), the keys made of what they read (`r`, `t`,
-    // `u`, `v`), the function handed over (`s2`), and `v1` to `v25` in `AnyUse`.
+    // `u`, `v`), the function handed over (`s2`), and `v1` to `v27` in `AnyUse`.
     for (const silent of [
       "f = ",
       "g = ",
@@ -168,11 +169,13 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "v23 = ",
       "v24 = ",
       "v25 = ",
+      "v26 = ",
+      "v27 = ",
     ]) {
       expect(lines).not.toContain(lineOf(silent));
     }
-    // Fifty-eight of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(58);
+    // Fifty-nine of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(59);
   });
 
   /**

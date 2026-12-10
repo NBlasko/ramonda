@@ -32,6 +32,7 @@ describe("a props callback reading a field declared below it", () => {
       "k<-limit",
       "l<-limit",
       "m<-limit",
+      "n<-limit",
       "i<-limit",
     ]);
   });

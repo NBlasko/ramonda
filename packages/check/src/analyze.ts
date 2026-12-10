@@ -5047,14 +5047,7 @@ function directSubclasses(
           ?.expression;
         // The base is a class, or a `const` holding a class expression (round 3 of
         // fix/hook-props-followups). A mixin — `extends withX(Base)` — is not followed: a boundary.
-        const declared =
-          base === undefined
-            ? undefined
-            : resolve(stripParens(base))
-                ?.declarations?.map((one) =>
-                  ts.isVariableDeclaration(one) && one.initializer !== undefined ? stripParens(one.initializer) : one,
-                )
-                .find((one): one is ts.ClassLikeDeclaration => ts.isClassLike(one));
+        const declared = base === undefined ? undefined : classBehind(base, resolve);
         if (declared !== undefined) map.set(declared, [...(map.get(declared) ?? []), node]);
       }
       ts.forEachChild(node, look);
@@ -5067,4 +5060,24 @@ function stripParens(node: ts.Expression): ts.Expression {
   let at = node;
   while (ts.isParenthesizedExpression(at) || ts.isAsExpression(at) || ts.isSatisfiesExpression(at)) at = at.expression;
   return at;
+}
+
+/** The class a base expression names: through casts, and through `const`s holding one, an alias too. */
+function classBehind(
+  expression: ts.Expression,
+  resolve: (id: ts.Node) => ts.Symbol | undefined,
+): ts.ClassLikeDeclaration | undefined {
+  let at = stripParens(expression);
+  for (let hops = 0; hops < 20; hops++) {
+    if (ts.isClassLike(at)) return at;
+    const declarations = resolve(at)?.declarations ?? [];
+    const declared = declarations.find((one): one is ts.ClassLikeDeclaration => ts.isClassLike(one));
+    if (declared !== undefined) return declared;
+    const held = declarations.find(
+      (one): one is ts.VariableDeclaration => ts.isVariableDeclaration(one) && one.initializer !== undefined,
+    );
+    if (held?.initializer === undefined) return undefined;
+    at = stripParens(held.initializer);
+  }
+  return undefined;
 }

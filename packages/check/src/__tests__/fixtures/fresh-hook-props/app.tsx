@@ -481,6 +481,21 @@ class AnyUse extends Component<{ id: string; page: number }> {
   // computed key the value is taken by, under a default too.
   v23 = this.use(Plain, (self) => ({ conf: self.tick > 0 ? { dense: true } : { dense: false }, n: 0 }));
   v24 = this.use(Plain, (self) => ({ conf: self.tick > 0 && { dense: true }, n: 0 }));
+  // Not reported — round 5: an `if` choosing a helper's return is part of the value; and a `let`
+  // helper given another function before the call is all its functions. (A boundary, on main too: the
+  // condition around such a write is not part of the value.)
+  v26 = this.use(Plain, (self) => {
+    const mk = () => {
+      if (self.tick > 0) return { dense: true };
+      return { dense: false };
+    };
+    return { conf: mk(), n: 0 };
+  });
+  v27 = this.use(Plain, (self) => {
+    let mk = () => ({ dense: true });
+    mk = () => ({ dense: self.tick > 0 });
+    return { conf: mk(), n: 0 };
+  });
   v25 = this.use(Plain, (self: AnyUse) => {
     const { [self.tick > 0 ? "id" : "id"]: id = "" } = self.props;
     return { conf: ["todo", id], n: 0 };
@@ -597,3 +612,14 @@ class Casting extends (Cast as typeof Cast) {
   @state override mode = "b";
 }
 void Casting;
+
+/** A subclass naming its base through a `const` alias of a class (round 5). */
+class Aliased extends Component {
+  mode = "a";
+  z = this.use(Plain, (self: Aliased) => ({ conf: { dense: true }, n: 0, mode: self.mode }));
+}
+const Alias = Aliased as typeof Aliased;
+class Aliasing extends Alias {
+  @state override mode = "b";
+}
+void Aliasing;

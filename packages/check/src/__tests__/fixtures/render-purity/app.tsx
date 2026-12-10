@@ -261,6 +261,50 @@ class InTheCallback extends Component {
     const o = { now: () => Date.now() };
     return { seed: 1, at: o.now, later: self.tick };
   });
+  // REPORTED — round 5: a member reached through `this` from one that runs; a getter at the top of a
+  // bag returned through a local used twice; a getter under a compound write.
+  thisReach = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      now: () => Date.now(),
+      at() {
+        return this.now();
+      },
+    };
+    return { seed: 1, at: o.at(), later: self.tick };
+  });
+  returnedTwice = this.use(Seeded, (self: InTheCallback) => {
+    const bag = {
+      seed: 1,
+      get at() {
+        return Date.now();
+      },
+      later: self.tick,
+    };
+    void bag.seed;
+    return bag;
+  });
+  compound = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      get at() {
+        return Date.now();
+      },
+      set at(_x: number) {},
+    };
+    o.at += 1;
+    return { seed: 1, later: self.tick };
+  });
+  // NOT reported — round 5: an object put in another local, and that local's member read, not the
+  // getter's own key.
+  nestedUnread = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      get at() {
+        return Date.now();
+      },
+    };
+    const w = { o };
+    void w.o;
+    return { seed: 1, later: self.tick };
+  });
   // NOT reported — round 4: a member handed over beside another that is called.
   besideCalled = this.use(Seeded, (self: InTheCallback) => {
     const o = { now: () => Date.now(), id: () => 1 };
