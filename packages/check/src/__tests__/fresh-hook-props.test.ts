@@ -98,6 +98,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:array <- self.tick",
       // The twenty-eighth review: a method handed as `this.build`, `this` bound by core.
       "Plain.conf:object <- this.tick",
+      // Round 2 of fix/hook-props-followups: a side read in a called local function.
+      "Plain.conf:object <- self.tick",
       // The cost, accepted: a method of a class written in the callback (twenty-first review).
       "Plain.conf:object <- self.tick",
       // The cost, accepted: a value read off the owner used again beside the value.
@@ -164,8 +166,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     ]) {
       expect(lines).not.toContain(lineOf(silent));
     }
-    // Fifty-three of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(53);
+    // Fifty-four of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(54);
   });
 
   /**

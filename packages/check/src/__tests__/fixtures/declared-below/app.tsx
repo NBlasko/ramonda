@@ -63,17 +63,28 @@ class Silent extends Base {
   // before this class's fields, and the other is `undefined` wherever it is declared.
   e = this.use(Uses, (self: Silent) => ({ on: self.props }));
   f = this.use(Uses, (self: Silent) => ({ on: self.typedOnly }));
-  // A `function` callback's `this` is not the owner: undefined, and moving `late` fixes nothing
-  // (twenty-ninth review; `dynamic-shape-in-hook-props` refuses it).
-  // biome-ignore lint/complexity/useArrowFunction: the shape under test
-  // Handed to the hook, not run: a bag returned through a `let`, and one passed through `Object.freeze`
-  // (round 1 of fix/hook-props-followups).
-  h = this.use(Uses, (self: Silent) => {
+  // Handed to the hook, not run: a bag returned through a `let`, one passed through `Object.freeze`
+  // (round 1 of fix/hook-props-followups); a member of a local object handed over, a frozen bag
+  // returned, and a getter, which runs when the hook reads it (round 2).
+  j = this.use(Uses, (self: Silent) => {
     // biome-ignore lint/style/useConst: the shape under test
     let p = { on: () => self.late };
     return p;
   });
-  i = this.use(Uses, (self: Silent) => ({ on: Object.freeze({ run: () => self.late }) }));
+  k = this.use(Uses, (self: Silent) => ({ on: Object.freeze({ run: () => self.late }) }));
+  l = this.use(Uses, (self: Silent) => {
+    const o = { run: () => self.late };
+    return { on: o.run };
+  });
+  m = this.use(Uses, (self: Silent) => Object.freeze({ on: () => self.late }));
+  n = this.use(Uses, (self: Silent) => ({
+    get on() {
+      return self.late;
+    },
+  }));
+  // A `function` callback's `this` is not the owner: undefined, and moving `late` fixes nothing
+  // (twenty-ninth review; `dynamic-shape-in-hook-props` refuses it).
+  // biome-ignore lint/complexity/useArrowFunction: the shape under test
   g = this.use(Uses, function (this: Silent) {
     return { on: this.late };
   });

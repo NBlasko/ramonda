@@ -1,4 +1,4 @@
-import { Component, Hook, StableProps, bootstrap, compute, createContext, state } from "@ramonda/core";
+import { Component, Hook, StableProps, bootstrap, compute, createContext, persist, state } from "@ramonda/core";
 
 import { InstalledBase } from "./base";
 import { InstalledHook } from "./installed";
@@ -346,6 +346,15 @@ class AnyUse extends Component<{ id: string; page: number }> {
   // REPORTED — the twenty-eighth review: a method handed as `this.build` reads the owner through
   // `this`, which core binds.
   u40 = this.use(Plain, this.withThis);
+  // REPORTED — round 2 of fix/hook-props-followups: a side read in a called local function is not
+  // what the value is made of; only what it returns is.
+  u41 = this.use(Plain, (self) => {
+    function mk() {
+      void self.tick;
+      return { dense: true };
+    }
+    return { conf: mk(), n: 0 };
+  });
   withThis() {
     return { conf: { dense: true }, n: this.tick };
   }
@@ -542,3 +551,14 @@ class Narrowing extends Narrowed {
   declare mode: "a";
 }
 void Narrowing;
+
+/** `@persist` alone defines nothing: a subclass's `@persist` redeclaration is still a plain field. */
+class Kept extends Component {
+  mode = "a";
+  // Not reported — round 2 of fix/hook-props-followups.
+  z = this.use(Plain, (self: Kept) => ({ conf: { dense: true }, n: 0, mode: self.mode }));
+}
+class Keeping extends Kept {
+  @persist override mode = "b";
+}
+void Keeping;

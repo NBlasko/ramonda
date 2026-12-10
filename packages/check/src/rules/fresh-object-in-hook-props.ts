@@ -289,8 +289,16 @@ export function reactiveReadIn(
     // makes reading it read a signal on its instances (TODO item 7, the twenty-fifth review's boundary).
     // Only a decorator or an `accessor` makes it one: a `declare` emits nothing, and a bare
     // redeclaration is a plain field (round 1 of fix/hook-props-followups).
+    // Core's `@state` or `@compute`, or a decorator of the app's own, which may make one; not core's
+    // others — `@persist` alone defines nothing (round 2 of fix/hook-props-followups).
     const signal = (member: ts.ClassElement): boolean =>
-      (ts.canHaveDecorators(member) && (ts.getDecorators(member)?.length ?? 0) > 0) ||
+      (ts.canHaveDecorators(member) &&
+        (ts.getDecorators(member) ?? []).some((decorator) => {
+          const named = resolve.coreName(
+            ts.isCallExpression(decorator.expression) ? decorator.expression.expression : decorator.expression,
+          );
+          return named === undefined || named === "state" || named === "compute";
+        })) ||
       (ts.canHaveModifiers(member) &&
         (ts.getModifiers(member)?.some((m) => m.kind === ts.SyntaxKind.AccessorKeyword) ?? false));
     return resolve
@@ -481,7 +489,15 @@ function madeOfValue(written: ts.Node, callback: ts.Node, resolve: RuleContext["
             !followed.has(fn)
           ) {
             followed.add(fn);
-            add(fn.body);
+            // What it returns, not every read in its body: a side read does not make the value
+            // (round 2 of fix/hook-props-followups).
+            if (!ts.isBlock(fn.body)) add(fn.body);
+            else
+              (function returns(at: ts.Node): void {
+                if (ts.isFunctionLike(at)) return;
+                if (ts.isReturnStatement(at) && at.expression !== undefined) add(at.expression);
+                ts.forEachChild(at, returns);
+              })(fn.body);
           }
         }
         // A default is what the binding is when the source has none — in the parameter's
@@ -516,11 +532,19 @@ export interface RunModel {
   codeRuns(node: ts.Node): boolean;
 }
 
-const runModels = new WeakMap<RuleContext["resolve"], WeakMap<ts.Node, RunModel>>();
+const runModels: WeakMap<RuleContext["resolve"], WeakMap<ts.Node, RunModel>>[] = [];
 
-export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"]): RunModel {
-  let perProgram = runModels.get(resolve);
-  if (perProgram === undefined) runModels.set(resolve, (perProgram = new WeakMap()));
+/**
+ * `whenRead`: whether a getter written in the bag — and what it reaches — counts as running. It runs
+ * each time the hook reads the props: a new object it builds is rebuilt (`fresh-object-in-hook-props`
+ * asks with `true`), but a clock or a field it reads is read then, not while the callback runs, and is
+ * never kept in the props (the clock, field-read-before and cached-read walks ask with `false`; round 2
+ * of fix/hook-props-followups).
+ */
+export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"], whenRead = true): RunModel {
+  const byMode = (runModels[whenRead ? 1 : 0] ??= new WeakMap());
+  let perProgram = byMode.get(resolve);
+  if (perProgram === undefined) byMode.set(resolve, (perProgram = new WeakMap()));
   const kept = perProgram.get(body);
   if (kept !== undefined) return kept;
 
@@ -551,9 +575,9 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
       cut = true;
       return false;
     }
-    if (ts.isGetAccessorDeclaration(fn) && ts.isObjectLiteralExpression(fn.parent)) {
-      deciding.set(fn, true);
-      return true;
+    if (ts.isAccessor(fn) && ts.isObjectLiteralExpression(fn.parent)) {
+      deciding.set(fn, whenRead && ts.isGetAccessorDeclaration(fn));
+      return whenRead && ts.isGetAccessorDeclaration(fn);
     }
     pending.add(fn);
     const cutBefore = cut;
@@ -578,12 +602,21 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     for (let at = node.parent; at !== undefined && at !== body; at = at.parent) if (isTypeOnly(at)) return false;
     const at = chosenFrom(node);
     const around = at.parent;
+    // `Object.freeze` hands back what it is given, and runs nothing in it: what it is, the freeze is
+    // (round 2 of fix/hook-props-followups).
+    if (ts.isCallExpression(around) && around.arguments[0] === at && isFreeze(around, resolve) && depth < 20) {
+      return valueRuns(around, depth + 1);
+    }
+    // A member read off a local object runs nothing by itself: `o.run` handed over is handed over, and
+    // `o.run()` runs (round 2 of fix/hook-props-followups).
+    if (ts.isPropertyAccessExpression(around) && around.expression === at && depth < 20) {
+      return valueRuns(around, depth + 1);
+    }
     if (
       ((ts.isCallExpression(around) || ts.isNewExpression(around)) &&
         around.arguments?.includes(at as ts.Expression) &&
         !readsKeysOnly(around, resolve)) ||
-      (ts.isCallExpression(around) && around.expression === at) ||
-      (ts.isPropertyAccessExpression(around) && around.expression === at)
+      (ts.isCallExpression(around) && around.expression === at)
     ) {
       return codeRuns(around);
     }
@@ -593,7 +626,7 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     if ((ts.isReturnStatement(around) && enclosingFunction(around) === body) || around === body) return false;
     // A getter runs when the bag is read, and reaches every function in its object through `this`:
     // `{ run: () => self.tick, get n() { return this.run(); } }` (sixteenth review).
-    if (besideAGetter(at, body)) return codeRuns(at);
+    if (whenRead && besideAGetter(at, body)) return codeRuns(at);
     if (inBag(at, bags, resolve)) return false;
     // Held by a local — itself, or inside an object or an array it holds: it runs when a use of the
     // local runs it. `const opts = { run }` put in the bag does not.
@@ -1037,6 +1070,9 @@ export function returnedObjects(callback: PropsCallback, resolve: RuleContext["r
     const at = unwrap(value);
     if (depth > 20) return;
     if (ts.isObjectLiteralExpression(at)) found.push(at);
+    // `Object.freeze(bag)` hands the bag back (round 2 of fix/hook-props-followups).
+    else if (ts.isCallExpression(at) && at.arguments.length > 0 && isFreeze(at, resolve))
+      take(at.arguments[0], depth + 1);
     else if (ts.isConditionalExpression(at)) {
       take(at.whenTrue, depth + 1);
       take(at.whenFalse, depth + 1);
@@ -1122,12 +1158,7 @@ function inBag(
       return true;
     }
     // `Object.freeze` hands back what it is given, and runs nothing in it.
-    if (
-      ts.isCallExpression(around) &&
-      around.arguments[0] === at &&
-      ts.isPropertyAccessExpression(unwrap(around.expression)) &&
-      isObjectMember(unwrap(around.expression) as ts.PropertyAccessExpression, "freeze", resolve)
-    ) {
+    if (ts.isCallExpression(around) && around.arguments[0] === at && isFreeze(around, resolve)) {
       at = around;
       continue;
     }
@@ -1136,12 +1167,14 @@ function inBag(
   }
 }
 
-/** Whether a member access is the library's `Object.<name>`. */
-function isObjectMember(callee: ts.PropertyAccessExpression, name: string, resolve: RuleContext["resolve"]): boolean {
+/** Whether a call is the library's `Object.freeze`, which hands back what it is given. */
+function isFreeze(call: ts.CallExpression, resolve: RuleContext["resolve"]): boolean {
+  const callee = unwrap(call.expression);
   return (
+    ts.isPropertyAccessExpression(callee) &&
     ts.isIdentifier(callee.expression) &&
     callee.expression.text === "Object" &&
-    callee.name.text === name &&
+    callee.name.text === "freeze" &&
     isLibraryMember(callee.name, resolve)
   );
 }
