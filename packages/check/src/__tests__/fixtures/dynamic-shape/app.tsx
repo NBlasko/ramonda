@@ -121,7 +121,7 @@ class Shapes extends Base {
   static shared(): void {}
   n5 = this.use(Plain, this.shared);
   // REPORTED — a getter or setter in an object written in the callback, but at the top of the props;
-  // and `this` in a method of an object written there, a getter at the top of the props included (cut
+  // and `this` in the getter at the top of the props (cut
   // out of the run model, after review rounds on fix/hook-props-followups found faults in nothing else).
   o1 = this.use(Plain, (self: Shapes) => {
     const o = {

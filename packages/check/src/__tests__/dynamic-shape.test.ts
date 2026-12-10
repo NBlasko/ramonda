@@ -51,7 +51,7 @@ describe("a dynamic shape in a hook's props", () => {
       // The twenty-eighth review: a static member of that name does not hide the base's method.
       "value labelOf(self)",
       // Cut out of the run model: an accessor in an object written in the callback, but at the top of
-      // the props; `this` in a function written there.
+      // the props; `this` in the getter at the top of the props.
       "accessor v",
       "accessor v",
       "accessor v",

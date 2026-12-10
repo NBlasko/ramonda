@@ -292,9 +292,6 @@ class InTheCallback extends Component {
     o.run = modRun;
     return { seed: o.run(), later: self.tick };
   });
-  // REPORTED — a KNOWN BOUNDARY: `o.now` is only handed over, but `o.id()` is called, and a call of any
-  // member counts them all as run (round 3 of fix/router-lock-and-shapes: following each by its key
-  // missed a sibling run unseen in every round).
   // REPORTED — a member taken into a local and called there runs (round 5 of fix/router-lock-and-shapes).
   memberHeldCalled = this.use(Seeded, (self: InTheCallback) => {
     const o = { now: () => Date.now() };
@@ -309,6 +306,31 @@ class InTheCallback extends Component {
     if (o.size) void label;
     return { seed: 1, at: o.now, later: self.tick, label };
   });
+  // REPORTED — a member read, then run where no read is only a read (round 6 of
+  // fix/router-lock-and-shapes): an element called, a loop, a local holding it, a nested arrow.
+  memberIndexed = this.use(Seeded, (self: InTheCallback) => {
+    const o = { fns: [() => Date.now()] };
+    return { seed: o.fns[0](), later: self.tick };
+  });
+  memberLooped = this.use(Seeded, (self: InTheCallback) => {
+    const o = { fns: [() => Date.now()] };
+    let s = 0;
+    for (const f of o.fns) s += f();
+    return { seed: s, later: self.tick };
+  });
+  memberLocalIndexed = this.use(Seeded, (self: InTheCallback) => {
+    const o = { fns: [() => Date.now()] };
+    const m = o.fns;
+    return { seed: m[0](), later: self.tick };
+  });
+  memberThroughArrow = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    const get = () => o.now;
+    return { seed: get()(), later: self.tick };
+  });
+  // REPORTED — a KNOWN BOUNDARY: `o.now` is only handed over, but `o.id()` is called, and a call of any
+  // member counts them all as run (round 3 of fix/router-lock-and-shapes: following each by its key
+  // missed a sibling run unseen in every round).
   besideCalled = this.use(Seeded, (self: InTheCallback) => {
     const o = { now: () => Date.now(), id: () => 1 };
     return { seed: o.id(), at: o.now, later: self.tick };

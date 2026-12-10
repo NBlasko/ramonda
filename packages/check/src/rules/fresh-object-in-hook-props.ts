@@ -621,9 +621,10 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
    * and-shapes). The cost is a known boundary: `o.id()` counts `o.now` as run, though only `o.now`
    * handed over is reported then.
    *
-   * `member`: the node is a member read off such an object, `o.k`, or a local holding one. Reading it
-   * runs nothing; calling it, or handing it to a call, runs every function in `o` — an
-   * `if (o.size > 1)` does not (round 5 of fix/router-lock-and-shapes).
+   * `member`: the node is a member read off such an object, `o.k`, or a local holding one. Where it is
+   * only READ as a value — a condition, arithmetic, a template — it runs nothing: `if (o.size > 1)`
+   * (round 5 of fix/router-lock-and-shapes). Anywhere else, as for any value, it may: `o.fns[0]()`,
+   * `for (const f of o.fns)`, a destructure (round 6).
    */
   const valueRuns = (node: ts.Node, depth = 0, member = false): boolean => {
     // Named in a type — `ReturnType<typeof f>` — it is not run (twenty-second review).
@@ -662,8 +663,8 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
       const name = holder.name;
       return referencesOf(holder, name, resolve).some((one) => valueRuns(one, depth + 1, member));
     }
-    // A member only read — in a condition, a sum, a template — runs nothing.
-    return member ? false : codeRuns(at);
+    // A member only read as a value — in a condition, a sum, a template — runs nothing.
+    return member && onlyReadAsAValue(around, at) ? false : codeRuns(at);
   };
 
   const model: RunModel = { bags, functionRuns, codeRuns };
@@ -1243,6 +1244,34 @@ function readsKeysOnly(call: ts.CallExpression | ts.NewExpression, resolve: Rule
 }
 
 /** Whether `at` is an operand of `===`, `!==`, `==` or `!=`. */
+/**
+ * Whether a value is only read where it is, not passed on: the test of an `if`, a loop or a ternary, an
+ * operand of arithmetic or an ordering, `!`/`-`/`typeof`, a template's hole. Not `&&`, `||` or `??`,
+ * which hand the value on (round 6 of fix/router-lock-and-shapes).
+ */
+function onlyReadAsAValue(around: ts.Node, at: ts.Node): boolean {
+  if (
+    (ts.isIfStatement(around) || ts.isWhileStatement(around) || ts.isDoStatement(around)) &&
+    around.expression === at
+  ) {
+    return true;
+  }
+  if (ts.isConditionalExpression(around) && around.condition === at) return true;
+  if (ts.isTemplateSpan(around) || ts.isTypeOfExpression(around) || ts.isPrefixUnaryExpression(around)) return true;
+  if (!ts.isBinaryExpression(around)) return false;
+  const passesOn = [
+    ts.SyntaxKind.AmpersandAmpersandToken,
+    ts.SyntaxKind.BarBarToken,
+    ts.SyntaxKind.QuestionQuestionToken,
+    ts.SyntaxKind.CommaToken,
+  ];
+  const op = around.operatorToken.kind;
+  if (passesOn.includes(op)) return false;
+  // An assignment hands the value on; `x += o.size` reads it.
+  if (op === ts.SyntaxKind.EqualsToken) return false;
+  return around.right === at || op < ts.SyntaxKind.FirstAssignment || op > ts.SyntaxKind.LastAssignment;
+}
+
 function isComparison(around: ts.Node, at: ts.Node): boolean {
   return (
     ts.isBinaryExpression(around) &&
