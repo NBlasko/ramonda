@@ -194,8 +194,8 @@ what it passes into one. One field today, `label`, which devtools adds to the ho
 | `interface Routes` | Where an app registers its table once, under `app` — `declare module "@ramonda/router" { interface Routes { app: typeof routes } }` — so `Link`, `Navigator` and `route` are type-checked against it. [Setup](/routing) |
 | `route(pattern, params)` | Builds a `:param` href — the only way to make one; params are typed. [Links](/routing/links) |
 | `routePaths(config, extra?)` | `{ paths, needsData }` for a static build. [Static builds](/ssr/static) |
-| `matchParams` · `matchCompiled` | Matching, for tooling. |
-| `parseUrlString` · `buildUrl` · `sanitizeHref` | URL helpers. |
+| `matchCompiled` | The route a pathname is, in a table — for a server's status. |
+| `sanitizeHref` | An href built from data, refused unless it is a destination. |
 
 Types: `Routes` · `RoutePart` · `RouteConfig` · `PathOf` · `Href` · `BuiltHref` · `TypedLinkProps` · `TypedNavigator` ·
 `RouteParams` · `RoutePaths` · `RouterState` · `RouterNavigator` · `NavigateOptions` ·

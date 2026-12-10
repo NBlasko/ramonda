@@ -20,14 +20,11 @@ const SURFACE_SRC = surfaceJoin(surfaceDir(surfaceUrl(import.meta.url)), "..");
  * with two entries needs two lists: neither one can see the other's `Object.keys`.
  */
 const EXPECTED = [
-  "buildUrl",
   "createRoutes",
   "HashLevel",
   "Link",
   "matchCompiled",
-  "matchParams",
   "Navigator",
-  "parseUrlString",
   "route",
   "RouteOutlet",
   "routePaths",

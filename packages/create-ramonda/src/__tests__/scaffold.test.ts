@@ -321,19 +321,6 @@ describe("the types a Vite project needs", () => {
   });
 
   /**
-   * `__DEV__` is nowhere in a project. Found by the second trial: `vite.config.ts` defined it with no
-   * word why, while the installation page says a project does not need it — and measured, nothing a
-   * project installs reads it (every package picks its development or production build through its
-   * `exports` conditions, and `__DEV__` appears in their `dist` only inside comments). An app's own
-   * development branch is `import.meta.env.DEV`, which `@ramonda/build` defines on both halves.
-   */
-  /**
-   * The build is a PRODUCTION build whatever the shell says. `ramonda()` takes `import.meta.env.DEV`
-   * from `NODE_ENV`, so a shell exporting `NODE_ENV=development` would ship every development branch —
-   * the devtools import among them — in the production bundle; the script sets it before the plugin
-   * reads it.
-   */
-  /**
    * A failed SSR load forgets Vite's module graph, so the next request loads afresh. Found by the
    * second trial and measured on Vite 8.3.4 alone: an import written before its file failed, and went
    * on failing after the file was created, until the dev server restarted — `invalidateAll()` was
@@ -348,6 +335,12 @@ describe("the types a Vite project needs", () => {
     expect(failed).toContain("vite.moduleGraph.invalidateAll()");
   });
 
+  /**
+   * The build is a PRODUCTION build whatever the shell says. `ramonda()` takes `import.meta.env.DEV`
+   * from `NODE_ENV`, so a shell exporting `NODE_ENV=development` would ship every development branch —
+   * the devtools import among them — in the production bundle; the script sets it before the plugin
+   * reads it.
+   */
   test("the build script says production before the plugin asks for the defines", () => {
     const script = make("ssr", []).read("scripts/build.mjs");
     const set = script.indexOf('process.env.NODE_ENV = "production"');
@@ -355,11 +348,46 @@ describe("the types a Vite project needs", () => {
     expect(set).toBeLessThan(script.indexOf("plugins: [ramonda()]"));
   });
 
+  /**
+   * `__DEV__` is nowhere in a project. Found by the second trial: `vite.config.ts` defined it with no
+   * word why, while the installation page says a project does not need it — and measured, nothing a
+   * project installs reads it (every package picks its development or production build through its
+   * `exports` conditions, and `__DEV__` appears in their `dist` only inside comments). An app's own
+   * development branch is `import.meta.env.DEV`, which `@ramonda/build` defines on both halves.
+   */
   test("and nothing in it defines or declares `__DEV__`", () => {
     const { read } = make("ssr", []);
     for (const file of ["vite.config.ts", "scripts/build.mjs", "global.d.ts"]) {
       expect(read(file), file).not.toContain("__DEV__");
     }
+  });
+});
+
+describe("the SSR server's paths", () => {
+  /**
+   * A static host redirects `/x` to `/x/`, and the Router strips the slash before it matches. The
+   * server's own static lookup did not, so `/about/` skipped the baked file and rendered live on every
+   * request. The path is cut by a scan, not `\/+$`, which backtracks quadratically on a run of slashes.
+   */
+  test("the server strips a trailing slash before it looks a path up", () => {
+    const server = make("ssr", []).read("server.mjs");
+    const from = server.indexOf('const raw = url.split("?")[0];');
+    const to = server.indexOf("const path = raw.slice(0, end);");
+    expect(from).toBeGreaterThan(-1);
+    expect(to).toBeGreaterThan(from);
+    // The template's own lines, run: a page's path loses its trailing slashes, and `/` stays `/`.
+    const split = new Function(
+      "url",
+      `${server.slice(from, to)}const path = raw.slice(0, end); return { raw, path };`,
+    ) as (url: string) => { raw: string; path: string };
+    expect(split("/about/?x=1")).toEqual({ raw: "/about/", path: "/about" });
+    expect(split("/about")).toEqual({ raw: "/about", path: "/about" });
+    expect(split("/")).toEqual({ raw: "/", path: "/" });
+    expect(split("///")).toEqual({ raw: "///", path: "/" });
+    expect(server.indexOf("staticSet.has(path)")).toBeGreaterThan(to);
+    // Files and the bundle's 404 take the path as asked: `/assets/` is not a page.
+    expect(server).toContain("clientFile(raw)");
+    expect(server).toContain('raw.startsWith("/assets/")');
   });
 });
 

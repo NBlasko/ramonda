@@ -602,12 +602,7 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     const runs =
       named !== undefined
         ? named.name === undefined || referencesOf(named, named.name, resolve).some((one) => valueRuns(one))
-        : valueRuns(
-            fn,
-            0,
-            [],
-            ts.isGetAccessorDeclaration(fn) ? "get" : ts.isSetAccessorDeclaration(fn) ? "set" : undefined,
-          );
+        : valueRuns(fn);
     pending.delete(fn);
     if (runs || !cut) deciding.set(fn, runs);
     cut = cutBefore || cut;
@@ -617,20 +612,19 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
    * Whether the function a node holds is run: called or handed to a call, where that code runs; not in
    * the bag, nor under `void`, a statement on its own or a comparison; through a local, when a use of
    * the local runs it; and anywhere else, where that code runs.
+   *
+   * A member of a local object is not told from its siblings: a call of any member runs them all. That
+   * is a closed answer, where following each function by its key was not — it was taken by a name, a
+   * spread, a branch, a later write, a nested write, a destructure, and every review round found a new
+   * way for a sibling to be run unseen (rounds 4–7 of fix/hook-props-followups, 1–3 of fix/router-lock-
+   * and-shapes). The cost is a known boundary: `o.id()` counts `o.now` as run, though only `o.now`
+   * handed over is reported then; two locals, one for each, is the way out.
+   *
+   * Only TESTED — a condition, `!`, `typeof` — a value runs nothing, whether a function, a local holding
+   * one or a member read off it: `if (o.size)`, `if (!o)` (rounds 5–8 of fix/router-lock-and-shapes).
+   * Anywhere else it may: `o.fns[0]()`, `for (const f of o.fns)`, a template, a destructure.
    */
-  /**
-   * `path`: the keys under which the function sits in the local object being followed, outermost
-   * first — `o.now` reaches `now` and no other member (round 4). `undefined` when not known.
-   * `kind`: an accessor runs by a read (`get`) or a write (`set`) of its key, not by a call.
-   */
-  const valueRuns = (
-    node: ts.Node,
-    depth = 0,
-    // `null`, not `undefined`, for a path not known: a default parameter takes `undefined` as "not
-    // given" and would make it `[]` (round 6 — that silently undid the unknown path).
-    path: readonly string[] | null = [],
-    kind?: "get" | "set",
-  ): boolean => {
+  const valueRuns = (node: ts.Node, depth = 0): boolean => {
     // Named in a type — `ReturnType<typeof f>` — it is not run (twenty-second review).
     for (let at = node.parent; at !== undefined && at !== body; at = at.parent) if (isTypeOnly(at)) return false;
     const at = chosenFrom(node);
@@ -638,32 +632,12 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     // `Object.freeze` hands back what it is given, and runs nothing in it: what it is, the freeze is
     // (round 2 of fix/hook-props-followups).
     if (ts.isCallExpression(around) && around.arguments[0] === at && isFreeze(around, resolve) && depth < 20) {
-      return valueRuns(around, depth + 1, path, kind);
+      return valueRuns(around, depth + 1);
     }
     // A member read off a local object runs nothing by itself: `o.run` handed over is handed over, and
-    // `o.run()` runs (round 2 of fix/hook-props-followups) — and only the member the function is under
-    // (round 4: `o.id()` does not run `o.now`).
+    // `o.run()` runs (round 2 of fix/hook-props-followups) — and so does every member of `o`, above.
     if (ts.isPropertyAccessExpression(around) && around.expression === at && depth < 20) {
-      if (path === null) return kind === undefined ? valueRuns(around, depth + 1, null) : codeRuns(around);
-      if (path.length === 0) return kind === undefined ? valueRuns(around, depth + 1) : codeRuns(around);
-      if (around.name.text !== path[0]) return false;
-      const rest = path.slice(1);
-      if (rest.length === 0 && kind !== undefined) {
-        // The accessor itself: a read runs a getter, a write runs a setter.
-        // `=` only writes; `+=`, `++` read and write (round 5).
-        const written = isAssignedTo(around);
-        return (kind === "set" ? written !== false : written !== "only") && codeRuns(around);
-      }
-      return valueRuns(around, depth + 1, rest, kind);
-    }
-    // A spread copies by reading every key: it runs a getter at the top of the object spread (round 4).
-    if (
-      kind === "get" &&
-      (path === null || path.length === 1) &&
-      (ts.isSpreadAssignment(around) || ts.isSpreadElement(around) || ts.isJsxSpreadAttribute(around)) &&
-      around.expression === at
-    ) {
-      return codeRuns(around);
+      return valueRuns(around, depth + 1);
     }
     if (
       ((ts.isCallExpression(around) || ts.isNewExpression(around)) &&
@@ -676,34 +650,19 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     if (ts.isVoidExpression(around) || ts.isExpressionStatement(around) || isComparison(around, at)) return false;
     // Returned by the callback: handed to the hook, which runs it later — a bag held by a `let` too
     // (round 1 of fix/hook-props-followups: `let p = { on: () => … }; return p`).
-    if ((ts.isReturnStatement(around) && enclosingFunction(around) === body) || around === body) {
-      // …but a getter at the top of what is returned is read by core inside `use()` (round 5).
-      return kind === "get" && (path === null || path.length === 1);
-    }
-    // A getter runs when the bag is read, and reaches every function in its object through `this`:
-    // `{ run: () => self.tick, get n() { return this.run(); } }` (sixteenth review).
-    // A getter in a literal spread where it is written: the spread reads it now (round 7).
-    if (kind === "get" && (path === null || path.length === 0) && ts.isObjectLiteralExpression(around)) {
-      const spread = outerOf(around).parent;
-      if (ts.isSpreadAssignment(spread) || ts.isSpreadElement(spread) || ts.isJsxSpreadAttribute(spread)) {
-        return codeRuns(spread);
-      }
-    }
-    // Only a getter that runs and uses `this` reaches its object's other members (round 4).
-    if (besideAGetter(at, body, functionRuns)) return codeRuns(at);
+    if ((ts.isReturnStatement(around) && enclosingFunction(around) === body) || around === body) return false;
     if (inBag(at, bags, resolve)) return false;
     // Held by a local — itself, or inside an object or an array it holds, through `Object.freeze` too:
-    // it runs when a use of the local runs it, under the key it is held by. `const opts = { run }` put in
+    // it runs when a use of the local runs it, whatever key it is under. `const opts = { run }` put in
     // the bag does not.
-    const { root, keys } = heldIn(at, resolve);
+    const root = heldIn(at, resolve);
     const holder = root.parent;
     if (ts.isVariableDeclaration(holder) && holder.initializer === root && ts.isIdentifier(holder.name) && depth < 20) {
       const name = holder.name;
-      // The keys it is under in this local, then the ones it was under before (round 5).
-      const under = keys === undefined || path === null ? null : [...keys, ...path];
-      return referencesOf(holder, name, resolve).some((one) => valueRuns(one, depth + 1, under, kind));
+      return referencesOf(holder, name, resolve).some((one) => valueRuns(one, depth + 1));
     }
-    return codeRuns(at);
+    // A member only tested — a condition, `!`, `typeof` — runs nothing.
+    return onlyReadAsAValue(around, at) ? false : codeRuns(at);
   };
 
   const model: RunModel = { bags, functionRuns, codeRuns };
@@ -996,37 +955,6 @@ function isTypeOnly(node: ts.Node): boolean {
 }
 
 /**
- * Whether an object literal around a node, inside the callback, has a getter that runs and uses
- * `this` — the one way a getter reaches its object's other members (round 4).
- */
-function besideAGetter(node: ts.Node, body: ts.Node, runs: (fn: ts.Node) => boolean): boolean {
-  for (let at = node.parent; at !== undefined && at !== body; at = at.parent) {
-    if (
-      ts.isObjectLiteralExpression(at) &&
-      at.properties.some((member) => ts.isGetAccessorDeclaration(member) && usesThis(member) && runs(member))
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/** Whether a function reads its own `this` — in itself or an arrow inside it, not another function. */
-function usesThis(fn: ts.FunctionLikeDeclaration): boolean {
-  let found = false;
-  (function look(at: ts.Node): void {
-    if (found) return;
-    if (at.kind === ts.SyntaxKind.ThisKeyword) {
-      found = true;
-      return;
-    }
-    if (at !== fn && ts.isFunctionLike(at) && !ts.isArrowFunction(at)) return;
-    ts.forEachChild(at, look);
-  })(fn);
-  return found;
-}
-
-/**
  * Whether a name this binding declares — itself, or any a nested pattern under it declares — is read
  * inside any of these nodes: what a value is made of.
  */
@@ -1136,92 +1064,15 @@ function isFunctionNode(node: ts.Node): boolean {
   );
 }
 
-/**
- * Up from a value through the literals that hold it — an object, an array, a cast, `Object.freeze` —
- * never another call. `keys`: the members it sits under, outermost first; `undefined` once one is not
- * a plain name (an array, a computed key, a spread, markup).
- */
-function heldIn(node: ts.Node, resolve: RuleContext["resolve"]): { root: ts.Node; keys: string[] | undefined } {
+/** Up from a value through the literals that hold it — an object, an array, a cast, `Object.freeze` — never another call. */
+function heldIn(node: ts.Node, resolve: RuleContext["resolve"]): ts.Node {
   let at = node;
-  let keys: string[] | undefined = [];
   for (;;) {
     const around = at.parent;
     const frozen = ts.isCallExpression(around) && around.arguments[0] === at && isFreeze(around, resolve);
-    if (!frozen && !holdsAsValue(around, at)) return { root: at, keys };
-    if (keys !== undefined) {
-      if (
-        ts.isObjectLiteralExpression(around) &&
-        around.properties.some((member) => reachesSiblings(member, resolve))
-      ) {
-        // A member that uses `this` reaches every other: run one, and any may run (round 5).
-        keys = undefined;
-      } else if (ts.isObjectLiteralExpression(around)) {
-        // `at` is a member written in it: a method, an accessor, or a shorthand.
-        const name = ts.isObjectLiteralElement(at) ? at.name : undefined;
-        if (name !== undefined && (ts.isIdentifier(name) || ts.isStringLiteral(name))) {
-          if (!ts.isPropertyAssignment(at) && !ts.isShorthandPropertyAssignment(at)) keys.unshift(name.text);
-        } else keys = undefined;
-      } else if (ts.isShorthandPropertyAssignment(around)) {
-        keys.unshift(around.name.text);
-      } else if (ts.isPropertyAssignment(around)) {
-        if (ts.isIdentifier(around.name) || ts.isStringLiteral(around.name)) keys.unshift(around.name.text);
-        else keys = undefined;
-      } else if (
-        !ts.isParenthesizedExpression(around) &&
-        !ts.isAsExpression(around) &&
-        !ts.isSatisfiesExpression(around) &&
-        !ts.isNonNullExpression(around) &&
-        !ts.isConditionalExpression(around) &&
-        !frozen
-      ) {
-        keys = undefined;
-      }
-    }
+    if (!frozen && !holdsAsValue(around, at)) return at;
     at = around;
   }
-}
-
-/** Whether a member of an object literal is a function that uses its own `this`. */
-function reachesSiblings(member: ts.ObjectLiteralElementLike, resolve: RuleContext["resolve"]): boolean {
-  if (ts.isMethodDeclaration(member) || ts.isAccessor(member)) return usesThis(member);
-  const value = ts.isPropertyAssignment(member)
-    ? unwrap(member.initializer)
-    : ts.isShorthandPropertyAssignment(member)
-      ? member.name
-      : undefined;
-  if (value === undefined) return false;
-  if (ts.isFunctionExpression(value)) return usesThis(value);
-  // A name: the `function` it holds, written elsewhere — `{ now, run }` (round 6).
-  if (ts.isIdentifier(value)) {
-    // `resolve` answers a shorthand with the value it names.
-    const declared = resolve(value)?.declarations?.[0];
-    const fn =
-      declared === undefined
-        ? undefined
-        : ts.isFunctionDeclaration(declared)
-          ? declared
-          : ts.isVariableDeclaration(declared) && declared.initializer !== undefined
-            ? unwrap(declared.initializer)
-            : undefined;
-    return fn !== undefined && (ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) && usesThis(fn);
-  }
-  return false;
-}
-
-/** Whether a member access is written to: `o.k = v`, `o.k += v`, `o.k++`. */
-function isAssignedTo(access: ts.Node): "only" | "too" | false {
-  const { outer, parent } = outerOf(access);
-  if (ts.isBinaryExpression(parent) && parent.left === outer) {
-    if (parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) return "only";
-    return parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-      ? "too"
-      : false;
-  }
-  return (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
-    (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)
-    ? "too"
-    : false;
 }
 
 /** Whether a variable is declared `const`. */
@@ -1390,18 +1241,44 @@ function readsKeysOnly(call: ts.CallExpression | ts.NewExpression, resolve: Rule
   );
 }
 
-/** Whether `at` is an operand of `===`, `!==`, `==` or `!=`. */
+/**
+ * Whether a value is only tested where it is, and nothing can run: the test of an `if`, a loop, a
+ * `switch` or a ternary, `!`, `typeof`, the object of `in`, the value of `instanceof`. Not a template, arithmetic, `+x` or an ordering — each converts an object and
+ * may call its `toString` or `valueOf` — nor an assignment, `&&`, `||` or `??`, which hand the value on
+ * (rounds 6–7 of fix/router-lock-and-shapes).
+ */
+function onlyReadAsAValue(around: ts.Node, at: ts.Node): boolean {
+  if (
+    (ts.isIfStatement(around) ||
+      ts.isWhileStatement(around) ||
+      ts.isDoStatement(around) ||
+      ts.isSwitchStatement(around)) &&
+    around.expression === at
+  ) {
+    return true;
+  }
+  if (ts.isForStatement(around) && around.condition === at) return true;
+  // `"k" in o` reads keys; `x instanceof C` asks the prototype chain (round 9).
+  if (ts.isBinaryExpression(around)) {
+    const op = around.operatorToken.kind;
+    if (op === ts.SyntaxKind.InKeyword && around.right === at) return true;
+    if (op === ts.SyntaxKind.InstanceOfKeyword && around.left === at) return true;
+  }
+  if (ts.isConditionalExpression(around) && around.condition === at) return true;
+  if (ts.isTypeOfExpression(around)) return true;
+  return ts.isPrefixUnaryExpression(around) && around.operator === ts.SyntaxKind.ExclamationToken;
+}
+
+/** Whether `at` is an operand of `===` or `!==`, or of `==` or `!=` against `null` or `undefined`. */
 function isComparison(around: ts.Node, at: ts.Node): boolean {
-  return (
-    ts.isBinaryExpression(around) &&
-    (around.left === at || around.right === at) &&
-    [
-      ts.SyntaxKind.EqualsEqualsEqualsToken,
-      ts.SyntaxKind.ExclamationEqualsEqualsToken,
-      ts.SyntaxKind.EqualsEqualsToken,
-      ts.SyntaxKind.ExclamationEqualsToken,
-    ].includes(around.operatorToken.kind)
-  );
+  if (!ts.isBinaryExpression(around) || (around.left !== at && around.right !== at)) return false;
+  const op = around.operatorToken.kind;
+  if (op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken) return true;
+  if (op !== ts.SyntaxKind.EqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsToken) return false;
+  // Loose equality converts an object to compare it with a string or a number, and may call its
+  // `toString`; against `null` or `undefined` it converts nothing (round 8 of fix/router-lock-and-shapes).
+  const other = around.left === at ? around.right : around.left;
+  return other.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(other) && other.text === "undefined");
 }
 
 /**

@@ -120,6 +120,55 @@ class Shapes extends Base {
   // REPORTED — the twenty-eighth review: a static member of that name does not hide the base's method.
   static shared(): void {}
   n5 = this.use(Plain, this.shared);
+  // REPORTED — a getter or setter in an object written in the callback, but at the top of the props;
+  // and `this` in the getter at the top of the props (cut
+  // out of the run model, after review rounds on fix/hook-props-followups found faults in nothing else).
+  o1 = this.use(Plain, (self: Shapes) => {
+    // A getter and a setter of one key: one shape, reported once (round 9).
+    const o = {
+      get v() {
+        return self.tick;
+      },
+      set v(_x: number) {},
+    };
+    return { n: o.v };
+  });
+  o2 = this.use(Plain, (self: Shapes) => ({
+    n: {
+      get v() {
+        return self.tick;
+      },
+    },
+  }));
+  o3 = this.use(Plain, (self: Shapes) => {
+    const o = {
+      set v(_x: number) {
+        void self.tick;
+      },
+    };
+    o.v = 1;
+    return { n: 0 };
+  });
+  o4 = this.use(Plain, (self: Shapes) => ({
+    now: () => self.tick,
+    get n() {
+      return this.now() + this.now(); // reported once, for the getter
+    },
+  }));
+  o8 = this.use(Plain, () => {
+    const base = { now: () => 1 };
+    return {
+      __proto__: base,
+      get n() {
+        return super.now();
+      },
+    };
+  });
+  o6 = this.use(Plain, () => ({
+    get n() {
+      return labelOf(this as unknown as Shapes);
+    },
+  }));
 
   // Not reported: a destructure of the owner names what it takes; a member read off it; a key read by
   // `self[k]`; a computed key in a destructure of something else, a table indexed by a prop included;
@@ -182,6 +231,63 @@ class Shapes extends Base {
   v7 = this.use(Plain, (self: Shapes) => {
     const t: typeof self.tick = 0;
     return { n: t };
+  });
+  // Not reported — a getter at the top of the props (core reads it inside `use()`, and every rule counts
+  // it as run); a method in a local object that does not use `this`.
+  v18 = this.use(Plain, (self: Shapes) => ({
+    get n() {
+      return self.tick;
+    },
+  }));
+  // Not reported — a `function` handler whose `this` is the element, not an object written here (round 3
+  // of fix/router-lock-and-shapes).
+  v20 = this.use(Plain, () => ({
+    n: (
+      <button
+        type="button"
+        onclick={function (this: HTMLButtonElement) {
+          this.blur();
+        }}
+      >
+        x
+      </button>
+    ),
+  }));
+  // Not reported — a `function` value in a handler map: called by whoever it is handed to, with that
+  // caller's `this` (round 4 of fix/router-lock-and-shapes).
+  v21 = this.use(Plain, () => ({
+    n: {
+      click: function (this: HTMLElement) {
+        this.blur();
+      },
+    },
+  }));
+  // Not reported — a method of a local object using `this`: a call of any member already counts them
+  // all as run; and a handler map written with shorthand, as `v21` is with `function` (round 5 of
+  // fix/router-lock-and-shapes).
+  v22 = this.use(Plain, (self: Shapes) => {
+    const o = {
+      now: () => self.tick,
+      at() {
+        return this.now();
+      },
+    };
+    return { n: o.at() };
+  });
+  v23 = this.use(Plain, () => ({
+    n: {
+      click(this: HTMLElement) {
+        this.blur();
+      },
+    },
+  }));
+  v19 = this.use(Plain, (self: Shapes) => {
+    const o = {
+      at() {
+        return self.tick;
+      },
+    };
+    return { n: o.at() };
   });
 
   render() {

@@ -98,16 +98,26 @@ describe("a clock or a random number reached from a render", () => {
       "Date.now() via the props callback of sharedOnce",
       // One run model (TODO item 5): held in a local object and called.
       "Date.now() via the props callback of heldAndCalled",
-      // Round 5: `this` from a member that runs; a getter returned through a local; a compound write.
-      "Date.now() via the props callback of thisReach",
-      "Date.now() via the props callback of returnedTwice",
-      "Date.now() via the props callback of compound",
-      // Round 6: a `this` getter spread; a shorthand `function` using `this`.
+      // A function from elsewhere using `this`: a call of any member of a local object runs them all.
+      "Date.now() via the props callback of namedThis",
       "Date.now() via the props callback of spreadThis",
-      "Date.now() via the props callback of shorthandThis",
-      // Round 7: a getter spread inline, and into markup.
-      "Date.now() via the props callback of inlineSpread",
-      "Date.now() via the props callback of markupSpread",
+      "Date.now() via the props callback of branchThis",
+      "Date.now() via the props callback of attachedLater",
+      // A member taken into a local and called there.
+      "Date.now() via the props callback of memberHeldCalled",
+      // Loose equality with a string converts the object.
+      "Date.now() via the props callback of memberLooseEqual",
+      // Converted or handed on: a template, a tagged template, `??=`.
+      "Date.now() via the props callback of memberInTemplate",
+      "Date.now() via the props callback of memberTagged",
+      "Date.now() via the props callback of memberLogicalAssign",
+      // A member read, then run: indexed and called, looped over, held and indexed, through an arrow.
+      "Date.now() via the props callback of memberIndexed",
+      "Date.now() via the props callback of memberLooped",
+      "Date.now() via the props callback of memberLocalIndexed",
+      "Date.now() via the props callback of memberThroughArrow",
+      // A known boundary: a call of any member of a local object counts them all as run.
+      "Date.now() via the props callback of besideCalled",
       // A getter in the props runs inside `use()` and is kept (round 3, measured).
       "Date.now() via the props callback of getter",
     ]);
@@ -154,7 +164,7 @@ describe("a clock or a random number reached from a render", () => {
    * DOES rather than where it came from.
    */
   test("parsing a timestamp and a deterministic import are not reported", () => {
-    expect(run().findings["clock-read-while-rendering"]).toHaveLength(24);
+    expect(run().findings["clock-read-while-rendering"]).toHaveLength(31);
   });
 });
 

@@ -226,6 +226,19 @@ class OverridesIt extends OverriddenBase {
 class Seeded extends Hook<{ seed: unknown; at?: unknown; later?: unknown }> {}
 /** One callback shared by two `use`s: one read, reported once (twenty-ninth review). */
 const stamped = (self: InTheCallback) => ({ seed: 1, at: Date.now(), later: self.tick });
+/** Written outside the callback, so `dynamic-shape-in-hook-props` cannot refuse its `this`. */
+function modRun(this: { now(): number }): number {
+  return this.now();
+}
+/** A tag that calls each value in its holes. */
+function callEach(_parts: TemplateStringsArray, ...fns: Array<() => number>): number {
+  return fns.reduce((sum, f) => sum + f(), 0);
+}
+const sharedBase = {
+  run(this: { now(): number }): number {
+    return this.now();
+  },
+};
 class InTheCallback extends Component {
   @state tick = 0;
   // REPORTED, both — read while the callback builds the props, in a callback that runs again.
@@ -261,107 +274,106 @@ class InTheCallback extends Component {
     const o = { now: () => Date.now() };
     return { seed: 1, at: o.now, later: self.tick };
   });
-  // REPORTED — round 5: a member reached through `this` from one that runs; a getter at the top of a
-  // bag returned through a local used twice; a getter under a compound write.
-  thisReach = this.use(Seeded, (self: InTheCallback) => {
-    const o = {
-      now: () => Date.now(),
-      at() {
-        return this.now();
-      },
-    };
-    return { seed: 1, at: o.at(), later: self.tick };
+  // A getter or setter in an object written in the callback, and `this` in a method of one, are refused
+  // by `dynamic-shape-in-hook-props` now: their cases are in its fixture.
+  // REPORTED — rounds 1–2 of fix/router-lock-and-shapes: a function written elsewhere whose `this`
+  // reaches the others, taken by a name, a spread, a branch, or attached after the object is built. A
+  // call of any member of a local object counts them all as run.
+  namedThis = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now(), run: modRun };
+    return { seed: o.run(), later: self.tick };
   });
-  returnedTwice = this.use(Seeded, (self: InTheCallback) => {
-    const bag = {
-      seed: 1,
-      get at() {
-        return Date.now();
-      },
-      later: self.tick,
-    };
-    void bag.seed;
-    return bag;
-  });
-  compound = this.use(Seeded, (self: InTheCallback) => {
-    const o = {
-      get at() {
-        return Date.now();
-      },
-      set at(_x: number) {},
-    };
-    o.at += 1;
-    return { seed: 1, later: self.tick };
-  });
-  // REPORTED — round 6: a getter using `this` in a local spread into the props; a shorthand member
-  // holding a `function` that uses `this`.
   spreadThis = this.use(Seeded, (self: InTheCallback) => {
-    const o = {
-      base: 1,
-      get at() {
-        return this.base + Date.now();
-      },
-    };
-    return { seed: 1, ...o, later: self.tick };
+    const o = { ...sharedBase, now: () => Date.now() };
+    return { seed: o.run(), later: self.tick };
   });
-  shorthandThis = this.use(Seeded, (self: InTheCallback) => {
-    function run(this: { now(): number }) {
-      return this.now();
+  branchThis = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now(), run: self.tick > 0 ? modRun : modRun };
+    return { seed: o.run(), later: self.tick };
+  });
+  attachedLater = this.use(Seeded, (self: InTheCallback) => {
+    const o: { now(): number; run?: (this: { now(): number }) => number } = { now: () => Date.now() };
+    o.run = modRun;
+    return { seed: o.run(), later: self.tick };
+  });
+  // REPORTED — a member taken into a local and called there runs (round 5 of fix/router-lock-and-shapes).
+  memberHeldCalled = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    const f = o.now;
+    return { seed: f(), later: self.tick };
+  });
+  // NOT reported — a member only TESTED, in a condition, `!` or `typeof`: it runs nothing (round 5 of
+  // fix/router-lock-and-shapes).
+  dataRead = this.use(Seeded, (self: InTheCallback) => {
+    const o = { size: 2, now: () => Date.now() };
+    const label = o.size ? "many" : "one";
+    if (!o.size || typeof o.size === "string") void label;
+    return { seed: 1, at: o.now, later: self.tick, label };
+  });
+  // NOT reported — the local itself only tested, `if (!o)`, and a member against `null` (round 8).
+  localTested = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    if (!o || o.now == null) return { seed: 0, later: self.tick };
+    return { seed: 1, at: o.now, later: self.tick };
+  });
+  // NOT reported — tests that run nothing: `in`, a `for` condition, a `switch` value, `instanceof`
+  // (round 9 of fix/router-lock-and-shapes).
+  moreTests = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    const has = "now" in o;
+    for (; o.now === undefined; ) break;
+    switch (o.now) {
+      default:
     }
-    const o = { now: () => Date.now(), run };
-    return { seed: o.run(), later: self.tick };
+    const isObj = o instanceof Object;
+    return { seed: has && isObj ? 1 : 0, at: o.now, later: self.tick };
   });
-  // REPORTED — round 7: a getter in a literal spread where it is written, and a local spread into markup.
-  inlineSpread = this.use(Seeded, (self: InTheCallback) => ({
-    seed: 1,
-    ...{
-      get at() {
-        return Date.now();
-      },
-    },
-    later: self.tick,
-  }));
-  markupSpread = this.use(Seeded, (self: InTheCallback) => {
-    const o = {
-      get title() {
-        return String(Date.now());
-      },
-    };
-    return { seed: <i {...o} />, later: self.tick };
+  // REPORTED — loose equality with a string converts the object, and calls its `toString` (round 8).
+  memberLooseEqual = this.use(Seeded, (self: InTheCallback) => {
+    const o = { label: { toString: () => String(Date.now()) } };
+    return { seed: (o.label as unknown) == "x" ? 1 : 0, later: self.tick };
   });
-  // NOT reported — KNOWN BOUNDARIES (round 7 of fix/hook-props-followups): a setter written by a
-  // destructuring assignment, and a `this` method copied in by a spread. Each runs the clock.
-  destructuredSetter = this.use(Seeded, (self: InTheCallback) => {
-    const o = {
-      set at(_x: number) {
-        void Date.now();
-      },
-    };
-    ({ v: o.at } = { v: 1 });
-    return { seed: 1, later: self.tick };
+  // REPORTED — a member converted or handed on, where an object's `toString` or a tag may run: a
+  // template, a tagged template, `??=` (round 7 of fix/router-lock-and-shapes).
+  memberInTemplate = this.use(Seeded, (self: InTheCallback) => {
+    const o = { label: { toString: () => String(Date.now()) } };
+    return { seed: `${o.label}`.length, later: self.tick };
   });
-  spreadMethod = this.use(Seeded, (self: InTheCallback) => {
-    const base = {
-      run(this: { now(): number }) {
-        return this.now();
-      },
-    };
-    const o = { ...base, now: () => Date.now() };
-    return { seed: o.run(), later: self.tick };
+  memberTagged = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    return { seed: callEach`${o.now}`, later: self.tick };
   });
-  // NOT reported — round 5: an object put in another local, and that local's member read, not the
-  // getter's own key.
-  nestedUnread = this.use(Seeded, (self: InTheCallback) => {
-    const o = {
-      get at() {
-        return Date.now();
-      },
-    };
-    const w = { o };
-    void w.o;
-    return { seed: 1, later: self.tick };
+  memberLogicalAssign = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    let f: (() => number) | undefined;
+    f ??= o.now;
+    return { seed: f(), later: self.tick };
   });
-  // NOT reported — round 4: a member handed over beside another that is called.
+  // REPORTED — a member read, then run where no read is only a read (round 6 of
+  // fix/router-lock-and-shapes): an element called, a loop, a local holding it, a nested arrow.
+  memberIndexed = this.use(Seeded, (self: InTheCallback) => {
+    const o = { fns: [() => Date.now()] };
+    return { seed: o.fns[0](), later: self.tick };
+  });
+  memberLooped = this.use(Seeded, (self: InTheCallback) => {
+    const o = { fns: [() => Date.now()] };
+    let s = 0;
+    for (const f of o.fns) s += f();
+    return { seed: s, later: self.tick };
+  });
+  memberLocalIndexed = this.use(Seeded, (self: InTheCallback) => {
+    const o = { fns: [() => Date.now()] };
+    const m = o.fns;
+    return { seed: m[0](), later: self.tick };
+  });
+  memberThroughArrow = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    const get = () => o.now;
+    return { seed: get()(), later: self.tick };
+  });
+  // REPORTED — a KNOWN BOUNDARY: `o.now` is only handed over, but `o.id()` is called, and a call of any
+  // member counts them all as run (round 3 of fix/router-lock-and-shapes: following each by its key
+  // missed a sibling run unseen in every round).
   besideCalled = this.use(Seeded, (self: InTheCallback) => {
     const o = { now: () => Date.now(), id: () => 1 };
     return { seed: o.id(), at: o.now, later: self.tick };
