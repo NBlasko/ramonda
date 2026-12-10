@@ -70,6 +70,25 @@ The parameter earns its keep in two cases. One, if the callback is ever written 
 `function` rather than an arrow, where `this` would be `undefined`. Two, if it moves out of
 the class — a shared helper or a module-level function has no `this` to read.
 
+**Write the reads plainly.** The checker reads which of the owner's members a callback uses,
+to know when it runs again, and refuses the shapes that hide them (`dynamic-shape-in-hook-props`).
+Each has a plain spelling:
+
+| Refused | Write |
+|---|---|
+| `arguments[0].tick` | `self.tick` |
+| `super.label()` | the base's member under its own name, `this.baseLabel()` |
+| `const { [k]: v } = self` | `const v = self[k]` |
+| a class written in the callback | the class declared in the module |
+| `this.tick` in a `function` callback | an arrow, or `self.tick` |
+| `const s = self; s.tick` | `self.tick` |
+| `labelOf(self)` | `labelOf(self.tick)` |
+
+The owner may appear as `self.member`, `self[key]`, the source of a declared destructure with
+named keys and no rest copy, `const { save } = self`, or a value in the props the callback
+returns, `form: this`.
+Anywhere else it is handed on whole, and what is read off it is out of sight.
+
 ## Props are read-only
 
 A hook's props belong to the caller, exactly like a component's — assigning to one
@@ -119,13 +138,13 @@ long as its owner; only its fields change.
 
 **The callback is cached on the signals it reads** — the same contract `@compute` gives a
 getter. On a render where none of them moved it is not called, and the bag it returned last
-time is handed over unchanged, down to the arrays and closures inside it. So the ordinary way
+time is handed over unchanged, down to the arrays and objects inside it. So the ordinary way
 of writing one is also the cheap way, and there is nothing to wrap:
 
 ```tsx
 private list = this.use(Filtered, (self: Panel) => ({
-  filter: { q: self.query },          // one object until `query` moves
-  onPick: (id: string) => self.pick(id),   // one closure, likewise
+  filter: { q: self.query },   // one object until `query` moves
+  onPick: self.pick,           // a method: the same one, always
 }));
 ```
 

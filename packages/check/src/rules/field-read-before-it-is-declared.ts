@@ -11,6 +11,7 @@ import {
   positionOf,
 } from "../syntax";
 import { hasDecorator } from "./render-reach";
+import { ownerThisIn, propsCallbackOf } from "./props-callback";
 import type { Rule } from "./rule";
 
 /**
@@ -82,8 +83,10 @@ export const fieldReadBeforeItIsDeclared = {
       if (!ts.isPropertyDeclaration(member) || member.initializer === undefined) continue;
       const call = member.initializer;
       if (!ts.isCallExpression(call) || !isThisUse(call)) continue;
-      const callback = call.arguments[1];
-      if (callback === undefined || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) continue;
+      // Written at the `use` or handed by name: the one finder every props reader shares (twenty-
+      // seventh review — a shared callback reading a field below was not read here).
+      const callback = propsCallbackOf(call.arguments[1], cls, resolve);
+      if (callback === undefined) continue;
 
       /** The fields declared below this one — the ones not set yet when the callback runs. */
       const later = new Map<string, ts.PropertyDeclaration>();
@@ -103,7 +106,16 @@ export const fieldReadBeforeItIsDeclared = {
       }
       if (later.size === 0) continue;
 
-      const owner = callbackOwner(callback, resolve);
+      // `this` is the owner only where the runtime gives it one — not in a `function` callback, or one
+      // written outside the class, where it is undefined and moving a field fixes nothing (twenty-ninth
+      // review; `dynamic-shape-in-hook-props` refuses that `this`).
+      const roots = callbackOwner(callback, resolve);
+      const thisIsOwner = ownerThisIn(callback, cls);
+      const owner = {
+        ...roots,
+        is: (expression: ts.Expression) =>
+          (thisIsOwner || expression.kind !== ts.SyntaxKind.ThisKeyword) && roots.is(expression),
+      };
       const reported = new Set<string>();
       const parameter = argumentsOf(callback)[0]?.name;
       const say = (field: string, at: ts.Node) => {

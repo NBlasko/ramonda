@@ -120,7 +120,11 @@ class Root extends Component {
 ```
 
 `ramonda-check` reports the first shape and stays quiet about the last one, as
-`fresh-object-in-hook-props`.
+`fresh-object-in-hook-props`. It counts any use of the owner or its props in the callback, not
+only a signal, because which uses reach one cannot be settled by reading the code. A method or a
+plain field handed over as it is, such as `onSubmit: this.save`, does not count. A callback that
+computes with a plain field, such as `self.count + 1`, is reported too, and the same declaration
+answers it.
 
 ## The default is a real fallback
 

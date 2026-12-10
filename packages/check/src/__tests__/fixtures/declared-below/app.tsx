@@ -9,6 +9,9 @@ class Base extends Component {
   inherited = true;
 }
 
+/** A callback written once and shared, handed to `use` by name (twenty-seventh review). */
+const sharedOn = (self: Reported) => ({ on: self.limit });
+
 class Reported extends Base {
   // REPORTED — a hook declared below: a TypeError at mount.
   a = this.use(Uses, (self: Reported) => ({ on: self.browser.ready }));
@@ -25,6 +28,8 @@ class Reported extends Base {
   f = this.use(Uses, (self: Reported) => ({ on: self.pending }));
   // REPORTED — a rest element copies every field when the callback is called; `all.total` is one.
   g = this.use(Uses, ({ ...all }: Reported) => ({ on: () => all.total }));
+  // A callback handed by name reads the same field too early (twenty-seventh review).
+  h = this.use(Uses, sharedOn);
 
   browser = this.use(Ready);
   limit = 10;
@@ -53,6 +58,12 @@ class Silent extends Base {
   // before this class's fields, and the other is `undefined` wherever it is declared.
   e = this.use(Uses, (self: Silent) => ({ on: self.props }));
   f = this.use(Uses, (self: Silent) => ({ on: self.typedOnly }));
+  // A `function` callback's `this` is not the owner: undefined, and moving `late` fixes nothing
+  // (twenty-ninth review; `dynamic-shape-in-hook-props` refuses it).
+  // biome-ignore lint/complexity/useArrowFunction: the shape under test
+  g = this.use(Uses, function (this: Silent) {
+    return { on: this.late };
+  });
 
   // `@persist` alone defines nothing: `draft` is `undefined` wherever it is declared.
   h = this.use(Uses, (self: Silent) => ({ on: self.draft }));

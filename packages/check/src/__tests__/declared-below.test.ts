@@ -26,6 +26,8 @@ describe("a props callback reading a field declared below it", () => {
       "e<-total",
       "f<-pending",
       "g<-total",
+      // Handed by name (twenty-seventh review).
+      "h<-limit",
     ]);
   });
 

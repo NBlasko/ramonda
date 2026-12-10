@@ -21,6 +21,9 @@ theme = "dark";
 const PREFIX = "Total: ";
 
 /* A function this program declares, reading the variable `setLang` writes. */
+// biome-ignore lint/style/useConst: the shape under test
+const castLabel = (() => `${lang}`) as () => string;
+
 function label(): string {
   return `${PREFIX}${lang}`;
 }
@@ -214,6 +217,9 @@ function makeProps(self: Cart) {
   return { value: self.rate };
 }
 const buildProps = (self: Cart) => ({ value: self.rate });
+// A `let` holding one is followed by what it is given (twenty-eighth review).
+// biome-ignore lint/style/useConst: the shape under test
+let letProps = (self: Cart) => ({ value: self.rate });
 
 /**
  * Cached readers reaching what goes stale by every path a writer can take — and the paths that
@@ -248,10 +254,19 @@ class Cart extends Component {
   overloadedFunction = this.use(Takes, () => ({ value: labelled(1) }));
   /* REPORTED — the variable, read through a function this program declares. */
   throughAFunction = this.use(Takes, () => ({ value: label() }));
+  /* REPORTED — the same, through a function held behind a cast (thirtieth review: one follower). */
+  throughACast = this.use(Takes, () => ({ value: castLabel() }));
   /* REPORTED — the field, through a callback declared as a function elsewhere. */
   named = this.use(Takes, makeProps);
   /* REPORTED — the field, through a callback declared as a constant elsewhere. */
   namedConst = this.use(Takes, buildProps);
+  namedLet = this.use(Takes, letProps);
+  /* NOT reported — the thirty-first review: `this` in a `function` callback is undefined, not the owner;
+     `dynamic-shape-in-hook-props` refuses it, and `@state` would fix nothing. */
+  // biome-ignore lint/complexity/useArrowFunction: the shape under test
+  fnThis = this.use(Takes, function (this: Cart) {
+    return { value: this.rate };
+  });
   /* REPORTED — the field, through a method handed over as the callback. */
   method = this.use(Takes, this.props_);
   /* REPORTED — the field, through a getter. */
