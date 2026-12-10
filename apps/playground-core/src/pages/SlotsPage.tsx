@@ -117,7 +117,7 @@ export class SlotsPage extends Component {
           </p>
           <ArrayPanel>
             {list(this.guests, (guest: Guest) => (
-              <Chip label={guest.name} />
+              <Chip key={guest.name} label={guest.name} />
             ))}
           </ArrayPanel>
         </section>

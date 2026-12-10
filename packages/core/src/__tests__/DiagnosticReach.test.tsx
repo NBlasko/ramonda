@@ -75,7 +75,7 @@ describe("the codes that no test reached", () => {
         // The cast is what it takes to write this at all: `ItemRender` promises a node, so a
         // callback that returns nothing is a type error — which is the first line of defence and
         // the reason RMD013 is the second. A build with no types has neither.
-        const render = ((n: number) => (n === 2 ? null : <li>{n}</li>)) as unknown as (n: number) => VNode;
+        const render = ((n: number) => (n === 2 ? null : <li key={n}>{n}</li>)) as unknown as (n: number) => VNode;
         return <ul>{list(this.items, render)}</ul>;
       }
     }

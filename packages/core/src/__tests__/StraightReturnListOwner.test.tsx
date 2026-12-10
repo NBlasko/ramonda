@@ -36,7 +36,7 @@ describe("a list returned straight from render()", () => {
         return (
           <ul>
             {list(this.rows, (r: { id: number }) => (
-              <li>{r.id}</li>
+              <li key={r.id}>{r.id}</li>
             ))}
           </ul>
         );
@@ -66,7 +66,7 @@ describe("a list returned straight from render()", () => {
         return (
           <ul>
             {list(rows, (r: { id: number }) => (
-              <li>{r.id}</li>
+              <li key={r.id}>{r.id}</li>
             ))}
           </ul>
         );
@@ -104,7 +104,7 @@ describe("a list returned straight from render()", () => {
     class Straight extends Component {
       render() {
         // The list IS the output: no element of its own, so its nodes are this component's range.
-        return list([1], (n: number) => <li>{n}</li>);
+        return list([1], (n: number) => <li key={n}>{n}</li>);
       }
     }
 
@@ -114,7 +114,7 @@ describe("a list returned straight from render()", () => {
           <li>
             <ul id="wrapped">
               {list([1], (n: number) => (
-                <li>{n}</li>
+                <li key={n}>{n}</li>
               ))}
             </ul>
           </li>

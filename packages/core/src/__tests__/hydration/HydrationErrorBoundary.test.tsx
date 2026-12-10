@@ -143,7 +143,7 @@ describe("a throw while hydrating", () => {
           <h1 id="card">Card</h1>,
           list(this.rows, (row: string) => {
             if (SIDE === "client") throw new Error("mapper boom");
-            return <li>{row}</li>;
+            return <li key={row}>{row}</li>;
           }),
         ];
       }

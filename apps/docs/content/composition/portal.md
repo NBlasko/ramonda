@@ -121,12 +121,12 @@ says. One the modal gains while it is closed is built when it opens.
 
 ## `list()` works here
 
-A portal's children go through the real reconciler, so a list is a list — minted identity,
-per-item scopes, the whole-list skip. Nothing about it is special because it is portalled:
+A portal's children go through the real reconciler, so a list is a list — rows found by their
+item and their key, per-item scopes, the whole-list skip. Nothing about it is special because it is portalled:
 
-```tsx expect-report:row-without-a-key
+```tsx
 private rows = this.use(Portal, () => ({
-  children: list(this.rows, (item) => <Row item={item} />),
+  children: list(this.rows, (item: RowItem) => <Row key={item.id} item={item} />),
   target: modals,
 }));
 ```

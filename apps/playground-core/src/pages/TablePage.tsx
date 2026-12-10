@@ -34,7 +34,7 @@ export class TableRow extends Component<{ item: RowData }> {
       <tr>
         <td className="rowlabel">{this.props.item.label}</td>
         {list(this.props.item.cells, (cell: Cell) => (
-          <td>{cell.value}</td>
+          <td key={cell.value}>{cell.value}</td>
         ))}
       </tr>
     );
@@ -86,7 +86,7 @@ export class TablePage extends Component {
               <TableRow item={row} /> itself. */}
           <tbody>
             {list(this.rows, (item) => (
-              <TableRow item={item} />
+              <TableRow key={item.label} item={item} />
             ))}
           </tbody>
         </table>

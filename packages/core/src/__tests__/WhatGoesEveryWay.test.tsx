@@ -36,9 +36,10 @@ class Spy extends Component<{ name: string }> {
   }
 }
 
-function content() {
+/** `key` for a list row's, which carries one. */
+function content(key?: number) {
   return (
-    <div ref={box}>
+    <div key={key} ref={box}>
       <Spy name="direct" />
       <p>
         <Spy name="nested" />
@@ -82,8 +83,8 @@ type Shape = (shown: boolean, page: Page) => unknown;
 class Page extends Component<{ shape: Shape }> {
   @state shown = false;
   @state items: number[] = [];
-  row() {
-    return content();
+  row(item: number) {
+    return content(item);
   }
   render() {
     return <main>{this.props.shape(this.shown, this)}</main>;

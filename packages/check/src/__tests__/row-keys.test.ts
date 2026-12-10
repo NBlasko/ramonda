@@ -16,7 +16,19 @@ describe("a row built from data with no key", () => {
       "li/map",
       "li/map",
       "Panel/list",
+      "li/list",
+      "li/list",
     ]);
+  });
+
+  /**
+   * `list(rows, this.renderRow)` is the shape the framework's own examples write — an arrow in the markup is a new
+   * function every render — and a row there with no key throws in every build. The walk stopped at a `const`, so
+   * a method's row and a field's were never asked.
+   */
+  test("a row built by a method or a field handed over as `this.name` is asked too", () => {
+    const found = run().findings["row-without-a-key"];
+    expect(found.slice(-2).map((issue) => issue.line)).toEqual([137, 146]);
   });
 
   /**
@@ -47,8 +59,9 @@ describe("a row built from data with no key", () => {
 
   test("an element that is not built from data is left alone", () => {
     const found = run().findings["row-without-a-key"];
-    // The fixture writes a lone `<li>`; six reports means it was not one of them.
-    expect(found).toHaveLength(6);
+    // The fixture writes a lone `<li>` twice, once from a method nothing hands to a list; eight reports means
+    // neither was one of them.
+    expect(found).toHaveLength(8);
   });
 });
 

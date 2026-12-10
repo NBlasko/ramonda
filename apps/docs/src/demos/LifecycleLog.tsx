@@ -51,7 +51,7 @@ export class LifecycleLog extends Component {
   }
 
   renderLine(line: string) {
-    return <li>{line}</li>;
+    return <li key={line}>{line}</li>;
   }
 
   render() {

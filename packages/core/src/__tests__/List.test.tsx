@@ -65,7 +65,7 @@ describe("list() renders", () => {
           <div>
             <ul>
               {list(this.tasks, (item) => (
-                <Row item={item} />
+                <Row key={item.title} item={item} />
               ))}
             </ul>
           </div>
@@ -85,7 +85,7 @@ describe("list() renders", () => {
           <div>
             <ul>
               {list(this.tasks, (task: Task) => (
-                <li>{task.title}</li>
+                <li key={task.title}>{task.title}</li>
               ))}
             </ul>
           </div>
@@ -105,7 +105,7 @@ describe("list() renders", () => {
           <div>
             <ul>
               {list(this.tasks, (item) => (
-                <Row item={item} />
+                <Row key={item.title} item={item} />
               ))}
             </ul>
           </div>
@@ -126,7 +126,7 @@ describe("identity — the whole reason For exists, kept", () => {
         <div>
           <ul>
             {list(this.tasks, (item) => (
-              <Row item={item} />
+              <Row key={item.title} item={item} />
             ))}
           </ul>
         </div>
@@ -175,7 +175,7 @@ describe("identity — the whole reason For exists, kept", () => {
           <div>
             <ul>
               {list(this.tasks, (item) => (
-                <Row item={item} />
+                <Row key={item.title} item={item} />
               ))}
             </ul>
           </div>
@@ -206,7 +206,7 @@ describe("identity — the whole reason For exists, kept", () => {
           <div>
             <ul>
               {list(this.tasks, (task: { id: string; title: string }) => (
-                <li>{task.title}</li>
+                <li key={task.id}>{task.title}</li>
               ))}
             </ul>
           </div>
@@ -256,7 +256,7 @@ describe("identity — the whole reason For exists, kept", () => {
         // Cast: this is exactly what the types reject, and the point is what the
         // RUNTIME does with it — a JavaScript app has no such guard.
         private page(rows: Task[]): VNode {
-          return list(rows, (item) => <Row item={item} />) as unknown as VNode;
+          return list(rows, (item) => <Row key={item.title} item={item} />) as unknown as VNode;
         }
       }
 
@@ -291,7 +291,7 @@ describe("the case list() was written for", () => {
             <ul>
               {list(this.tasks, (task: Task) => {
                 mapperRuns++;
-                return <li>{task.title}</li>;
+                return <li key={task.title}>{task.title}</li>;
               })}
             </ul>
           </div>
@@ -322,12 +322,12 @@ describe("the case list() was written for", () => {
             <div>
               <ul id="todo">
                 {list(this.todo, (item) => (
-                  <Row item={item} />
+                  <Row key={item.title} item={item} />
                 ))}
               </ul>
               <ul id="done">
                 {list(this.done, (item) => (
-                  <Row item={item} />
+                  <Row key={item.title} item={item} />
                 ))}
               </ul>
             </div>
@@ -358,7 +358,7 @@ describe("the case list() was written for", () => {
             <ul>
               <li id="head">HEAD</li>
               {list(this.tasks, (item) => (
-                <Row item={item} />
+                <Row key={item.title} item={item} />
               ))}
               <li id="foot">FOOT</li>
             </ul>
@@ -393,9 +393,9 @@ describe("the case list() was written for", () => {
         return (
           <div>
             <ul>
-              {this.showFirst ? list(this.a, (item) => <Row item={item} />) : null}
+              {this.showFirst ? list(this.a, (item) => <Row key={item.title} item={item} />) : null}
               {list(this.b, (item) => (
-                <Row item={item} />
+                <Row key={item.title} item={item} />
               ))}
             </ul>
           </div>
@@ -430,7 +430,7 @@ describe("nesting and composition", () => {
           <li>
             <ul>
               {list(this.props.item.items, (task: Task) => (
-                <li>{task.title}</li>
+                <li key={task.title}>{task.title}</li>
               ))}
             </ul>
           </li>
@@ -448,7 +448,7 @@ describe("nesting and composition", () => {
           <div>
             <ul>
               {list(this.groups, (item) => (
-                <GroupRow item={item} />
+                <GroupRow key={item.name} item={item} />
               ))}
             </ul>
           </div>
@@ -475,12 +475,12 @@ describe("nesting and composition", () => {
             <div>
               <ul id="left">
                 {list(this.left, (item) => (
-                  <Row item={item} />
+                  <Row key={item.title} item={item} />
                 ))}
               </ul>
               <ul id="right">
                 {list(this.right, (item) => (
-                  <Row item={item} />
+                  <Row key={item.title} item={item} />
                 ))}
               </ul>
             </div>
@@ -512,7 +512,7 @@ describe("the whole-list skip still applies", () => {
       /** A METHOD: the skip turns on the callback's identity, and a method's is stable. */
       row(task: Task) {
         mapperRuns++;
-        return <li>{task.title}</li>;
+        return <li key={task.title}>{task.title}</li>;
       }
 
       render() {
@@ -547,7 +547,7 @@ describe("server rendering and hydration", () => {
         <div>
           <ul>
             {list(this.tasks, (item) => (
-              <Row item={item} />
+              <Row key={item.title} item={item} />
             ))}
           </ul>
         </div>
@@ -634,9 +634,9 @@ describe("a two-dimensional list", () => {
         <table>
           <tbody>
             {list(this.rows, (row: GridRow) => (
-              <tr>
+              <tr key={row.name}>
                 {list(row.cells, (item) => (
-                  <CellView item={item} />
+                  <CellView key={item.label} item={item} />
                 ))}
               </tr>
             ))}
@@ -741,9 +741,9 @@ describe("a two-dimensional list", () => {
           <table>
             <tbody>
               {list(this.rows, (cells: Cell[]) => (
-                <tr>
+                <tr key={cells.map((c) => c.label).join()}>
                   {list(cells, (item) => (
-                    <CellView item={item} />
+                    <CellView key={item.label} item={item} />
                   ))}
                 </tr>
               ))}
@@ -824,7 +824,7 @@ describe("two dimensions without keys", () => {
       return (
         <tr>
           {list(this.cells, (item) => (
-            <Cell2View item={item} />
+            <Cell2View key={item.label} item={item} />
           ))}
         </tr>
       );
@@ -841,7 +841,7 @@ describe("two dimensions without keys", () => {
         <table>
           <tbody>
             {list(this.rows, (item) => (
-              <OwningRow item={item} />
+              <OwningRow key={item.name} item={item} />
             ))}
           </tbody>
         </table>
@@ -921,7 +921,7 @@ describe("the cost of the key-free 2D shape", () => {
       return (
         <tr>
           {list(this.cells, (item) => (
-            <Cell3View item={item} />
+            <Cell3View key={item.label} item={item} />
           ))}
         </tr>
       );
@@ -934,7 +934,7 @@ describe("the cost of the key-free 2D shape", () => {
       return (
         <tr>
           {list(this.props.item.cells, (item) => (
-            <Cell3View item={item} />
+            <Cell3View key={item.label} item={item} />
           ))}
         </tr>
       );
@@ -950,7 +950,7 @@ describe("the cost of the key-free 2D shape", () => {
             <tbody>
               {list(this.rows, (row) => {
                 const R = RowComp as typeof OwningRow3;
-                return <R item={row} />;
+                return <R key={row.name} item={row} />;
               })}
             </tbody>
           </table>
@@ -1023,9 +1023,9 @@ describe("what NO key costs in two dimensions", () => {
         <table>
           <tbody>
             {list(this.rows, (row: Row4) => (
-              <tr>
+              <tr key={row.name}>
                 {list(row.cells, (item) => (
-                  <Cell4View item={item} />
+                  <Cell4View key={item.label} item={item} />
                 ))}
               </tr>
             ))}
@@ -1248,7 +1248,7 @@ describe("your key, and what happens when two rows share one", () => {
           <div>
             <ul>
               {list(this.rows, (r: Priced) => (
-                <li>{r.name}</li>
+                <li key={r.id}>{r.name}</li>
               ))}
             </ul>
           </div>
@@ -1283,7 +1283,7 @@ describe("what list() returns, and what it does not", () => {
     // TypeScript refuses all of these, so getting here means the types were
     // bypassed — an `any`, a cast, plain JavaScript. `undefined`, `is not a
     // function` and `is not iterable` say nothing about what happened.
-    const rows = list([{ t: "a" }], (item: { t: string }) => <li>{item.t}</li>) as unknown as {
+    const rows = list([{ t: "a" }], (item: { t: string }) => <li key={item.t}>{item.t}</li>) as unknown as {
       length: number;
       map: () => unknown;
       forEach: () => unknown;
@@ -1305,7 +1305,7 @@ describe("what list() returns, and what it does not", () => {
           <div>
             <ul>
               {list(this.rows, (r: { t: string }) => (
-                <li>{r.t}</li>
+                <li key={r.t}>{r.t}</li>
               ))}
             </ul>
           </div>
@@ -1318,7 +1318,7 @@ describe("what list() returns, and what it does not", () => {
   });
 });
 
-describe("a list that is only partly keyed", () => {
+describe("a keyed list refetched", () => {
   interface Row5 {
     id: number;
     label: string;
@@ -1357,28 +1357,13 @@ describe("a list that is only partly keyed", () => {
     return after.filter((node) => before.includes(node)).length;
   }
 
-  test("keeps its rows, like a fully keyed and a fully unkeyed one", async () => {
-    // Skipping the array alignment for a list that "has keys" made this shape
-    // WORSE than having none: the alignment was skipped for every row, so the
-    // rows without a key had nothing left to be recognised by. Measured before
-    // the fix — one row of three survived, and the marked row was lost.
-    //
-    // A half-keyed list is what a migration leaves behind halfway through, which
-    // is exactly when it must not quietly get worse than where it started.
-    const keyed = await refetch((r: Row5) => <Row item={{ title: r.label }} key={r.id} />);
-    const unkeyed = await refetch((r: Row5) => <Row item={{ title: r.label }} />);
-    const partly = await refetch((r: Row5) =>
-      r.id === 1 ? <Row item={{ title: r.label }} key={r.id} /> : <Row item={{ title: r.label }} />,
-    );
-
-    expect(keyed).toBe(3);
-    expect(unkeyed).toBe(3);
-    expect(partly).toBe(3);
+  test("keeps its rows through a refetch", async () => {
+    const kept = await refetch((r: Row5) => <Row item={{ title: r.label }} key={r.id} />);
+    expect(kept).toBe(3);
   });
 
   test("a key of 0 is a key", async () => {
-    // `0` is falsy, and the check that decides whether to fill one in has to be
-    // about presence rather than truth.
+    // `0` is falsy, and the check that asks for a key is about presence, not truth.
     const kept = await refetch((r: Row5) => <Row item={{ title: r.label }} key={r.id - 1} />);
     expect(kept).toBe(3);
   });

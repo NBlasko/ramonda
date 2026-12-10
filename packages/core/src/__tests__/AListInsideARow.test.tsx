@@ -16,7 +16,6 @@ import { Component, list, state } from "../index";
  * so the diff opens every row. But once a pass has REUSED the category rows — the same objects in a
  * new array, which is what a sort, a refetch or an append produces — the cached node says every row
  * is clean, the diff claims each one without opening it, and every price keeps the old currency.
- * Keyed rows and unkeyed rows alike.
  */
 
 interface Category {
@@ -27,21 +26,21 @@ interface Category {
 const fruit: Category = { name: "fruit", products: ["apple", "pear"] };
 const veg: Category = { name: "veg", products: ["tomato"] };
 
-function shop(keyed: boolean) {
+function shop() {
   return class Shop extends Component {
     @state currency = "RSD";
     @state categories: Category[] = [fruit, veg];
 
     product(p: string) {
       return (
-        <li class="product">
+        <li key={p} class="product">
           {p} {this.currency}
         </li>
       );
     }
     category(c: Category) {
       const inner = <ul>{list(c.products, this.product)}</ul>;
-      return keyed ? <li key={c.name}>{inner}</li> : <li>{inner}</li>;
+      return <li key={c.name}>{inner}</li>;
     }
     render() {
       return <ul>{list(this.categories, this.category)}</ul>;
@@ -52,12 +51,9 @@ function shop(keyed: boolean) {
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 const prices = (el: Element) => Array.from(el.querySelectorAll(".product"), (li) => li.textContent);
 
-describe.each([
-  ["unkeyed", false],
-  ["keyed", true],
-])("a list inside a row, %s", (_how, keyed) => {
+describe("a list inside a row", () => {
   test("a currency change right after the first render reaches every product", async () => {
-    const Shop = shop(keyed);
+    const Shop = shop();
     using app = await getDOM<InstanceType<typeof Shop>>(<Shop />);
     await app.settle();
 
@@ -72,7 +68,7 @@ describe.each([
     ["reversed", (c: Category[]) => [...c].reverse()],
     ["appended to", (c: Category[]) => [...c, { name: "nuts", products: ["walnut"] }]],
   ])("a currency change after the categories were %s reaches every product", async (_what, change) => {
-    const Shop = shop(keyed);
+    const Shop = shop();
     using app = await getDOM<InstanceType<typeof Shop>>(<Shop />);
     await app.settle();
 
@@ -100,17 +96,17 @@ describe.each([
       @state categories: Category[] = [fruit, veg];
       product(p: string) {
         return (
-          <li class="product">
+          <li key={p} class="product">
             {p} {this.currency}
           </li>
         );
       }
       group(products: string[]) {
-        return <ol>{list(products, this.product)}</ol>;
+        return <ol key={products.join()}>{list(products, this.product)}</ol>;
       }
       category(c: Category) {
         const inside = deep ? list([c.products], this.group) : [<b>{c.name}</b>, list(c.products, this.product)];
-        return keyed ? <li key={c.name}>{inside}</li> : <li>{inside}</li>;
+        return <li key={c.name}>{inside}</li>;
       }
       render() {
         return <ul>{list(this.categories, this.category)}</ul>;
@@ -133,7 +129,7 @@ describe.each([
    * its row would never be reached again.
    */
   test("the same, on a page that was served and hydrated", async () => {
-    const Shop = shop(keyed);
+    const Shop = shop();
     const container = document.createElement("div");
     document.body.appendChild(container);
     container.innerHTML = await renderToString(<Shop />);

@@ -54,7 +54,7 @@ describe("list regions", () => {
           <div>
             <ul>
               {list(own, (row: Row) => (
-                <Item row={row} />
+                <Item key={row.label} row={row} />
               ))}
               {this.props.children}
             </ul>
@@ -70,7 +70,7 @@ describe("list regions", () => {
           <div>
             <Panel>
               {list(this.passed, (row: Row) => (
-                <Item row={row} />
+                <Item key={row.label} row={row} />
               ))}
             </Panel>
           </div>
@@ -103,7 +103,7 @@ describe("list regions", () => {
         return (
           <ul>
             {list(cells, (row: Row) => (
-              <Item row={row} />
+              <Item key={row.label} row={row} />
             ))}
           </ul>
         );
@@ -127,7 +127,7 @@ describe("list regions", () => {
           <div>
             <ul>
               <li id="keep">keep</li>
-              {this.show ? list(rows, (row: Row) => <Item row={row} />) : null}
+              {this.show ? list(rows, (row: Row) => <Item key={row.label} row={row} />) : null}
             </ul>
           </div>
         );

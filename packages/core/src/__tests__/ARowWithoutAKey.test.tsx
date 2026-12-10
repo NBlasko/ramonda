@@ -1,0 +1,153 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Component, bootstrap, catchError, list, state, unmount } from "../index";
+import { flushSync } from "../testing";
+import { resetDiagnostics } from "../debug/diagnostics";
+
+/**
+ * A list row whose element carries no key — RMD067, thrown in every build.
+ *
+ * A row's key is what the DOM match finds its node by once a new object stands for its item, so a row without one
+ * has no answer to give, and the list refuses it rather than guessing. The throw is the row's, caught as a row's
+ * callback throwing is: in the list's first pass the list is not kept, and each render of its owner builds it
+ * again; in a later one the row shows what it showed, and is built again once what it read moves.
+ */
+type Row = { id: number };
+
+const containers: HTMLElement[] = [];
+function container(): HTMLElement {
+  const element = document.createElement("div");
+  document.body.appendChild(element);
+  containers.push(element);
+  return element;
+}
+
+beforeEach(() => {
+  resetDiagnostics();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+afterEach(() => {
+  for (const element of containers.splice(0)) {
+    unmount(element);
+    element.remove();
+  }
+  vi.restoreAllMocks();
+});
+
+describe("a list row without a key", () => {
+  test("throws RMD067, naming the owner", () => {
+    const codes: string[] = [];
+    const collector = globalThis.__RAMONDA_DIAGNOSTICS__;
+    globalThis.__RAMONDA_DIAGNOSTICS__ = (record) => {
+      codes.push(record.code);
+    };
+    class Table extends Component {
+      rows: Row[] = [{ id: 1 }];
+      row(row: Row) {
+        return <li>{row.id}</li>;
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    try {
+      expect(() => bootstrap(<Table />, container())).toThrow(/^\[RMD067\] A row rendered by Table has no key/);
+    } finally {
+      globalThis.__RAMONDA_DIAGNOSTICS__ = collector;
+    }
+    expect(codes).toContain("RMD067");
+  });
+
+  test("in the first pass, keeps no list: each render throws again, until the row has its key", async () => {
+    const held = { table: undefined as unknown as Table, caught: [] as string[] };
+    class Table extends Component {
+      @state rows: Row[] = [{ id: 1 }, { id: 2 }, { id: 3 }];
+      @state keyed = false;
+      @state other = 0;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.table = this;
+      }
+      @catchError caught(error: unknown): boolean {
+        held.caught.push((error as Error).message.slice(0, 8));
+        return true;
+      }
+      row(row: Row) {
+        return <li key={row.id === 2 && !this.keyed ? undefined : row.id}>{row.id}</li>;
+      }
+      render() {
+        return (
+          <div>
+            <b>{this.other}</b>
+            <ul>{list(this.rows, this.row)}</ul>
+          </div>
+        );
+      }
+    }
+    const element = container();
+    bootstrap(<Table />, element);
+    flushSync();
+    const shown = () => Array.from(element.querySelectorAll("li"), (li) => li.textContent).join(",");
+    const first = shown();
+    held.table.other++;
+    flushSync();
+    const next = shown();
+    held.table.keyed = true;
+    flushSync();
+    expect({ caught: held.caught, first, next, keyed: shown() }).toEqual({
+      caught: ["[RMD067]", "[RMD067]"],
+      first: "",
+      next: "",
+      keyed: "1,2,3",
+    });
+  });
+
+  test("in a later pass, is the row's error: it shows what it showed, and is built again once it has its key", () => {
+    const held = { table: undefined as unknown as Table, caught: [] as string[] };
+    class Table extends Component {
+      @state rows: Row[] = [{ id: 1 }, { id: 2 }, { id: 3 }];
+      @state keyless = false;
+      @state label = "a";
+      @state other = 0;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        held.table = this;
+      }
+      @catchError caught(error: unknown): boolean {
+        held.caught.push((error as Error).message.slice(0, 8));
+        return true;
+      }
+      row(row: Row) {
+        const label = this.label;
+        return <li key={row.id === 2 && this.keyless ? undefined : row.id}>{`${row.id}${label}`}</li>;
+      }
+      render() {
+        return (
+          <div>
+            <b>{this.other}</b>
+            <ul>{list(this.rows, this.row)}</ul>
+          </div>
+        );
+      }
+    }
+    const element = container();
+    bootstrap(<Table />, element);
+    flushSync();
+    const shown = () => Array.from(element.querySelectorAll("li"), (li) => li.textContent).join(",");
+    held.table.keyless = true;
+    held.table.label = "b";
+    flushSync();
+    const after = shown();
+    held.table.other++;
+    flushSync();
+    const next = shown();
+    held.table.keyless = false;
+    flushSync();
+    expect({ caught: held.caught, after, next, keyed: shown() }).toEqual({
+      caught: ["[RMD067]"],
+      after: "1a,2a,3a",
+      next: "1b,2a,3b",
+      keyed: "1b,2b,3b",
+    });
+  });
+});

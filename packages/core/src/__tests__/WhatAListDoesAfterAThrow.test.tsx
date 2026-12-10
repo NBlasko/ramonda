@@ -6,8 +6,8 @@ import { resetDiagnostics } from "../debug/diagnostics";
 
 /**
  * What a list does after a row throws, every way a row can throw: over the array the list had, over a new one
- * — in a row it had or in a row new to it, or before any row, reading a refetched object — and in the list's
- * first pass; in the row's callback, or after it, writing the key onto its element; under an owner that
+ * — in a row it had or in a row new to it — and in the list's first pass; in the row's callback, or after it,
+ * handing back an element without a key (RMD067); under an owner that
  * renders the list from its `@catchError`, and under one without.
  *
  * Rows 1 to 3 each show a value of their own. In one tick, row 3's value moves and the row named breaks. Each
@@ -17,8 +17,7 @@ import { resetDiagnostics } from "../debug/diagnostics";
  *
  * One rule answers every cell but the first pass, over the array the list had and over a new one: the row that
  * threw shows what it showed — nothing, if it is new — and runs again once what it read moves; the list draws
- * every other row of the array on the next render. Reading a refetched object that throws, the list carries no
- * identity across, and draws the array.
+ * every other row of the array on the next render.
  */
 const EXPECTED: Record<string, string> = {
   "same callback boundary": "errors 1 | after 1:0,2:0,3:1 | next 1:0,2:0,3:1 | fixed 1:10,2:11,3:11 | heard 0",
@@ -40,10 +39,6 @@ const EXPECTED: Record<string, string> = {
   "new, a new row after boundary":
     "errors 1 | after 1:0,2:0,3:1 | next 1:0,2:0,3:1 | fixed 1:10,2:10,3:11,4:10 | heard 0",
   "new, a new row after none": "errors 1 | after 1:0,2:0,3:0 | next 1:0,2:0,3:1 | fixed 1:10,2:10,3:11,4:10 | heard 0",
-  "new, before any row callback boundary":
-    "errors 1 | after 1:0,2:0,3:1,4:0 | next 1:0,2:0,3:1,4:0 | fixed 1:10,2:10,3:11,4:10 | heard 0",
-  "new, before any row callback none":
-    "errors 1 | after 1:0,2:0,3:0 | next 1:0,2:0,3:1,4:0 | fixed 1:10,2:10,3:11,4:10 | heard 0",
   // A list whose first build throws is not kept: each render of its owner builds a new one, which throws again —
   // this owner gives up at its 61st error — and an owner whose first render threw renders no more.
   "first callback boundary": "errors 63 | after  | next  | fixed  | heard 0",
@@ -52,8 +47,8 @@ const EXPECTED: Record<string, string> = {
   "first after none": "errors 1 | after  | next  | fixed  | heard 0",
 };
 
-type Row = { id: number; label?: string };
-type Kind = "same" | "new, a row it had" | "new, a new row" | "new, before any row" | "first";
+type Row = { id: number };
+type Kind = "same" | "new, a row it had" | "new, a new row" | "first";
 type Where = "callback" | "after";
 
 const listening = (signal: State<number>) => {
@@ -87,11 +82,8 @@ function operate(kind: Kind, where: Where, boundary: boolean): string {
     row(row: Row) {
       const read = valueOf(row.id).get();
       if (row.id === broken && where === "callback") throw new Error(`row ${row.id}`);
-      const element = <li>{`${row.id}:${read}`}</li>;
-      // The key is written onto the element after the callback, and a frozen one refuses it.
-      if (row.id === broken && where === "after")
-        Object.freeze((element as unknown as { attributes: object }).attributes);
-      return element;
+      // Without a key the pass throws once the callback has returned (RMD067).
+      return <li key={row.id === broken && where === "after" ? undefined : row.id}>{`${row.id}:${read}`}</li>;
     }
     render() {
       return (
@@ -138,20 +130,9 @@ function operate(kind: Kind, where: Where, boundary: boolean): string {
       broken = 2;
       valueOf(2).set(1);
       held.table.rows = [...held.table.rows, { id: 4 }];
-    } else if (kind === "new, a new row") {
+    } else {
       broken = 4;
       held.table.rows = [...held.table.rows, { id: 4 }];
-    } else {
-      // A refetched object the list reads, to find which row it is, before it builds any.
-      const unreadable = Object.defineProperty({ id: 4 }, "label", {
-        enumerable: true,
-        get() {
-          if (broken === -1) throw new Error("unreadable");
-          return "x";
-        },
-      }) as Row;
-      broken = -1;
-      held.table.rows = [...held.table.rows.map((row) => ({ ...row })), unreadable];
     }
     flush();
   }
@@ -172,9 +153,8 @@ function operate(kind: Kind, where: Where, boundary: boolean): string {
   return `errors ${errors}${stopped} | after ${after} | next ${next} | fixed ${fixed} | heard ${heard}`;
 }
 
-for (const kind of ["same", "new, a row it had", "new, a new row", "new, before any row", "first"] as Kind[]) {
+for (const kind of ["same", "new, a row it had", "new, a new row", "first"] as Kind[]) {
   for (const where of ["callback", "after"] as Where[]) {
-    if (kind === "new, before any row" && where === "after") continue;
     for (const boundary of [true, false]) {
       const name = `${kind} ${where} ${boundary ? "boundary" : "none"}`;
       test(name, () => {

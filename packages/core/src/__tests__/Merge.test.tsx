@@ -4,17 +4,9 @@ import { Component, list, state, merge } from "../index";
 import { mounted } from "../base/decorators";
 
 /**
- * `merge()` — structural sharing, and the one place an app can state what only it
- * knows about its rows.
- *
- * `list()` infers identity, and for the shapes real data takes it is right. But it
- * is inference: it reads what two rows still have in common and decides. Rows that
- * share nothing identifying — no primitive field, or a frozen object it cannot
- * write to — cannot be paired at all, and there was no way to tell it otherwise.
- *
- * `merge` is that way, and it sits at the DATA boundary rather than on the list.
- * The identity is said once, where the rows arrive, instead of on every list that
- * renders them.
+ * `merge()` — structural sharing: a refetch handed through it gives back the PREVIOUS object for every row
+ * that did not change, so a list skips those rows, and a new object only where something changed. Told
+ * which row is which, it shares rows that moved too. A row that did change is found by its `key`.
  */
 
 interface Row {
@@ -114,7 +106,7 @@ describe("merge with an identity", () => {
   });
 });
 
-describe("merge carries identity where inference cannot", () => {
+describe("merge, and the rows of a list", () => {
   let mounts = 0;
 
   class RowView extends Component<{ item: Row }> {
@@ -134,10 +126,8 @@ describe("merge carries identity where inference cannot", () => {
     }
   }
 
-  test("a row with nothing to identify it survives a refetch", async () => {
-    // Rows whose only content is nested: there is no primitive field to pair on,
-    // so `list()` rebuilds the row that changed and whatever its component held
-    // goes with it. Measured before this: the half-typed draft was lost.
+  test("a row keyed by a nested field survives a refetch", async () => {
+    // The row is keyed as `merge` is told which bag is which: by its first tag.
     interface Bag {
       tags: string[];
     }
@@ -149,7 +139,7 @@ describe("merge carries identity where inference cannot", () => {
           <div>
             <ul>
               {list(this.bags, (b: Bag) => (
-                <li>{b.tags.join(",")}</li>
+                <li key={b.tags[0]}>{b.tags.join(",")}</li>
               ))}
             </ul>
           </div>
@@ -174,10 +164,8 @@ describe("merge carries identity where inference cannot", () => {
   });
 
   test("a frozen row keeps its component across a refetch", async () => {
-    // `Object.freeze` leaves nothing to write identity onto, so a refetch of
-    // frozen rows rebuilt every one of them. Told which row is which, `merge`
-    // hands back the SAME frozen object for a row that did not change, and for
-    // one that did it carries the identity onto the replacement.
+    // Told which row is which, `merge` hands back the SAME frozen object for a row that did not
+    // change; the one that did is found by its key.
     class App extends Component {
       @state items: readonly Row[] = [
         Object.freeze({ id: 1, title: "a", done: false }),
@@ -188,7 +176,7 @@ describe("merge carries identity where inference cannot", () => {
           <div>
             <ul>
               {list(this.items, (item) => (
-                <RowView item={item} />
+                <RowView key={item.id} item={item} />
               ))}
             </ul>
           </div>

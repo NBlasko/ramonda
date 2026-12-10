@@ -367,7 +367,7 @@ describe("a row's element survives a remove with no key written", () => {
         return (
           <ul>
             {list(this.f.fields.tags.$.rows, (row) => (
-              <li data-row={row.id}>
+              <li key={row.id} data-row={row.id}>
                 <input
                   name={row.field.$.name}
                   value={row.field.$.inputValue}

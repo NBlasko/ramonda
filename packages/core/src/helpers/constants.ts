@@ -57,11 +57,11 @@ export const KEY_SYM = Symbol("key");
  */
 export const SLOT_SYM = Symbol("slot");
 /**
- * The vnode a `list()` row's node was last written from, or adopted for. A clean row hands over the very vnode
- * it handed last pass, so the node it owns is the one that holds that vnode, and no other: of two rows that
- * answer the same key (RMD002), a clean one never takes the other's node, where the key alone gave it. It shows
- * its own content; its own node it finds only where the key or its position points at it, and when the other row
- * took the key first it is built afresh. A row that changed is matched by its key, and may take the other's node.
+ * The vnode a `list()` row's node was last written from, or adopted for — on a row's element, and on
+ * the region of a row that is a component. A clean row hands over the very vnode it handed last pass,
+ * so the node it owns is the one that holds that vnode, and no other: of two rows that answer the same
+ * key (RMD002), a clean one finds its own node among every node of that key, never the other's. A row
+ * that changed takes the nodes of its key in order — the first the first, each later one the next.
  */
 export const WRITTEN_FROM = Symbol("writtenFrom");
 /** The `Ref` currently pointing at an element, so unmount can clear it. */

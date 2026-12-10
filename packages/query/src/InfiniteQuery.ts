@@ -19,8 +19,13 @@ import type { FetchContext, InfiniteData, InfiniteQueryProps, QueryKey, QuerySta
  * // of the same object literal, so written without the pin its `last` is an implicit
  * // `any` until it is annotated. Naming `Page` once types both callbacks.
  *
+ * // one page, keyed by the cursor that follows it
+ * renderPage(page: Page) {
+ *   return <PostList key={page.nextCursor ?? "last"} page={page} />;
+ * }
+ *
  * // render
- * {list(this.feed.pages, PostList)}
+ * {list(this.feed.pages, this.renderPage)}
  * <button type="button" onclick={this.feed.fetchNextPage} disabled={!this.feed.hasNextPage}>more</button>
  * ```
  *

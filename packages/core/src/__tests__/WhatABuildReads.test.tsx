@@ -869,7 +869,11 @@ describe("an element whose children hold a region for a while", () => {
     @state renders = 0;
     readonly rows = [1, 2];
     row(id: number) {
-      return <li className="row">{id}</li>;
+      return (
+        <li key={id} className="row">
+          {id}
+        </li>
+      );
     }
     render() {
       return (

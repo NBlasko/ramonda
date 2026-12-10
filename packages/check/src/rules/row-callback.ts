@@ -20,7 +20,7 @@ import type { ElementContext, JsxElementLike } from "./rule";
  * one indexed key, all silent.
  *
  * The reverse lookup is bounded on purpose. A callback is only searched for when the walk lands on
- * a `const` holding it, which is rare, and only WITHIN THE FILE — a callback exported and used
+ * a `const`, a field or a method holding it, and only WITHIN THE FILE — a callback exported and used
  * somewhere else stays out of reach, and out of the claim. The identifier is compared by SYMBOL
  * rather than by text, so a shadowed name cannot answer for one it is not.
  */
@@ -59,6 +59,11 @@ export function rowCallbackFor(element: JsxElementLike, resolve: ElementContext[
       at = at.parent;
       continue;
     }
+    // `renderRow(row) { … }` handed over as `list(rows, this.renderRow)` — the shape this framework's own
+    // examples write, since an arrow in the markup is a new function every render.
+    if (ts.isMethodDeclaration(at)) {
+      return ts.isIdentifier(at.name) ? passedToARowCall(at.name, at, resolve) : undefined;
+    }
     if (!ts.isArrowFunction(at) && !ts.isFunctionExpression(at)) return undefined;
 
     const callback = at;
@@ -67,8 +72,9 @@ export function rowCallbackFor(element: JsxElementLike, resolve: ElementContext[
     // `rows.map((row) => …)` — the callback written where the list is.
     if (ts.isCallExpression(parent)) return builtBy(parent, callback);
 
-    // `const renderRow = (row) => …` — the same callback, lifted out of the JSX.
-    if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
+    // `const renderRow = (row) => …`, or a field `renderRow = (row) => …` — the same callback, lifted out of the
+    // JSX.
+    if ((ts.isVariableDeclaration(parent) || ts.isPropertyDeclaration(parent)) && ts.isIdentifier(parent.name)) {
       return passedToARowCall(parent.name, callback, resolve);
     }
     return undefined;
@@ -132,8 +138,14 @@ function rowCallsIn(file: ts.SourceFile, resolve: ElementContext["resolve"]): Ma
   (function look(node: ts.Node): void {
     if (ts.isCallExpression(node) && namedCallee(node) !== undefined) {
       for (const argument of node.arguments) {
-        if (!ts.isIdentifier(argument)) continue;
-        const symbol = resolve(argument);
+        // A name, or `this.name` — a method or a field of the class the call is written in.
+        const named = ts.isIdentifier(argument)
+          ? argument
+          : ts.isPropertyAccessExpression(argument) && argument.expression.kind === ts.SyntaxKind.ThisKeyword
+            ? argument.name
+            : undefined;
+        if (named === undefined) continue;
+        const symbol = resolve(named);
         // The FIRST call decides: a callback handed to two lists is one callback either way, and
         // both readings say the elements inside it are rows.
         if (symbol !== undefined && !found.has(symbol)) found.set(symbol, node);

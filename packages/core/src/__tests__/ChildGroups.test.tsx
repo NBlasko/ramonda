@@ -121,7 +121,7 @@ describe("regions nest", () => {
             <ul>
               {[
                 <Item label="HEAD" />,
-                list(this.rows, (r: { t: string }) => <Item label={r.t} />),
+                list(this.rows, (r: { t: string }) => <Item key={r.t} label={r.t} />),
                 <Item label="FOOT" />,
               ]}
             </ul>

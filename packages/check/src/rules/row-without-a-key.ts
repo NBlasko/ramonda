@@ -14,16 +14,10 @@ import type { ElementRule } from "./rule";
  * a half-typed input, an open menu, a scroll position, all one row off, while the page still looks
  * right. That is `RMD023` at runtime.
  *
- * **From `list()`**, the framework derives an identity from what makes a row different from its
- * siblings, and a hand-written key wins over it — the engine's own words are that yours wins and it
- * only fills in when there is none. So a key here is not redundant; it is the difference between an
- * identity you chose and one that was inferred. The inferred one can fail, which is what `RMD051`
- * exists to say: a row whose every field is nested or shared with its siblings has nothing to be
- * told apart by, and is rebuilt whenever the data is replaced.
- *
- * And the case where inference matters most is the commonest one in an application: data that
- * arrives fresh. A refetch, a `JSON.parse`, a `.map()` over a response — every object is new, so
- * there is no reference to recognise and the key is all there is.
+ * **From `list()`**, a row without a key throws, in every build — that is `RMD067` at runtime. A
+ * list finds a row by its item while the item is the same object, and by its key once a new object
+ * stands for it: a refetch, a `JSON.parse`, a `.map()` over a response. There the key is all there
+ * is, so the list refuses a row that has none, and this rule finds it before anything runs.
  */
 export interface RowWithoutAKeyIssue {
   /** The tag of the row. */
@@ -41,10 +35,9 @@ export const rowWithoutAKey = {
   report: {
     severity: "error",
     reportedWhen: "a row built by `map` or by `list()` has no `key`",
-    // `RMD023` is the `map` half — no identity at all. `RMD051` is the `list()` half: an identity
-    // was inferred and could not tell the row from its siblings. This rule reports the source of
-    // both, which is a row whose identity nobody chose.
-    alsoReportedAs: ["RMD023", "RMD051"],
+    // `RMD023` is the `map` half — rows matched by position. `RMD067` is the `list()` half: the
+    // row throws. This rule reports the source of both, which is a row with no key.
+    alsoReportedAs: ["RMD023", "RMD067"],
     /**
      * The heading names WHICH way the rows were built, when they were all built one way.
      *
@@ -62,7 +55,7 @@ export const rowWithoutAKey = {
       `  ${issue.file}:${issue.line}:${issue.column}`,
       issue.via === "map"
         ? `    <${issue.tag}> comes from a \`map\`, so without a key these rows are matched by position.`
-        : `    <${issue.tag}> comes from a \`list\`, so its identity is inferred rather than chosen.`,
+        : `    <${issue.tag}> comes from a \`list\`, which throws for a row without a key.`,
     ],
     advice:
       "Give each row a `key` from your data — an id. Not the array index, which IS the position and\n" +
@@ -70,10 +63,8 @@ export const rowWithoutAKey = {
       "A finding names which of the two it found, and they fail differently.\n\n" +
       "`map` has no identity without a key at all: rows are matched by position, so inserting or\n" +
       "removing anywhere but the end hands every row below it the previous row's state and DOM.\n\n" +
-      "`list` infers one from what makes a row different from its siblings, and a key you write\n" +
-      "wins over it. The inference can fail — a row whose every field is nested or shared with its\n" +
-      "siblings has nothing to be told apart by — and it matters most in the commonest case of all:\n" +
-      "data that arrives fresh, where every object is new and no reference is left to recognise.\n\n",
+      "`list` requires a key on every row, and throws without one, in every build: once its data\n" +
+      "arrives fresh, every object is new, and the key is what names the row each one replaces.\n\n",
   },
 
   read(element, { has, resolve }) {

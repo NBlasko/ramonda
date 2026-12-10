@@ -83,7 +83,7 @@ disappears the moment the value is fixed, rather than making someone tab away to
 ```tsx
 // A method, so `list()` is handed the same function on every render.
 private message(text: string): RamondaNode {
-  return <li>{text}</li>;
+  return <li key={text}>{text}</li>;
 }
 
 // …in render()

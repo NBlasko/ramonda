@@ -52,12 +52,17 @@ export class DataTable extends Component<DataTableProps> {
     return this.props.rows.map((cells) => ({ cells, labels }));
   }
 
+  /** A heading, keyed by its column: a heading is often empty, and two empty ones are two columns. */
+  private headerCell(column: Cell): VNode {
+    return __h("th", { key: this.props.columns.indexOf(column) }, ...spread(column));
+  }
+
   render(): RamondaNode {
     return (
       <div className="table-wrap">
         <table>
           <thead>
-            <tr>{list(this.props.columns, headerCell)}</tr>
+            <tr>{list(this.props.columns, this.headerCell)}</tr>
           </thead>
           <tbody>
             {list(this.items, (item) => (
@@ -72,10 +77,11 @@ export class DataTable extends Component<DataTableProps> {
   }
 }
 
-/** A cell with the heading it carries — `null` for the first, which IS the heading. */
+/** A cell with the heading it carries — `null` for the first, which IS the heading — and its column, its key. */
 interface LabelledCell {
   cell: Cell;
   label: string | null;
+  column: number;
 }
 
 /** One `<tr>`: the first cell names the row, the rest carry their column's heading. */
@@ -89,7 +95,7 @@ class DataTableRow extends Component<{ item: Row }> {
   @compute
   private get cells(): LabelledCell[] {
     const { cells, labels } = this.props.item;
-    return cells.map((cell, index) => ({ cell, label: index === 0 ? null : (labels[index] ?? "") }));
+    return cells.map((cell, column) => ({ cell, label: column === 0 ? null : (labels[column] ?? ""), column }));
   }
 
   render(): RamondaNode {
@@ -97,11 +103,13 @@ class DataTableRow extends Component<{ item: Row }> {
   }
 
   private cell(at: LabelledCell): VNode {
-    return __h("td", at.label === null ? null : { "data-label": at.label }, ...spread(at.cell));
+    return __h(
+      "td",
+      at.label === null ? { key: at.column } : { key: at.column, "data-label": at.label },
+      ...spread(at.cell),
+    );
   }
 }
-
-const headerCell = (column: Cell): VNode => __h("th", null, ...spread(column));
 
 /** The visible text of a vnode subtree — a heading is short, and `data-label` takes a string. */
 function textOf(child: Cell): string {

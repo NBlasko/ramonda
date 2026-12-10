@@ -33,7 +33,7 @@ class TableRow extends Component<{ item: Row }> {
       <tr>
         {[
           <td className="lbl">{this.props.item.label}</td>,
-          list(this.props.item.cells, (cell: Cell) => <td>{cell.v}</td>),
+          list(this.props.item.cells, (cell: Cell) => <td key={cell.v}>{cell.v}</td>),
         ]}
       </tr>
     );
@@ -48,7 +48,7 @@ class TableApp extends Component {
         <table>
           <tbody>
             {list(this.rows, (item) => (
-              <TableRow item={item} />
+              <TableRow key={item.label} item={item} />
             ))}
           </tbody>
         </table>
@@ -66,7 +66,7 @@ class GroupApp extends Component {
         <ul>
           {[
             <li className="head">HEAD</li>,
-            list(this.rows, (row: Row) => <li>{row.label}</li>),
+            list(this.rows, (row: Row) => <li key={row.label}>{row.label}</li>),
             <li className="foot">FOOT</li>,
           ]}
         </ul>

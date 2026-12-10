@@ -55,11 +55,6 @@ class Board extends Component {
   }
 }
 
-/** A board whose rows carry no key, so `list()` matches them by the item objects themselves. */
-class Unkeyed extends Board {
-  override row = (task: Task) => <Row task={task} />;
-}
-
 /** Puts the user in the middle row: focused, mid-word, with the row's own state moved too. */
 async function userIsTypingInB(app: Awaited<ReturnType<typeof getDOM<Board>>>) {
   const input = app.container.querySelector("#in-b") as HTMLInputElement;
@@ -135,8 +130,8 @@ describe("a row keeps what the user typed", () => {
   test("and across a refetch that replaces every object", async () => {
     /**
      * A `JSON.parse` of a response hands over objects nothing has seen. The `key` is what carries
-     * identity across that — see `ListRefetchIdentity` for the mechanism and `RMD051` for the
-     * diagnostic. What is asserted here is the stake: the text a person was in the middle of typing.
+     * a row across that — see `ARefetchKeepsRowsByKey`. What is asserted here is the stake: the text
+     * a person was in the middle of typing.
      */
     const app = await getDOM<Board>(<Board />);
     await app.settle();
@@ -151,7 +146,7 @@ describe("a row keeps what the user typed", () => {
   });
 });
 
-describe("what a moved row keeps, and what an unkeyed refetch keeps", () => {
+describe("what a moved row keeps", () => {
   test("moving the row itself keeps everything, focus included", async () => {
     /**
      * This test used to end with `expect(document.activeElement).not.toBe(input)` and a note saying
@@ -179,31 +174,5 @@ describe("what a moved row keeps, and what an unkeyed refetch keeps", () => {
     expect(app.container.querySelector("#bump-b")!.textContent).toBe("1");
     // The one that used to be missing.
     expect(document.activeElement).toBe(input);
-  });
-
-  test("an UNKEYED row survives a refetch too, because list() infers identity", async () => {
-    /**
-     * Measured, and the opposite of what I assumed when I wrote this file: an unkeyed row keeps its
-     * node, its typed text and its `@state` through a refetch that replaces every object, reorders
-     * them, drops one, and changes a label. `list()` identifies a row by what sets it apart from its
-     * siblings — here the `id` — so new objects carrying the same ids are the same rows.
-     *
-     * A `key` is still the stronger statement, and the one to write when the data has no such field:
-     * see `ListRefetchIdentity` for a row whose only distinguishing field restates its position, and
-     * `RMD051` for the diagnostic that names a row carrying nothing to tell it apart.
-     */
-    const app = await getDOM<Unkeyed>(<Unkeyed />);
-    await app.settle();
-    const input = await userIsTypingInB(app as unknown as Awaited<ReturnType<typeof getDOM<Board>>>);
-
-    app.instance.tasks = JSON.parse(
-      JSON.stringify([app.instance.tasks[1], app.instance.tasks[0], app.instance.tasks[2]]),
-    );
-    await app.settle();
-
-    expect(rowOrder(app)).toBe("row-b,row-a,row-c");
-    expect(app.container.querySelector("#in-b")).toBe(input);
-    expect(input.value).toBe("half typed");
-    expect(app.container.querySelector("#bump-b")!.textContent).toBe("1");
   });
 });

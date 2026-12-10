@@ -1,6 +1,6 @@
 ---
 title: Rendering lists
-description: Draw a list from an array with list() — lazy, and identified by the item itself.
+description: Draw a list from an array with list() — lazy, each row keyed from its item.
 section: Rendering lists
 order: 40
 ---
@@ -9,12 +9,12 @@ order: 40
 
 To draw a list from an array — rows of tasks, a set of cards — use `list()`:
 
-```tsx expect-report:row-without-a-key
+```tsx
 class TaskList extends Component {
   @state tasks: Task[] = [];
 
   render() {
-    return <ul>{list(this.tasks, (item) => <TaskRow item={item} />)}</ul>;
+    return <ul>{list(this.tasks, (item) => <TaskRow key={item.id} item={item} />)}</ul>;
   }
 }
 ```
@@ -22,8 +22,8 @@ class TaskList extends Component {
 ```demo:ListDemo
 ```
 
-Two arguments: the array, and the one way to turn an item into markup — a component
-(it receives the item as its `item` prop) or a function. Click a few counters, then
+Two arguments: the array, and the one way to turn an item into markup — a function
+that returns one element, with a `key` computed from the item. Click a few counters, then
 reverse the list — each count stays with its task.
 
 ## Which row is which
@@ -33,29 +33,28 @@ which row in the new array. Get it wrong and a row's state lands on its neighbou
 half-typed input, an open menu, a scroll position, all one row off, while the page
 still looks right.
 
-There are three answers, tried in this order, and the first two are exact.
+There are two answers, and both are exact.
 
-**The object.** A row is identified by the object itself — the same object is the same row, a
-different object is a different row. Nothing is declared and nothing can be got wrong. This covers every update that keeps its references —
-`filter`, a spread that touches one row, a [lens](/lens) write. A repeated primitive is
-told apart by which occurrence it is, so `["a", "a", "b"]` is three stable rows.
+**The object.** The same object is the same row, and its callback does not run again
+unless something it read moved. This covers every update that keeps its references —
+`filter`, a spread that touches one row, a [lens](/lens) write.
 
-**Your key.** The moment an object is *new* — data from a refetch, a `JSON.parse`, an
-array built fresh in a `@compute` — the object cannot answer, because nothing here has
-seen it before. A `key` is what still can:
+**Your key.** Every row's element carries a `key`, computed from the item:
 
 ```tsx
 list(this.users, (user) => <UserRow key={user.id} item={user} />);
 ```
 
+The moment an object is *new* — data from a refetch, a `JSON.parse`, an array built
+fresh in a `@compute` — its callback runs, and the element it returns finds the DOM
+node and the component of its key. A row without a key throws
+([`RMD067`](/reference/diagnostics/rmd067)), in every build.
+
 Write it from your data, never from the array index — the index *is* the position, so
 keying by it says "this is the second row", which is exactly what stops being true when
-rows move. Two rows under one key are reported ([`RMD002`](/reference/diagnostics/rmd002)).
-
-**A guess.** With no key and a new object, the incoming array is aligned against the one
-on screen by what the rows still have in common. It is right for the shapes data takes —
-see [refetched data](#refetched-data-and-objects-that-are-re-created) — and it is a
-guess, which is why a key beats it.
+rows move. Two different items under one key are reported
+([`RMD002`](/reference/diagnostics/rmd002)); each still gets a row of its own, but the
+key no longer says which is which.
 
 ## It does not iterate where you write it
 
@@ -63,7 +62,7 @@ This is the one thing that separates `list()` from a `.map()`, and it is the one
 thing you cannot see:
 
 ```tsx
-list(this.tasks, (task) => <li>{task.title}</li>)
+list(this.tasks, (task) => <li key={task.id}>{task.title}</li>)
 ```
 
 **Nothing has run when that line finishes.** The callback has not been called once.
@@ -83,9 +82,9 @@ rows, the framework has to be sure the callback would produce the same ones. It 
 callback **read** — reads are tracked wherever they happen, however many helpers deep, in whatever
 module. What it cannot know is a value read *outside* the callback and closed over:
 
-```tsx expect-report:row-without-a-key
+```tsx
 const label = this.label;
-list(this.tasks, (task: Task) => <li>{task.title} {label}</li>)   // the row reads nothing
+list(this.tasks, (task: Task) => <li key={task.id}>{task.title} {label}</li>)   // the row reads nothing
 ```
 
 Nothing can look inside a closure and list what it captured. So the framework goes by the one thing it
@@ -99,7 +98,7 @@ class Board extends Component {
   @state label = "";
 
   row(task: Task): VNode {
-    return <li>{task.title} {this.label}</li>;    // reads its state INSIDE — tracked
+    return <li key={task.id}>{task.title} {this.label}</li>;    // reads its state INSIDE — tracked
   }
 
   render() {
@@ -151,7 +150,7 @@ field is *for*: a `WebSocket` or a `Map` cannot be `@state`, because that is ser
 It follows that the description is not a list of things you can look at:
 
 ```tsx
-const rows = list(this.tasks, (task) => <li>{task.title}</li>);
+const rows = list(this.tasks, (task) => <li key={task.id}>{task.title}</li>);
 
 rows.length      // no
 rows.map(...)    // no
@@ -177,7 +176,7 @@ class Board extends Component {
   private selection = this.use(Active, () => ({ value: this.selectedId }));
 
   renderRow(task: Task) {
-    return <li className={this.selection.is(task.id) ? "selected" : ""}>{task.title}</li>;
+    return <li key={task.id} className={this.selection.is(task.id) ? "selected" : ""}>{task.title}</li>;
   }
 
   render() {
@@ -227,7 +226,7 @@ class Board extends Component {
   @state selected = "";
 
   row(task: Task) {
-    return <li className={this.selected === task.id ? "selected" : ""}>{task.title}</li>;
+    return <li key={task.id} className={this.selected === task.id ? "selected" : ""}>{task.title}</li>;
   }
 
   render() {
@@ -246,11 +245,11 @@ A list is not a component: it has no state, no lifecycle, and nothing of its own
 is a plain function call in a `{ }` slot rather than a tag, and that is what lets it sit anywhere an
 expression can:
 
-```tsx expect-report:row-without-a-key
-{this.open ? list(this.results, (item) => <ResultRow item={item} />) : null}
+```tsx
+{this.open ? list(this.results, (item: Task) => <ResultRow key={item.id} item={item} />) : null}
 
-<ul>{list(this.todo, (item: Task) => <TaskRow item={item} />)}</ul>
-<ul>{list(this.done, (item: Task) => <TaskRow item={item} />)}</ul>
+<ul>{list(this.todo, (item: Task) => <TaskRow key={item.id} item={item} />)}</ul>
+<ul>{list(this.done, (item: Task) => <TaskRow key={item.id} item={item} />)}</ul>
 ```
 
 `each` is read when the list is built, so it is always the current array. **It accepts
@@ -266,87 +265,38 @@ render, and a changed array costs the list its item scopes. RMD020 reports it.
 
 ## Lists of primitives, and repeated values
 
-`["a", "a", "b"]` is fine — repeated values are told apart by which occurrence they
-are, so each gets its own stable row. (If you genuinely need to tell two apart, they
+A value is its own key — `list(this.tags, (tag) => <li key={tag}>{tag}</li>)` — and
+`["a", "a", "b"]` is fine: a value shown twice is one value, so its two rows show the
+same thing, and no collision is reported. (If you genuinely need to tell two apart, they
 aren't really interchangeable values — model them as objects with an id.)
 
 ## Refetched data, and objects that are re-created
 
-Data from outside is the hard case. A refetch, a `JSON.parse`, anything
-round-tripped through the network hands you **fresh objects meaning the same
-rows** — nothing shares a reference with what is on screen. Matching by reference
-finds none of them.
-
-`list()` handles this for you. When it meets an array whose objects it has not
-seen, it aligns the new array against the one it is showing and carries each row's
-identity across. So a refetch **updates** its rows instead of destroying and
-rebuilding them:
+Data from outside hands you **fresh objects meaning the same rows** — a refetch, a
+`JSON.parse`, anything round-tripped through the network. Each is an item the list has
+not seen, so its callback runs; the element it returns carries the row's key, so the row
+keeps its DOM node, its component instance, and whatever that component was holding — a
+half-typed input, an open menu, a scroll position:
 
 ```tsx
-this.users = await api.getUsers();   // every object is new
+this.users = await api.getUsers();   // every object is new, every key is not
 ```
 
-A row whose `name` changed keeps its DOM node, its component instance, and
-whatever that component was holding — a half-typed input, an open menu, a scroll
-position. Nothing to write, nothing to get wrong.
+## Keeping the objects that did not change
 
-### How the alignment works
-
-Rows that are **equal by content** are matched first — those are the anchors.
-Whatever sits between two anchors in the old array is then paired with whatever
-sits between the same two anchors in the new one, by how much the two still have
-in common. That is what carries a row that *changed*: its unchanged neighbours
-place it, and what it still shares with them decides which one it is.
-
-No field is special by NAME. An `id` counts for exactly as much as a `title`,
-because a framework cannot know which of your fields is an identity — you may well
-build one array from another and repeat an id, and a rule that trusted `id` would
-quietly merge two rows.
-
-What does count is how much a field distinguishes. A value several rows share
-identifies none of them and is ignored, and so is a field that merely restates the
-row's position (an `index`), because position is not identity.
-
-### What is deliberately not carried
-
-**A list replaced with different data.** A pair is only made when two rows still
-agree on a field that tells rows APART. A `done: false` shared by every row says
-nothing about which row it is, so it does not count — which is why page 2 of a
-table inherits nothing from page 1, even though both pages are full of the same
-flags. The guard is per row, and it is about how much a field distinguishes
-rather than how many fields match.
-
-**A copy.** `{ ...row }` gives you a new row, not a second claim on an old one.
-Identity is a non-enumerable symbol, so a spread, a `JSON.stringify` and every
-equality check you write are all blind to it. (`Object.freeze` is fine — a frozen
-row keeps its identity too, just somewhere the freeze cannot reach.)
-
-**A row with nothing to identify it.** `{ tags: [...] }` and nothing else: there is
-no field to pair it on, so a change to one of them rebuilds that row. This is the
-case `merge` is for.
-
-## When you know better than the inference
-
-`list()` reads your rows and decides. For the shapes data takes that is right — but
-it *is* inference, and it has no way to be told otherwise. `merge` is that way, and
-it sits where the data arrives rather than on the list:
-
-```tsx
-this.rows = merge(this.rows, await api.getRows(), (row) => row.id);
-```
-
-Said once, at the boundary — not on every list that renders those rows.
-
-With an identity, rows are paired by what you named. An unchanged row comes back as
-the **same object** wherever it moved to, and a changed one comes back carrying its
-predecessor's identity, so the row updates in place instead of being rebuilt.
-
-Without one, `merge` still earns its place: it hands back the previous value
-wherever the new one equals it, so a refetch that changed nothing is not a change
-at all and nothing re-renders.
+A refetch runs every row's callback, because every object is new. `merge` hands back the
+previous value wherever the new one equals it, so a refetch that changed nothing is not a
+change at all, and a row whose data did not change keeps its object — and is skipped:
 
 ```tsx
 this.rows = merge(this.rows, await api.getRows());
+```
+
+With an identity, an unchanged row comes back as the **same object** wherever it moved
+to:
+
+```tsx
+this.rows = merge(this.rows, await api.getRows(), (row) => row.id);
 ```
 
 [`@ramonda/query`](/query) does this for you on every fetch — there is nothing to
@@ -372,8 +322,8 @@ array never reaches into it, and the array never reaches out.
 **What `list()` adds is laziness.** It does not iterate where you write it, so a list
 whose array did not change costs nothing at all — a 500-row table's render is 0.04% of its
 commit. It also gives each row its own reactive scope, so a signal one row reads
-invalidates that row and no other, and it identifies rows by the item itself, so a key is
-something you reach for rather than something you must remember.
+invalidates that row and no other, and it finds an unchanged row by the item itself, so
+its callback does not run again.
 
 Either is a fine choice. `list()` is the one that scales.
 
@@ -392,7 +342,7 @@ class Panel extends Component {
   @state active = TABS[0];
 
   renderTab(name: string) {
-    return <button type="button" onclick={this.select(name)}>{name}</button>;
+    return <button key={name} type="button" onclick={this.select(name)}>{name}</button>;
   }
   render() {
     return <nav>{list(TABS, this.renderTab)}</nav>;
@@ -401,7 +351,8 @@ class Panel extends Component {
 ```
 
 `TABS` lives outside the class on purpose: a fresh array literal every render is a new
-value every render, and identity is minted from the items.
+value every render, and a new array is one the list has to walk again
+([`RMD020`](/reference/diagnostics/rmd020)).
 
 ## Next
 

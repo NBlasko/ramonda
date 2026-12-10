@@ -55,7 +55,7 @@ class Plain extends Component {
    */
   row(row: Row) {
     mapperCalls++;
-    return <Item row={row} />;
+    return <Item key={row.id} row={row} />;
   }
 
   render() {
@@ -80,7 +80,7 @@ class Selecting extends Component {
     mapperCalls++;
     // Reads a signal beyond the item — the case that makes naive vnode
     // caching unsafe, and the reason the mapper runs inside a tracker.
-    return <Item row={row} mark={row.id === this.selected ? "*" : ""} />;
+    return <Item key={row.id} row={row} mark={row.id === this.selected ? "*" : ""} />;
   }
 
   render() {
@@ -153,7 +153,7 @@ describe("per-item reactive scopes", () => {
             <ul>
               {list(this.rows, (row: Row) => {
                 mapperCalls++;
-                return <Item row={row} mark={this.loud} />;
+                return <Item key={row.id} row={row} mark={this.loud} />;
               })}
             </ul>
           </div>
@@ -216,7 +216,7 @@ describe("what the scopes deliberately do not track", () => {
        * reach the item; that half is pinned in `ListCallbackIdentity.test.tsx`.
        */
       row(row: Row) {
-        return <Item row={row} mark={`-${this.mode}`} />;
+        return <Item key={row.id} row={row} mark={`-${this.mode}`} />;
       }
 
       render() {
@@ -257,7 +257,7 @@ describe("what the scopes deliberately do not track", () => {
           <div>
             <ul data-tick={String(this.tick)}>
               {list(this.rows, (row: Row) => (
-                <Item row={row} />
+                <Item key={row.id} row={row} />
               ))}
             </ul>
           </div>

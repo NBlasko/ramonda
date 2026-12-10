@@ -207,6 +207,7 @@ const ALLOWED_CODES: Record<string, string> = {
   RMD063: "after it was constructed",
   RMD065: "extends Active",
   RMD066: "built again while it was being built",
+  RMD067: "has no key",
 };
 
 /** What must never reach a production build, with a name for the failure message. */

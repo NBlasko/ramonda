@@ -43,7 +43,7 @@ describe("a list row whose callback produced nothing", () => {
           <ul>
             {list(this.items, ((n: number) => {
               void hidden.signal.get();
-              return n === 2 ? null : <li>{n}</li>;
+              return n === 2 ? null : <li key={n}>{n}</li>;
             }) as never)}
           </ul>
         );
@@ -71,7 +71,9 @@ describe("a list row whose callback produced nothing", () => {
       @state items = [1, 2, 3];
       render() {
         // `null` is what the types refuse and what this is about: the row a callback produced nothing for.
-        return <ul>{list(this.items, ((n: number) => (n === 2 && !shown.get() ? null : <li>{n}</li>)) as never)}</ul>;
+        return (
+          <ul>{list(this.items, ((n: number) => (n === 2 && !shown.get() ? null : <li key={n}>{n}</li>)) as never)}</ul>
+        );
       }
     }
     const app = await getDOM<Rows>(<Rows />);
@@ -94,7 +96,7 @@ describe("a list row whose callback produced nothing", () => {
           <ul>
             {list(this.items, ((n: number) => {
               void hidden.signal.get();
-              return n === 2 ? null : <li>{n}</li>;
+              return n === 2 ? null : <li key={n}>{n}</li>;
             }) as never)}
           </ul>
         );
@@ -115,7 +117,7 @@ describe("a list row whose callback produced nothing", () => {
     class Rows extends Component {
       @state items = [1, 2, 3];
       row(n: number) {
-        if (n !== 2) return <li>{n}</li>;
+        if (n !== 2) return <li key={n}>{n}</li>;
         asked++;
         return null;
       }
@@ -139,7 +141,11 @@ describe("a list row whose callback produced nothing", () => {
       @state items = [1, 2, 3];
       @state picked = 0;
       row(n: number) {
-        return n === 2 ? null : <li className={this.picked === n ? "on" : ""}>{n}</li>;
+        return n === 2 ? null : (
+          <li key={n} className={this.picked === n ? "on" : ""}>
+            {n}
+          </li>
+        );
       }
       render() {
         return <ul>{list(this.items, this.row as never)}</ul>;
@@ -179,11 +185,15 @@ describe("a list row whose callback produced nothing", () => {
       @state items = [1, 2, 3];
       @state hide = false;
       row(n: number) {
-        if (n !== 2) return <li>{n}</li>;
+        if (n !== 2) return <li key={n}>{n}</li>;
         if (this.hide) return null as never;
         const payload = { n };
         held ??= new WeakRef(payload);
-        return <li data-payload={payload as never}>{n}</li>;
+        return (
+          <li key={n} data-payload={payload as never}>
+            {n}
+          </li>
+        );
       }
       render() {
         return <ul>{list(this.items, this.row)}</ul>;

@@ -869,7 +869,8 @@ function buildInSlot(
  * allocation at all.
  */
 interface KeyIndex {
-  map: Map<string, number> | null;
+  /** Where each key's node is — every node of a key two share (RMD002), in their order. See `keyIndexOf`. */
+  map: Map<string, Slots> | null;
   source: (EnhancedChildNode | DONE)[];
   /**
    * Everything below this is claimed, so the backward slot search stops here.
@@ -883,10 +884,16 @@ interface KeyIndex {
   firstFree: number;
 }
 
-function keyIndexOf(index: KeyIndex): Map<string, number> {
+/**
+ * Where the nodes of one key are: one place, or — for a key two children answer (RMD002) — every place, in their
+ * order. The first child with the key takes the first, each later one the next: none takes another's node.
+ */
+type Slots = number | number[];
+
+function keyIndexOf(index: KeyIndex): Map<string, Slots> {
   let map = index.map;
   if (map === null) {
-    map = new Map<string, number>();
+    map = new Map<string, Slots>();
     const source = index.source;
     for (let i = 0; i < source.length; i++) {
       const entry = source[i];
@@ -894,11 +901,36 @@ function keyIndexOf(index: KeyIndex): Map<string, number> {
       // out is what keeps a late lookup from pointing at a taken node.
       if (entry === DONE) continue;
       const key = entry[KEY_SYM];
-      if (key != null) map.set(String(key), i);
+      if (key == null) continue;
+      const asString = String(key);
+      const at = map.get(asString);
+      if (at === undefined) map.set(asString, i);
+      else if (typeof at === "number") map.set(asString, [at, i]);
+      else at.push(i);
     }
     index.map = map;
   }
   return map;
+}
+
+/** The first unclaimed place of a key's nodes, if it has one. */
+function firstSlot(map: Map<string, Slots>, key: string): number | undefined {
+  const at = map.get(key);
+  return typeof at === "object" ? at[0] : at;
+}
+
+/** Takes `slot` out of the places of a key's nodes, once its node is claimed. */
+function takeSlot(map: Map<string, Slots>, key: string, slot: number): void {
+  const at = map.get(key);
+  if (at === undefined) return;
+  if (typeof at === "number") {
+    if (at === slot) map.delete(key);
+    return;
+  }
+  const k = at.indexOf(slot);
+  if (k === -1) return;
+  at.splice(k, 1);
+  if (at.length === 1) map.set(key, at[0]);
 }
 
 /**
@@ -940,7 +972,19 @@ function claimOrMount(
     const candidate = cloneChildren[preferredIndex];
     if (candidate !== DONE && areSimilarNodes(candidate, vchild)) {
       if (keyed) {
-        matchedIndex = preferredIndex;
+        // Its own key's node — unless an earlier node of a key two answer is still unclaimed: that one is the
+        // earlier child's, and this one takes the next. Asked only once the index exists, which a child that
+        // moved builds; until then every earlier child took its own place.
+        const map = keyIndex.map;
+        if (map === null) matchedIndex = preferredIndex;
+        else {
+          const asString = String(key);
+          const first = firstSlot(map, asString);
+          if (first === undefined || first === preferredIndex) {
+            matchedIndex = preferredIndex;
+            if (first !== undefined) takeSlot(map, asString, preferredIndex);
+          }
+        }
       } else {
         const recorded = candidate[SLOT_SYM];
         if (recorded === slot) {
@@ -959,10 +1003,10 @@ function claimOrMount(
   if (matchedIndex === -1 && keyed) {
     const asString = String(key);
     const map = keyIndexOf(keyIndex);
-    const childIndex = map.get(asString);
+    const childIndex = firstSlot(map, asString);
     if (childIndex !== undefined) {
       matchedIndex = childIndex;
-      map.delete(asString);
+      takeSlot(map, asString, childIndex);
     }
   }
 
@@ -1323,21 +1367,13 @@ export function reconcileEntries(
   // moves among its siblings.
   const previousRegions = previous.length === 0 ? NO_REGIONS : new Map<unknown, ListRegion | ComponentRegion>();
   /**
-   * Regions a LATER one with the same owner pushed out of the index.
-   *
-   * One entry per owner, and two siblings can answer the same one: a component's owner is its `key`
-   * when the parent wrote one, so `<Row key="a" /><Row key="a" />` collides. That is user error and
-   * `RMD002` says so — but the page has to survive it on every render, and the loser of the collision
-   * is not in the index at all: nothing claims it and the teardown below only walks the index. Its
-   * nodes stayed in the DOM and its `@destroyed` never ran, once per render, for as long as the
-   * mistake was in the source. Measured: three `<li>` after the first re-render of two rows, four
-   * after the second.
-   *
-   * The later one wins, which is what a plain node with a duplicate key already does — `keyIndexOf`
-   * overwrites, and the displaced NODE ends up in `cloneChildren` and is unmounted as a leftover.
-   * This is the same outcome for a region: retired with the ones this render no longer asks for.
+   * The regions of an owner two siblings answer, past the first: a component's owner is its `key` when the parent
+   * wrote one, so `<Row key="a" /><Row key="a" />` gives two. That is the data's fault, and `RMD002` says so — but
+   * the page keeps both: the first child with the owner takes the first region, each later one the next, in order,
+   * as nodes of a key two answer do. One that no child takes is retired with the rest. Made by the first owner
+   * two regions answer.
    */
-  let displacedRegions: (ListRegion | ComponentRegion)[] | undefined;
+  let waitingRegions: Map<unknown, (ListRegion | ComponentRegion)[]> | undefined;
   /** The engines of lists that became groups in their slot this pass — released with `retire`, below. */
   let retiredEngines: NonNullable<ListRegion["engine"]>[] | undefined;
 
@@ -1363,9 +1399,13 @@ export function reconcileEntries(
       cloneChildren.push(entry);
       continue;
     }
-    const clash = previousRegions.get(entry.owner);
-    if (clash !== undefined) (displacedRegions ??= []).push(clash);
-    previousRegions.set(entry.owner, entry);
+    if (!previousRegions.has(entry.owner)) previousRegions.set(entry.owner, entry);
+    else {
+      waitingRegions ??= new Map();
+      const waiting = waitingRegions.get(entry.owner);
+      if (waiting === undefined) waitingRegions.set(entry.owner, [entry]);
+      else waiting.push(entry);
+    }
   }
 
   /**
@@ -1409,8 +1449,7 @@ export function reconcileEntries(
         if (rows !== undefined) enclosingRow.current = rows[i] as RowScope | undefined;
 
         if (isListNode(rawVchild)) {
-          const found = previousRegions.get(rawVchild.owner);
-          previousRegions.delete(rawVchild.owner);
+          const found = takeRegion(previousRegions, waitingRegions, rawVchild.owner, undefined);
           // A list's owner and a component's owner are minted differently and cannot collide, so this
           // narrowing never actually discards a region — it is what tells the two kinds apart in types.
           const before = found !== undefined && !isComponentRegion(found) ? found : undefined;
@@ -1526,8 +1565,12 @@ export function reconcileEntries(
          */
         if (isVNode(rawVchild) && rawVchild.type === COMPONENT_TYPE) {
           const owner = componentRegionOwner(rawVchild, i);
-          const found = previousRegions.get(owner);
-          previousRegions.delete(owner);
+          const found = takeRegion(
+            previousRegions,
+            waitingRegions,
+            owner,
+            clean !== undefined && clean[i] === true ? rawVchild : undefined,
+          );
           const before = found !== undefined && isComponentRegion(found) ? found : undefined;
 
           let region: ComponentRegion;
@@ -1535,7 +1578,10 @@ export function reconcileEntries(
             clean !== undefined &&
             clean[i] === true &&
             before !== undefined &&
-            before.definition === rawVchild.name
+            before.definition === rawVchild.name &&
+            // Written from this very vnode — or unmarked, as one the client adopted from server markup is. One of a
+            // key two rows answer, written from the other's, is reconciled as a changed row is.
+            ((before as WrittenFrom)[WRITTEN_FROM] === undefined || (before as WrittenFrom)[WRITTEN_FROM] === rawVchild)
           ) {
             before.parent = parent;
             region = before;
@@ -1566,6 +1612,8 @@ export function reconcileEntries(
           }
 
           if (region !== before) (born ??= []).push(region);
+          // A `list()` row's, as its node is: what `takeRegion` finds it by on a pass where the row is clean.
+          if (clean !== undefined && clean.length !== 0) (region as WrittenFrom)[WRITTEN_FROM] = rawVchild;
 
           entries[count++] = region;
           if (previous[count - 1] !== region) changed = true;
@@ -1628,9 +1676,13 @@ export function reconcileEntries(
     retireRegion(region, unclaimed);
     changed = true;
   }
-  if (displacedRegions !== undefined) {
-    for (const region of displacedRegions) retireRegion(region, unclaimed);
-    changed = true;
+  if (waitingRegions !== undefined) {
+    for (const waiting of waitingRegions.values()) {
+      for (const region of waiting) {
+        retireRegion(region, unclaimed);
+        changed = true;
+      }
+    }
   }
   if (retiredEngines !== undefined) for (const engine of retiredEngines) engine.dispose();
   for (const leftover of cloneChildren) {
@@ -1643,6 +1695,33 @@ export function reconcileEntries(
 }
 
 type WrittenFrom = { [WRITTEN_FROM]?: unknown };
+
+type Region = ListRegion | ComponentRegion;
+
+/**
+ * The region of `owner` a child takes, and the next of that owner waiting, if any, takes its place. A clean row's
+ * child — `vnode` — takes the region it was written from, wherever it waits: the row is the same, and so is its
+ * component. See `waitingRegions` in `reconcileEntries`.
+ */
+function takeRegion(
+  regions: Map<unknown, Region>,
+  waitingRegions: Map<unknown, Region[]> | undefined,
+  owner: unknown,
+  vnode: unknown,
+): Region | undefined {
+  const found = regions.get(owner);
+  if (found === undefined) return undefined;
+  const waiting = waitingRegions?.get(owner);
+  if (vnode !== undefined && waiting !== undefined && (found as WrittenFrom)[WRITTEN_FROM] !== vnode) {
+    for (let k = 0; k < waiting.length; k++) {
+      if ((waiting[k] as WrittenFrom)[WRITTEN_FROM] === vnode) return waiting.splice(k, 1)[0];
+    }
+  }
+  const next = waiting?.shift();
+  if (next !== undefined) regions.set(owner, next);
+  else regions.delete(owner);
+  return found;
+}
 
 /**
  * Claims the node a clean item already owns, without diffing into it.
@@ -1667,7 +1746,8 @@ function claimByKey(
   if (preferredIndex < cloneChildren.length) {
     const candidate = cloneChildren[preferredIndex];
     if (candidate !== DONE && (candidate as WrittenFrom)[WRITTEN_FROM] === vnode) {
-      // The index is left as it is: a later lookup of a taken slot finds `DONE`.
+      // A later lookup of a taken slot finds `DONE`; the places of a key two answer are kept in order.
+      if (keyIndex.map !== null) takeSlot(keyIndex.map, String(key), preferredIndex);
       cloneChildren[preferredIndex] = DONE;
       return candidate;
     }
@@ -1675,13 +1755,26 @@ function claimByKey(
 
   const asString = String(key);
   const map = keyIndexOf(keyIndex);
-  const index = map.get(asString);
-  if (index === undefined) return undefined;
+  const at = map.get(asString);
+  if (at === undefined) return undefined;
 
-  const node = cloneChildren[index];
-  if (node === DONE || (node as WrittenFrom)[WRITTEN_FROM] !== vnode) return undefined;
+  // Of a key two rows answer (RMD002), the node this row's own vnode was written into — wherever it stands among
+  // them: the row is the same, and its node with it.
+  let index = -1;
+  if (typeof at === "number") {
+    if ((cloneChildren[at] as WrittenFrom)[WRITTEN_FROM] === vnode) index = at;
+  } else {
+    for (const slot of at) {
+      if ((cloneChildren[slot] as WrittenFrom)[WRITTEN_FROM] === vnode) {
+        index = slot;
+        break;
+      }
+    }
+  }
+  if (index === -1) return undefined;
 
-  map.delete(asString);
+  const node = cloneChildren[index] as EnhancedChildNode;
+  takeSlot(map, asString, index);
   cloneChildren[index] = DONE;
   return node;
 }

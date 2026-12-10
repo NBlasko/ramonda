@@ -62,7 +62,9 @@ class Rows extends Component {
     return (
       <ul>
         {list(this.items, (n) => (
-          <li onclick={() => this.pick()}>{n}</li>
+          <li key={n} onclick={() => this.pick()}>
+            {n}
+          </li>
         ))}
       </ul>
     );
@@ -84,6 +86,6 @@ describe("RMD020 names where the element was written", () => {
     await getDOM(<Rows />);
     const found = records.find((record) => record.code === "RMD020");
     // The row's <li>.
-    expect(found?.data).toMatchObject({ file: HERE, ...placeOf("<li onclick=") });
+    expect(found?.data).toMatchObject({ file: HERE, ...placeOf("<li key={n} onclick=") });
   });
 });

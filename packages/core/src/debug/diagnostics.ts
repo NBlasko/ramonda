@@ -87,7 +87,6 @@ export type DiagnosticCode =
   | "RMD048"
   | "RMD049"
   | "RMD050"
-  | "RMD051"
   | "RMD052"
   | "RMD053"
   | "RMD055"
@@ -100,7 +99,8 @@ export type DiagnosticCode =
   | "RMD062"
   | "RMD063"
   | "RMD065"
-  | "RMD066";
+  | "RMD066"
+  | "RMD067";
 interface DiagnosticSpec {
   /**
    * The rule, and it is about the OUTCOME rather than how bad the code looks:
@@ -158,7 +158,7 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
   RMD002: {
     severity: "error",
     title: "Duplicate key in a child list",
-    fix: "Keys must be unique among siblings. Two children with the same key means only one can be matched — the other is treated as new, so state and DOM silently go to the wrong node. Use a stable id from your data, not the array index. A list row callback that hands back one element for two rows — one kept outside the callback — gives both the same key too: build the element in the callback.",
+    fix: "Keys must be unique among siblings. Two children with one key each keep a node of their own — the first takes the first node of that key, each later one the next, in order — but the key no longer says which row is which: a row put between them, or one of them gone, can hand a node, with its input and its component's state, to the other. Use a stable id from your data, not the array index.",
   },
   RMD003: {
     // An error, not a warning, for one concrete reason: the devtools panel only raises its alert
@@ -407,11 +407,7 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     title: "A decorator whose effect this member already has",
     fix: "Either the same decorator is on this member twice, or two decorators give it the same thing — `@state` already puts a field in the hydration blob, so `@persist` beside it adds nothing. Delete the one that adds nothing. This is not about two decorators that do different work on one member: `@created` with `@mounted`, `@onWindow` with `@onDocument`, `@watchProp` with `@updated` all run twice on purpose and are silent.",
   },
-  RMD051: {
-    severity: "warning",
-    title: "A list row cannot be told apart from its siblings",
-    fix: "A list identifies a row by what sets it apart from the others, so that a row replaced by fresh objects — a refetch, a `JSON.parse` — is recognised as the row it replaces and updated rather than destroyed and rebuilt. This row carries nothing that could do that: every field it has is either nested (compared, never counted) or a value its siblings share, like a `done: false` on all of them. It will be rebuilt whenever the data is replaced, and any state its component was holding goes with it — a half-typed input, an open menu, a scroll position. Give the row a field that is its own, such as an id; or, when only your app knows which row is which, say so where the data arrives: `this.rows = merge(this.rows, incoming, (row) => row.id)`.",
-  },
+
   RMD052: {
     severity: "error",
     title: "A component among JSX children, where an element was meant",
@@ -473,6 +469,13 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     severity: "error",
     title: "The renders run from inside a list row",
     fix: "A row's callback runs while its list is being built, so the renders it runs at once — `flushSync()`, in a test — would build that list again inside its own build, and hand the rows it holds to the items of the inner one. Run them after the render instead: in the test, after the call that rendered; in the app, from a handler or `@mounted`. A row's callback reads and returns markup, and writes nothing (RMD001).",
+  },
+  RMD067: {
+    thrown: true,
+    // An error, and it THROWS in every build — see `ListEngine.buildPass`.
+    severity: "error",
+    title: "A list row without a key",
+    fix: "Give the element a row callback returns a `key` computed from the item: `list(this.todos, this.row)` with `row(todo: Todo) { return <li key={todo.id}>{todo.title}</li>; }`, and `key={tag}` for a list of strings. The key is how a row finds its node again when the array is a new one — a refetch, a `JSON.parse`, a `.map()` over a response — so its input, focus and component state stay with it. Two rows with one key each still get a node of their own, and RMD002 says so. `ramonda-check` reports a row without a key before it runs, as `row-without-a-key`.",
   },
   RMD060: {
     // error: nothing renders. The component's output is a promise, so the diff is handed an object

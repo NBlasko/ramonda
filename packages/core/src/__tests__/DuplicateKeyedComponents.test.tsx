@@ -9,12 +9,10 @@ import { resetDiagnostics } from "../debug/diagnostics";
 /**
  * Two sibling components answering the SAME key.
  *
- * User error, and reported as `RMD002` — but the page has to survive it, and survive it on every
- * render rather than once. A region is matched by its owner, which IS the key when the parent wrote
- * one, so two of them collide in the index the diff builds of what was there last time. One entry
- * per owner means the loser is not in the index at all: nothing claims it, and the teardown at the
- * end only walks the index — so its nodes stay in the DOM forever and its `@destroyed` never runs.
- * Once per render, for as long as the mistake is in the source.
+ * User error, and reported as `RMD002` — but the page keeps both, on every render. A region is matched
+ * by its owner, which IS the key when the parent wrote one, so two of them answer one owner: the first
+ * child takes the first region, the second the next, in order. Neither is torn down and built again, and
+ * neither is left on the page once its child is gone.
  */
 
 let gone: string[] = [];
@@ -26,7 +24,7 @@ beforeEach(() => {
 });
 
 describe("two components with the same key", () => {
-  test("the parent's re-render neither grows the DOM nor loses a teardown", async () => {
+  test("the parent's re-render keeps both, each with its own instance", async () => {
     class Row extends Component<{ label: string }> {
       @destroyed
       say(): void {
@@ -57,6 +55,7 @@ describe("two components with the same key", () => {
     };
 
     expect(rows.children).toHaveLength(2);
+    const instances = componentsIn(container).filter((c) => c.constructor.name === "Row");
 
     for (let pass = 1; pass <= 3; pass++) {
       table.pass = pass;
@@ -66,11 +65,53 @@ describe("two components with the same key", () => {
       expect(rows.children).toHaveLength(2);
       expect([...rows.children].map((el) => el.textContent)).toEqual([`first-${pass}`, `second-${pass}`]);
 
-      // And the instance that is no longer on the page was torn down, once per pass. A component with
-      // a subscription, a timer or an event listener in `@destroyed` is otherwise still holding them.
-      expect(gone).toHaveLength(pass);
-      expect(componentsIn(container).filter((c) => c.constructor.name === "Row")).toHaveLength(2);
+      // The same two instances, in their order: none torn down, none built again.
+      expect(gone).toEqual([]);
+      expect(componentsIn(container).filter((c) => c.constructor.name === "Row")).toEqual(instances);
     }
+  });
+});
+
+describe("two components with the same key, one of them gone", () => {
+  test("the one no child takes is torn down, and its node goes", async () => {
+    class Row extends Component<{ label: string }> {
+      @destroyed
+      say(): void {
+        gone.push(this.props.label);
+      }
+
+      render() {
+        return <li>{this.props.label}</li>;
+      }
+    }
+
+    class Table extends Component {
+      @state both = true;
+
+      render() {
+        return (
+          <ul id="rows">
+            {this.both
+              ? [<Row key="a" label="first" />, <Row key="a" label="second" />]
+              : [<Row key="a" label="first" />]}
+          </ul>
+        );
+      }
+    }
+
+    const { container, settle } = await getDOM(<Table />);
+    const table = componentsIn(container).find((c) => c.constructor.name === "Table") as unknown as {
+      both: boolean;
+    };
+    const [first] = componentsIn(container).filter((c) => c.constructor.name === "Row");
+    table.both = false;
+    await settle();
+
+    expect({
+      gone,
+      shown: [...container.querySelectorAll("li")].map((li) => li.textContent),
+      rows: componentsIn(container).filter((c) => c.constructor.name === "Row"),
+    }).toEqual({ gone: ["second"], shown: ["first"], rows: [first] });
   });
 });
 

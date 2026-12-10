@@ -3,6 +3,12 @@
 export {};
 
 declare global {
+  /** A row of the reader's data, as a list draws it. */
+  interface RowItem {
+    id: string;
+    name: string;
+  }
+
   class Item extends Component<{ item: any }> {
     [key: string]: any;
     render(): any;

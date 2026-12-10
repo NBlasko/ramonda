@@ -34,7 +34,7 @@ describe("a row and another listener on one signal", () => {
         return this.currency;
       }
       row = (n: number) => (
-        <i>
+        <i key={n}>
           {n} {this.price}
         </i>
       );
@@ -66,7 +66,7 @@ describe("a row and another listener on one signal", () => {
         seen.push(this.currency);
       }
       row = (n: number) => (
-        <i>
+        <i key={n}>
           {n} {this.currency}
         </i>
       );

@@ -98,7 +98,7 @@ class NoticeStack extends Component {
           </button>
         </li>
         {list(this.items, (item) => (
-          <Notice text={item.text} />
+          <Notice key={item.id} text={item.text} />
         ))}
       </ul>
     );

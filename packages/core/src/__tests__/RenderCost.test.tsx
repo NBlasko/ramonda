@@ -222,10 +222,8 @@ describe("what a render costs the DOM", () => {
   });
 
   /**
-   * The one that proves identity is inferred rather than compared by reference: a NEW array holding
-   * the same rows is not a change, and costs nothing at all. This is the case
-   * `row-without-a-key` in `@ramonda/check` is about — data that arrives fresh, where every object
-   * is new and no reference is left to recognise.
+   * A NEW array holding the same row objects is not a change: each row is found by its object, its
+   * callback is skipped, and the whole update costs nothing at all.
    */
   test("the same rows in a new array cost nothing", async () => {
     const dom = await getDOM<KeyedList>(<KeyedList />);

@@ -31,7 +31,7 @@ class Rows extends Component {
             ))}
           </ul>
 
-          {/* REPORTED — from a list, so the identity is inferred rather than chosen. */}
+          {/* REPORTED — from a list, which throws for a row without a key (RMD067). */}
           <ul>
             {list(rows, (row) => (
               <li>{row.label}</li>
@@ -127,3 +127,39 @@ class Sibling extends Component {
 }
 
 bootstrap(<Sibling />, null);
+
+type Line = { id: string; label: string };
+
+/** Rows built by a method or a field handed over as `this.name` — the shape the framework's examples write. */
+class MethodRows extends Component {
+  // REPORTED — a method handed to `list()`.
+  renderRow(row: Line) {
+    return <li>{row.label}</li>;
+  }
+
+  // Not reported: it has its key.
+  renderKeyed(row: Line) {
+    return <li key={row.id}>{row.label}</li>;
+  }
+
+  // REPORTED — a field holding the callback.
+  renderField = (row: Line) => <li>{row.label}</li>;
+
+  // Not reported: called, never handed to a list.
+  lone() {
+    return <li>alone</li>;
+  }
+
+  render() {
+    return (
+      <ul>
+        {list(rows, this.renderRow)}
+        {list(rows, this.renderKeyed)}
+        {list(rows, this.renderField)}
+        {this.lone()}
+      </ul>
+    );
+  }
+}
+
+bootstrap(<MethodRows />, null);

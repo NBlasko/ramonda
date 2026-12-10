@@ -193,7 +193,7 @@ describe("the in-place mutation guard", () => {
         return (
           <ul>
             {list(this.rows, (r: Row) => (
-              <li>{r.id}</li>
+              <li key={r.id}>{r.id}</li>
             ))}
           </ul>
         );

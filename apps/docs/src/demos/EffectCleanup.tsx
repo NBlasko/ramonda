@@ -53,14 +53,14 @@ export class EffectCleanup extends Component {
 
   renderChannel(name: string) {
     return (
-      <button type="button" disabled={this.selection.is(name)} onclick={this.switchTo(name)}>
+      <button key={name} type="button" disabled={this.selection.is(name)} onclick={this.switchTo(name)}>
         {name}
       </button>
     );
   }
 
   renderLine(line: string) {
-    return <li>{line}</li>;
+    return <li key={line}>{line}</li>;
   }
 
   render() {

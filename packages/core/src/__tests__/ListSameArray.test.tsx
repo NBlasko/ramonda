@@ -180,7 +180,7 @@ describe("a list handed the same array again", () => {
       line(item: Item) {
         // Every row reads `tick`, so the pass after the reverse rebuilds them all over the same array.
         void this.tick;
-        return <Line item={item} />;
+        return <Line key={item.id} item={item} />;
       }
       render() {
         return <ul>{list(this.items, this.line)}</ul>;

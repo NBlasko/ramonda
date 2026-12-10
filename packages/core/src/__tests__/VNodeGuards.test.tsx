@@ -72,7 +72,7 @@ describe("the vdom's guards", () => {
         return (
           <ul id="host">
             {list(this.items, (item) => (
-              <li>{item}</li>
+              <li key={item}>{item}</li>
             ))}
           </ul>
         );
