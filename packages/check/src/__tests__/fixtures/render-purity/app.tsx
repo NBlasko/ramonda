@@ -311,6 +311,44 @@ class InTheCallback extends Component {
     const o = { now: () => Date.now(), run };
     return { seed: o.run(), later: self.tick };
   });
+  // REPORTED — round 7: a getter in a literal spread where it is written, and a local spread into markup.
+  inlineSpread = this.use(Seeded, (self: InTheCallback) => ({
+    seed: 1,
+    ...{
+      get at() {
+        return Date.now();
+      },
+    },
+    later: self.tick,
+  }));
+  markupSpread = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      get title() {
+        return String(Date.now());
+      },
+    };
+    return { seed: <i {...o} />, later: self.tick };
+  });
+  // NOT reported — KNOWN BOUNDARIES (round 7 of fix/hook-props-followups): a setter written by a
+  // destructuring assignment, and a `this` method copied in by a spread. Each runs the clock.
+  destructuredSetter = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      set at(_x: number) {
+        void Date.now();
+      },
+    };
+    ({ v: o.at } = { v: 1 });
+    return { seed: 1, later: self.tick };
+  });
+  spreadMethod = this.use(Seeded, (self: InTheCallback) => {
+    const base = {
+      run(this: { now(): number }) {
+        return this.now();
+      },
+    };
+    const o = { ...base, now: () => Date.now() };
+    return { seed: o.run(), later: self.tick };
+  });
   // NOT reported — round 5: an object put in another local, and that local's member read, not the
   // getter's own key.
   nestedUnread = this.use(Seeded, (self: InTheCallback) => {

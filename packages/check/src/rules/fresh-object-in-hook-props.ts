@@ -660,7 +660,7 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     if (
       kind === "get" &&
       (path === null || path.length === 1) &&
-      (ts.isSpreadAssignment(around) || ts.isSpreadElement(around)) &&
+      (ts.isSpreadAssignment(around) || ts.isSpreadElement(around) || ts.isJsxSpreadAttribute(around)) &&
       around.expression === at
     ) {
       return codeRuns(around);
@@ -682,6 +682,13 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     }
     // A getter runs when the bag is read, and reaches every function in its object through `this`:
     // `{ run: () => self.tick, get n() { return this.run(); } }` (sixteenth review).
+    // A getter in a literal spread where it is written: the spread reads it now (round 7).
+    if (kind === "get" && (path === null || path.length === 0) && ts.isObjectLiteralExpression(around)) {
+      const spread = outerOf(around).parent;
+      if (ts.isSpreadAssignment(spread) || ts.isSpreadElement(spread) || ts.isJsxSpreadAttribute(spread)) {
+        return codeRuns(spread);
+      }
+    }
     // Only a getter that runs and uses `this` reaches its object's other members (round 4).
     if (besideAGetter(at, body, functionRuns)) return codeRuns(at);
     if (inBag(at, bags, resolve)) return false;
@@ -1115,15 +1122,17 @@ function referencesOf(
 }
 
 /**
- * A function a walk meets: an arrow, a function, or a method or setter of an object literal. Not a
- * GETTER: reading the bag runs it, and core reads the bag while it still tracks (eighth review).
+ * A function a walk meets: an arrow, a function, or a method, getter or setter of an object literal.
+ * Whether it runs is the run model's answer — a getter at the top of the bag does, since core reads the
+ * bag while it still tracks (eighth review); one nested deeper, or in a local nobody reads, does not
+ * (round 7 of fix/hook-props-followups: this walk still ran every getter).
  */
 function isFunctionNode(node: ts.Node): boolean {
   return (
     ts.isArrowFunction(node) ||
     ts.isFunctionExpression(node) ||
     ts.isFunctionDeclaration(node) ||
-    ((ts.isMethodDeclaration(node) || ts.isSetAccessorDeclaration(node)) && ts.isObjectLiteralExpression(node.parent))
+    ((ts.isMethodDeclaration(node) || ts.isAccessor(node)) && ts.isObjectLiteralExpression(node.parent))
   );
 }
 
