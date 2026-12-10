@@ -46,8 +46,8 @@ import type { Rule } from "./rule";
  *   its key, wherever that is, so which of them run while the callback does is a question of every
  *   use. A getter at the top of the props the callback returns is allowed: core reads it inside
  *   `use()` (measured), and every rule counts it as run. Make the others methods of the class.
- * - **`this` in the getter at the top of the props** — core reads it inside `use()`, and its `this`
- *   reaches the other members, which no rule follows from there. Call the other function by name, or
+ * - **`this` or `super` in the getter at the top of the props** — core reads it inside `use()`, and
+ *   its `this` reaches the other members, which no rule follows from there. Call the other function by name, or
  *   make the getter a method of the class. A method of a local object may use `this`: a call of any of
  *   its members already counts them all as run. A handler gets its `this` from whoever calls it.
  *
@@ -90,7 +90,7 @@ export const dynamicShapeInHookProps = {
   report: {
     severity: "error",
     reportedWhen:
-      "a hook's props callback uses the owner other than as `self.member`, `self[key]` or the source of a destructure with named keys, or uses `arguments`, `super`, a computed key in a destructure of the owner, a class written there, a getter or setter in an object written there (but a getter at the top of the props), or `this` in the getter at the top of the props — shapes that hide which members it reads or what runs, each with a plain way to write it",
+      "a hook's props callback uses the owner other than as `self.member`, `self[key]` or the source of a destructure with named keys, or uses `arguments`, `super`, a computed key in a destructure of the owner, a class written there, a getter or setter in an object written there (but a getter at the top of the props), or `this` or `super` in the getter at the top of the props — shapes that hide which members it reads or what runs, each with a plain way to write it",
     heading: (found) => `${found.length} shape(s) in a hook's props that hide what is read:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
@@ -271,7 +271,11 @@ export const dynamicShapeInHookProps = {
           return;
         }
         if (refusedAccessor(node)) report("accessor", node.name);
-        const owning = node.kind === ts.SyntaxKind.ThisKeyword && !inType(node) ? ownFunctionOf(node) : undefined;
+        // `super` too: with a `__proto__` in the props it reaches another object's members (round 8).
+        const owning =
+          (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) && !inType(node)
+            ? ownFunctionOf(node)
+            : undefined;
         if (owning !== undefined && isPropsGetter(owning) && !reportedMethods.has(owning)) {
           reportedMethods.add(owning);
           // `this.x` quoted whole; a bare `this` as itself (round 1 of fix/router-lock-and-shapes).

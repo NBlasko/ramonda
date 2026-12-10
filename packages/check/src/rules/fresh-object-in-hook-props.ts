@@ -619,14 +619,13 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
    * spread, a branch, a later write, a nested write, a destructure, and every review round found a new
    * way for a sibling to be run unseen (rounds 4–7 of fix/hook-props-followups, 1–3 of fix/router-lock-
    * and-shapes). The cost is a known boundary: `o.id()` counts `o.now` as run, though only `o.now`
-   * handed over is reported then.
+   * handed over is reported then; two locals, one for each, is the way out.
    *
-   * `member`: the node is a member read off such an object, `o.k`, or a local holding one. Where it is
-   * only TESTED — a condition, `!`, `typeof` — it runs nothing: `if (o.size)`
-   * (round 5 of fix/router-lock-and-shapes). Anywhere else, as for any value, it may: `o.fns[0]()`,
-   * `for (const f of o.fns)`, a destructure (round 6).
+   * Only TESTED — a condition, `!`, `typeof` — a value runs nothing, whether a function, a local holding
+   * one or a member read off it: `if (o.size)`, `if (!o)` (rounds 5–8 of fix/router-lock-and-shapes).
+   * Anywhere else it may: `o.fns[0]()`, `for (const f of o.fns)`, a template, a destructure.
    */
-  const valueRuns = (node: ts.Node, depth = 0, member = false): boolean => {
+  const valueRuns = (node: ts.Node, depth = 0): boolean => {
     // Named in a type — `ReturnType<typeof f>` — it is not run (twenty-second review).
     for (let at = node.parent; at !== undefined && at !== body; at = at.parent) if (isTypeOnly(at)) return false;
     const at = chosenFrom(node);
@@ -634,12 +633,12 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     // `Object.freeze` hands back what it is given, and runs nothing in it: what it is, the freeze is
     // (round 2 of fix/hook-props-followups).
     if (ts.isCallExpression(around) && around.arguments[0] === at && isFreeze(around, resolve) && depth < 20) {
-      return valueRuns(around, depth + 1, member);
+      return valueRuns(around, depth + 1);
     }
     // A member read off a local object runs nothing by itself: `o.run` handed over is handed over, and
     // `o.run()` runs (round 2 of fix/hook-props-followups) — and so does every member of `o`, above.
     if (ts.isPropertyAccessExpression(around) && around.expression === at && depth < 20) {
-      return valueRuns(around, depth + 1, true);
+      return valueRuns(around, depth + 1);
     }
     if (
       ((ts.isCallExpression(around) || ts.isNewExpression(around)) &&
@@ -661,10 +660,10 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     const holder = root.parent;
     if (ts.isVariableDeclaration(holder) && holder.initializer === root && ts.isIdentifier(holder.name) && depth < 20) {
       const name = holder.name;
-      return referencesOf(holder, name, resolve).some((one) => valueRuns(one, depth + 1, member));
+      return referencesOf(holder, name, resolve).some((one) => valueRuns(one, depth + 1));
     }
     // A member only tested — a condition, `!`, `typeof` — runs nothing.
-    return member && onlyReadAsAValue(around, at) ? false : codeRuns(at);
+    return onlyReadAsAValue(around, at) ? false : codeRuns(at);
   };
 
   const model: RunModel = { bags, functionRuns, codeRuns };
@@ -1261,18 +1260,16 @@ function onlyReadAsAValue(around: ts.Node, at: ts.Node): boolean {
   return ts.isPrefixUnaryExpression(around) && around.operator === ts.SyntaxKind.ExclamationToken;
 }
 
-/** Whether `at` is an operand of `===`, `!==`, `==` or `!=`. */
+/** Whether `at` is an operand of `===` or `!==`, or of `==` or `!=` against `null` or `undefined`. */
 function isComparison(around: ts.Node, at: ts.Node): boolean {
-  return (
-    ts.isBinaryExpression(around) &&
-    (around.left === at || around.right === at) &&
-    [
-      ts.SyntaxKind.EqualsEqualsEqualsToken,
-      ts.SyntaxKind.ExclamationEqualsEqualsToken,
-      ts.SyntaxKind.EqualsEqualsToken,
-      ts.SyntaxKind.ExclamationEqualsToken,
-    ].includes(around.operatorToken.kind)
-  );
+  if (!ts.isBinaryExpression(around) || (around.left !== at && around.right !== at)) return false;
+  const op = around.operatorToken.kind;
+  if (op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken) return true;
+  if (op !== ts.SyntaxKind.EqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsToken) return false;
+  // Loose equality converts an object to compare it with a string or a number, and may call its
+  // `toString`; against `null` or `undefined` it converts nothing (round 8 of fix/router-lock-and-shapes).
+  const other = around.left === at ? around.right : around.left;
+  return other.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(other) && other.text === "undefined");
 }
 
 /**

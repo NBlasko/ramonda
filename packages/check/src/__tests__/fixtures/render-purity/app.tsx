@@ -310,6 +310,17 @@ class InTheCallback extends Component {
     if (!o.size || typeof o.size === "string") void label;
     return { seed: 1, at: o.now, later: self.tick, label };
   });
+  // NOT reported — the local itself only tested, `if (!o)`, and a member against `null` (round 8).
+  localTested = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    if (!o || o.now == null) return { seed: 0, later: self.tick };
+    return { seed: 1, at: o.now, later: self.tick };
+  });
+  // REPORTED — loose equality with a string converts the object, and calls its `toString` (round 8).
+  memberLooseEqual = this.use(Seeded, (self: InTheCallback) => {
+    const o = { label: { toString: () => String(Date.now()) } };
+    return { seed: (o.label as unknown) == "x" ? 1 : 0, later: self.tick };
+  });
   // REPORTED — a member converted or handed on, where an object's `toString` or a tag may run: a
   // template, a tagged template, `??=` (round 7 of fix/router-lock-and-shapes).
   memberInTemplate = this.use(Seeded, (self: InTheCallback) => {

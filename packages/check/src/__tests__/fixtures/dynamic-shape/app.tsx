@@ -153,6 +153,15 @@ class Shapes extends Base {
       return this.now() + this.now(); // reported once, for the getter
     },
   }));
+  o8 = this.use(Plain, () => {
+    const base = { now: () => 1 };
+    return {
+      __proto__: base,
+      get n() {
+        return super.now();
+      },
+    };
+  });
   o6 = this.use(Plain, () => ({
     get n() {
       return labelOf(this as unknown as Shapes);

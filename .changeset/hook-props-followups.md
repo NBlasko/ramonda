@@ -14,4 +14,4 @@ A plain field handed over as it is, as in `mode: self.mode`, is no longer taken 
 
 Known boundary: a `let` helper given a function by a destructuring or a logical assignment (`[mk] = …`, `mk ||= …`) is not counted in what the value it builds is made of, so the value may be reported as rebuilt with the same content.
 
-Known boundary, newly reported: a call of any member of a local object counts every function in it as run, so `o.id()` beside a handed-over `o.now` reports what `now` reads.
+Known boundary, newly reported: a call of any member of a local object counts every function in it as run, so `o.id()` beside a handed-over `o.now` reports what `now` reads. Hold the two in separate locals.
