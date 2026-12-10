@@ -316,6 +316,18 @@ class InTheCallback extends Component {
     if (!o || o.now == null) return { seed: 0, later: self.tick };
     return { seed: 1, at: o.now, later: self.tick };
   });
+  // NOT reported — tests that run nothing: `in`, a `for` condition, a `switch` value, `instanceof`
+  // (round 9 of fix/router-lock-and-shapes).
+  moreTests = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    const has = "now" in o;
+    for (; o.now === undefined; ) break;
+    switch (o.now) {
+      default:
+    }
+    const isObj = o instanceof Object;
+    return { seed: has && isObj ? 1 : 0, at: o.now, later: self.tick };
+  });
   // REPORTED — loose equality with a string converts the object, and calls its `toString` (round 8).
   memberLooseEqual = this.use(Seeded, (self: InTheCallback) => {
     const o = { label: { toString: () => String(Date.now()) } };

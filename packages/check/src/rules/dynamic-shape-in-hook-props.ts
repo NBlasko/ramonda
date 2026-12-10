@@ -259,6 +259,8 @@ export const dynamicShapeInHookProps = {
         ts.isGetAccessorDeclaration(fn) && ts.isObjectLiteralExpression(fn.parent) && isReturned(fn.parent);
       /** Each getter is reported once, at its first `this`. */
       const reportedMethods = new Set<ts.Node>();
+      /** Each key's accessors are reported once, by the object they sit in and the key. */
+      const reportedAccessors = new Set<string>();
       /** An accessor refused as `accessor`: in an object written in the callback, but a getter at the top of the props. */
       const refusedAccessor = (fn: ts.Node): fn is ts.AccessorDeclaration =>
         ts.isAccessor(fn) &&
@@ -270,7 +272,11 @@ export const dynamicShapeInHookProps = {
           report("class", node.name ?? node);
           return;
         }
-        if (refusedAccessor(node)) report("accessor", node.name);
+        // A getter and a setter of one key are one shape, reported once (round 9).
+        if (refusedAccessor(node) && !reportedAccessors.has(`${node.parent.pos}:${node.name.getText()}`)) {
+          reportedAccessors.add(`${node.parent.pos}:${node.name.getText()}`);
+          report("accessor", node.name);
+        }
         // `super` too: with a `__proto__` in the props it reaches another object's members (round 8).
         const owning =
           (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) && !inType(node)

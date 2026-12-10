@@ -612,8 +612,7 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
    * Whether the function a node holds is run: called or handed to a call, where that code runs; not in
    * the bag, nor under `void`, a statement on its own or a comparison; through a local, when a use of
    * the local runs it; and anywhere else, where that code runs.
-   */
-  /**
+   *
    * A member of a local object is not told from its siblings: a call of any member runs them all. That
    * is a closed answer, where following each function by its key was not — it was taken by a name, a
    * spread, a branch, a later write, a nested write, a destructure, and every review round found a new
@@ -654,7 +653,7 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     if ((ts.isReturnStatement(around) && enclosingFunction(around) === body) || around === body) return false;
     if (inBag(at, bags, resolve)) return false;
     // Held by a local — itself, or inside an object or an array it holds, through `Object.freeze` too:
-    // it runs when a use of the local runs it, under the key it is held by. `const opts = { run }` put in
+    // it runs when a use of the local runs it, whatever key it is under. `const opts = { run }` put in
     // the bag does not.
     const root = heldIn(at, resolve);
     const holder = root.parent;
@@ -1243,17 +1242,27 @@ function readsKeysOnly(call: ts.CallExpression | ts.NewExpression, resolve: Rule
 }
 
 /**
- * Whether a value is only tested where it is, and nothing can run: the test of an `if`, a loop or a
- * ternary, `!`, `typeof`. Not a template, arithmetic, `+x` or an ordering — each converts an object and
+ * Whether a value is only tested where it is, and nothing can run: the test of an `if`, a loop, a
+ * `switch` or a ternary, `!`, `typeof`, the object of `in`, the value of `instanceof`. Not a template, arithmetic, `+x` or an ordering — each converts an object and
  * may call its `toString` or `valueOf` — nor an assignment, `&&`, `||` or `??`, which hand the value on
  * (rounds 6–7 of fix/router-lock-and-shapes).
  */
 function onlyReadAsAValue(around: ts.Node, at: ts.Node): boolean {
   if (
-    (ts.isIfStatement(around) || ts.isWhileStatement(around) || ts.isDoStatement(around)) &&
+    (ts.isIfStatement(around) ||
+      ts.isWhileStatement(around) ||
+      ts.isDoStatement(around) ||
+      ts.isSwitchStatement(around)) &&
     around.expression === at
   ) {
     return true;
+  }
+  if (ts.isForStatement(around) && around.condition === at) return true;
+  // `"k" in o` reads keys; `x instanceof C` asks the prototype chain (round 9).
+  if (ts.isBinaryExpression(around)) {
+    const op = around.operatorToken.kind;
+    if (op === ts.SyntaxKind.InKeyword && around.right === at) return true;
+    if (op === ts.SyntaxKind.InstanceOfKeyword && around.left === at) return true;
   }
   if (ts.isConditionalExpression(around) && around.condition === at) return true;
   if (ts.isTypeOfExpression(around)) return true;

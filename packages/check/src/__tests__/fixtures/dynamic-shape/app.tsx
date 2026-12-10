@@ -124,10 +124,12 @@ class Shapes extends Base {
   // and `this` in the getter at the top of the props (cut
   // out of the run model, after review rounds on fix/hook-props-followups found faults in nothing else).
   o1 = this.use(Plain, (self: Shapes) => {
+    // A getter and a setter of one key: one shape, reported once (round 9).
     const o = {
       get v() {
         return self.tick;
       },
+      set v(_x: number) {},
     };
     return { n: o.v };
   });
