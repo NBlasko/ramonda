@@ -525,19 +525,32 @@ export class ListEngine<T> {
      * that find them by item and by id are neither read nor rebuilt.
      */
     const byIndex = this.byIndex;
-    let same =
-      each === before && !builderChanged && !this.unsettled && byIndex !== undefined && byIndex.length === each.length;
-    if (same) {
-      for (let i = 0; i < each.length; i++) {
-        // A position holding another item — the array replaced, sorted or reversed in place (RMD005) —
-        // has to find its row by the item, so a row's state goes where its item went. A position holds a
-        // scope, an empty row's included, unless the last pass threw before its item had a row.
-        const scope = (byIndex as (ItemScope<T> | undefined)[])[i];
-        if (scope === undefined || scope.item !== each[i]) {
-          same = false;
-          break;
+    let same = false;
+    /** The rows a new array has room for, from its length. */
+    let room = 0;
+    try {
+      same =
+        each === before &&
+        !builderChanged &&
+        !this.unsettled &&
+        byIndex !== undefined &&
+        byIndex.length === each.length;
+      if (same) {
+        for (let i = 0; i < each.length; i++) {
+          // A position holding another item — the array replaced, sorted or reversed in place (RMD005) —
+          // has to find its row by the item, so a row's state goes where its item went. A position holds a
+          // scope, an empty row's included, unless the last pass threw before its item had a row.
+          const scope = (byIndex as (ItemScope<T> | undefined)[])[i];
+          if (scope === undefined || scope.item !== each[i]) {
+            same = false;
+            break;
+          }
         }
       }
+      // A length that is no count — negative, a fraction — still has the rows its reads find.
+      if (!same) room = rowCount(each.length);
+    } catch (error) {
+      this.endedBeforeARow(error);
     }
 
     /**
@@ -562,8 +575,7 @@ export class ListEngine<T> {
     const nextScopes = same ? this.scopes : new Map<string, ItemScope<T>>();
     const nextByIndex: (ItemScope<T> | undefined)[] = same
       ? (byIndex as (ItemScope<T> | undefined)[])
-      : // A length that is no count — negative, a fraction — still has the rows its reads find.
-        new Array(rowCount(each.length));
+      : new Array(room);
 
     /** The errors this pass raised, once it raised one. */
     let errors: PassErrors | undefined;
@@ -880,6 +892,19 @@ export class ListEngine<T> {
       throw errors.first;
     }
     return this.wrap(owner, out, clean, rowScopes);
+  }
+
+  /**
+   * Reading the array threw before the pass read a row — a revoked proxy's length, a length no array can have: the
+   * pass ends as one the array cut at its first row does. The list keeps every row, and what is to draw is still to
+   * draw, through the rows above it too.
+   */
+  private endedBeforeARow(error: unknown): never {
+    this.anyDirty = true;
+    this.markRowsAbove();
+    // A list whose first pass threw is dropped by its caller: see the end of `buildPass`.
+    if (this.lastNode === undefined) this.dispose();
+    throw error;
   }
 
   /**

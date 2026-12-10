@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
-import { ListEngine } from "../helpers/listEngine";
+import { ListEngine, enclosingRow } from "../helpers/listEngine";
 import { State } from "../reactivity/State";
 import { identityOf, stampIdentity } from "../helpers/itemIdentity";
 import { Component, bootstrap, catchError, compute, list, state, unmount } from "../index";
@@ -2529,6 +2529,36 @@ describe("an array that throws when read in the middle of a pass", () => {
     value.set(1);
     expect(() => engine.build({ each, builder }, host, undefined)).toThrow("revoked");
     expect(() => engine.build({ each, builder }, host, undefined)).toThrow("revoked");
+  });
+
+  test("ended before its first row, as by a length that throws, opens the row above as a cut there does", () => {
+    const opened = (each: unknown) => {
+      // The row of an outer list this one is built in.
+      const above = { dirtyBelow: false, engine: { anyDirty: false, parent: undefined } };
+      const engine = new ListEngine<Item>();
+      engine.build({ each: [{ id: 1, title: "a" }], builder: (item: Item) => <li>{item.title}</li> }, host, undefined);
+      enclosingRow.current = above as unknown as typeof enclosingRow.current;
+      try {
+        expect(() =>
+          engine.build({ each: each as Item[], builder: (item: Item) => <li>{item.title}</li> }, host, undefined),
+        ).toThrow();
+      } finally {
+        enclosingRow.current = undefined;
+      }
+      return { row: above.dirtyBelow, list: above.engine.anyDirty };
+    };
+    const throwsAt = (key: string) =>
+      new Proxy([{ id: 1, title: "a" }], {
+        get(target, read, receiver) {
+          if (read === key) throw new TypeError("revoked");
+          return Reflect.get(target, read, receiver);
+        },
+      });
+    expect([opened(throwsAt("0")), opened(throwsAt("length")), opened({ length: Number.POSITIVE_INFINITY })]).toEqual([
+      { row: true, list: true },
+      { row: true, list: true },
+      { row: true, list: true },
+    ]);
   });
 
   test("a new one keeps the rows it did not reach: they listen, and the next array finds them", () => {
