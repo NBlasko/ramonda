@@ -16,6 +16,7 @@ import { hasDecorator, heritage, runsNow } from "./render-reach";
 // The field judgement itself, shared with `row-reads-a-plain-field`: which fields a CACHED reader
 // can go stale on, and which writes count. See `stale-field.ts` for why it is not written twice.
 import { type FieldWrite, fieldWrites, runsIn } from "./stale-field";
+import { ownerThisIn, projectFunction, propsCallbackOf } from "./props-callback";
 import type { Resolver, Rule } from "./rule";
 
 /**
@@ -238,7 +239,18 @@ function readsIn(node: ts.Node, declaring: readonly ts.ClassLikeDeclaration[], r
   const reads: Reads = { fields: new Set(), variables: new Map() };
   // A props callback names its owner as `this`, its parameter, or the parameter destructured — see
   // `callbackOwner`. A method the walk follows into has only `this`, and a free function none.
-  const rootOwner = callbackOwner(node, resolve);
+  // `this` only where the runtime gives the callback one: not in a `function` callback or one written
+  // outside the class, where it is undefined and `@state` fixes nothing (thirty-first review).
+  const roots = callbackOwner(node, resolve);
+  const thisIsOwner =
+    !(ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) ||
+    declaring[0] === undefined ||
+    ownerThisIn(node, declaring[0]);
+  const rootOwner = {
+    ...roots,
+    is: (expression: ts.Expression) =>
+      (thisIsOwner || expression.kind !== ts.SyntaxKind.ThisKeyword) && roots.is(expression),
+  };
   const seen = new Set<ts.Node>();
   /**
    * A declaration local to what the reader runs: inside it, or inside a body it walks — a method's, a
@@ -314,7 +326,8 @@ function readsIn(node: ts.Node, declaring: readonly ts.ClassLikeDeclaration[], r
         if (!followed) reads.fields.add(name);
       }
       if (ts.isCallExpression(current) && ts.isIdentifier(current.expression)) {
-        const fn = projectFunction(current.expression, resolve);
+        // One follower with the props finder (thirtieth review); bound with arguments too, as only `this` is asked.
+        const fn = projectFunction(current.expression, resolve, true);
         // A function written INSIDE the reader sees the reader's owner: `self` in `function (self) { const
         // read = () => self.rate; … }` (bug list #12), and `this` as far as `owner.is` allows — an arrow
         // keeps the reader's, a `function` has its own (`bindsThis`). One written elsewhere sees the
@@ -337,35 +350,6 @@ function runsWhere(expression: ts.Expression): boolean {
 }
 
 /**
- * The function a name stands for, when this program declares it — or `undefined`. Of an overloaded one,
- * the implementation: the signatures before it have no body to run.
- */
-function projectFunction(name: ts.Expression, resolve: Resolver): ts.FunctionLikeDeclaration | undefined {
-  for (const declaration of resolve(name)?.declarations ?? []) {
-    const file = declaration.getSourceFile();
-    if (file.isDeclarationFile || file.fileName.includes("node_modules")) return undefined;
-    if (ts.isFunctionDeclaration(declaration) && declaration.body !== undefined) return declaration;
-    if (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
-      const value = declaration.initializer;
-      if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
-      // `const read = function () {…}.bind(this)` — the function, bound to the `this` around it.
-      const bound = boundFunction(value);
-      if (bound !== undefined) return bound;
-    }
-  }
-  return undefined;
-}
-
-/** The `function` in `function () {…}.bind(this)` — one `bindsThis` says runs with the `this` around it. */
-function boundFunction(value: ts.Expression): ts.FunctionExpression | undefined {
-  if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return undefined;
-  if (value.expression.name.text !== "bind") return undefined;
-  let fn: ts.Expression = value.expression.expression;
-  while (ts.isParenthesizedExpression(fn)) fn = fn.expression;
-  return ts.isFunctionExpression(fn) && !bindsThis(fn) ? fn : undefined;
-}
-
-/**
  * Whether an arrow's `this` is the instance: the nearest function around it that is not an arrow is a
  * member of the class or a base — a method, an accessor, the constructor — or it sits in an instance field's
  * initializer. An arrow takes `this` from where it is written, never from its caller.
@@ -384,30 +368,6 @@ function arrowSeesTheInstance(fn: ts.FunctionLikeDeclaration, declaring: readonl
     }
   }
   return false;
-}
-
-/** The function a `this.use` call's second argument is — written there, named, or a method. */
-function propsCallback(
-  argument: ts.Expression | undefined,
-  declaring: readonly ts.ClassLikeDeclaration[],
-  resolve: Resolver,
-): ts.Node | undefined {
-  if (argument === undefined) return undefined;
-  if (ts.isArrowFunction(argument) || ts.isFunctionExpression(argument)) return argument;
-  if (ts.isIdentifier(argument)) return projectFunction(argument, resolve);
-  if (
-    ts.isPropertyAccessExpression(argument) &&
-    argument.expression.kind === ts.SyntaxKind.ThisKeyword &&
-    ts.isIdentifier(argument.name)
-  ) {
-    // The nearest declaration of that name — the one an instance has — and of an overloaded method, the
-    // implementation, the one with a body. A field holding a function is `arrow-fields`' to refuse.
-    const name = argument.name.text;
-    return nearestMembers(declaring, name).find(
-      (each): each is ts.MethodDeclaration => ts.isMethodDeclaration(each) && each.body !== undefined,
-    );
-  }
-  return undefined;
 }
 
 export const cachedReadOfAPlainField = {
@@ -515,7 +475,7 @@ export const cachedReadOfAPlainField = {
       const call = member.initializer;
       if (!ts.isCallExpression(call) || !isThisUse(call)) continue;
 
-      const factory = propsCallback(call.arguments[1], declaring, resolve);
+      const factory = propsCallbackOf(call.arguments[1], cls, resolve);
       if (factory === undefined) continue;
 
       const named = memberName(member);

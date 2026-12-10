@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { hookNamed, isThisUse, positionOf } from "../syntax";
 import { follow, type Looking } from "./follow-value";
+import { type PropsCallback, propsCallbackOf } from "./props-callback";
 import type { Rule } from "./rule";
 
 /**
@@ -92,7 +93,8 @@ function lookingFor(takes: ReadonlySet<string>): Looking<Wrong> {
 }
 
 /** Every expression a callback hands back: a concise body, or each `return` of its own. */
-function everyReturn(fn: ts.ArrowFunction | ts.FunctionExpression): ts.Expression[] {
+function everyReturn(fn: PropsCallback): ts.Expression[] {
+  if (fn.body === undefined) return [];
   if (!ts.isBlock(fn.body)) return [fn.body];
   const found: ts.Expression[] = [];
   (function look(node: ts.Node): void {
@@ -177,8 +179,10 @@ export const unknownHookOption = {
       if (!ts.isPropertyDeclaration(member)) continue;
       const call = member.initializer;
       if (call === undefined || !ts.isCallExpression(call) || !isThisUse(call)) continue;
-      const factory = call.arguments[1];
-      if (factory === undefined || !(ts.isArrowFunction(factory) || ts.isFunctionExpression(factory))) continue;
+      // Written at the `use` or handed by name, by the finder every props reader shares (twenty-seventh
+      // review).
+      const factory = propsCallbackOf(call.arguments[1], cls, resolve);
+      if (factory === undefined) continue;
 
       const hook = hookNamed(call.arguments[0]);
       const options = resolve.hookOptions(hook);

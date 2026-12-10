@@ -1,10 +1,23 @@
 import { describe, expect, test } from "vitest";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeProject } from "../analyze";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const run = () => analyzeProject(join(here, "fixtures", "fresh-hook-props", "tsconfig.json"));
+const fixture = readFileSync(join(here, "fixtures", "fresh-hook-props", "app.tsx"), "utf8").split("\n");
+/**
+ * The line a member's `conf` key is written on — where an issue is reported — read off the fixture so it
+ * cannot go stale: the first `conf:` or `{ conf,` at or after the member's own line.
+ */
+const lineOf = (start: string): number => {
+  const from = fixture.findIndex((line) => line.trimStart().startsWith(start));
+  if (from < 0) throw new Error(`no line starts with ${start}`);
+  const at = fixture.findIndex((line, index) => index >= from && /(^\s*|[{,(]\s*)conf\s*[:,}]/.test(line));
+  if (at < 0) throw new Error(`no conf after ${start}`);
+  return at + 1;
+};
 
 /**
  * An object literal written into a HOOK's props — a context value above all.
@@ -28,7 +41,72 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- self.props.id",
       "Plain.conf:object <- self.tick",
       "Plain.conf:object <- tick",
-      "Plain.conf:object <- all.tick",
+      "Plain.conf:object <- ...all",
+      // Any use of the owner, by the use itself: a method called, the owner handed on, a function taken
+      // off it and run elsewhere, a function the callback runs, a getter in the props, a name taken
+      // beside the value — the shapes thirteen review rounds found the following walk missing.
+      "Plain.conf:object <- self.load()",
+      "Plain.conf:object <- labelOf(self)",
+      "Plain.conf:object <- run",
+      "Plain.conf:object <- self.tools",
+      "Plain.conf:object <- self.arrowTick",
+      "Plain.conf:object <- self.plain",
+      "Plain.conf:object <- self.plain",
+      "Plain.conf:array <- tick",
+      "Plain.conf:array <- page",
+      "Plain.conf:object <- self",
+      // A plain field used other than as a value in the props: any use counts, signal or not.
+      "Plain.conf:object <- self.plain",
+      // The fifteenth review: the props spread, into the props or markup there; `this` in a method's
+      // computed key; a local alias of the owner or its props, used beside the value; an inherited
+      // member a declaration file declares.
+      "Plain.conf:object <- self.props",
+      "Plain.conf:object <- self.props",
+      "Plain.conf:object <- this.tick",
+      "Plain.conf:array <- s.plain",
+      "Plain.conf:array <- page",
+      // The sixteenth review: an alias through a written-out array; a nested destructure of a written-out
+      // object, a read beside the part taken; an instantiation expression; a getter in the props
+      // reaching a function beside it through `this`.
+      "Plain.conf:array <- s.tick",
+      "Plain.conf:array <- self.tick",
+      "Plain.conf:object <- self.maker",
+      "Plain.conf:object <- self.tick",
+      // The seventeenth review: a name taken beside the value through a literal written there; a read
+      // beside a spread in one; `this` in a class's member name and in its `extends`.
+      "Plain.conf:array <- page",
+      "Plain.conf:array <- self.tick",
+      "Plain.conf:object <- this.tick",
+      "Plain.conf:object <- this.tick",
+      // The eighteenth review: an alias through a conditional; a member read off an alias of the props;
+      // a decorator on a method of a class built in the callback; a name under a parameter's default.
+      "Plain.conf:array <- s.tick",
+      "Plain.conf:array <- p.load",
+      "Plain.conf:object <- this.tick",
+      "Plain.conf:array <- page",
+      // The twenty-second review: `super`, `arguments`, a computed key under a default.
+      "Plain.conf:object <- super.render()",
+      "Plain.conf:object <- arguments[0]",
+      "Plain.conf:array <- self.tick",
+      // The twenty-fifth review: a callback handed by name.
+      "Plain.conf:object <- self.tick",
+      // The twenty-seventh review: `arguments` in a shared `function`, an overloaded function, a bag
+      // held by a `const`, and both arms of a branch.
+      "Plain.conf:object <- arguments[0]",
+      "Plain.conf:object <- self?.tick",
+      "Plain.conf:object <- self.tick",
+      "Plain.conf:object <- self.tick",
+      "Plain.conf:array <- self.tick",
+      // The twenty-eighth review: a method handed as `this.build`, `this` bound by core.
+      "Plain.conf:object <- this.tick",
+      // The cost, accepted: a method of a class written in the callback (twenty-first review).
+      "Plain.conf:object <- self.tick",
+      // The cost, accepted: a value read off the owner used again beside the value.
+      "Plain.conf:array <- id.length",
+      "Plain.conf:object <- self.count",
+      // A `declare` re-declaring a base's `@state`, and an `accessor` with a decorator of the app's own.
+      "Plain.conf:object <- self.tick",
+      "Plain.conf:object <- self.theme",
     ]);
   });
 
@@ -39,13 +117,49 @@ describe("a hook prop rebuilt when the callback runs again", () => {
    * mount, and a literal inside it then keeps one identity for the life of the component. That is
    * not a fault, it is what `apps/playground-core` relies on for its query defaults — and a rule
    * reporting it would be reporting correct code at the one place the framework is at its best.
+   *
+   * So a callback that does not use its owner is silent, and so is one that uses it only inside the
+   * value, or only inside a function in the props — which runs later, not while the callback does.
    */
-  test("a callback that reads nothing reactive is silent", () => {
+  test("a callback that does not use its owner where it runs is silent", () => {
     const found = run().findings["fresh-object-in-hook-props"];
-    expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("this.plain");
-    expect(found.map((issue) => issue.rebuiltBecauseOf)).not.toContain("self.plain");
-    // Ten of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(10);
+    const lines = found.map((issue) => issue.line);
+    // `f`, a plain field handed over as it is (`g`, `o`), the keys made of what they read (`r`, `t`,
+    // `u`, `v`), the function handed over (`s2`), and `v1` to `v20` in `AnyUse`.
+    for (const silent of [
+      "f = ",
+      "g = ",
+      "o = ",
+      "r = ",
+      "s2 = ",
+      "t = ",
+      "u = ",
+      "v = ",
+      "v1 = ",
+      "v2 = ",
+      "v3 = ",
+      "v4 = ",
+      "v5 = ",
+      "v6 = ",
+      "v7 = ",
+      "v8 = ",
+      "v9 = ",
+      "v10 = ",
+      "v11 = ",
+      "v12 = ",
+      "v13 = ",
+      "v14 = ",
+      "v15 = ",
+      "v16 = ",
+      "v17 = ",
+      "v18 = ",
+      "v19 = ",
+      "v20 = ",
+    ]) {
+      expect(lines).not.toContain(lineOf(silent));
+    }
+    // Fifty-three of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(53);
   });
 
   /**

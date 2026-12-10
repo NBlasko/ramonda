@@ -224,6 +224,8 @@ class OverridesIt extends OverriddenBase {
  * runtime reports the random half as RMD021, measured; this rule read only renders.
  */
 class Seeded extends Hook<{ seed: unknown; at?: unknown; later?: unknown }> {}
+/** One callback shared by two `use`s: one read, reported once (twenty-ninth review). */
+const stamped = (self: InTheCallback) => ({ seed: 1, at: Date.now(), later: self.tick });
 class InTheCallback extends Component {
   @state tick = 0;
   // REPORTED, both — read while the callback builds the props, in a callback that runs again.
@@ -236,7 +238,21 @@ class InTheCallback extends Component {
   once = this.use(Seeded, () => ({ seed: 1, at: Date.now() }));
   // NOT reported — handed over, and run later by the hook rather than by the callback.
   later = this.use(Seeded, () => ({ seed: 1, later: () => Date.now() }));
+  // REPORTED — runs again when `tick` moves, though `tick` is read one method away.
+  throughAMethod = this.use(Seeded, () => ({ seed: 1, at: Date.now(), later: this.currentTick() }));
+  currentTick() {
+    return this.tick;
+  }
+  sharedOnce = this.use(Seeded, stamped);
+  sharedTwice = this.use(Seeded, stamped);
+  // A method that is the props callback and is called from the render: one read, reported once
+  // (thirty-first review).
+  bothWays = this.use(Seeded, this.stampNow);
+  stampNow(self: InTheCallback) {
+    return { seed: 1, at: Date.now(), later: self.tick };
+  }
   render() {
+    void this.stampNow(this);
     return <i />;
   }
 }

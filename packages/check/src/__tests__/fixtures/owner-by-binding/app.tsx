@@ -12,10 +12,15 @@ class Takes extends Hook<{ value: unknown }> {}
 /** `fresh-object-in-hook-props`: a literal rebuilt when the callback runs again. */
 class Fresh extends Component {
   @state tick = 0;
+  plain = 0;
   /* REPORTED — `tick`, the owner's, read through the destructured parameter. */
   read = this.use(Plain, ({ tick }: Fresh) => ({ conf: { dense: true }, n: tick }));
-  /* Not reported: the inner `tick` is the arrow's own parameter. */
-  shadowed = this.use(Plain, ({ tick }: Fresh) => ({ conf: { dense: true }, n: [1, 2].map((tick) => tick).length }));
+  /* Not reported: the inner `tick` is the arrow's own parameter. The outer one is what the key is made
+     of — any other name the parameter takes would itself be read at the call (measured). */
+  shadowed = this.use(Plain, ({ plain: tick }: Fresh) => ({
+    conf: ["key", tick],
+    n: [1, 2].map((tick) => tick).length,
+  }));
   /* Not reported: a `function`'s `this` is its own. */
   ownThis = this.use(Plain, () => ({
     conf: { dense: true },

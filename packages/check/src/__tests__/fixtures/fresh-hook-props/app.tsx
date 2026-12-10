@@ -1,5 +1,6 @@
 import { Component, Hook, StableProps, bootstrap, compute, createContext, state } from "@ramonda/core";
 
+import { InstalledBase } from "./base";
 import { InstalledHook } from "./installed";
 
 const [BaseProvider, Consumer] = createContext({ conf: { dense: false }, n: 0 });
@@ -60,7 +61,8 @@ class Reporting extends Component<{ id: string }> {
   // keeps one identity for the life of the component.
   f = this.use(Plain, () => ({ conf: { dense: true }, n: 0 }));
 
-  // Not reported: a plain field is not a signal, so nothing can make the callback run again.
+  // Not reported: a plain field handed to the hook as it is, a value in the props — reading it runs no
+  // code and reads no signal.
   g = this.use(Plain, () => ({ conf: { dense: true }, n: this.plain }));
 
   // Not reported: the hook DECLARED the key a value, which is the answer to this report.
@@ -128,10 +130,10 @@ class Reporting extends Component<{ id: string }> {
     return { conf, n: 0 };
   });
 
-  // REPORTED — read through the parameter's rest copy, which is a read of `tick` at the call.
+  // REPORTED — the parameter's rest copy reads every field at the call.
   w = this.use(Plain, ({ ...all }: Reporting) => ({ conf: { dense: true }, n: all.tick }));
 
-  // Not reported: a plain field through the parameter is still not a signal.
+  // Not reported: the same through the parameter.
   o = this.use(Plain, (self: Reporting) => ({ conf: { dense: true }, n: self.plain }));
 
   render() {
@@ -140,3 +142,356 @@ class Reporting extends Component<{ id: string }> {
 }
 
 bootstrap(<Reporting id="x" />, null);
+
+function labelOf(owner: { plain: number }): string {
+  return `#${owner.plain}`;
+}
+
+/**
+ * Any use of the owner counts, wherever it reaches. Thirteen review rounds tried to say which uses
+ * read a signal, and each found a new way a function taken off the owner runs out of sight — so every
+ * shape below is reported by the use itself, and none of them needs the walk to follow anything.
+ */
+/** An untyped value whose `arguments` is a plain key, and resolves to nothing. */
+// biome-ignore lint/suspicious/noExplicitAny: the shape under test
+const LOOSE: any = { arguments: 1 };
+
+/** Bags built once, at module load. */
+const MODULE_BAG = { conf: { dense: true }, n: 0 };
+const OTHER_BAG = { conf: { dense: false }, n: 1 };
+
+/** A shared `function` reading the owner through `arguments`, and an overloaded one. */
+function sharedArgs(_self: AnyUse) {
+  // biome-ignore lint/complexity/noArguments: the shape under test
+  return { conf: { dense: true }, n: (arguments[0] as AnyUse).tick };
+}
+function overloaded(self: AnyUse): { conf: { dense: boolean }; n: number };
+function overloaded(self: AnyUse | undefined): { conf: { dense: boolean }; n: number };
+function overloaded(self: AnyUse | undefined) {
+  return { conf: { dense: true }, n: self?.tick ?? 0 };
+}
+
+/** A declared function handed by name, with a function in its props that runs later. */
+function declaredProps(self: AnyUse) {
+  return { conf: { dense: true }, n: 0, run: () => self.tick };
+}
+
+/** A props callback written once and shared, handed to `use` by name. */
+const sharedProps = (self: AnyUse) => ({ conf: { dense: true }, n: self.tick });
+
+class AnyUse extends Component<{ id: string; page: number }> {
+  @state tick = 0;
+  plain = 1;
+  tools = { run: () => this.tick };
+  arrowTick = () => this.tick;
+
+  load(): number {
+    return this.plain;
+  }
+
+  get maker(): <T>(value: T) => T {
+    return (value) => value;
+  }
+
+  // REPORTED — a method called, whatever it reads; the owner handed to a function; a function taken off
+  // it by a nested destructure, a `let`, or handed to the library; a function written in the callback
+  // and run there; a getter in the props; a name the parameter takes beside the value; a name a local
+  // destructure takes beside it; `typeof`.
+  u1 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: self.load() }));
+  u2 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: labelOf(self).length }));
+  u3 = this.use(Plain, (self: AnyUse) => {
+    const {
+      tools: { run },
+    } = self;
+    return { conf: { dense: true }, n: run() };
+  });
+  u4 = this.use(Plain, (self: AnyUse) => {
+    let t = self.tools;
+    t = self.tools;
+    return { conf: { dense: true }, n: t.run() };
+  });
+  u5 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: [1].map(self.arrowTick)[0] }));
+  u6 = this.use(Plain, (self: AnyUse) => {
+    const f = () => self.plain;
+    return { conf: { dense: true }, n: f() };
+  });
+  u7 = this.use(Plain, (self: AnyUse) => ({
+    conf: { dense: true },
+    get n() {
+      return self.plain;
+    },
+  }));
+  u8 = this.use(Plain, ({ tick, props: { id } }: AnyUse) => ({ conf: ["todo", id], n: 0 }));
+  u9 = this.use(Plain, (self: AnyUse) => {
+    const { id, page } = self.props;
+    return { conf: ["todo", id], n: 0 };
+  });
+  u10 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: typeof self === "object" ? 1 : 0 }));
+  // REPORTED — a plain field used other than as a value in the props: any use counts, signal or not.
+  // The cost of the worst case; the declaration answers it as it answers a real read.
+  u11 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: self.plain + 1 }));
+
+  // REPORTED — the fifteenth review: the props spread into the props, or into markup there; `this` in a
+  // method's computed key, evaluated as the object is built; a local alias of the owner, or of its props,
+  // the value is made of, used beside it.
+  u12 = this.use(Plain, (self: AnyUse) => ({ ...self.props, conf: { dense: true }, n: 0 }));
+  u13 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: 0, view: <p {...self.props} /> }));
+  u14 = this.use(Plain, () => ({
+    conf: { dense: true },
+    n: Object.keys({
+      [this.tick]() {
+        return 1;
+      },
+    }).length,
+  }));
+  u15 = this.use(Plain, (self: AnyUse) => {
+    const s = self;
+    return { conf: ["todo", s.props.id], n: s.plain + 1 };
+  });
+  u16 = this.use(Plain, (self: AnyUse) => {
+    const p = self.props;
+    const { id, page } = p;
+    return { conf: ["todo", id], n: page };
+  });
+  // REPORTED — the sixteenth review: an alias taken through a written-out array; a nested destructure
+  // of a written-out object, `self.tick` beside the part taken; an instantiation expression, which runs
+  // the getter; a getter in the props reaching a function beside it through `this`.
+  u17 = this.use(Plain, (self: AnyUse) => {
+    const [s] = [self];
+    return { conf: ["todo", s.props.id], n: s.tick };
+  });
+  u18 = this.use(Plain, (self: AnyUse) => {
+    const {
+      a: { id },
+    }: { a: { id: string }; t: number } = { a: { id: self.props.id }, t: self.tick };
+    return { conf: ["todo", id], n: 0 };
+  });
+  u19 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: 0, f: self.maker<number> }));
+  u20 = this.use(Plain, (self: AnyUse) => ({
+    conf: { dense: true },
+    run: () => self.tick,
+    get n() {
+      return this.run();
+    },
+  }));
+  // REPORTED — the seventeenth review: a name taken beside the value through a literal written there; a
+  // read beside a spread in a literal written there; `this` in a class's member name or `extends`, which
+  // run where the class is built.
+  u21 = this.use(Plain, (self: AnyUse) => {
+    const {
+      a: { id, page },
+    } = { a: self.props };
+    return { conf: ["todo", id], n: 0 };
+  });
+  u22 = this.use(Plain, (self: AnyUse) => {
+    const { id }: { id: string; t: number } = { ...self.props, t: self.tick };
+    return { conf: ["todo", id], n: 0 };
+  });
+  u23 = this.use(Plain, () => {
+    class Keyed {
+      // @ts-expect-error — the compiler refuses `this` here; a `.js` file is not checked and runs it.
+      [this.tick]() {
+        return 1;
+      }
+    }
+    return { conf: { dense: true }, n: 0, Keyed };
+  });
+  u24 = this.use(Plain, () => {
+    const Based = class extends (this.tick ? Object : Object) {};
+    return { conf: { dense: true }, n: 0, Based };
+  });
+  // REPORTED — the eighteenth review: an alias through a conditional; a member read off an alias of the
+  // props, never taken for the owner's method of that name; a decorator on a method of a class built in
+  // the callback; a name nested under a parameter's default.
+  u25 = this.use(Plain, (self: AnyUse) => {
+    const s = self.tick > 100 ? self : self;
+    return { conf: ["todo", s.props.id], n: s.tick };
+  });
+  u26 = this.use(Plain, (self: AnyUse) => {
+    const p = self.props as AnyUse["props"] & { load: () => number };
+    return { conf: ["todo", p.id], run: p.load };
+  });
+  u27 = this.use(Plain, () => {
+    class Marked {
+      @tagged(this.tick)
+      m() {
+        return 1;
+      }
+    }
+    return { conf: { dense: true }, n: 0, Marked };
+  });
+  u28 = this.use(Plain, ({ props: { id, page } = { id: "", page: 0 } }: AnyUse) => ({ conf: ["todo", id], n: 0 }));
+  // REPORTED — the twenty-second review: `super`; `arguments` of a `function` callback; a computed key
+  // under a default. Each is refused by `dynamic-shape-in-hook-props` too.
+  u32 = this.use(Plain, () => ({ conf: { dense: true }, n: super.render() }));
+  u33 = this.use(Plain, function (_self: AnyUse) {
+    // biome-ignore lint/complexity/noArguments: the shape under test
+    return { conf: { dense: true }, n: (arguments[0] as AnyUse).tick };
+  });
+  u34 = this.use(Plain, (self: AnyUse) => {
+    const { [self.tick > 0 ? "id" : "id"]: id = "" } = self.props;
+    return { conf: ["todo", id], n: 0 };
+  });
+  // REPORTED — the twenty-fifth review: a callback handed by name is read as one written here.
+  u35 = this.use(Plain, sharedProps);
+  // REPORTED — the twenty-seventh review: `arguments` in a shared `function`; an overloaded function;
+  // a bag held by a `const`; and both arms of a branch.
+  u36 = this.use(Plain, sharedArgs);
+  u37 = this.use(Plain, overloaded);
+  u38 = this.use(Plain, (self) => {
+    const bag = { conf: { dense: true }, n: self.tick };
+    return bag;
+  });
+  u39 = this.use(Plain, (self) => (self.tick > 0 ? { conf: { dense: true }, n: 1 } : { conf: [1], n: 2 }));
+  // REPORTED — the twenty-eighth review: a method handed as `this.build` reads the owner through
+  // `this`, which core binds.
+  u40 = this.use(Plain, this.withThis);
+  withThis() {
+    return { conf: { dense: true }, n: this.tick };
+  }
+  // REPORTED — the cost, accepted: a method of a class written in the callback counts, though nothing
+  // may call it there. Skipping it would miss `new K().m()`.
+  u31 = this.use(Plain, (self: AnyUse) => {
+    const K = class {
+      m() {
+        return self.tick;
+      }
+    };
+    return { conf: { dense: true }, n: 0, K };
+  });
+  // REPORTED — the cost, accepted: a value read off the owner, used again beside the value. It reads
+  // nothing more, but any local the owner reaches counts, as any use of the owner does.
+  u29 = this.use(Plain, (self: AnyUse) => {
+    const id = self.props.id;
+    return { conf: ["todo", id], n: id.length };
+  });
+
+  // Not reported: the owner used only inside a function in the props, at any depth, or one held in a
+  // `const` object put in the props; a function the callback never runs; a default the value is made
+  // of; the value made of the whole destructure.
+  v1 = this.use(Plain, (self: AnyUse) => ({
+    conf: { dense: true },
+    n: 0,
+    run: [() => labelOf(self)],
+    view: <button onclick={() => self.load()}>x</button>,
+  }));
+  v2 = this.use(Plain, (self: AnyUse) => {
+    const opts = { run: () => self.tick };
+    return { conf: { dense: true }, n: 0, opts };
+  });
+  v3 = this.use(Plain, (self: AnyUse) => {
+    const later = () => self.tick;
+    void later;
+    return { conf: { dense: true }, n: 0 };
+  });
+  v4 = this.use(Plain, ({ plain, props: { id = String(plain) } }: AnyUse) => ({ conf: ["todo", id], n: 0 }));
+  v5 = this.use(Plain, (self: AnyUse) => {
+    const { id, page } = self.props;
+    return { conf: ["todo", id, page], n: 0 };
+  });
+  // Not reported: a method and a plain field handed over as they are, values in the props.
+  v6 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: self.plain, run: self.load }));
+  // Not reported — the nineteenth review: a local destructure of the owner itself, read as the
+  // parameter's is; the owner itself handed over; a method by a quoted key.
+  v9 = this.use(Plain, (self: AnyUse) => {
+    const { props, load } = self;
+    return { conf: ["todo", props.id], n: 1, run: load };
+  });
+  v10 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: 0, owner: self }));
+  v11 = this.use(Plain, (self: AnyUse) => ({ conf: { dense: true }, n: 0, run: self["load"] }));
+  // Not reported — the twentieth review: a handler in markup held by a local; a method by a `const` key;
+  // a recursive helper only handed over, which calls itself only once something else calls it.
+  v12 = this.use(Plain, (self: AnyUse) => {
+    const el = <button onclick={() => self.load()}>x</button>;
+    return { conf: { dense: true }, n: 0, el };
+  });
+  v13 = this.use(Plain, (self: AnyUse) => {
+    const k = "load" as const;
+    return { conf: { dense: true }, n: 0, run: self[k] };
+  });
+  v14 = this.use(Plain, (self: AnyUse) => {
+    const walk = (n: number): number => (n > 0 ? walk(n - 1) + self.tick : 0);
+    return { conf: { dense: true }, n: 0, walk };
+  });
+  // Not reported — the twenty-first review: a name taken off a getter in a literal written there, the
+  // value made of it.
+  v15 = this.use(Plain, (self: AnyUse) => {
+    const { id } = {
+      get id() {
+        return self.props.id;
+      },
+    };
+    return { conf: ["todo", id], n: 0 };
+  });
+  // Not reported — the twenty-second review: a key held by a `const`, in a literal written there; a
+  // function named only in a type, which does not run it.
+  v16 = this.use(Plain, (self: AnyUse) => {
+    const k = "id";
+    const { id } = { [k]: self.props.id };
+    return { conf: ["todo", id], n: 0 };
+  });
+  v17 = this.use(Plain, (self: AnyUse) => {
+    function f() {
+      return self.tick;
+    }
+    const t: ReturnType<typeof f> = 0;
+    return { conf: { dense: true }, n: t, run: f };
+  });
+  // Not reported — the twenty-sixth review: a declared function handed by name, read as one written here.
+  v18 = this.use(Plain, declaredProps);
+  // Not reported — the twenty-eighth review: a module's `const` is built once, not by the callback.
+  v19 = this.use(Plain, (self) => (self.tick > 0 ? MODULE_BAG : OTHER_BAG));
+  // Not reported — the thirty-first review: `arguments` read off another value is not the callback's.
+  // biome-ignore lint/complexity/useArrowFunction: the shape under test
+  v20 = this.use(Plain, function (_self: AnyUse) {
+    return { conf: { dense: true }, n: LOOSE.arguments };
+  });
+  // Not reported: the same, destructured in the parameter; the owner named in a type, which never runs.
+  v7 = this.use(Plain, ({ load, plain }: AnyUse) => ({ conf: { dense: true }, n: plain, run: load }));
+  v8 = this.use(Plain, (self: AnyUse) => {
+    const t: ReturnType<typeof self.load> = 0;
+    return { conf: { dense: true }, n: t };
+  });
+
+  render() {
+    return <li>{this.tick}</li>;
+  }
+}
+
+bootstrap(<AnyUse id="x" page={1} />, null);
+
+/** A base from an installed package: its `.d.ts` keeps no decorator, so `count` may be a `@state`. */
+class FromInstalled extends InstalledBase {
+  // REPORTED — an inherited member a declaration file declares is never taken for a plain field.
+  x = this.use(Plain, (self: FromInstalled) => ({ conf: { dense: true }, n: self.count }));
+
+  render() {
+    return <li>{this.count}</li>;
+  }
+}
+
+bootstrap(<FromInstalled />, null);
+
+/** A method decorator taking an argument, evaluated as the class is built. */
+function tagged(_: unknown) {
+  return (_value: unknown, _context: ClassMethodDecoratorContext) => {};
+}
+
+/** A decorator of the app's own, which may put a signal behind an `accessor`'s getter. */
+function reactive<T, V>(target: ClassAccessorDecoratorTarget<T, V>, _: ClassAccessorDecoratorContext<T, V>) {
+  return target;
+}
+
+class Base extends Component {
+  @state tick = 0;
+}
+
+class Redeclared extends Base {
+  // REPORTED — the sixteenth review: a `declare` emits nothing, so `tick` is the base's `@state`; an
+  // `accessor` with a decorator of the app's own may read a signal in its getter.
+  declare tick: number;
+  @reactive accessor theme = "dark";
+  x = this.use(Plain, (self: Redeclared) => ({ conf: { dense: true }, n: self.tick }));
+  y = this.use(Plain, (self: Redeclared) => ({ conf: { dense: true }, theme: self.theme }));
+}
+void Redeclared;

@@ -2,6 +2,7 @@ import ts from "typescript";
 import { computedKeyOf, isHandedOver, isThisUse, memberName, positionOf } from "../syntax";
 import { walkRenders } from "./render-reach";
 import { reactiveReadIn } from "./fresh-object-in-hook-props";
+import { propsCallbackOf } from "./props-callback";
 import type { Rule } from "./rule";
 
 /**
@@ -77,7 +78,7 @@ export const clockReadWhileRendering = {
   report: {
     severity: "error",
     reportedWhen:
-      "`Date.now()`, `new Date()` or `Math.random()` is reached from a render, by any path; or read in a hook's props callback — a random read always, a clock where the callback can run again or the project renders on a server",
+      "`Date.now()`, `new Date()` or `Math.random()` is reached from a render, by any path; or read in a hook's props callback — a random read always, a clock where the callback uses its owner or its props in any way, as any use may read a signal, or the project renders on a server",
     alsoReportedAs: "RMD021",
     heading: (found) => `${found.length} clock or random read(s) reached from a render:`,
     lines: (issue) => [
@@ -99,17 +100,24 @@ export const clockReadWhileRendering = {
       "leaves the clock alone — the platform reads the clock behind your back, so a guard on it\n" +
       "reports calls the app never made. `new Date()` is caught by `RMD020` as a fresh identity, and\n" +
       "`Date.now()` only when a hydration disagrees (`RMD007`); in a client-only app nothing catches\n" +
-      "it at all. That gap is what this rule is for.\n\n",
+      "it at all. That gap is what this rule is for.\n\n" +
+      "In a hook's props callback, any use of the owner or its props counts as one that can run it\n" +
+      "again, a plain field too: which uses reach a signal is not something a checker can settle. The\n" +
+      "fix is the same either way — read the clock in `@created`, and hand the hook what it kept.\n\n",
   },
 
   read(cls, { self, resolve }) {
     const found: ClockReadWhileRenderingIssue[] = [];
+    // One read, reported once: a callback shared by two `use`s (twenty-ninth review), or a method that
+    // is both the props callback and called from a render (thirty-first review).
+    const reportedAt = new Set<ts.Node>();
 
     walkRenders(cls, {
       resolve,
       visit(node, through) {
         const read = nonDeterministic(node)?.read;
         if (read === undefined) return;
+        reportedAt.add(node);
         found.push({ component: self.name, read, through: [...through], ...positionOf(node) });
       },
     });
@@ -125,8 +133,8 @@ export const clockReadWhileRendering = {
       if (!ts.isPropertyDeclaration(member) || member.initializer === undefined) continue;
       const call = member.initializer;
       if (!ts.isCallExpression(call) || !isThisUse(call)) continue;
-      const callback = call.arguments[1];
-      if (callback === undefined || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) continue;
+      const callback = propsCallbackOf(call.arguments[1], cls, resolve);
+      if (callback === undefined) continue;
       const named = memberName(member) ?? "?";
       /**
        * A RANDOM read always: it differs between two calls in one tick, and the runtime reports it either
@@ -149,7 +157,9 @@ export const clockReadWhileRendering = {
           twice ??= resolve.rendersOnServer() || reactiveReadIn(callback, cls, resolve) !== undefined;
           if (!twice) read = undefined;
         }
-        if (read !== undefined) {
+        // One callback shared by two `use`s is one read, reported once (twenty-ninth review).
+        if (read !== undefined && !reportedAt.has(node)) {
+          reportedAt.add(node);
           found.push({ component: self.name, read, through: [`the props callback of ${named}`], ...positionOf(node) });
         }
         ts.forEachChild(node, look);

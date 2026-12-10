@@ -2,7 +2,8 @@ import ts from "typescript";
 import { positionOf } from "../syntax";
 import { importedFromPackage } from "./core-import";
 import { walkRenders } from "./render-reach";
-import type { Rule, RuleContext } from "./rule";
+import { propsCallbackOf } from "./props-callback";
+import type { Resolver, Rule, RuleContext } from "./rule";
 
 /**
  * `createRef()` called from somewhere its answer cannot be kept.
@@ -64,7 +65,7 @@ function isCreateRef(node: ts.Node, context: Pick<RuleContext, "resolve" | "reso
  * of the render walk because it is written in a FIELD INITIALIZER, which is exactly where a ref is
  * supposed to live; only the callback handed to `use` is in scope here.
  */
-function propsCallbacks(cls: ts.ClassDeclaration): { hook: string; body: ts.Node }[] {
+function propsCallbacks(cls: ts.ClassDeclaration, resolve: Resolver): { hook: string; body: ts.Node }[] {
   const found: { hook: string; body: ts.Node }[] = [];
 
   const look = (node: ts.Node): void => {
@@ -74,12 +75,10 @@ function propsCallbacks(cls: ts.ClassDeclaration): { hook: string; body: ts.Node
       node.expression.name.text === "use" &&
       node.expression.expression.kind === ts.SyntaxKind.ThisKeyword
     ) {
-      const [hook, factory] = node.arguments;
-      if (
-        hook !== undefined &&
-        factory !== undefined &&
-        (ts.isArrowFunction(factory) || ts.isFunctionExpression(factory))
-      ) {
+      const [hook] = node.arguments;
+      // Written there or handed by name: the finder every props reader shares (twenty-seventh review).
+      const factory = propsCallbackOf(node.arguments[1], cls, resolve);
+      if (hook !== undefined && factory?.body !== undefined) {
         found.push({ hook: ts.isIdentifier(hook) ? hook.text : "a hook", body: factory.body });
       }
     }
@@ -140,7 +139,7 @@ export const refBuiltWhereItCannotBeKept = {
       },
     });
 
-    for (const { hook, body } of propsCallbacks(cls)) {
+    for (const { hook, body } of propsCallbacks(cls, resolve)) {
       const look = (node: ts.Node): void => {
         if (isCreateRef(node, context)) {
           found.push({
