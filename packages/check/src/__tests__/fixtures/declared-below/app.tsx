@@ -66,6 +66,14 @@ class Silent extends Base {
   // A `function` callback's `this` is not the owner: undefined, and moving `late` fixes nothing
   // (twenty-ninth review; `dynamic-shape-in-hook-props` refuses it).
   // biome-ignore lint/complexity/useArrowFunction: the shape under test
+  // Handed to the hook, not run: a bag returned through a `let`, and one passed through `Object.freeze`
+  // (round 1 of fix/hook-props-followups).
+  h = this.use(Uses, (self: Silent) => {
+    // biome-ignore lint/style/useConst: the shape under test
+    let p = { on: () => self.late };
+    return p;
+  });
+  i = this.use(Uses, (self: Silent) => ({ on: Object.freeze({ run: () => self.late }) }));
   g = this.use(Uses, function (this: Silent) {
     return { on: this.late };
   });

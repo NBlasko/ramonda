@@ -287,9 +287,17 @@ export function reactiveReadIn(
     if (!named.every(plain)) return false;
     // What an instance of this class may really be: a subclass that redeclares the member as a `@state`
     // makes reading it read a signal on its instances (TODO item 7, the twenty-fifth review's boundary).
+    // Only a decorator or an `accessor` makes it one: a `declare` emits nothing, and a bare
+    // redeclaration is a plain field (round 1 of fix/hook-props-followups).
+    const signal = (member: ts.ClassElement): boolean =>
+      (ts.canHaveDecorators(member) && (ts.getDecorators(member)?.length ?? 0) > 0) ||
+      (ts.canHaveModifiers(member) &&
+        (ts.getModifiers(member)?.some((m) => m.kind === ts.SyntaxKind.AccessorKeyword) ?? false));
     return resolve
       .subclassesOf(cls)
-      .every((sub) => sub.members.every((member) => memberName(member) !== name || isStatic(member) || plain(member)));
+      .every((sub) =>
+        sub.members.every((member) => memberName(member) !== name || isStatic(member) || !signal(member)),
+      );
   };
   /**
    * Whether a value is handed to the hook as it is: in the props, not called, nothing read off it, and
@@ -421,20 +429,12 @@ function madeOfValue(written: ts.Node, callback: ts.Node, resolve: RuleContext["
   // — that local's initialiser: what it reads is what it is made of too. Found by review.
   // Followed through every local it is built from, however many deep: `const id = …; const key =
   // [id]` is one value made of `id`. The second review found one local was not enough.
-  // A condition only CHOOSES the value: `c ? { dense: true } : { dense: false }` builds an equal new
-  // literal on every run, whatever `c` reads, so the arms are what it is made of, not the condition;
-  // nor the left of `&&` (TODO item 6c — it was silent).
-  const parts = (node: ts.Node): ts.Node[] => {
-    const at = unwrap(node as ts.Expression);
-    if (ts.isConditionalExpression(at)) return [...parts(at.whenTrue), ...parts(at.whenFalse)];
-    if (ts.isBinaryExpression(at) && at.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
-      return parts(at.right);
-    }
-    return [node];
-  };
-  const madeOf: ts.Node[] = parts(written);
+  // A condition that chooses the value is part of it, like any read in it: `c ? { dense: true } :
+  // { dense: false }` changes content when `c` does, as `{ dense: c }` does (round 1 of
+  // fix/hook-props-followups: leaving the condition out reported values whose content really moves).
+  const madeOf: ts.Node[] = [written];
   const add = (node: ts.Node): void => {
-    for (const part of parts(node)) if (!madeOf.includes(part)) madeOf.push(part);
+    if (!madeOf.includes(node)) madeOf.push(node);
   };
   const inCallback = (node: ts.Node) => {
     for (let at: ts.Node | undefined = node; at !== undefined; at = at.parent) if (at === callback) return true;
@@ -588,6 +588,9 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
       return codeRuns(around);
     }
     if (ts.isVoidExpression(around) || ts.isExpressionStatement(around) || isComparison(around, at)) return false;
+    // Returned by the callback: handed to the hook, which runs it later — a bag held by a `let` too
+    // (round 1 of fix/hook-props-followups: `let p = { on: () => … }; return p`).
+    if ((ts.isReturnStatement(around) && enclosingFunction(around) === body) || around === body) return false;
     // A getter runs when the bag is read, and reaches every function in its object through `this`:
     // `{ run: () => self.tick, get n() { return this.run(); } }` (sixteenth review).
     if (besideAGetter(at, body)) return codeRuns(at);
@@ -1118,9 +1121,29 @@ function inBag(
     ) {
       return true;
     }
+    // `Object.freeze` hands back what it is given, and runs nothing in it.
+    if (
+      ts.isCallExpression(around) &&
+      around.arguments[0] === at &&
+      ts.isPropertyAccessExpression(unwrap(around.expression)) &&
+      isObjectMember(unwrap(around.expression) as ts.PropertyAccessExpression, "freeze", resolve)
+    ) {
+      at = around;
+      continue;
+    }
     if (!holds) return false;
     at = around;
   }
+}
+
+/** Whether a member access is the library's `Object.<name>`. */
+function isObjectMember(callee: ts.PropertyAccessExpression, name: string, resolve: RuleContext["resolve"]): boolean {
+  return (
+    ts.isIdentifier(callee.expression) &&
+    callee.expression.text === "Object" &&
+    callee.name.text === name &&
+    isLibraryMember(callee.name, resolve)
+  );
 }
 
 /**

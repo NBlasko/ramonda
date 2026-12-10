@@ -324,16 +324,13 @@ class AnyUse extends Component<{ id: string; page: number }> {
     return { conf: { dense: true }, n: 0, Marked };
   });
   u28 = this.use(Plain, ({ props: { id, page } = { id: "", page: 0 } }: AnyUse) => ({ conf: ["todo", id], n: 0 }));
-  // REPORTED — the twenty-second review: `super`; `arguments` of a `function` callback; a computed key
-  // under a default. Each is refused by `dynamic-shape-in-hook-props` too.
+  // REPORTED — the twenty-second review: `super`; `arguments` of a `function` callback. Each is refused
+  // by `dynamic-shape-in-hook-props` too. (Its computed key under a default is `v25` now: the key is
+  // what the value is made of.)
   u32 = this.use(Plain, () => ({ conf: { dense: true }, n: super.render() }));
   u33 = this.use(Plain, function (_self: AnyUse) {
     // biome-ignore lint/complexity/noArguments: the shape under test
     return { conf: { dense: true }, n: (arguments[0] as AnyUse).tick };
-  });
-  u34 = this.use(Plain, (self: AnyUse) => {
-    const { [self.tick > 0 ? "id" : "id"]: id = "" } = self.props;
-    return { conf: ["todo", id], n: 0 };
   });
   // REPORTED — the twenty-fifth review: a callback handed by name is read as one written here.
   u35 = this.use(Plain, sharedProps);
@@ -349,9 +346,6 @@ class AnyUse extends Component<{ id: string; page: number }> {
   // REPORTED — the twenty-eighth review: a method handed as `this.build` reads the owner through
   // `this`, which core binds.
   u40 = this.use(Plain, this.withThis);
-  // REPORTED — TODO item 6c: a condition only CHOOSES a literal; each run builds an equal new one.
-  u41 = this.use(Plain, (self) => ({ conf: self.tick > 0 ? { dense: true } : { dense: false }, n: 0 }));
-  u42 = this.use(Plain, (self) => ({ conf: self.tick > 0 && { dense: true }, n: 0 }));
   withThis() {
     return { conf: { dense: true }, n: this.tick };
   }
@@ -447,8 +441,6 @@ class AnyUse extends Component<{ id: string; page: number }> {
   v18 = this.use(Plain, declaredProps);
   // Not reported — the twenty-eighth review: a module's `const` is built once, not by the callback.
   v19 = this.use(Plain, (self) => (self.tick > 0 ? MODULE_BAG : OTHER_BAG));
-  // Not reported — the thirty-first review: `arguments` read off another value is not the callback's.
-  // biome-ignore lint/complexity/useArrowFunction: the shape under test
   // Not reported — TODO item 6a: a value built by a function declared in the callback is made of what
   // that function reads; 6b: the computed key a value is taken by is part of it.
   v21 = this.use(Plain, (self) => {
@@ -461,6 +453,17 @@ class AnyUse extends Component<{ id: string; page: number }> {
     const { [self.props.id]: picked } = BY_ID;
     return { conf: [picked], n: 0 };
   });
+  // Not reported — round 1 of fix/hook-props-followups: a condition that chooses the value is part of
+  // it, as `{ dense: c }` is (TODO item 6c was wrong: the content moves when the condition does); and a
+  // computed key the value is taken by, under a default too.
+  v23 = this.use(Plain, (self) => ({ conf: self.tick > 0 ? { dense: true } : { dense: false }, n: 0 }));
+  v24 = this.use(Plain, (self) => ({ conf: self.tick > 0 && { dense: true }, n: 0 }));
+  v25 = this.use(Plain, (self: AnyUse) => {
+    const { [self.tick > 0 ? "id" : "id"]: id = "" } = self.props;
+    return { conf: ["todo", id], n: 0 };
+  });
+  // Not reported — the thirty-first review: `arguments` read off another value is not the callback's.
+  // biome-ignore lint/complexity/useArrowFunction: the shape under test
   v20 = this.use(Plain, function (_self: AnyUse) {
     return { conf: { dense: true }, n: LOOSE.arguments };
   });
@@ -528,3 +531,14 @@ class Overriding extends Overridable {
   @state override mode = "b";
 }
 void Overriding;
+
+/** A subclass that only narrows the type, `declare`, emits nothing: still a plain field. */
+class Narrowed extends Component {
+  mode = "a";
+  // Not reported — round 1 of fix/hook-props-followups.
+  z = this.use(Plain, (self: Narrowed) => ({ conf: { dense: true }, n: 0, mode: self.mode }));
+}
+class Narrowing extends Narrowed {
+  declare mode: "a";
+}
+void Narrowing;
