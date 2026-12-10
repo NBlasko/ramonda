@@ -255,8 +255,8 @@ class InTheCallback extends Component {
   });
   // NOT reported — a function in an array in the props is handed to the hook, not run.
   inAnArray = this.use(Seeded, (self: InTheCallback) => ({ seed: 1, at: [() => Date.now()], later: self.tick }));
-  // NOT reported — a member of a local object handed over, a frozen bag, and a getter, which runs when
-  // the hook reads it (round 2 of fix/hook-props-followups).
+  // NOT reported — a member of a local object handed over, and a frozen bag (round 2 of
+  // fix/hook-props-followups). The getter IS: it runs inside `use()`, and its value is kept (round 3).
   memberHanded = this.use(Seeded, (self: InTheCallback) => {
     const o = { now: () => Date.now() };
     return { seed: 1, at: o.now, later: self.tick };

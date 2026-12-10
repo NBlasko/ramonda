@@ -262,7 +262,7 @@ class Cart extends Component {
   namedConst = this.use(Takes, buildProps);
   namedLet = this.use(Takes, letProps);
   /* REPORTED — one run model (TODO item 5): a function held in a local object and called runs. */
-  /* NOT reported — a getter in the bag runs when the hook reads it, never kept (round 2). */
+  /* REPORTED — a getter in the bag runs inside `use()`, and its value is kept (round 3, measured). */
   getterRead = this.use(Takes, (self: Cart) => ({
     get value() {
       return self.rate;

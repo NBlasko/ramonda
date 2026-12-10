@@ -499,7 +499,7 @@ export const cachedReadOfAPlainField = {
       if (factory === undefined) continue;
 
       const named = memberName(member);
-      if (named !== undefined) report(factory, "a props callback", named, runModelOf(factory, resolve, false));
+      if (named !== undefined) report(factory, "a props callback", named, runModelOf(factory, resolve));
     }
 
     return found;

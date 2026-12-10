@@ -5045,14 +5045,26 @@ function directSubclasses(
       if (ts.isClassLike(node)) {
         const base = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]
           ?.expression;
+        // The base is a class, or a `const` holding a class expression (round 3 of
+        // fix/hook-props-followups). A mixin — `extends withX(Base)` — is not followed: a boundary.
         const declared =
           base === undefined
             ? undefined
-            : resolve(base)?.declarations?.find((one): one is ts.ClassLikeDeclaration => ts.isClassLike(one));
+            : resolve(base)
+                ?.declarations?.map((one) =>
+                  ts.isVariableDeclaration(one) && one.initializer !== undefined ? stripParens(one.initializer) : one,
+                )
+                .find((one): one is ts.ClassLikeDeclaration => ts.isClassLike(one));
         if (declared !== undefined) map.set(declared, [...(map.get(declared) ?? []), node]);
       }
       ts.forEachChild(node, look);
     })(file);
   }
   return map;
+}
+
+function stripParens(node: ts.Expression): ts.Expression {
+  let at = node;
+  while (ts.isParenthesizedExpression(at) || ts.isAsExpression(at) || ts.isSatisfiesExpression(at)) at = at.expression;
+  return at;
 }

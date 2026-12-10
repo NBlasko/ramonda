@@ -145,7 +145,7 @@ export const clockReadWhileRendering = {
        */
       let twice: boolean | undefined;
       // What runs is the one run model every props-callback walk shares (TODO item 5).
-      const runs = runModelOf(callback, resolve, false);
+      const runs = runModelOf(callback, resolve);
       (function look(node: ts.Node): void {
         // A function that does not run while the callback does: only its computed key is read, while the
         // object is built.

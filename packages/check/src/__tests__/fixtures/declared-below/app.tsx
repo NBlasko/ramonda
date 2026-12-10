@@ -30,6 +30,12 @@ class Reported extends Base {
   g = this.use(Uses, ({ ...all }: Reported) => ({ on: () => all.total }));
   // A callback handed by name reads the same field too early (twenty-seventh review).
   h = this.use(Uses, sharedOn);
+  // A getter in the props runs inside `use()`, and its value is kept: measured, `undefined` (round 3).
+  j = this.use(Uses, (self: Reported) => ({
+    get on() {
+      return self.limit;
+    },
+  }));
   // A function held in a local object and called runs at once (TODO item 5).
   i = this.use(Uses, (self: Reported) => {
     const o = { run: () => self.limit };
@@ -64,8 +70,8 @@ class Silent extends Base {
   e = this.use(Uses, (self: Silent) => ({ on: self.props }));
   f = this.use(Uses, (self: Silent) => ({ on: self.typedOnly }));
   // Handed to the hook, not run: a bag returned through a `let`, one passed through `Object.freeze`
-  // (round 1 of fix/hook-props-followups); a member of a local object handed over, a frozen bag
-  // returned, and a getter, which runs when the hook reads it (round 2).
+  // (round 1 of fix/hook-props-followups); a member of a local object handed over, and a frozen bag
+  // returned (round 2).
   j = this.use(Uses, (self: Silent) => {
     // biome-ignore lint/style/useConst: the shape under test
     let p = { on: () => self.late };
@@ -77,11 +83,6 @@ class Silent extends Base {
     return { on: o.run };
   });
   m = this.use(Uses, (self: Silent) => Object.freeze({ on: () => self.late }));
-  n = this.use(Uses, (self: Silent) => ({
-    get on() {
-      return self.late;
-    },
-  }));
   // A `function` callback's `this` is not the owner: undefined, and moving `late` fixes nothing
   // (twenty-ninth review; `dynamic-shape-in-hook-props` refuses it).
   // biome-ignore lint/complexity/useArrowFunction: the shape under test

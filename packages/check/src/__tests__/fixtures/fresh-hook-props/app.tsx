@@ -355,6 +355,14 @@ class AnyUse extends Component<{ id: string; page: number }> {
     }
     return { conf: mk(), n: 0 };
   });
+  // REPORTED — round 3: the same helper held by a `const` answers the same.
+  u42 = this.use(Plain, (self) => {
+    const mk = () => {
+      void self.tick;
+      return { dense: true };
+    };
+    return { conf: mk(), n: 0 };
+  });
   withThis() {
     return { conf: { dense: true }, n: this.tick };
   }
@@ -562,3 +570,14 @@ class Keeping extends Kept {
   @persist override mode = "b";
 }
 void Keeping;
+
+/** A subclass reached through a `const` holding a class is seen too (round 3 of fix/hook-props-followups). */
+class Held extends Component {
+  mode = "a";
+  z = this.use(Plain, (self: Held) => ({ conf: { dense: true }, n: 0, mode: self.mode }));
+}
+const Between = class extends Held {};
+class Holding extends Between {
+  @state override mode = "b";
+}
+void Holding;

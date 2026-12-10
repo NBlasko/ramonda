@@ -98,7 +98,9 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:array <- self.tick",
       // The twenty-eighth review: a method handed as `this.build`, `this` bound by core.
       "Plain.conf:object <- this.tick",
-      // Round 2 of fix/hook-props-followups: a side read in a called local function.
+      // Round 2 of fix/hook-props-followups: a side read in a called local function; round 3: held
+      // by a `const`.
+      "Plain.conf:object <- self.tick",
       "Plain.conf:object <- self.tick",
       // The cost, accepted: a method of a class written in the callback (twenty-first review).
       "Plain.conf:object <- self.tick",
@@ -109,6 +111,7 @@ describe("a hook prop rebuilt when the callback runs again", () => {
       "Plain.conf:object <- self.tick",
       "Plain.conf:object <- self.theme",
       // TODO item 7: a subclass redeclares the plain field handed over as a `@state`.
+      "Plain.conf:object <- self.mode",
       "Plain.conf:object <- self.mode",
     ]);
   });
@@ -166,8 +169,8 @@ describe("a hook prop rebuilt when the callback runs again", () => {
     ]) {
       expect(lines).not.toContain(lineOf(silent));
     }
-    // Fifty-four of the `use` calls in the fixture are reported, so a leak shows as a count.
-    expect(found).toHaveLength(54);
+    // Fifty-six of the `use` calls in the fixture are reported, so a leak shows as a count.
+    expect(found).toHaveLength(56);
   });
 
   /**

@@ -154,7 +154,7 @@ export const fieldReadBeforeItIsDeclared = {
 
       // What runs is the one run model every props-callback walk shares (TODO item 5): a function held
       // in a local object and called runs at once, and its read is too early.
-      const runs = runModelOf(callback, resolve, false);
+      const runs = runModelOf(callback, resolve);
       (function look(node: ts.Node): void {
         // A function that does not run while the callback does: only its computed key is read.
         if (node !== callback && ts.isFunctionLike(node) && !runs.functionRuns(node)) {

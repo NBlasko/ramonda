@@ -458,7 +458,17 @@ function madeOfValue(written: ts.Node, callback: ts.Node, resolve: RuleContext["
     (function locals(node: ts.Node): void {
       if (ts.isIdentifier(node)) {
         const declared = resolve(node)?.declarations?.[0];
-        const part = declared === undefined ? undefined : sourceOfBinding(declared, resolve);
+        // A local holding a function, called here: what it returns is the value, below — not its whole
+        // initialiser, every side read included (round 3: `const mk = () => …` and `function mk()`
+        // gave opposite answers).
+        const calledHere = ts.isCallExpression(node.parent) && node.parent.expression === node;
+        const holdsAFunction =
+          declared !== undefined &&
+          ts.isVariableDeclaration(declared) &&
+          declared.initializer !== undefined &&
+          (ts.isArrowFunction(unwrap(declared.initializer)) || ts.isFunctionExpression(unwrap(declared.initializer)));
+        const part =
+          declared === undefined || (calledHere && holdsAFunction) ? undefined : sourceOfBinding(declared, resolve);
         if (declared !== undefined && part !== undefined && inCallback(part.declaration) && !followed.has(declared)) {
           followed.add(declared);
           for (const value of part.values) add(value);
@@ -490,7 +500,9 @@ function madeOfValue(written: ts.Node, callback: ts.Node, resolve: RuleContext["
           ) {
             followed.add(fn);
             // What it returns, not every read in its body: a side read does not make the value
-            // (round 2 of fix/hook-props-followups).
+            // (round 2 of fix/hook-props-followups). A boundary, on main too: a value built by
+            // writing into a returned local — `const o = {}; o.id = self.props.id; return o` — is
+            // made of the write, and is reported as rebuilt.
             if (!ts.isBlock(fn.body)) add(fn.body);
             else
               (function returns(at: ts.Node): void {
@@ -532,19 +544,16 @@ export interface RunModel {
   codeRuns(node: ts.Node): boolean;
 }
 
-const runModels: WeakMap<RuleContext["resolve"], WeakMap<ts.Node, RunModel>>[] = [];
+const runModels = new WeakMap<RuleContext["resolve"], WeakMap<ts.Node, RunModel>>();
 
 /**
- * `whenRead`: whether a getter written in the bag — and what it reaches — counts as running. It runs
- * each time the hook reads the props: a new object it builds is rebuilt (`fresh-object-in-hook-props`
- * asks with `true`), but a clock or a field it reads is read then, not while the callback runs, and is
- * never kept in the props (the clock, field-read-before and cached-read walks ask with `false`; round 2
- * of fix/hook-props-followups).
+ * A getter written in the bag runs while the callback does: core reads the props inside `use()`, and
+ * keeps what it read — measured, a getter reading a field declared below gives `undefined`, and the
+ * hook's render still sees `undefined` (round 3 of fix/hook-props-followups; round 2 had it run later).
  */
-export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"], whenRead = true): RunModel {
-  const byMode = (runModels[whenRead ? 1 : 0] ??= new WeakMap());
-  let perProgram = byMode.get(resolve);
-  if (perProgram === undefined) byMode.set(resolve, (perProgram = new WeakMap()));
+export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"]): RunModel {
+  let perProgram = runModels.get(resolve);
+  if (perProgram === undefined) runModels.set(resolve, (perProgram = new WeakMap()));
   const kept = perProgram.get(body);
   if (kept !== undefined) return kept;
 
@@ -576,8 +585,8 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"],
       return false;
     }
     if (ts.isAccessor(fn) && ts.isObjectLiteralExpression(fn.parent)) {
-      deciding.set(fn, whenRead && ts.isGetAccessorDeclaration(fn));
-      return whenRead && ts.isGetAccessorDeclaration(fn);
+      deciding.set(fn, ts.isGetAccessorDeclaration(fn));
+      return ts.isGetAccessorDeclaration(fn);
     }
     pending.add(fn);
     const cutBefore = cut;
@@ -626,7 +635,7 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"],
     if ((ts.isReturnStatement(around) && enclosingFunction(around) === body) || around === body) return false;
     // A getter runs when the bag is read, and reaches every function in its object through `this`:
     // `{ run: () => self.tick, get n() { return this.run(); } }` (sixteenth review).
-    if (whenRead && besideAGetter(at, body)) return codeRuns(at);
+    if (besideAGetter(at, body)) return codeRuns(at);
     if (inBag(at, bags, resolve)) return false;
     // Held by a local — itself, or inside an object or an array it holds: it runs when a use of the
     // local runs it. `const opts = { run }` put in the bag does not.
