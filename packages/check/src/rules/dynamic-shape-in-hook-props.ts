@@ -260,7 +260,11 @@ export const dynamicShapeInHookProps = {
           report("accessor", node.name);
         }
         if (node.kind === ts.SyntaxKind.ThisKeyword && ownFunctionOf(node) !== undefined && !inType(node)) {
-          report("object this", node.parent);
+          // `this.x` quoted whole; a bare `this` as itself (round 1 of fix/router-lock-and-shapes).
+          const access =
+            (ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent)) &&
+            node.parent.expression === node;
+          report("object this", access ? node.parent : node);
         }
         if (
           (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) &&

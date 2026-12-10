@@ -226,6 +226,15 @@ class OverridesIt extends OverriddenBase {
 class Seeded extends Hook<{ seed: unknown; at?: unknown; later?: unknown }> {}
 /** One callback shared by two `use`s: one read, reported once (twenty-ninth review). */
 const stamped = (self: InTheCallback) => ({ seed: 1, at: Date.now(), later: self.tick });
+/** Written outside the callback, so `dynamic-shape-in-hook-props` cannot refuse its `this`. */
+function modRun(this: { now(): number }): number {
+  return this.now();
+}
+const sharedBase = {
+  run(this: { now(): number }): number {
+    return this.now();
+  },
+};
 class InTheCallback extends Component {
   @state tick = 0;
   // REPORTED, both — read while the callback builds the props, in a callback that runs again.
@@ -264,6 +273,16 @@ class InTheCallback extends Component {
   // A getter or setter in an object written in the callback, and `this` in a function written there,
   // are refused by `dynamic-shape-in-hook-props` now: their cases are in its fixture.
   // NOT reported — round 4: a member handed over beside another that is called.
+  // REPORTED — round 1 of fix/router-lock-and-shapes: a member taken by a name, or a spread, may bring a
+  // function written elsewhere whose `this` reaches the others — so its key is not followed.
+  namedThis = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now(), run: modRun };
+    return { seed: o.run(), later: self.tick };
+  });
+  spreadThis = this.use(Seeded, (self: InTheCallback) => {
+    const o = { ...sharedBase, now: () => Date.now() };
+    return { seed: o.run(), later: self.tick };
+  });
   besideCalled = this.use(Seeded, (self: InTheCallback) => {
     const o = { now: () => Date.now(), id: () => 1 };
     return { seed: o.id(), at: o.now, later: self.tick };

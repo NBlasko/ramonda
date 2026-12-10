@@ -56,6 +56,7 @@ describe("a dynamic shape in a hook's props", () => {
       "accessor v",
       "accessor v",
       "object this this.now",
+      "object this this",
       "object this this.now",
     ]);
   });
@@ -64,6 +65,6 @@ describe("a dynamic shape in a hook's props", () => {
     const found = run().findings["dynamic-shape-in-hook-props"];
     expect(silentFrom).toBeGreaterThan(1);
     expect(found.filter((one) => one.line >= silentFrom)).toEqual([]);
-    expect(found).toHaveLength(29);
+    expect(found).toHaveLength(30);
   });
 });

@@ -1083,7 +1083,12 @@ function heldIn(node: ts.Node, resolve: RuleContext["resolve"]): { root: ts.Node
     const frozen = ts.isCallExpression(around) && around.arguments[0] === at && isFreeze(around, resolve);
     if (!frozen && !holdsAsValue(around, at)) return { root: at, keys };
     if (keys !== undefined) {
-      if (ts.isObjectLiteralExpression(around)) {
+      if (ts.isObjectLiteralExpression(around) && !everyMemberWrittenHere(around)) {
+        // A spread, or a member taken by a name, may bring a function written elsewhere that uses its
+        // own `this` and reaches the others — refused only where it is written in the callback. So its
+        // key is not followed: any member may run (round 1 of fix/router-lock-and-shapes).
+        keys = undefined;
+      } else if (ts.isObjectLiteralExpression(around)) {
         // `at` is a member written in it: a method, an accessor, or a shorthand.
         const name = ts.isObjectLiteralElement(at) ? at.name : undefined;
         if (name !== undefined && (ts.isIdentifier(name) || ts.isStringLiteral(name))) {
@@ -1107,6 +1112,24 @@ function heldIn(node: ts.Node, resolve: RuleContext["resolve"]): { root: ts.Node
     }
     at = around;
   }
+}
+
+/**
+ * Whether every member of an object literal is written in it: no spread, and every value a literal, an
+ * arrow, a `function` or a method — nothing taken by a name, which may hold a function from elsewhere.
+ */
+function everyMemberWrittenHere(literal: ts.ObjectLiteralExpression): boolean {
+  return literal.properties.every((member) => {
+    if (ts.isSpreadAssignment(member) || ts.isShorthandPropertyAssignment(member)) return false;
+    if (!ts.isPropertyAssignment(member)) return true;
+    const value = unwrap(member.initializer);
+    return !(
+      ts.isIdentifier(value) ||
+      ts.isPropertyAccessExpression(value) ||
+      ts.isElementAccessExpression(value) ||
+      ts.isCallExpression(value)
+    );
+  });
 }
 
 /** Whether a variable is declared `const`. */

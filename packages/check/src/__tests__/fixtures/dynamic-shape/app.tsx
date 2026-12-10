@@ -156,6 +156,14 @@ class Shapes extends Base {
     };
     return { n: o.at() };
   });
+  o6 = this.use(Plain, () => {
+    const o = {
+      at() {
+        return labelOf(this as unknown as Shapes);
+      },
+    };
+    return { n: o.at() };
+  });
   o5 = this.use(Plain, (self: Shapes) => {
     function run(this: { now(): number }) {
       return this.now();

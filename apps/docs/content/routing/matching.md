@@ -28,14 +28,15 @@ pathname that lands on `*` is a 404.
 ```tsx
 import { createRoutes, matchCompiled } from "@ramonda/router";
 
-const table = createRoutes({ "/": <Profile />, "/players/:id": <Player /> });
+const table = createRoutes({ "/": <Profile />, "/players/:id": <Player />, "*": <NotFound /> });
 
 matchCompiled("/players/8", table);
 // { vnode: <Player />, params: { id: "8" }, key: "/players/:id" }
 ```
 
 It returns the table's `*` fallback and empty params when nothing matches, so there is no null to
-handle — a pathname always has an answer.
+handle. A miss always has `key: "*"`; with no `*` route in the table its `vnode` is `undefined`, so a
+server that renders a 404 page writes one in.
 
 ## `sanitizeHref(href)`
 
