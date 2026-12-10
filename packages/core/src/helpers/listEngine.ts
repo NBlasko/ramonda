@@ -6,7 +6,7 @@ import { trackerContainer } from "../reactivity/tracker";
 import type { Heard, State } from "../reactivity/State";
 import { diagnose } from "../debug/diagnostics";
 import { checkRowStability, isStrictRender } from "../debug/renderStability";
-import { identityOf, stampIdentity, carryIdentity } from "./itemIdentity";
+import { identityOf, stampIdentity, carryIdentity, rowCount } from "./itemIdentity";
 import { reportUncaught } from "./reportUncaught";
 import { createId } from "./createId";
 import type { Each, ItemRender } from "../base/list";
@@ -562,8 +562,8 @@ export class ListEngine<T> {
     const nextScopes = same ? this.scopes : new Map<string, ItemScope<T>>();
     const nextByIndex: (ItemScope<T> | undefined)[] = same
       ? (byIndex as (ItemScope<T> | undefined)[])
-      : // Sized ahead only by a count: a length that is none — negative, a fraction — still has the rows its reads find.
-        new Array(Number.isInteger(each.length) && each.length > 0 ? each.length : 0);
+      : // A length that is no count — negative, a fraction — still has the rows its reads find.
+        new Array(rowCount(each.length));
 
     /** The errors this pass raised, once it raised one. */
     let errors: PassErrors | undefined;

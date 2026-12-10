@@ -2905,6 +2905,24 @@ describe("a value with a length that is not iterable, holding an object that car
     expect([count(-1), count(1.5), count(Number.NaN)]).toEqual([0, 2, 0]);
   });
 
+  test("whose length no array can have throws, as building an array of it does", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const builder = () => <li />;
+    const build = (length: number) => {
+      let reads = 0;
+      // Fails after a thousand reads of a position, rather than reading for ever.
+      const each = new Proxy({ length } as unknown as Item[], {
+        get(target, key, receiver) {
+          if (key !== "length" && typeof key === "string" && ++reads > 1000) throw new Error("read for ever");
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      return () => new ListEngine<Item>().build({ each, builder }, host, undefined);
+    };
+    expect(build(Number.POSITIVE_INFINITY)).toThrow(RangeError);
+    expect(build(2 ** 32)).toThrow(RangeError);
+  });
+
   test("whose length is no count of rows is paired, as the new value and as the last", () => {
     const host = { reBuild() {}, name: "Table" };
     const builder = (item: Item) => <li>{item.title}</li>;

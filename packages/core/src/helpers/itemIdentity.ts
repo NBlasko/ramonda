@@ -151,11 +151,22 @@ export function giveIdentity(item: unknown, id: string): void {
 }
 
 /**
+ * How many rows a value a list is given has room for, from its `length`: a count, or none for a length that is no
+ * count — negative, a fraction. A length no array can have throws, as building an array of it does: read up to
+ * it, the list would read for ever.
+ */
+export function rowCount(length: number): number {
+  if (length > 4294967295) throw new RangeError("Invalid array length");
+  return Number.isInteger(length) && length > 0 ? length : 0;
+}
+
+/**
  * The items of a value a list is given, as an array: one that is not an array — an array-like — is read by index
  * while the index is below its length, as the list reads it, so its length here is the count of its rows.
  */
 function rowsOf(value: readonly unknown[]): readonly unknown[] {
   if (Array.isArray(value)) return value;
+  rowCount(value.length);
   const rows: unknown[] = [];
   for (let k = 0; k < value.length; k++) rows.push(value[k]);
   return rows;
