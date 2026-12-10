@@ -406,6 +406,11 @@ export class ListEngine<T> {
   private byIndex: (ItemScope<T> | undefined)[] | undefined;
   /** Whether last pass's rows carried keys of their own. See `keyed`. */
   private wasKeyed = false;
+  /**
+   * The maps hold rows a pass the array cut built for an array the list does not show: the next pass lets go
+   * of those, over the array the list shows too, so it is not taken as `same`.
+   */
+  private unsettled = false;
   /** How many passes `build` has made: the number a row is taken under. See `ItemScope.taken`. */
   private passes = 0;
   /** A pass of this list is running. */
@@ -520,7 +525,8 @@ export class ListEngine<T> {
      * that find them by item and by id are neither read nor rebuilt.
      */
     const byIndex = this.byIndex;
-    let same = each === before && !builderChanged && byIndex !== undefined && byIndex.length === each.length;
+    let same =
+      each === before && !builderChanged && !this.unsettled && byIndex !== undefined && byIndex.length === each.length;
     if (same) {
       for (let i = 0; i < each.length; i++) {
         // A position holding another item — the array replaced, sorted or reversed in place (RMD005) —
@@ -856,6 +862,7 @@ export class ListEngine<T> {
       this.lastEach = each;
     } else this.keepUnreached(next, nextScopes);
     if (!same) this.settle(next, nextScopes);
+    this.unsettled = held;
     // Not past a cut: the rows it did not reach show what the callback before it built, and are taken as they are
     // only while it is that callback.
     if (!cut) this.lastBuilder = render;

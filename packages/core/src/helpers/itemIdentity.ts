@@ -151,6 +151,17 @@ export function giveIdentity(item: unknown, id: string): void {
 }
 
 /**
+ * The items of a value a list is given, as an array: one that is not an array — an array-like — is read by index
+ * while the index is below its length, as the list reads it, so its length here is the count of its rows.
+ */
+function rowsOf(value: readonly unknown[]): readonly unknown[] {
+  if (Array.isArray(value)) return value;
+  const rows: unknown[] = [];
+  for (let k = 0; k < value.length; k++) rows.push(value[k]);
+  return rows;
+}
+
+/**
  * Carries identity from the array a list is showing to the array replacing it.
  *
  * This is the piece that makes "the same row, changed" expressible at all. A
@@ -424,17 +435,6 @@ export function carryIdentity(
  * every field is a flag its neighbours share, cannot be told from its siblings by
  * anything, and no amount of new data will change that.
  */
-/**
- * The items of a value a list is given, as an array: one that is not an array — an array-like — is read by index
- * while the index is below its length, as the list reads it, so its length here is the count of its rows.
- */
-function rowsOf(value: readonly unknown[]): readonly unknown[] {
-  if (Array.isArray(value)) return value;
-  const rows: unknown[] = [];
-  for (let k = 0; k < value.length; k++) rows.push(value[k]);
-  return rows;
-}
-
 function reportUnidentifiable(item: unknown, common: Set<string>, owner: string): void {
   if (item === null || typeof item !== "object") return;
 

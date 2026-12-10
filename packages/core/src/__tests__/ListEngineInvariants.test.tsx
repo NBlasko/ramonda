@@ -2665,6 +2665,30 @@ describe("an array that throws when read in the middle of a pass", () => {
     expect(reads).toBeLessThanOrEqual(2);
   });
 
+  test("then the last array again, lets go of the rows it built for items of the new one", () => {
+    const value = new State(0);
+    // Keyed: the list pairs no refetch, so the array is read only by the pass.
+    const builder = (item: Item) => <li key={item.id}>{`${item.title}:${item.id === 3 ? value.get() : 0}`}</li>;
+    const shown = [
+      { id: 1, title: "x" },
+      { id: 2, title: "y" },
+    ];
+    const engine = new ListEngine<Item>();
+    engine.build({ each: shown, builder }, host, undefined);
+    // A new array whose first item is new, and whose read of position 1 throws.
+    const each = new Proxy([{ id: 3, title: "z" }, shown[1]], {
+      get(target, key, receiver) {
+        if (key === "1") throw new TypeError("revoked");
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    expect(() => engine.build({ each, builder }, host, undefined)).toThrow("revoked");
+    expect(listening(value)).toBe(1);
+    engine.build({ each: shown, builder }, host, undefined);
+    // The row of the item neither array the list shows holds: no longer listening.
+    expect(listening(value)).toBe(0);
+  });
+
   test("a row that threw after it went is placed with the item the pass read", async () => {
     const { each, state } = goneAfter([
       { id: 1, title: "a" },

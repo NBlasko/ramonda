@@ -128,3 +128,17 @@ test("in development, an item behind a state guard and the item itself are one i
   // The pairing guessed it for the guarded item; a list handed the item itself finds it guessed too.
   expect(givenIdentityOf(items[0])).toBe(undefined);
 });
+
+test("in development, an item behind another copy of core's state guard is the item itself to the stores", async () => {
+  const { identityOf, stampIdentity } = await import("../helpers/itemIdentity");
+  const row = Object.freeze({ id: 1, title: "a" });
+  // Another copy's guard: its own module, so its own proxy, which hands back what it wraps as every copy's does.
+  const foreign = new Proxy(row, {
+    get(target, key, receiver) {
+      if (key === Symbol.for("ramonda.raw")) return target;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  stampIdentity(foreign, "f-foreign");
+  expect(identityOf(row)).toBe("f-foreign");
+});
