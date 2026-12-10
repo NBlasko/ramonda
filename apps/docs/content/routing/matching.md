@@ -34,6 +34,9 @@ matchCompiled("/players/8", table);
 // { vnode: <Player />, params: { id: "8" }, key: "/players/:id" }
 ```
 
+A trailing slash is removed first, as the Router does: `/players/8/` is `/players/:id`, so a static
+host that redirects `/x` to `/x/` does not turn a real page into a 404.
+
 It returns the table's `*` fallback and empty params when nothing matches, so there is no null to
 handle. A miss always has `key: "*"`; with no `*` route in the table its `vnode` is `undefined`, so a
 server that renders a 404 page writes one in.

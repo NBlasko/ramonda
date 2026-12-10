@@ -270,11 +270,11 @@ class InTheCallback extends Component {
     const o = { now: () => Date.now() };
     return { seed: 1, at: o.now, later: self.tick };
   });
-  // A getter or setter in an object written in the callback, and `this` in a function written there,
-  // are refused by `dynamic-shape-in-hook-props` now: their cases are in its fixture.
-  // NOT reported — round 4: a member handed over beside another that is called.
-  // REPORTED — round 1 of fix/router-lock-and-shapes: a member taken by a name, or a spread, may bring a
-  // function written elsewhere whose `this` reaches the others — so its key is not followed.
+  // A getter or setter in an object written in the callback, and `this` in a method of one, are refused
+  // by `dynamic-shape-in-hook-props` now: their cases are in its fixture.
+  // REPORTED — rounds 1–2 of fix/router-lock-and-shapes: a function written elsewhere whose `this`
+  // reaches the others, taken by a name, a spread, a branch, or attached after the object is built. A
+  // call of any member of a local object counts them all as run.
   namedThis = this.use(Seeded, (self: InTheCallback) => {
     const o = { now: () => Date.now(), run: modRun };
     return { seed: o.run(), later: self.tick };
@@ -283,7 +283,6 @@ class InTheCallback extends Component {
     const o = { ...sharedBase, now: () => Date.now() };
     return { seed: o.run(), later: self.tick };
   });
-  // REPORTED — round 2: such a function chosen by a branch, and one attached after the object is built.
   branchThis = this.use(Seeded, (self: InTheCallback) => {
     const o = { now: () => Date.now(), run: self.tick > 0 ? modRun : modRun };
     return { seed: o.run(), later: self.tick };
@@ -293,14 +292,9 @@ class InTheCallback extends Component {
     o.run = modRun;
     return { seed: o.run(), later: self.tick };
   });
-  // NOT reported — round 2: members taken by name that hold arrows, which have no `this` of their own;
-  // the key is followed, and `now` is only handed over.
-  shorthandArrows = this.use(Seeded, (self: InTheCallback) => {
-    const now = () => Date.now();
-    const id = () => 1;
-    const o = { now, id };
-    return { seed: o.id(), at: o.now, later: self.tick };
-  });
+  // REPORTED — a KNOWN BOUNDARY: `o.now` is only handed over, but `o.id()` is called, and a call of any
+  // member counts them all as run (round 3 of fix/router-lock-and-shapes: following each by its key
+  // missed a sibling run unseen in every round).
   besideCalled = this.use(Seeded, (self: InTheCallback) => {
     const o = { now: () => Date.now(), id: () => 1 };
     return { seed: o.id(), at: o.now, later: self.tick };

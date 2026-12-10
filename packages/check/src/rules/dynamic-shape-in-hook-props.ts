@@ -46,9 +46,10 @@ import type { Rule } from "./rule";
  *   its key, wherever that is, so which of them run while the callback does is a question of every
  *   use. A getter at the top of the props the callback returns is allowed: core reads it inside
  *   `use()` (measured), and every rule counts it as run. Make the others methods of the class.
- * - **`this` in a function written in the callback** — a method or a `function` there gets the object
- *   it is called on, and reaches every other member through it: running one may run any. Make it a
- *   method of the class, or call the other function by name.
+ * - **`this` in a method of an object written in the callback** — a getter at the top of the props
+ *   included. It is that object, and reaches every other member through it: running one may run any.
+ *   Make it a method of the class, or call the other function by name. A `function` handed elsewhere —
+ *   an element's handler, whose `this` is the element — is not this shape.
  *
  * The last two were cut out of the run model `fresh-object-in-hook-props` shares (`runModelOf`): seven
  * review rounds on fix/hook-props-followups found faults in nothing but these shapes — a setter written
@@ -89,7 +90,7 @@ export const dynamicShapeInHookProps = {
   report: {
     severity: "error",
     reportedWhen:
-      "a hook's props callback uses the owner other than as `self.member`, `self[key]` or the source of a destructure with named keys, or uses `arguments`, `super`, a computed key in a destructure of the owner, a class written there, a getter or setter in an object written there (but a getter at the top of the props), or `this` in a function written there — shapes that hide which members it reads or what runs, each with a plain way to write it",
+      "a hook's props callback uses the owner other than as `self.member`, `self[key]` or the source of a destructure with named keys, or uses `arguments`, `super`, a computed key in a destructure of the owner, a class written there, a getter or setter in an object written there (but a getter at the top of the props), or `this` in a method of an object written there — shapes that hide which members it reads or what runs, each with a plain way to write it",
     heading: (found) => `${found.length} shape(s) in a hook's props that hide what is read:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
@@ -247,19 +248,30 @@ export const dynamicShapeInHookProps = {
         return undefined;
       };
 
+      /** A method, an accessor, or a `function` value written in an object literal. */
+      const isObjectMethod = (fn: ts.Node): boolean =>
+        ((ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent)) ||
+        (ts.isFunctionExpression(fn) &&
+          ts.isPropertyAssignment(chosenFrom(fn).parent) &&
+          ts.isObjectLiteralExpression(chosenFrom(fn).parent.parent));
+      /** An accessor refused as `accessor`: in an object written in the callback, but a getter at the top of the props. */
+      const refusedAccessor = (fn: ts.Node): fn is ts.AccessorDeclaration =>
+        ts.isAccessor(fn) &&
+        ts.isObjectLiteralExpression(fn.parent) &&
+        !(ts.isGetAccessorDeclaration(fn) && isReturned(fn.parent));
+
       (function look(node: ts.Node): void {
         if (ts.isClassLike(node)) {
           report("class", node.name ?? node);
           return;
         }
-        if (
-          ts.isAccessor(node) &&
-          ts.isObjectLiteralExpression(node.parent) &&
-          !(ts.isGetAccessorDeclaration(node) && isReturned(node.parent))
-        ) {
-          report("accessor", node.name);
-        }
-        if (node.kind === ts.SyntaxKind.ThisKeyword && ownFunctionOf(node) !== undefined && !inType(node)) {
+        if (refusedAccessor(node)) report("accessor", node.name);
+        // Only a method of an object written in the callback: its `this` is that object, and reaches every
+        // other member. A `function` handed elsewhere — a handler, whose `this` is the element — is not
+        // this shape (round 3 of fix/router-lock-and-shapes). An accessor already refused as one is not
+        // reported twice; a getter at the top of the props, allowed, is.
+        const owning = node.kind === ts.SyntaxKind.ThisKeyword && !inType(node) ? ownFunctionOf(node) : undefined;
+        if (owning !== undefined && isObjectMethod(owning) && !refusedAccessor(owning)) {
           // `this.x` quoted whole; a bare `this` as itself (round 1 of fix/router-lock-and-shapes).
           const access =
             (ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent)) &&

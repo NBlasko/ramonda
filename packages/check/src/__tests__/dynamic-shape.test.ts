@@ -56,8 +56,8 @@ describe("a dynamic shape in a hook's props", () => {
       "accessor v",
       "accessor v",
       "object this this.now",
+      "object this this.run",
       "object this this",
-      "object this this.now",
     ]);
   });
 

@@ -121,8 +121,8 @@ class Shapes extends Base {
   static shared(): void {}
   n5 = this.use(Plain, this.shared);
   // REPORTED — a getter or setter in an object written in the callback, but at the top of the props;
-  // and `this` in a function written there: a method, a `function` reached by shorthand (both cut out
-  // of the run model, after review rounds on fix/hook-props-followups found faults in nothing else).
+  // and `this` in a method of an object written there, a getter at the top of the props included (cut
+  // out of the run model, after review rounds on fix/hook-props-followups found faults in nothing else).
   o1 = this.use(Plain, (self: Shapes) => {
     const o = {
       get v() {
@@ -156,6 +156,12 @@ class Shapes extends Base {
     };
     return { n: o.at() };
   });
+  o7 = this.use(Plain, (self: Shapes) => ({
+    run: () => self.tick,
+    get n() {
+      return this.run();
+    },
+  }));
   o6 = this.use(Plain, () => {
     const o = {
       at() {
@@ -163,13 +169,6 @@ class Shapes extends Base {
       },
     };
     return { n: o.at() };
-  });
-  o5 = this.use(Plain, (self: Shapes) => {
-    function run(this: { now(): number }) {
-      return this.now();
-    }
-    const o = { now: () => self.tick, run };
-    return { n: o.run() };
   });
 
   // Not reported: a destructure of the owner names what it takes; a member read off it; a key read by
@@ -240,6 +239,20 @@ class Shapes extends Base {
     get n() {
       return self.tick;
     },
+  }));
+  // Not reported — a `function` handler whose `this` is the element, not an object written here (round 3
+  // of fix/router-lock-and-shapes).
+  v20 = this.use(Plain, () => ({
+    n: (
+      <button
+        type="button"
+        onclick={function (this: HTMLButtonElement) {
+          this.blur();
+        }}
+      >
+        x
+      </button>
+    ),
   }));
   v19 = this.use(Plain, (self: Shapes) => {
     const o = {

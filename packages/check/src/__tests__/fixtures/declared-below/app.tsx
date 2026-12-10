@@ -85,14 +85,9 @@ class Silent extends Base {
     return { on: o.run };
   });
   m = this.use(Uses, (self: Silent) => Object.freeze({ on: () => self.late }));
-  // Round 4: a frozen local whose member is handed over; a member beside one that is called.
+  // Round 4: a frozen local whose member is handed over.
   o = this.use(Uses, (self: Silent) => {
     const o = Object.freeze({ run: () => self.late });
-    return { on: o.run };
-  });
-  p = this.use(Uses, (self: Silent) => {
-    const o = { run: () => self.late, id: () => 1 };
-    void o.id();
     return { on: o.run };
   });
   // A getter at the top of the props that does not use `this`: it runs, and reaches nothing beside it.
