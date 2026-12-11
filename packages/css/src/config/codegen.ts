@@ -33,8 +33,11 @@ export interface Named {
   /** The custom property, `--color-primary-main`. */
   readonly name: `--${string}`;
   readonly kind: Kind;
-  /** The initial — what `:root` sets and what `@property` registers. */
-  readonly value: string | number;
+  /**
+   * The initial — what `:root` sets and what `@property` registers. Absent on a package's NEED: the
+   * app that uses the package sets it, and a package's codegen writes no stylesheet.
+   */
+  readonly value?: string | number;
   /**
    * Every value it may take, or `"any"`, or nothing when it never changes.
    *
@@ -98,7 +101,7 @@ export function namesIn(declarations: Declarations): readonly Named[] {
           path: here.join("."),
           name: nameFor(here.join(".")),
           kind: one.kind,
-          value: one.value,
+          ...(one.value === undefined ? {} : { value: one.value }),
           ...(one.range === undefined ? {} : { range: one.range }),
         });
         continue;
@@ -175,6 +178,7 @@ export function verifyNames(named: readonly Named[], path?: string): void {
      * The second is the one that decides: the rest of a project's variables land outside the rule
      * that was meant to carry them, and the page renders without any of them.
      */
+    if (one.value === undefined) continue;
     const value = String(one.value);
     const broken = /[;{}]/.exec(value) ?? /[\r\n]/.exec(value);
     if (broken !== null) {
@@ -324,7 +328,7 @@ function docFor(one: Named, indent: string): string {
     `${indent}/**\n` +
     `${indent} * \`$${one.path}\` — a \`${one.kind}\`, written to CSS as \`var(${one.name})\`.\n` +
     `${indent} *\n` +
-    `${indent} * Starts as ${quoted(one.value)}. ${may}\n` +
+    `${indent} * ${one.value === undefined ? "Set by the app that uses this package, which declares it." : `Starts as ${quoted(one.value)}.`} ${may}\n` +
     `${indent} */`
   );
 }
@@ -1073,8 +1077,15 @@ export function generate(declarations: Declarations, rules?: PropertyRules, path
     .filter((one) => one !== "")
     .join("\n\n");
 
+  /**
+   * A package's needs write no stylesheet: the app that uses the package sets every one of them, and
+   * a `:root` here would fight the app's over import order (DESIGN.md, "A block in a package").
+   */
+  const needs = named.some((one) => one.value === undefined);
   const css =
-    named.length === 0 ? "" : `${HEADER}\n\n:root {\n${root}\n}\n${registrations === "" ? "" : `\n${registrations}\n`}`;
+    named.length === 0 || needs
+      ? ""
+      : `${HEADER}\n\n:root {\n${root}\n}\n${registrations === "" ? "" : `\n${registrations}\n`}`;
 
   /**
    * A TYPE-ONLY import, and that is the whole runtime cost of `$`: none.

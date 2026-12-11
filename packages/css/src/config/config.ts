@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { type Groups, namesIn } from "./codegen";
-import { isTokenDeclaration } from "./declared";
+import { isTokenDeclaration, type TokenDeclaration } from "./declared";
 import { KINDS } from "./declared";
 import { PRIMITIVE, PROPERTIES, UNIT_TYPE } from "../compiler/keywords.generated";
 import type { Kind } from "../runtime/token";
@@ -75,6 +75,22 @@ export interface Config {
    * standing between a typo and a `var()` into a name nothing sets.
    */
   readonly tokens?: Groups;
+  /**
+   * The tokens a PACKAGE reads and the app that uses it declares — a name and a kind each, no value.
+   *
+   * ```ts
+   * needs: {
+   *   $color: kind("color", ["surface", "primary.main"]),
+   * }
+   * ```
+   *
+   * A package's blocks read them as an app's read `tokens`, and the kind checks every use. Codegen
+   * writes the types and no stylesheet: the app sets the values, and a package that set its own had
+   * them go nowhere, or fight the app's `:root` over import order (DESIGN.md, "A block in a package").
+   * A config holds `tokens` or `needs`, never both: which one it holds is what makes it an app's or a
+   * package's.
+   */
+  readonly needs?: Groups;
   /**
    * Custom property names this compiler cannot see, so a `var()` reading one is not reported.
    *
@@ -168,8 +184,17 @@ export interface Config {
  * A name that is declared is a name `var()` may read, and nothing has to say so a second time.
  */
 export function knownNames(config: Config): readonly string[] {
-  const declared = config.tokens === undefined ? [] : namesIn(config.tokens).map((one) => one.name);
+  const groups = declaredGroups(config);
+  const declared = groups === undefined ? [] : namesIn(groups).map((one) => one.name);
   return [...declared, ...(config.externalCustomProperties ?? [])];
+}
+
+/**
+ * The groups a config declares — an app's `tokens` or a package's `needs`, which it never holds both
+ * of. Every reader asks this, so a package's names are known wherever an app's are.
+ */
+export function declaredGroups(config: Config): Groups | undefined {
+  return config.tokens ?? config.needs;
 }
 
 /**
@@ -342,6 +367,7 @@ const IDENTITY = new Set(["prefix", "hash", "normalise", "normalize", "names", "
 const KNOWN = new Set([
   "units",
   "tokens",
+  "needs",
   "externalCustomProperties",
   "externalContainerNames",
   "unknownCustomProperties",
@@ -703,6 +729,13 @@ function load(path: string, source: string, typescript: typeof ts, environment: 
  * A plain object holding values was accepted and declared nothing at all; see `TokenGroup`. An empty
  * group is allowed — it declares nothing, but nothing was written that it lost.
  */
+/** Every declaration in a group, however deep. */
+function leavesOf(value: unknown): TokenDeclaration[] {
+  if (isTokenDeclaration(value)) return [value];
+  if (typeof value !== "object" || value === null) return [];
+  return Object.values(value).flatMap(leavesOf);
+}
+
 function madeByKind(value: unknown): boolean {
   if (isTokenDeclaration(value)) return true;
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -895,10 +928,18 @@ function validate(config: Record<string, unknown>, path: string): void {
     refuse("sets `alsoSets`, which is `externalCustomProperties` now — the same list of names.");
   }
 
-  const tokens = config.tokens;
-  if (tokens !== undefined) {
+  if (config.tokens !== undefined && config.needs !== undefined) {
+    refuse(
+      "sets both `tokens` and `needs`. An app declares `tokens`, with values; a package declares `needs`, " +
+        "names the app it is used in declares. A config is one or the other.",
+    );
+  }
+
+  for (const key of ["tokens", "needs"] as const) {
+    const tokens = config[key];
+    if (tokens === undefined) continue;
     if (typeof tokens !== "object" || tokens === null || Array.isArray(tokens)) {
-      refuse(`sets \`tokens\` to ${describe(tokens)}. It takes groups made with \`kind( … )\`.`);
+      refuse(`sets \`${key}\` to ${describe(tokens)}. It takes groups made with \`kind( … )\`.`);
     }
     /**
      * A group without its `$`, refused with the spelling written in.
@@ -909,9 +950,22 @@ function validate(config: Record<string, unknown>, path: string): void {
     for (const [group, value] of Object.entries(tokens as object)) {
       if (!madeByKind(value)) {
         refuse(
-          `declares \`tokens.${group}\` without \`kind( … )\`, so it declares no tokens. Write ` +
-            `\`${group}: kind("…", { … })\`, naming the kind its values are — "color", "length", "time" and the rest. ` +
+          `declares \`${key}.${group}\` without \`kind( … )\`, so it declares no tokens. Write ` +
+            `\`${group}: kind("…", ${key === "needs" ? "[ … ]" : "{ … }"})\`, naming the kind its values are — "color", "length", "time" and the rest. ` +
             "The kind is what checks every value in it.",
+        );
+      }
+      const leaves = leavesOf(value);
+      if (key === "tokens" && leaves.some((one) => one.needed === true)) {
+        refuse(
+          `declares \`tokens.${group}\` with a list of names and no values. A list is what a package NEEDS — ` +
+            `put it under \`needs\`; an app's \`tokens\` give each name a value: kind("…", { name: "…" }).`,
+        );
+      }
+      if (key === "needs" && leaves.some((one) => one.needed !== true)) {
+        refuse(
+          `declares \`needs.${group}\` with values, and a need has no value: the app the package is used in ` +
+            `sets it. List the names instead: kind("…", ["name", "group.name"]).`,
         );
       }
       if (!group.startsWith("$")) {

@@ -1,6 +1,6 @@
 /** Rules about tokens and custom properties: unknown, set against their declaration, read by hand, made up. */
 
-import { type Config } from "../../config/config";
+import { type Config, declaredGroups } from "../../config/config";
 import { namesIn } from "../../config/codegen";
 import { type ValuePart, textOnly, textPartsOf } from "../ast";
 import {
@@ -29,7 +29,8 @@ function pathsDeclaredBy(config: Config): ReadonlySet<string> {
   const already = declaredPaths.get(config);
   if (already !== undefined) return already;
 
-  const paths = new Set(config.tokens === undefined ? [] : namesIn(config.tokens).map((one) => one.path));
+  const groups = declaredGroups(config);
+  const paths = new Set(groups === undefined ? [] : namesIn(groups).map((one) => one.path));
   declaredPaths.set(config, paths);
   return paths;
 }

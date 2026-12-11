@@ -89,8 +89,13 @@ export const IS_TOKEN: unique symbol = Symbol.for("ramonda.css.token");
 export interface TokenDeclaration<K extends Kind = Kind, V = unknown> {
   readonly [IS_TOKEN]: true;
   readonly kind: K;
-  /** The initial — what the stylesheet sets and what `@property` registers. */
-  readonly value: string | number;
+  /**
+   * The initial — what the stylesheet sets and what `@property` registers. Absent on a NEED, which a
+   * package declares and the app that uses it sets: see {@link kind} with a list.
+   */
+  readonly value?: string | number;
+  /** A package's need: a name and a kind, no value. */
+  readonly needed?: true;
   /** Every value it may take, or `"any"`. Absent means it never changes. */
   readonly range?: readonly (string | number)[] | "any";
   /** Phantom: `V` is what it may BE, and nothing reads this. */
@@ -200,7 +205,9 @@ function refuse(message: string): never {
  * ever sees it, and a `string` is not a colour. That is TypeScript's own behaviour rather than
  * something here, and `as const` on the lifted object restores it.
  */
-export function kind<const K extends Kind, const T extends Group>(of: K, group: T & Leaves<K, T>): Declared<K, T> {
+export function kind<const K extends Kind, const N extends readonly string[]>(of: K, names: N): Needed<K, N[number]>;
+export function kind<const K extends Kind, const T extends Group>(of: K, group: T & Leaves<K, T>): Declared<K, T>;
+export function kind(of: Kind, group: Group | readonly unknown[]): unknown {
   if (!Object.hasOwn(SYNTAX, of)) {
     const meant = nearest(String(of), KINDS as readonly string[]);
     refuse(
@@ -213,7 +220,7 @@ export function kind<const K extends Kind, const T extends Group>(of: K, group: 
   const box = (one: unknown, trail: readonly string[]): unknown => {
     if (isTokenDeclaration(one)) return one;
     if (typeof one === "string" || typeof one === "number") {
-      return { [IS_TOKEN]: true, kind: of, value: one } satisfies TokenDeclaration<K, typeof one>;
+      return { [IS_TOKEN]: true, kind: of, value: one } satisfies TokenDeclaration<Kind, typeof one>;
     }
 
     /**
@@ -244,7 +251,7 @@ export function kind<const K extends Kind, const T extends Group>(of: K, group: 
         kind: of,
         value,
         ...(range === undefined ? {} : { range }),
-      } as TokenDeclaration<K, unknown>;
+      } as TokenDeclaration<Kind, unknown>;
     }
     if (typeof one !== "object" || one === null || Array.isArray(one)) {
       refuse(
@@ -258,5 +265,67 @@ export function kind<const K extends Kind, const T extends Group>(of: K, group: 
     return copy;
   };
 
-  return box(group, []) as Declared<K, T>;
+  if (Array.isArray(group)) return needs(of, group);
+  return box(group, []);
 }
+
+/**
+ * What a package NEEDS: each name, with the group's kind and no value.
+ *
+ * A package's blocks read the app's tokens, and only the app knows what they are — a package that set
+ * values of its own had them go nowhere, or fight the app's `:root` over import order (DESIGN.md, "A
+ * block in a package"). So a need is a name and a kind: the kind checks every use in the package, and
+ * the app proves it declares the name with that kind.
+ *
+ * A nested name is a path, `"primary.main"`, as a block reads it: `$color.primary.main`.
+ */
+function needs(of: Kind, names: readonly unknown[]): Record<string, unknown> {
+  if (names.length === 0) {
+    refuse(`\`kind(${JSON.stringify(of)}, [])\` names no token. List the names this package reads, like ["surface"].`);
+  }
+  const tree: Record<string, unknown> = {};
+  const seen = new Set<string>();
+  for (const name of names) {
+    if (typeof name !== "string" || name.split(".").some((part) => part === "")) {
+      refuse(
+        `\`kind(${JSON.stringify(of)}, [ … ])\` lists ${typeof name === "string" ? `\`${name}\`` : JSON.stringify(name)}. ` +
+          `A need is a name, or a path of names joined by dots, like "primary.main".`,
+      );
+    }
+    if (seen.has(name)) refuse(`\`kind(${JSON.stringify(of)}, [ … ])\` lists \`${name}\` twice.`);
+    seen.add(name);
+
+    const parts = name.split(".");
+    let at = tree;
+    for (const [index, part] of parts.entries()) {
+      const path = parts.slice(0, index + 1).join(".");
+      const last = index === parts.length - 1;
+      const there = at[part];
+      if (last ? there !== undefined : isTokenDeclaration(there)) {
+        refuse(
+          `\`kind(${JSON.stringify(of)}, [ … ])\`: \`${path}\` is a token and a group. A block reads one ` +
+            `or the other, so a name is never both.`,
+        );
+      }
+      if (last) {
+        at[part] = { [IS_TOKEN]: true, kind: of, needed: true, range: "any" };
+      } else {
+        at[part] ??= {};
+        at = at[part] as Record<string, unknown>;
+      }
+    }
+  }
+  return tree;
+}
+
+/** `"primary.main"` as the nested object a block reads it through. */
+type PathTo<P extends string, Leaf> = P extends `${infer Head}.${infer Rest}`
+  ? { readonly [H in Head]: PathTo<Rest, Leaf> }
+  : { readonly [H in P]: Leaf };
+
+type Merged<U> = (U extends unknown ? (one: U) => void : never) extends (one: infer I) => void ? I : never;
+
+/** Every listed name, nested by its path, each a token of the group's kind that may be ANY such value. */
+export type Needed<K extends Kind, Names extends string> = Merged<
+  Names extends unknown ? PathTo<Names, TokenDeclaration<K, ValueByKind[K]>> : never
+>;

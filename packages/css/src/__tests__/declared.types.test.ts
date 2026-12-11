@@ -1,6 +1,6 @@
 import { expectTypeOf } from "vitest";
 import { describe, test } from "vitest";
-import { type TokenDeclaration, kind } from "../config/declared";
+import { type TokenDeclaration, type ValueByKind, kind } from "../config/declared";
 
 /**
  * The TYPE half of `kind( … )`, which is the half a runtime test cannot reach.
@@ -47,5 +47,21 @@ describe("what kind() produces, as a type", () => {
     kind("color", { primary: { main: "ButtonText".toLowerCase() as "buttontext" } });
     kind("length", { control: { md: "clamp(1rem, 2vw, 3rem)" } });
     kind("time", { fast: "120ms" });
+  });
+});
+
+/**
+ * A package's needs: a list of names, each a token of the group's kind that may be ANY such value —
+ * the app that uses the package sets it, so no value can be promised here.
+ */
+describe("what kind() with a list produces, as a type", () => {
+  test("each name, nested by its path, of the group's kind", () => {
+    const needed = kind("color", ["surface", "primary.main", "primary.alt"]);
+
+    expectTypeOf(needed.surface).toEqualTypeOf<TokenDeclaration<"color", ValueByKind["color"]>>();
+    expectTypeOf(needed.primary.main).toEqualTypeOf<TokenDeclaration<"color", ValueByKind["color"]>>();
+    expectTypeOf(needed.primary.alt).toEqualTypeOf<TokenDeclaration<"color", ValueByKind["color"]>>();
+    // @ts-expect-error — a name the list does not hold is not there.
+    void needed.brand;
   });
 });

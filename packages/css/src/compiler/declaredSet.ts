@@ -1,5 +1,5 @@
 import { type Named, namesIn } from "../config/codegen";
-import type { Config } from "../config/config";
+import { type Config, declaredGroups } from "../config/config";
 
 /**
  * Whether a declared variable may be SET to a value — the one answer three places ask.
@@ -19,7 +19,8 @@ const byConfig = new WeakMap<Config, ReadonlyMap<string, Named>>();
 export function declaredByName(config: Config): ReadonlyMap<string, Named> {
   const already = byConfig.get(config);
   if (already !== undefined) return already;
-  const found = new Map(config.tokens === undefined ? [] : namesIn(config.tokens).map((one) => [one.name, one]));
+  const groups = declaredGroups(config);
+  const found = new Map(groups === undefined ? [] : namesIn(groups).map((one) => [one.name, one]));
   byConfig.set(config, found);
   return found;
 }
