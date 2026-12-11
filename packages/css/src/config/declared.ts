@@ -205,8 +205,15 @@ function refuse(message: string): never {
  * ever sees it, and a `string` is not a colour. That is TypeScript's own behaviour rather than
  * something here, and `as const` on the lifted object restores it.
  */
-export function kind<const K extends Kind, const N extends readonly string[]>(of: K, names: N): Needed<K, N[number]>;
-export function kind<const K extends Kind, const T extends Group>(of: K, group: T & Leaves<K, T>): Declared<K, T>;
+export function kind<const K extends Kind, const T extends Group | readonly string[]>(
+  of: K,
+  group: T & Shape<K, T>,
+): T extends readonly string[] ? Needed<K, T[number]> : Declared<K, T>;
+/**
+ * ONE signature, not an overload per shape: with two, an app's bad value was `TS2769`, "No overload
+ * matches this call", led by the LIST signature's complaint about the wrong shape. One signature keeps
+ * the error on the value, as it was before a list was allowed.
+ */
 export function kind(of: Kind, group: Group | readonly unknown[]): unknown {
   if (!Object.hasOwn(SYNTAX, of)) {
     const meant = nearest(String(of), KINDS as readonly string[]);
@@ -233,6 +240,11 @@ export function kind(of: Kind, group: Group | readonly unknown[]): unknown {
      */
     if (typeof one === "object" && one !== null && !Array.isArray(one) && "value" in one) {
       const { value, range } = one as { value: string | number; range?: readonly (string | number)[] | "any" };
+      // An app's token has a value: without one codegen has nothing to set, and a missing environment
+      // variable here would read as a package's need.
+      if (typeof value !== "string" && typeof value !== "number") {
+        refuse(`\`${pathOf(trail)}\` has no value. A token in \`tokens\` starts as a string or a number.`);
+      }
 
       if (Array.isArray(range)) {
         if (range.length === 0) {
@@ -283,7 +295,8 @@ function needs(of: Kind, names: readonly unknown[]): Record<string, unknown> {
   if (names.length === 0) {
     refuse(`\`kind(${JSON.stringify(of)}, [])\` names no token. List the names this package reads, like ["surface"].`);
   }
-  const tree: Record<string, unknown> = {};
+  // No prototype: a name is a key, and `__proto__`, `constructor` or `valueOf` must be one like any other.
+  const tree: Record<string, unknown> = Object.create(null);
   const seen = new Set<string>();
   for (const name of names) {
     if (typeof name !== "string" || name.split(".").some((part) => part === "")) {
@@ -300,7 +313,7 @@ function needs(of: Kind, names: readonly unknown[]): Record<string, unknown> {
     for (const [index, part] of parts.entries()) {
       const path = parts.slice(0, index + 1).join(".");
       const last = index === parts.length - 1;
-      const there = at[part];
+      const there = Object.hasOwn(at, part) ? at[part] : undefined;
       if (last ? there !== undefined : isTokenDeclaration(there)) {
         refuse(
           `\`kind(${JSON.stringify(of)}, [ … ])\`: \`${path}\` is a token and a group. A block reads one ` +
@@ -308,15 +321,23 @@ function needs(of: Kind, names: readonly unknown[]): Record<string, unknown> {
         );
       }
       if (last) {
-        at[part] = { [IS_TOKEN]: true, kind: of, needed: true, range: "any" };
+        // No `range`: a package READS the app's token and never sets it, as a fixed one of the app's.
+        at[part] = { [IS_TOKEN]: true, kind: of, needed: true };
       } else {
-        at[part] ??= {};
+        if (there === undefined) at[part] = Object.create(null);
         at = at[part] as Record<string, unknown>;
       }
     }
   }
   return tree;
 }
+
+/**
+ * What the second argument must be: a list of names as written, or a group whose every leaf the kind
+ * accepts. The bare `T` beside it in the signature is what `const` infers from, so a value keeps its
+ * literal type — a condition in its place widened `"30px"` to `string`.
+ */
+type Shape<K extends Kind, T> = T extends readonly string[] ? T : Leaves<K, T>;
 
 /** `"primary.main"` as the nested object a block reads it through. */
 type PathTo<P extends string, Leaf> = P extends `${infer Head}.${infer Rest}`

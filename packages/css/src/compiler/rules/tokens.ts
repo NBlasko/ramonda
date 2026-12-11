@@ -212,8 +212,11 @@ export function unknownVariable(block: Block, config: Config, findings: Finding[
           ? "a `$` on its own names nothing — write `$group.name` for a token, or `$( … )` for code."
           : declared.size === 0
             ? `\`${written}\` names a token, and this project declares no tokens.\n\n` +
-              `        Declare them in \`ramonda.css.ts\`, with a kind and a fallback each:\n` +
-              `        tokens: { $color: kind("color", { primary: { main: "#3b82f6" } }) }`
+              (config.needs === undefined
+                ? `        Declare them in \`ramonda.css.ts\`, with a kind and a fallback each:\n` +
+                  `        tokens: { $color: kind("color", { primary: { main: "#3b82f6" } }) }`
+                : `        A package lists the ones it reads in \`needs\`, by name and kind:\n` +
+                  `        needs: { $color: kind("color", ["primary.main"]) }`)
             : groups.has(part.path)
               ? `\`${written}\` names a group of tokens rather than one of them. Write a token.`
               : !groups.has(part.path.split(".")[0])

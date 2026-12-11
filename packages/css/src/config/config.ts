@@ -178,7 +178,8 @@ export interface Config {
  * a name known to one of them and not the others would be a report in `ramonda-css check` that the
  * build does not make, or the reverse.
  *
- * - what {@link Config.tokens} DECLARES, which codegen also writes into the stylesheet;
+ * - what {@link declaredGroups} declares: an app's `tokens`, which codegen also writes into the
+ *   stylesheet, or a package's `needs`, which the app sets;
  * - what {@link Config.externalCustomProperties} names, which is everything this compiler cannot see.
  *
  * A name that is declared is a name `var()` may read, and nothing has to say so a second time.
@@ -723,12 +724,6 @@ function load(path: string, source: string, typescript: typeof ts, environment: 
   return config as Config;
 }
 
-/**
- * Whether a token group is what `kind( … )` makes — a token, or an object of them at any depth.
- *
- * A plain object holding values was accepted and declared nothing at all; see `TokenGroup`. An empty
- * group is allowed — it declares nothing, but nothing was written that it lost.
- */
 /** Every declaration in a group, however deep. */
 function leavesOf(value: unknown): TokenDeclaration[] {
   if (isTokenDeclaration(value)) return [value];
@@ -736,6 +731,12 @@ function leavesOf(value: unknown): TokenDeclaration[] {
   return Object.values(value).flatMap(leavesOf);
 }
 
+/**
+ * Whether a token group is what `kind( … )` makes — a token, or an object of them at any depth.
+ *
+ * A plain object holding values was accepted and declared nothing at all; see `TokenGroup`. An empty
+ * group is allowed — it declares nothing, but nothing was written that it lost.
+ */
 function madeByKind(value: unknown): boolean {
   if (isTokenDeclaration(value)) return true;
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;

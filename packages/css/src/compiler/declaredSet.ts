@@ -34,6 +34,12 @@ export function declaredByName(config: Config): ReadonlyMap<string, Named> {
  */
 export function againstDeclaration(one: Named, outcomes: readonly (string | undefined)[]): string | undefined {
   const variable = `\`$${one.path}\``;
+  if (one.needed === true) {
+    return (
+      `${variable} is a token this package needs, and the app it is used in sets it. A package reads an ` +
+      "app's token and never sets one: a value of its own would override the app's everywhere the package renders."
+    );
+  }
   if (one.range === undefined) {
     return (
       `${variable} is declared without a \`range\`, so it never changes and nothing may set it. ` +
@@ -76,8 +82,9 @@ export function localNames(sets: Iterable<string>, reads: Iterable<string>): Rea
 
 /** What `unknown-custom-property` says, the same in a block and in a `style` attribute. */
 export function unknownMessage(name: string, config?: Config, how: "set" | "read" = "read"): string {
+  const where = config?.needs === undefined ? "`tokens`" : '`needs`, as `kind("…", ["name"])`';
   const elsewhere =
-    "Put a design value in `tokens`, a value from code in `@@property( … )`, or a name an outside " +
+    `Put a design value in ${where}, a value from code in \`@@property( … )\`, or a name an outside ` +
     "stylesheet sets in `externalCustomProperties`.";
   if (config?.unknownCustomProperties === "same-block") {
     return how === "read"

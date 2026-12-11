@@ -1,4 +1,11 @@
-import { expectTypeOf } from "vitest";
+import { rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { expect, expectTypeOf } from "vitest";
+
+const here = dirname(fileURLToPath(import.meta.url));
 import { describe, test } from "vitest";
 import { type TokenDeclaration, type ValueByKind, kind } from "../config/declared";
 
@@ -63,5 +70,40 @@ describe("what kind() with a list produces, as a type", () => {
     expectTypeOf(needed.primary.alt).toEqualTypeOf<TokenDeclaration<"color", ValueByKind["color"]>>();
     // @ts-expect-error — a name the list does not hold is not there.
     void needed.brand;
+  });
+});
+
+/**
+ * The list overload came first once, and an app's bad value was reported as TS2769, "No overload
+ * matches this call", led by the LIST overload's complaint — about the wrong signature entirely.
+ */
+describe("an app's bad value, with the list overload beside it", () => {
+  test("is reported against the value", () => {
+    const file = join(tmpdir(), `ramonda-kind-${process.pid}.ts`);
+    writeFileSync(
+      file,
+      `import { kind } from ${JSON.stringify(join(here, "..", "config", "declared.ts"))};\n` +
+        `export const c = kind("color", { main: 42 });\n`,
+    );
+    try {
+      const program = ts.createProgram([file], {
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        allowImportingTsExtensions: true,
+      });
+      // Exactly one error, on the value — as before a list was allowed. An unresolved import would be
+      // another code, so this cannot pass by the file failing to load.
+      const found = ts
+        .getPreEmitDiagnostics(program)
+        .filter((one) => one.file?.fileName === file)
+        .map((one) => `${one.code}: ${ts.flattenDiagnosticMessageText(one.messageText, "\n")}`);
+      expect(found).toEqual(["2322: Type 'number' is not assignable to type 'never'."]);
+    } finally {
+      rmSync(file, { force: true });
+    }
   });
 });

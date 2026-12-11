@@ -38,6 +38,8 @@ export interface Named {
    * app that uses the package sets it, and a package's codegen writes no stylesheet.
    */
   readonly value?: string | number;
+  /** A package's need: the app sets it, and the package reads it and never sets it. */
+  readonly needed?: true;
   /**
    * Every value it may take, or `"any"`, or nothing when it never changes.
    *
@@ -102,6 +104,7 @@ export function namesIn(declarations: Declarations): readonly Named[] {
           name: nameFor(here.join(".")),
           kind: one.kind,
           ...(one.value === undefined ? {} : { value: one.value }),
+          ...(one.needed === true ? { needed: true as const } : {}),
           ...(one.range === undefined ? {} : { range: one.range }),
         });
         continue;
@@ -300,6 +303,8 @@ function rangeOf(one: Named): string {
    * `range: ["16px"]` is NOT marked and must not be: a range that holds one value is a range, and
    * setting the variable to that value is a thing the project said it may do.
    */
+  // A need is read and never set: fixed, as any value of its kind — the app decides which.
+  if (one.needed === true) return `Fixed<ValueByKind[${JSON.stringify(one.kind)}]>`;
   if (one.range === undefined) return `Fixed<${JSON.stringify(one.value)}>`;
   if (one.range === "any") return `ValueByKind[${JSON.stringify(one.kind)}]`;
   return one.range.map((each) => JSON.stringify(each)).join(" | ");
@@ -319,11 +324,13 @@ function rangeOf(one: Named): string {
 function docFor(one: Named, indent: string): string {
   const quoted = (value: string | number) => `\`${String(value).replaceAll("*/", "*\\/")}\``;
   const may =
-    one.range === undefined
-      ? "Fixed: declared without a `range`, so nothing may set it."
-      : one.range === "any"
-        ? `May be any \`${one.kind}\`.`
-        : `May be ${one.range.map(quoted).join(", ")}.`;
+    one.needed === true
+      ? "Read here, and never set: it is the app's."
+      : one.range === undefined
+        ? "Fixed: declared without a `range`, so nothing may set it."
+        : one.range === "any"
+          ? `May be any \`${one.kind}\`.`
+          : `May be ${one.range.map(quoted).join(", ")}.`;
   return (
     `${indent}/**\n` +
     `${indent} * \`$${one.path}\` — a \`${one.kind}\`, written to CSS as \`var(${one.name})\`.\n` +
@@ -1081,7 +1088,7 @@ export function generate(declarations: Declarations, rules?: PropertyRules, path
    * A package's needs write no stylesheet: the app that uses the package sets every one of them, and
    * a `:root` here would fight the app's over import order (DESIGN.md, "A block in a package").
    */
-  const needs = named.some((one) => one.value === undefined);
+  const needs = named.some((one) => one.needed === true);
   const css =
     named.length === 0 || needs
       ? ""
@@ -1097,7 +1104,7 @@ export function generate(declarations: Declarations, rules?: PropertyRules, path
    */
   const { rows, narrowed, removed, uses } = propertyMap(rules);
   /** `ValueByKind` is named only by a token whose range is `"any"` — see `rangeOf`. */
-  const open = named.some((one) => one.range === "any");
+  const open = named.some((one) => one.range === "any" || one.needed === true);
   /** And `Fixed` only by one declared BARE, which is the mark that it never changes. */
   const bare = named.some((one) => one.range === undefined);
   const fromPackage = [
