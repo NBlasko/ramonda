@@ -30,8 +30,10 @@ import type { ElementRule, ElementContext } from "./rule";
  *
  * The page is right either way — the child renders again and produces the same output, and the diff
  * writes nothing to the DOM. What it costs is work, and it multiplies: a list of a thousand rows is
- * a thousand children that cannot be skipped. It fails the run like every rule: the fix is always
- * open, and a deliberate exception is written down with `ramonda-check-ignore`.
+ * a thousand children that cannot be skipped. It fails the run like every rule, and the fix is always
+ * open: a value lifted out, or a prop the child declares with `@StableProps` when a new object each
+ * render is what it means. A `ramonda-check-ignore` is only for a line being fixed, never a way to keep
+ * one.
  *
  * ## Inside a list
  *

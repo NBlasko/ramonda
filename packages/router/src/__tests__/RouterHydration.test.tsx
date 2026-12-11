@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
-import { Component, created, renderPage } from "@ramonda/core";
+import { Component, created, mounted, renderPage } from "@ramonda/core";
 import type { RamondaNode } from "@ramonda/core";
 import { allowDiagnostics, render } from "@ramonda/testing-library";
 import { Router, RouteOutlet, Navigator } from "../Router";
@@ -208,5 +208,50 @@ describe("Router hydration", () => {
 
     expect(container.querySelector("#players")).toBeTruthy();
     expect(baseUrlFrom(container)).toBe("/players");
+  });
+
+  /**
+   * DECIDED, and locked here: the Router re-reads the URL in its `@created`, not after hydration. A
+   * child reading the hash in its own `@created` or `@mounted` must see the BROWSER's URL — the hash
+   * never reaches the server, so the server rendered `/players` without `#tab=film`.
+   *
+   * Moving the re-read to a `@mounted` (fae9b74e, reverted in 40f0df92, and re-made once more in a
+   * working tree since) makes the child see the server's URL: it fetches the wrong tab, and the page
+   * only moves to the right one when the Router mounts. The price of the decision is RMD007 in
+   * development when a render shows a hash or a query the server does not know; `routing/server.md`
+   * shows the pattern that removes it. Router tests passed with the change and without it, which is
+   * how it came back twice; this one fails with it.
+   */
+  test("a child reading the hash in @mounted sees the browser's URL, not the server's", async () => {
+    allowDiagnostics("RMD007"); // the server could not render the hash; that is the price above
+    let seen: Record<string, string> | undefined;
+    class Tabbed extends Component {
+      nav = this.use(Navigator);
+      @mounted({ env: "client" }) load(): void {
+        seen = this.nav.hashParams;
+      }
+      render() {
+        return <span id="tabbed">tabbed</span>;
+      }
+    }
+    const tabbed = createRoutes({ "/": <Home />, "/players": <Tabbed /> });
+    class Shell extends Component {
+      router = this.use(Router);
+      render() {
+        return (
+          <div>
+            <RouteOutlet routes={tabbed} />
+          </div>
+        );
+      }
+    }
+    // The server sees the path only.
+    setUrl("/players");
+    const html = (await renderPage(<Shell />)).body;
+    // The browser is on the same path, with a hash.
+    setUrl("/players#tab=film");
+    const { container } = render(<Shell />, { hydrate: html });
+    expect(container.querySelector("#tabbed")).toBeTruthy();
+    expect(seen).toEqual({ tab: "film" });
   });
 });

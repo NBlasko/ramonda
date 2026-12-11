@@ -178,9 +178,16 @@ function clientFile(path) {
 
 async function renderProd(req, res) {
   const url = req.url ?? "/";
-  const path = url.split("?")[0];
+  const raw = url.split("?")[0];
+  // A page's path: a trailing slash is the same route, as the Router has it — a static host redirects
+  // `/x` to `/x/`. Files and the `/assets/` guard below take the path as asked, so `/assets/` is still
+  // a plain 404 and `/robots.txt/` is not a file. A loop, not a regex: `\/+$` backtracks
+  // quadratically on a long run of slashes.
+  let end = raw.length;
+  while (end > 1 && raw[end - 1] === "/") end--;
+  const path = raw.slice(0, end);
 
-  const file = clientFile(path);
+  const file = clientFile(raw);
   if (file !== undefined) {
     // Listed at startup, and possibly gone since — a rebuild in place empties `dist/client`. Read
     // outside any `try`, a missing file was an unhandled rejection and the process exited.
@@ -197,7 +204,7 @@ async function renderProd(req, res) {
     return;
   }
   // A missing bundle file is a 404, not a page: a browser asking for a script must not get HTML.
-  if (path.startsWith("/assets/")) {
+  if (raw.startsWith("/assets/")) {
     res.statusCode = 404;
     res.end("Not found");
     return;
