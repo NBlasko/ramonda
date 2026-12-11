@@ -207,6 +207,11 @@ export function unknownVariable(block: Block, config: Config, findings: Finding[
       const written = `$${part.path}`;
       const meant = nearest(part.path, among);
 
+      // A package's way out is its own list: the app declares the token, the package names it (round 7).
+      const listIt =
+        config.needs === undefined
+          ? ""
+          : ` If the app declares it, list it in \`needs\`: kind("…", ["${part.path.split(".").slice(1).join(".") || "name"}"]).`;
       const message =
         part.path === ""
           ? "a `$` on its own names nothing — write `$group.name` for a token, or `$( … )` for code."
@@ -227,9 +232,11 @@ export function unknownVariable(block: Block, config: Config, findings: Finding[
                   `\`${written}\` names no group of tokens this project has — its groups are ` +
                   `${[...tops].map((one) => `\`$${one}\``).join(", ")}.` +
                   (meant === undefined ? "" : ` Did you mean \`$${meant}\`?`) +
-                  " A value from code is written `$( … )`."
+                  " A value from code is written `$( … )`." +
+                  listIt
                 : `\`${written}\` is not a token this project declares.` +
-                  (meant === undefined ? "" : ` Did you mean \`$${meant}\`?`);
+                  (meant === undefined ? "" : ` Did you mean \`$${meant}\`?`) +
+                  listIt;
 
       findings.push({ rule: "unknown-token", at: part.at, length: part.length ?? written.length, message });
     }

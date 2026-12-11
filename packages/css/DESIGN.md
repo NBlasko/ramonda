@@ -5718,6 +5718,11 @@ the parse error it gives today.
 2. The app's type check compiles imported workspace files with their own config (row three).
 3. The proof (rule 2) in `ramonda-css`, the Vite plugin and the esbuild plugin — and a need's `range`
    (the recommendation below): until it is built, a package reads every need and sets none from code.
+   Two things step 1 left for it, both measured in its review: a build whose working directory is not
+   the app — esbuild run from the monorepo root — finds no app config, so a package's blocks import
+   no sheet and nothing says so; the proof has to find the app and report when it cannot. And a group
+   that is ONE token in the app — `$gap: kind("length", "16px")` — has no spelling as a need, since
+   a need is a name inside a group; no page teaches that shape, so it waits for a package that reads one.
 4. Package mode in the build plugins: no `:root`, the CSS import kept, the needs file written.
 5. The app reads a dependency's needs file; source under `node_modules` gets the "build it" message.
 6. A docs page, "A style block in a package", linked from `modules.md` and `routing/modules.md`.

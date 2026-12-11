@@ -1,6 +1,15 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -302,6 +311,16 @@ describe("codegen for a package", () => {
     const block = join(project, "packages", "league", "src", "Card.tsx");
 
     expect(variablesSheetFor(block, configReader(ts), project)).toBe(join(project, "css-system", "tokens.css"));
+    // Vite's `root` may be relative: the sheet is still an absolute path, never a bare specifier (round 7).
+    const cwd = process.cwd();
+    process.chdir(dirname(project));
+    try {
+      expect(variablesSheetFor(block, configReader(ts), basename(project))).toBe(
+        join(realpathSync(project), "css-system", "tokens.css"),
+      );
+    } finally {
+      process.chdir(cwd);
+    }
     // Built on its own, a package has no app: nothing is imported.
     expect(variablesSheetFor(block, configReader(ts), join(project, "packages", "league"))).toBeUndefined();
   });
@@ -463,7 +482,8 @@ describe("a block in a package", () => {
 
   test("and a name it does not need is unknown", () => {
     expect(checked("background: $color.brand;")).toEqual([
-      "unknown-token: `$color.brand` is not a token this project declares.",
+      // The way out for a package is its own list (review round 7).
+      'unknown-token: `$color.brand` is not a token this project declares. If the app declares it, list it in `needs`: kind("…", ["brand"]).',
     ]);
   });
 });

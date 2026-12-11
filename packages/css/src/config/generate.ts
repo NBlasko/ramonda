@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import type ts from "typescript";
 import { generate, namesIn, verifyNames } from "./codegen";
 import { type Config, ConfigError, declaredGroups, findConfig, readConfig } from "./config";
@@ -289,7 +289,8 @@ export function variablesSheetFor(file: string, configOf: (file: string) => Conf
   if (config === undefined) return undefined;
   if (configOf(file).needs === undefined) return sheetBeside(config);
 
-  const own = findConfig(app);
+  // Absolute: Vite's `root` may be relative, and a relative sheet is emitted as a bare specifier (round 7).
+  const own = findConfig(resolve(app));
   if (own === undefined || configOf(own).needs !== undefined) return undefined;
   return sheetBeside(own);
 }

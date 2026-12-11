@@ -132,7 +132,7 @@ const COMPILER = [
 
 /**
  * `ramonda.css.ts` imports from here and nothing else does. `defineConfig` and `kind` are what a
- * config file calls; the five types are what it is checked against.
+ * config file calls; the six types are what it is checked against.
  */
 const CONFIG = ["Config", "Declared", "Kind", "Needed", "ValueByKind", "TokenDeclaration", "defineConfig", "kind"];
 
