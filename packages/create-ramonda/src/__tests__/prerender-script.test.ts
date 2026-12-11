@@ -30,7 +30,7 @@ const template = join(
 let project: string;
 afterEach(() => rmSync(project, { recursive: true, force: true }));
 
-function arrange(paths: string[]): void {
+function arrange(paths: string[], missingAt?: string): void {
   project = mkdtempSync(join(tmpdir(), "ramonda-prerender-"));
   mkdirSync(join(project, "scripts"));
   cpSync(template, join(project, "scripts", "prerender.mjs"));
@@ -50,7 +50,7 @@ function arrange(paths: string[]): void {
   writeFileSync(
     join(project, "dist", "server", "entry-server.js"),
     `export const staticPaths = () => ${JSON.stringify(paths)};\n` +
-      "export const notFoundPath = () => undefined;\n" +
+      `export const notFoundPath = () => ${JSON.stringify(missingAt)};\n` +
       "export const prerender = async (path) => ({ html: `<p>${path}</p>`, title: '', head: '', lang: 'en', dir: 'ltr', portals: '' });\n",
   );
 }
@@ -89,11 +89,12 @@ describe("the scaffolded prerender script", () => {
   /**
    * A page is never written where the server reads it. `writeFile` creates or truncates the file before
    * it writes, so a request landing in between read an empty or cut-off page and served it as `static`
-   * with a 200. Written beside it and renamed over, a reader sees the old page or the whole new one.
+   * with a 200. Written beside it and renamed over, a reader sees no page — the folder was cleared, and
+   * the server renders instead — or the whole new one.
    * Measured by recording every `writeFile` the script makes.
    */
   test("writes each page beside its place and renames it in", () => {
-    arrange(["/", "/about"]);
+    arrange(["/", "/about"], "/missing");
     const log = join(project, "writes.log");
     const spy = join(project, "spy.mjs");
     writeFileSync(
@@ -110,7 +111,8 @@ describe("the scaffolded prerender script", () => {
     prerender(spy);
     const writes = readFileSync(log, "utf8").trim().split("\n");
     expect(writes.length).toBeGreaterThanOrEqual(2);
-    for (const file of writes) expect(file.endsWith("index.html"), file).toBe(false);
+    expect(writes.some((file) => file.includes("404.html"))).toBe(true);
+    for (const file of writes) expect(/(index|404)\.html$/.test(file), file).toBe(false);
     expect(readFileSync(join(project, "dist", "static", "about", "index.html"), "utf8")).toBe("<p>/about</p>");
     expect(readdirSync(join(project, "dist", "static", "about"))).toEqual(["index.html"]);
   });

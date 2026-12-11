@@ -445,11 +445,12 @@ describe("the SSR server's baked pages", () => {
       };
       const run = (path: string) => {
         const { sent, res, sendHtml } = answer();
-        const staticSet = new Set(["/broken", "/good"]);
+        const staticSet = new Set(["/broken", "/good", "/gone"]);
         const quiet = console.error;
-        console.error = () => {};
+        const logged: string[] = [];
+        console.error = (line: string) => logged.push(line);
         return step(path, staticSet, STATIC, res, resolve, existsSync, readFileSync, readFile, sendHtml)
-          .then((result) => ({ result, sent }))
+          .then((result) => ({ result, sent, logged }))
           .finally(() => {
             console.error = quiet;
           });
@@ -458,6 +459,11 @@ describe("the SSR server's baked pages", () => {
       const broken = await run("/broken");
       expect(broken.result).toBe("fell through");
       expect(broken.sent.body).toBeUndefined();
+      // A directory is a deploy fault, and said so; a page never baked is ordinary, and falls through quietly.
+      expect(broken.logged).toEqual([expect.stringContaining("EISDIR")]);
+      const gone = await run("/gone");
+      expect(gone.result).toBe("fell through");
+      expect(gone.logged).toEqual([]);
 
       const good = await run("/good");
       expect(good.result).toBeUndefined();
