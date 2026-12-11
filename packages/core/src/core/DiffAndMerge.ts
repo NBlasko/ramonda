@@ -815,7 +815,7 @@ function applyDiffOnChildren(
       : Array.isArray(previousOrder)
         ? (previousOrder as EnhancedChildNode[]).slice()
         : [previousOrder as EnhancedChildNode];
-  const keyIndex: KeyIndex = { map: null, source: cloneChildren, firstFree: 0 };
+  const keyIndex: KeyIndex = { map: null, shared: false, source: cloneChildren, firstFree: 0 };
 
   // The nodes the vnode list wants, in its order. Feeds the reorder pass.
   const orderedNodes: ChildNode[] = [];
@@ -844,7 +844,12 @@ function applyDiffOnChildren(
 /** The pool of a level being built: empty, and never written — nothing is claimed from it or added to it. */
 const NO_POOL: readonly (EnhancedChildNode | DONE)[] = Object.freeze([]);
 /** The key index of a level being built: nothing to find. Its map stays empty, since its pool is. */
-const NO_KEY_INDEX: KeyIndex = { map: new Map(), source: NO_POOL as (EnhancedChildNode | DONE)[], firstFree: 0 };
+const NO_KEY_INDEX: KeyIndex = {
+  map: new Map(),
+  shared: false,
+  source: NO_POOL as (EnhancedChildNode | DONE)[],
+  firstFree: 0,
+};
 
 /** A child built in `slot` of a level being built — what `claimOrMount` does when it finds no node for it. */
 function buildInSlot(
@@ -871,6 +876,11 @@ function buildInSlot(
 interface KeyIndex {
   /** Where each key's node is — every node of a key two share (RMD002), in their order. See `keyIndexOf`. */
   map: Map<string, Slots> | null;
+  /**
+   * Whether the index holds a key two nodes share. Until it does, a child found at its own place takes it as it
+   * always did, with no lookup: only a shared key has an earlier node another child must take first.
+   */
+  shared: boolean;
   source: (EnhancedChildNode | DONE)[];
   /**
    * Everything below this is claimed, so the backward slot search stops here.
@@ -902,15 +912,36 @@ function keyIndexOf(index: KeyIndex): Map<string, Slots> {
       if (entry === DONE) continue;
       const key = entry[KEY_SYM];
       if (key == null) continue;
-      const asString = String(key);
-      const at = map.get(asString);
-      if (at === undefined) map.set(asString, i);
-      else if (typeof at === "number") map.set(asString, [at, i]);
-      else at.push(i);
+      // One write a key, as when no key could be shared: a write that does not grow the map found a key two share,
+      // and only then are its places gathered, in a second walk.
+      const size = map.size;
+      map.set(String(key), i);
+      if (map.size === size) index.shared = true;
     }
+    if (index.shared) gatherShared(map, source);
     index.map = map;
   }
   return map;
+}
+
+/** Every place of each key two nodes share, in their order — the first walk kept only the last of them. */
+function gatherShared(map: Map<string, Slots>, source: (EnhancedChildNode | DONE)[]): void {
+  const seen = new Set<string>();
+  for (let i = 0; i < source.length; i++) {
+    const entry = source[i];
+    if (entry === DONE) continue;
+    const key = entry[KEY_SYM];
+    if (key == null) continue;
+    const asString = String(key);
+    if (!seen.has(asString)) {
+      seen.add(asString);
+      map.set(asString, i);
+      continue;
+    }
+    const at = map.get(asString) as Slots;
+    if (typeof at === "number") map.set(asString, [at, i]);
+    else at.push(i);
+  }
 }
 
 /** The first unclaimed place of a key's nodes, if it has one. */
@@ -976,7 +1007,7 @@ function claimOrMount(
         // earlier child's, and this one takes the next. Asked only once the index exists, which a child that
         // moved builds; until then every earlier child took its own place.
         const map = keyIndex.map;
-        if (map === null) matchedIndex = preferredIndex;
+        if (map === null || !keyIndex.shared) matchedIndex = preferredIndex;
         else {
           const asString = String(key);
           const first = firstSlot(map, asString);
@@ -1416,7 +1447,9 @@ export function reconcileEntries(
    * variable this note used to sit above was such a count, and it was gone before this line was
    * ever committed while the note stayed behind describing it.
    */
-  const keyIndex: KeyIndex = building ? NO_KEY_INDEX : { map: null, source: cloneChildren, firstFree: 0 };
+  const keyIndex: KeyIndex = building
+    ? NO_KEY_INDEX
+    : { map: null, shared: false, source: cloneChildren, firstFree: 0 };
 
   /**
    * As long as the children, from the start — a level never holds more entries than it has children

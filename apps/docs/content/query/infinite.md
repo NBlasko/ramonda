@@ -40,7 +40,8 @@ class Feed extends Component<{ tag: string }> {
     return last.nextCursor;
   }
 
-  // Each page with the param it was loaded with: the same across a refetch, so it is the page's key.
+  // Each page with the param it was loaded with: the same across a refetch, so it is the page's key. The params
+  // here are numbers; a param that is an object is keyed by the field that tells pages apart, such as its cursor.
   @compute get loaded(): { page: PostPage; param: unknown }[] {
     return this.feed.pages.map((page, i) => ({ page, param: this.feed.pageParams[i] }));
   }

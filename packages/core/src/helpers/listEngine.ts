@@ -696,11 +696,9 @@ export class ListEngine<T> {
           continue;
         }
 
-        // One item is one element, because the key is written onto it below and the
-        // key is what the diff matches rows on. Anything else — a string, a number,
-        // an array, a nested `list()` — has no `attributes`, and the assignment used
-        // to throw "Cannot set properties of undefined", which named the line rather
-        // than the mistake. Guards production too: skipping keeps the list rendering.
+        // One item is one element: the element carries the row's key, and the key is what the diff matches rows
+        // on. Anything else — a string, a number, an array, a nested `list()` — has no `attributes`, so nowhere to
+        // carry a key. Guards production too: skipping keeps the list rendering.
         if (typeof vnode !== "object" || (vnode as { attributes?: unknown }).attributes === undefined) {
           if (__DEV__) {
             diagnose(
@@ -716,7 +714,7 @@ export class ListEngine<T> {
         // Every row carries the key its callback wrote: it is what the DOM match finds the row's node by, through a
         // refetch that hands over new objects too. In every build (RMD067).
         if (vnode.attributes.key == null) {
-          if (__DEV__) diagnose("RMD067", host.name);
+          if (__DEV__) diagnose("RMD067", host.name, `The row for item ${i} has no key.`);
           throw new Error(keylessRow(host.name));
         }
         if (__DEV__) {
@@ -739,8 +737,8 @@ export class ListEngine<T> {
       } catch (error) {
         // The first error is the one the pass throws; a later one is reported as an uncaught error is.
         errors = raised(errors, error);
-        // The row that threw: the one whose callback finished, when what followed it threw — a diagnostic, or the
-        // key written onto its element — or else the one whose callback threw. Both are set again for every
+        // The row that threw: the one whose callback finished, when what followed it threw — a diagnostic, or a
+        // missing key (RMD067) — or else the one whose callback threw. Both are set again for every
         // position; TypeScript holds them at the `undefined` they were set to there.
         const threw = (this.lastScope ?? this.thrown) as ItemScope<T> | undefined;
         if (threw !== undefined) {

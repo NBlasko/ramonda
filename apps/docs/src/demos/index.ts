@@ -80,7 +80,7 @@ export const demoTitles: Record<string, string> = {
   StoreSubscription: "createSubscriptionDecorator — external stores",
   ErrorBoundaryDemo: "ErrorBoundary — containing a failure",
   PersistDemo: "@persist — a value from the server",
-  ListDemo: "list() — lists without keys",
+  ListDemo: "list() — rows that keep their state",
   FilteredList: "list() — a filtered, conditional list",
   LensSharing: "focusOn — what an immutable edit copies",
   QueryDemo: "Query — one request per key, cached",

@@ -35,11 +35,13 @@ afterEach(() => {
 });
 
 describe("a list row without a key", () => {
-  test("throws RMD067, naming the owner", () => {
+  test("throws RMD067, naming the owner, and development names the row", () => {
     const codes: string[] = [];
+    const messages: string[] = [];
     const collector = globalThis.__RAMONDA_DIAGNOSTICS__;
     globalThis.__RAMONDA_DIAGNOSTICS__ = (record) => {
       codes.push(record.code);
+      messages.push(record.message);
     };
     class Table extends Component {
       rows: Row[] = [{ id: 1 }];
@@ -56,6 +58,7 @@ describe("a list row without a key", () => {
       globalThis.__RAMONDA_DIAGNOSTICS__ = collector;
     }
     expect(codes).toContain("RMD067");
+    expect(messages.find((message) => message.includes("item 0"))).toBeDefined();
   });
 
   test("in the first pass, keeps no list: each render throws again, until the row has its key", async () => {

@@ -201,3 +201,67 @@ describe("two clean rows with the same key show their own content", () => {
     expect(await labelsAfter([x, one, two, z], [z, one, x, two])).toEqual(["z", "one", "x", "two"]);
   });
 });
+
+/**
+ * What a shared key needs is paid only where a key is shared: once a swap builds the key index, it is one write a
+ * key, and each child found at its own place takes it without a lookup. Counted in Map operations per row — the
+ * difference between a 1,000-row and a 10-row list, over 990 — as wall time under jsdom swings more than the cost.
+ * Three: the index's write, and two the rest of the render pays per keyed child.
+ */
+describe("a keyed swap with no key shared", () => {
+  class Rows extends Component<{ ids: number[] }> {
+    render() {
+      return (
+        <ul>
+          {this.props.ids.map((id) => (
+            <li key={id}>{id}</li>
+          ))}
+        </ul>
+      );
+    }
+  }
+  class Swap extends Component {
+    @state ids: number[] = [];
+    render() {
+      return <Rows ids={this.ids} />;
+    }
+  }
+
+  const mapWork = async (n: number): Promise<number> => {
+    const app = await getDOM<Swap>(<Swap />);
+    app.instance.ids = Array.from({ length: n }, (_, i) => i);
+    await app.settle();
+    const swapped = [...app.instance.ids];
+    [swapped[1], swapped[n - 2]] = [swapped[n - 2], swapped[1]];
+    const { get, set, delete: remove } = Map.prototype;
+    let calls = 0;
+    Map.prototype.get = function (this: Map<unknown, unknown>, key: unknown) {
+      calls++;
+      return get.call(this, key);
+    };
+    Map.prototype.set = function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+      calls++;
+      return set.call(this, key, value);
+    };
+    Map.prototype.delete = function (this: Map<unknown, unknown>, key: unknown) {
+      calls++;
+      return remove.call(this, key);
+    };
+    try {
+      app.instance.ids = swapped;
+      await app.settle();
+    } finally {
+      Map.prototype.get = get;
+      Map.prototype.set = set;
+      Map.prototype.delete = remove;
+    }
+    expect(app.container.querySelectorAll("li")[1].textContent).toBe(String(n - 2));
+    app.unmount();
+    return calls;
+  };
+
+  test("costs a row that stayed in place three Map operations", async () => {
+    const perRow = ((await mapWork(1000)) - (await mapWork(10))) / 990;
+    expect(perRow).toBeCloseTo(3, 1);
+  });
+});

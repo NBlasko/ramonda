@@ -1069,9 +1069,9 @@ callback was not going to be called, and, having no `declared` list to hand down
 
 ### RMD031 — A list item that is not an element
 
-`helpers/listEngine.ts`, one line above the assignment it guards. A row's key lives on the vnode
+`helpers/listEngine.ts`, right after the row's callback returns. A row's key lives on the vnode
 and the diff matches rows on it, so an item that is not one element has nowhere to carry its
-identity — whether the key is one you wrote or one the list filled in.
+key.
 
 **What it replaces, measured:** returning a nested `list()` from a `render:` callback threw
 `Cannot set properties of undefined (setting 'key')`. A message about the assignment, from inside

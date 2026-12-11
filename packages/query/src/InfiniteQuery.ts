@@ -19,7 +19,8 @@ import type { FetchContext, InfiniteData, InfiniteQueryProps, QueryKey, QuerySta
  * // of the same object literal, so written without the pin its `last` is an implicit
  * // `any` until it is annotated. Naming `Page` once types both callbacks.
  *
- * // each page with the param it was loaded with — the same across a refetch, so it is the page's key
+ * // each page with the param it was loaded with — the same across a refetch, so it is the page's key. The params
+ * // here are numbers; a param that is an object is keyed by the field that tells pages apart, such as its cursor
  * @compute get loaded() {
  *   return this.feed.pages.map((page, i) => ({ page, param: this.feed.pageParams[i] }));
  * }
