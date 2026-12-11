@@ -162,8 +162,9 @@ type Leaves<K extends Kind, T> = {
  * naming the offending VALUE rather than the variable.
  */
 export type Declared<K extends Kind, T> = {
-  readonly [N in keyof T]: T[N] extends TokenDeclaration<infer VK, infer VV>
-    ? TokenDeclaration<VK, VV>
+  // The leaf's own type, as `Leaves` keeps it: rebuilt, a nested need lost its `needed` mark (round 10).
+  readonly [N in keyof T]: T[N] extends TokenDeclaration
+    ? T[N]
     : T[N] extends string | number
       ? TokenDeclaration<K, T[N]>
       : T[N] extends { readonly range: infer R }

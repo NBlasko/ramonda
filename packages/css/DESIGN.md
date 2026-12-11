@@ -3805,7 +3805,9 @@ folder called `css-system`, and a generated one landing silently beside it is wo
 
 `propertiesFor` and `variablesSheetFor` are asked PER FILE — they run inside an editor, on every
 keystroke's worth of work — so they read the key out of the config's text with a regex rather than
-transpiling it. A transpile per file to close that would be the worse trade.
+transpiling it. A transpile per file to close that would be the worse trade. (Whether a config is a
+package — `needs` — is asked through the plugin's own reader, which transpiles only when the text
+changed.)
 
 **The two readings are compared, and a disagreement is REFUSED.** This said the mismatch was one *a
 project can see and fix*, and review pass 8 measured what a project actually sees: the files land in
@@ -5723,6 +5725,9 @@ the parse error it gives today.
    no sheet and nothing says so; the proof has to find the app and report when it cannot. And a group
    that is ONE token in the app — `$gap: kind("length", "16px")` — has no spelling as a need, since
    a need is a name inside a group; no page teaches that shape, so it waits for a package that reads one.
+   And a package's `units` on a property: a need goes in whatever its value, since only the app has
+   it — so the proof also checks each need a package uses in a narrowed property against the app's
+   value or range.
 4. Package mode in the build plugins: no `:root`, the CSS import kept, the needs file written.
 5. The app reads a dependency's needs file; source under `node_modules` gets the "build it" message.
 6. A docs page, "A style block in a package", linked from `modules.md` and `routing/modules.md`.

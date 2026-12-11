@@ -514,6 +514,13 @@ describe("a block in a package", () => {
     expect(checked("padding: $space.gutter;", 'properties: { padding: { units: ["px"] } },')).toEqual([]);
   });
 
+  /** A name under a listed need would be refused as "a token and a group": said, not advised (round 10). */
+  test("a name under a need is told the need holds no names", () => {
+    expect(checked("background: $color.surface.x;")).toEqual([
+      expect.stringContaining("`$color.surface` is one token in `needs`, and a token holds no names."),
+    ]);
+  });
+
   /** In a package, the advice names the group, and a group that is one token is said as the limit. */
   test("an unknown token's advice names the group", () => {
     expect(checked("margin: $size.md;")).toEqual([

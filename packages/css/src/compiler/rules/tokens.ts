@@ -209,14 +209,18 @@ export function unknownVariable(block: Block, config: Config, findings: Finding[
 
       // A package's way out is its own list: the app declares the token, the package names it (round 7).
       const [group, ...rest] = part.path.split(".");
+      // A need already listed on the way down: it is one token, so no name goes under it (round 10).
+      const under = rest.map((_, at) => [group, ...rest.slice(0, at + 1)].join(".")).find((path) => declared.has(path));
       const listIt =
         config.needs === undefined
           ? ""
           : rest.length === 0
             ? ` A need is a name inside a group, so a package cannot read a group that is one token yet.`
-            : tops.has(group)
-              ? ` If the app declares it, add "${rest.join(".")}" to the \`$${group}\` list in \`needs\`.`
-              : ` If the app declares it, list it in \`needs\`: $${group}: kind("…", ["${rest.join(".")}"]).`;
+            : under !== undefined
+              ? ` \`$${under}\` is one token in \`needs\`, and a token holds no names.`
+              : tops.has(group)
+                ? ` If the app declares it, add "${rest.join(".")}" to the \`$${group}\` list in \`needs\`.`
+                : ` If the app declares it, list it in \`needs\`: $${group}: kind("…", ["${rest.join(".")}"]).`;
       const message =
         part.path === ""
           ? "a `$` on its own names nothing — write `$group.name` for a token, or `$( … )` for code."

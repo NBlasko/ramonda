@@ -92,11 +92,13 @@ describe("what kind() with a list produces, as a type", () => {
       defineConfig({ tokens: { $color: kind("color", { surface: "#fff" }) } }),
       defineConfig({ needs: { $space: kind("length", ["gap"]) } }),
     ];
-    // @ts-expect-error — a config is an app's or a package's, never both (review round 8).
-    defineConfig({
-      tokens: { $color: kind("color", { surface: "#fff" }) },
-      needs: { $space: kind("length", ["gap"]) },
-    });
+    // A config built on a shared base still type-checks: both keys are refused at load (review round 10).
+    const base: Config = { properties: {} };
+    right.push(defineConfig({ ...base, needs: { $space: kind("length", ["gap"]) } }));
+    // A list nested in an object group is still a need, in the editor as at load (review round 10).
+    right.push(defineConfig({ needs: { $color: kind("color", { brand: kind("color", ["main"]) }) } }));
+    // @ts-expect-error — and is still not an app's token.
+    defineConfig({ tokens: { $color: kind("color", { brand: kind("color", ["main"]) }) } });
     // @ts-expect-error — a list of names is a package's need, never an app's token.
     const listed: Config = { tokens: { $color: kind("color", ["surface"]) } };
     // @ts-expect-error — a need has no value.

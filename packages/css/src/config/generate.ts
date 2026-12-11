@@ -43,7 +43,9 @@ const OUT_DIR = "css-system";
  *
  * `propertiesFor` and `variablesSheetFor` are asked per file and must not pay for a transpile to
  * learn one string — they run inside an editor, on every keystroke's worth of work. The key is a
- * plain literal in a config people write by hand, so reading it is reading it.
+ * plain literal in a config people write by hand, so reading it is reading it. (`variablesSheetFor`
+ * also asks whether a config is a package; that goes through the caller's reader, which transpiles
+ * only when the config's text changed.)
  *
  * A config that computes it falls back to the default here while `writeGenerated`, which has the
  * real config, writes somewhere else — so the two readings are compared and the disagreement is
