@@ -9,8 +9,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { ScaffoldOptions } from "../index";
@@ -388,6 +389,83 @@ describe("the SSR server's paths", () => {
     // Files and the bundle's 404 take the path as asked: `/assets/` is not a page.
     expect(server).toContain("clientFile(raw)");
     expect(server).toContain('raw.startsWith("/assets/")');
+  });
+});
+
+describe("the SSR server's baked pages", () => {
+  /**
+   * A baked page that cannot be read is rendered, not a 500. The step checked `existsSync` and then
+   * called `readFileSync` inside the handler's `try`, so a directory where `index.html` goes, or a file a
+   * rebuild removed between the two calls, threw — and the catch answered 500 with the stack. The
+   * template's own lines are run here, against a real directory.
+   */
+  test("one that cannot be read falls through to the next step", async () => {
+    const server = make("ssr", []).read("server.mjs");
+    const from = server.indexOf("// 1. STATIC");
+    const to = server.indexOf("// 2. ISR");
+    expect(from).toBeGreaterThan(-1);
+    expect(to).toBeGreaterThan(from);
+    const STATIC = mkdtempSync(join(tmpdir(), "ramonda-static-"));
+    try {
+      mkdirSync(join(STATIC, "broken", "index.html"), { recursive: true });
+      mkdirSync(join(STATIC, "good"));
+      writeFileSync(join(STATIC, "good", "index.html"), "<p>baked</p>");
+      const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+      const step = new AsyncFunction(
+        "path",
+        "staticSet",
+        "STATIC",
+        "res",
+        "resolve",
+        "existsSync",
+        "readFileSync",
+        "readFile",
+        "sendHtml",
+        `${server.slice(from, to)}\nreturn "fell through";`,
+      ) as (...args: unknown[]) => Promise<string | undefined>;
+      const answer = () => {
+        const sent: { status?: number; headers: Record<string, string>; body?: string } = { headers: {} };
+        const res = {
+          set statusCode(value: number) {
+            sent.status = value;
+          },
+          setHeader: (name: string, value: string) => {
+            sent.headers[name.toLowerCase()] = value;
+          },
+          end: (body: string) => {
+            sent.body = body;
+          },
+        };
+        const sendHtml = (to: typeof res, html: string, mode: string) => {
+          to.statusCode = 200;
+          to.setHeader("X-Ramonda-Mode", mode);
+          to.end(html);
+        };
+        return { sent, res, sendHtml };
+      };
+      const run = (path: string) => {
+        const { sent, res, sendHtml } = answer();
+        const staticSet = new Set(["/broken", "/good"]);
+        const quiet = console.error;
+        console.error = () => {};
+        return step(path, staticSet, STATIC, res, resolve, existsSync, readFileSync, readFile, sendHtml)
+          .then((result) => ({ result, sent }))
+          .finally(() => {
+            console.error = quiet;
+          });
+      };
+
+      const broken = await run("/broken");
+      expect(broken.result).toBe("fell through");
+      expect(broken.sent.body).toBeUndefined();
+
+      const good = await run("/good");
+      expect(good.result).toBeUndefined();
+      expect(good.sent.body).toBe("<p>baked</p>");
+      expect(good.sent.headers["x-ramonda-mode"]).toBe("static");
+    } finally {
+      rmSync(STATIC, { recursive: true, force: true });
+    }
   });
 });
 

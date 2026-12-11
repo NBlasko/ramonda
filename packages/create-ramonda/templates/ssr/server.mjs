@@ -211,16 +211,17 @@ async function renderProd(req, res) {
   }
 
   try {
-    // 1. STATIC — serve the file the build baked (fall through to a live render if it is missing).
+    // 1. STATIC — serve the file the build baked; fall through to a live render if it is missing or
+    //    cannot be read. One read, not a check and then a read: a rebuild that clears dist/static under
+    //    a running server, or a directory where the file goes, must not answer 500.
     if (staticSet.has(path)) {
       const file = path === "/" ? resolve(STATIC, "index.html") : resolve(STATIC, `.${path}`, "index.html");
-      if (existsSync(file)) {
-        res.statusCode = 200;
-        res.setHeader("Content-Type", "text/html");
-        res.setHeader("X-Ramonda-Mode", "static");
-        res.end(readFileSync(file, "utf8"));
-        return;
-      }
+      const html = await readFile(file, "utf8").catch((error) => {
+        // Missing is ordinary; anything else — permissions, a directory — is a deploy fault worth seeing.
+        if (error.code !== "ENOENT") console.error(`static ${file} unreadable (${error.code}); rendering instead`);
+        return undefined;
+      });
+      if (html !== undefined) return sendHtml(res, html, "static");
     }
 
     // 2. ISR — serve the cached copy, refreshing it behind the visitor once it is older than

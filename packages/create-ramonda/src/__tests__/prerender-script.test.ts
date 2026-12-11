@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,8 +55,9 @@ function arrange(paths: string[]): void {
   );
 }
 
-function prerender(): void {
-  const run = spawnSync(process.execPath, [join(project, "scripts", "prerender.mjs")], {
+function prerender(preload?: string): void {
+  const flags = preload === undefined ? [] : ["--import", preload];
+  const run = spawnSync(process.execPath, [...flags, join(project, "scripts", "prerender.mjs")], {
     cwd: project,
     encoding: "utf8",
   });
@@ -83,5 +84,34 @@ describe("the scaffolded prerender script", () => {
     expect(existsSync(join(project, "dist", "static", "index.html"))).toBe(true);
     expect(existsSync(join(project, "dist", "static", "old-route"))).toBe(false);
     expect(existsSync(join(project, "dist", "static", "sitemap.xml"))).toBe(false);
+  });
+
+  /**
+   * A page is never written where the server reads it. `writeFile` creates or truncates the file before
+   * it writes, so a request landing in between read an empty or cut-off page and served it as `static`
+   * with a 200. Written beside it and renamed over, a reader sees the old page or the whole new one.
+   * Measured by recording every `writeFile` the script makes.
+   */
+  test("writes each page beside its place and renames it in", () => {
+    arrange(["/", "/about"]);
+    const log = join(project, "writes.log");
+    const spy = join(project, "spy.mjs");
+    writeFileSync(
+      spy,
+      [
+        'import { appendFileSync } from "node:fs";',
+        'import fs from "node:fs/promises";',
+        'import { syncBuiltinESMExports } from "node:module";',
+        "const original = fs.writeFile;",
+        `fs.writeFile = (file, ...rest) => { appendFileSync(${JSON.stringify(log)}, String(file) + "\\n"); return original(file, ...rest); };`,
+        "syncBuiltinESMExports();",
+      ].join("\n"),
+    );
+    prerender(spy);
+    const writes = readFileSync(log, "utf8").trim().split("\n");
+    expect(writes.length).toBeGreaterThanOrEqual(2);
+    for (const file of writes) expect(file.endsWith("index.html"), file).toBe(false);
+    expect(readFileSync(join(project, "dist", "static", "about", "index.html"), "utf8")).toBe("<p>/about</p>");
+    expect(readdirSync(join(project, "dist", "static", "about"))).toEqual(["index.html"]);
   });
 });
