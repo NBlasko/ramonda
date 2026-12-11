@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import type ts from "typescript";
 import { generate, namesIn, verifyNames } from "./codegen";
@@ -297,5 +297,7 @@ export function variablesSheetFor(file: string, configOf: (file: string) => Conf
 
 function sheetBeside(config: string): string | undefined {
   const sheet = join(dirname(config), outDirFor(config), "tokens.css");
-  return existsSync(sheet) ? sheet : undefined;
+  // Empty is nothing to import: an older version wrote one for a config with no tokens, with no
+  // header to say whose it was, so it is never removed either (review round 8).
+  return existsSync(sheet) && statSync(sheet).size > 0 ? sheet : undefined;
 }

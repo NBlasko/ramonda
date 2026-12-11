@@ -147,6 +147,18 @@ describe("an app's token", () => {
     );
   });
 
+  /** Keys beside `value` were dropped without a word (review round 8). */
+  test("a long form with other keys beside `value` is refused", () => {
+    expect(() => kind("color", { main: "#fff", value: "#000" })).toThrow("so `main` beside it would be lost");
+  });
+
+  /** An older version wrote an empty sheet for a config with no tokens: nothing to import (round 8). */
+  test("an empty sheet is not imported", () => {
+    write("ramonda.css.ts", `export default { properties: { "<color>": { hardcoded: false } } };\n`);
+    write("css-system/tokens.css", "");
+    expect(variablesSheetFor(join(project, "src", "Card.tsx"), configReader(ts), project)).toBeUndefined();
+  });
+
   /** A group called `value` is the cause, not a missing value: the message names it (review round 4). */
   test("a group called `value` is told why", () => {
     expect(() => kind("color", { value: { main: "#fff" } } as never)).toThrow(
@@ -436,11 +448,14 @@ describe("a block in a package", () => {
 }
 `;
 
-  const checked = (block: string) => {
+  const checked = (block: string, properties = "") => {
     write("src/jsx.d.ts", JSX);
     write(
       "src/ramonda.css.ts",
-      NEEDS.replace(`"@ramonda/css/config"`, JSON.stringify(join(PACKAGE, "dist", "config.js"))),
+      NEEDS.replace(`"@ramonda/css/config"`, JSON.stringify(join(PACKAGE, "dist", "config.js"))).replace(
+        "  needs: {",
+        `  ${properties}\n  needs: {`,
+      ),
     );
     write("src/Card.tsx", `export const Card = () => <div className={@@( ${block} )} />;\n`);
     write(
@@ -468,6 +483,18 @@ describe("a block in a package", () => {
     expect(checked("background: $color.surface; padding: $space.gutter;")).toEqual([]);
   });
 
+  /** A need's value is the app's: a row narrowed to `px` took no need at all (review round 8). */
+  test("a need goes into a property narrowed by units", () => {
+    expect(checked("padding: $space.gutter;", 'properties: { padding: { units: ["px"] } },')).toEqual([]);
+  });
+
+  /** In a package, the advice names the group, and a group that is one token is said as the limit. */
+  test("an unknown token's advice names the group", () => {
+    expect(checked("margin: $size.md;")).toEqual([
+      expect.stringContaining('list it in `needs`: $size: kind("…", ["md"])'),
+    ]);
+  });
+
   test("checks its kind as an app's token is checked", () => {
     const [only, ...rest] = checked("padding: $color.surface;");
     expect(rest).toEqual([]);
@@ -483,7 +510,7 @@ describe("a block in a package", () => {
   test("and a name it does not need is unknown", () => {
     expect(checked("background: $color.brand;")).toEqual([
       // The way out for a package is its own list (review round 7).
-      'unknown-token: `$color.brand` is not a token this project declares. If the app declares it, list it in `needs`: kind("…", ["brand"]).',
+      'unknown-token: `$color.brand` is not a token this project declares. If the app declares it, list it in `needs`: $color: kind("…", ["brand"]).',
     ]);
   });
 });

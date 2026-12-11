@@ -208,10 +208,13 @@ export function unknownVariable(block: Block, config: Config, findings: Finding[
       const meant = nearest(part.path, among);
 
       // A package's way out is its own list: the app declares the token, the package names it (round 7).
+      const [group, ...rest] = part.path.split(".");
       const listIt =
         config.needs === undefined
           ? ""
-          : ` If the app declares it, list it in \`needs\`: kind("…", ["${part.path.split(".").slice(1).join(".") || "name"}"]).`;
+          : rest.length === 0
+            ? ` A need is a name inside a group, so a package cannot read a group that is one token yet.`
+            : ` If the app declares it, list it in \`needs\`: $${group}: kind("…", ["${rest.join(".")}"]).`;
       const message =
         part.path === ""
           ? "a `$` on its own names nothing — write `$group.name` for a token, or `$( … )` for code."

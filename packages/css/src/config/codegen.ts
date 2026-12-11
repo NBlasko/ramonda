@@ -731,7 +731,7 @@ interface Mapped {
   readonly closed: readonly string[];
 }
 
-function propertyMap(rules: PropertyRules | undefined): Mapped {
+function propertyMap(rules: PropertyRules | undefined, isPackage = false): Mapped {
   const rows: string[] = [];
   const removed: string[] = [];
   const closed: string[] = [];
@@ -915,7 +915,9 @@ function propertyMap(rules: PropertyRules | undefined): Mapped {
      * what the browser will use. That is the honest limit, and it is narrow: a token themed into a
      * different range is a different token.
      */
-    const ranged = ruleFor(rules, property).units === undefined ? "" : `, ${value}`;
+    // Not in a package: a need's value is the app's, which the package cannot narrow and the app
+    // proves (DESIGN.md, step 3) — with the range in the slot no need could go in at all (round 8).
+    const ranged = isPackage || ruleFor(rules, property).units === undefined ? "" : `, ${value}`;
 
     /**
      * What a tokens-only property still takes BESIDE its tokens, per primitive.
@@ -1125,7 +1127,7 @@ export function generate(
    * strings. The kind and the fallback ride in the type, where the checking happens, and a reader
    * opening this file still sees both.
    */
-  const { rows, narrowed, removed, uses } = propertyMap(rules);
+  const { rows, narrowed, removed, uses } = propertyMap(rules, isPackage);
   /** `ValueByKind` is named only by a token whose range is `"any"` — see `rangeOf`. */
   const open = named.some((one) => one.range === "any" || one.needed === true);
   /** And `Fixed` only by one declared BARE, which is the mark that it never changes. */

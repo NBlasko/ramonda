@@ -238,6 +238,14 @@ export function kind(of: Kind, group: Group | readonly unknown[]): unknown {
      */
     if (typeof one === "object" && one !== null && !Array.isArray(one) && "value" in one) {
       const { value, range } = one as { value: string | number; range?: readonly (string | number)[] | "any" };
+      // Anything else beside `value` was dropped without a word, and read later as an unknown token (round 8).
+      const beside = Object.keys(one).filter((key) => key !== "value" && key !== "range");
+      if (beside.length > 0) {
+        refuse(
+          `\`${pathOf(trail)}\` holds \`value\`, which makes it ONE token in its long form — { value, range } — ` +
+            `so ${beside.map((key) => `\`${key}\``).join(", ")} beside it would be lost. Give the group's token another name than \`value\`.`,
+        );
+      }
       if (isTokenDeclaration(value)) {
         refuse(
           `\`${pathOf([...trail, "value"])}\` is a token made by \`kind\`, and the long form's \`value\` is a string ` +

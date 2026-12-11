@@ -24,6 +24,13 @@ import type { Config } from "./config";
  * misspelled key, a unit that is not a string and a fallback that is not the kind's are all reported
  * on the line they were written.
  */
-export function defineConfig(config: Config): Config {
+export function defineConfig(config: Config & OneOrTheOther): Config {
   return config;
 }
+
+/**
+ * An app's `tokens` or a package's `needs`, never both — on the line it was written, as the loader
+ * refuses it at build time (review round 8). Here and not on `Config`, which the checker and the
+ * plugins read whole.
+ */
+type OneOrTheOther = { readonly needs?: never } | { readonly tokens?: never };

@@ -147,9 +147,11 @@ function dimensionNotAllowed(
           length: text.length,
           message:
             `\`${text}\` is ${NARROW[found]?.said ?? "a value"} written out, and this project takes ` +
-            `them only from its own tokens.` +
-            `\n\n        A custom property set here is still a value this project ships. Declare it in ` +
-            `\n        \`ramonda.css.ts\` and write \`$group.name\`.`,
+            `them only from its ${isPackage ? "app's" : "own"} tokens.` +
+            `\n\n        A custom property set here is still a value this project ships. ` +
+            (isPackage
+              ? 'List the app\'s token in `needs` —\n        kind("…", ["name"]) — and write `$group.name`.'
+              : "Declare it in \n        `ramonda.css.ts` and write `$group.name`."),
         });
         break;
       }
