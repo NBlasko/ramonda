@@ -78,7 +78,7 @@ export function literalNotAllowed(
         length: found[0].length,
         message:
           `\`${found[0].trim()}\` is a colour written out, and this project takes colours only from its ` +
-          `own tokens.${wayOut(found[0].trim(), "color", tokens, isPackage)} ` +
+          `${isPackage ? "app's" : "own"} tokens.${wayOut(found[0].trim(), "color", tokens, isPackage)} ` +
           `\`${JSON.stringify(property)}: { hardcoded: true }\` beside \`"<color>"\`.`,
       });
       break;
@@ -189,7 +189,7 @@ function dimensionNotAllowed(
         length: text.length,
         message:
           `\`${text}\` is ${NARROW[kind]?.said ?? NARROW[primitive]?.said ?? "a value"} written out, and this ` +
-          `project takes them only from its own tokens.${wayOut(text, kind, tokens, isPackage)} ` +
+          `project takes them only from its ${isPackage ? "app's" : "own"} tokens.${wayOut(text, kind, tokens, isPackage)} ` +
           `\`${JSON.stringify(property)}: { hardcoded: true }\`.`,
       });
       break;

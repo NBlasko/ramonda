@@ -487,7 +487,8 @@ describe("codegen", () => {
       const { output, status } = runIn(root, "--check");
 
       expect(status).toBe(1);
-      expect(output).toContain("tokens.css");
+      // Said as a removal, so the reader does not look for a content difference (review round 5).
+      expect(output).toMatch(/tokens\.css — would be removed/);
       expect(existsSync(join(root, "css-system", "tokens.css"))).toBe(true);
     });
 

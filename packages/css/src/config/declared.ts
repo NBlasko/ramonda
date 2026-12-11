@@ -238,6 +238,12 @@ export function kind(of: Kind, group: Group | readonly unknown[]): unknown {
      */
     if (typeof one === "object" && one !== null && !Array.isArray(one) && "value" in one) {
       const { value, range } = one as { value: string | number; range?: readonly (string | number)[] | "any" };
+      if (isTokenDeclaration(value)) {
+        refuse(
+          `\`${pathOf([...trail, "value"])}\` is a token made by \`kind\`, and the long form's \`value\` is a string ` +
+            'or a number: { value: "#fff", range: [ … ] }.',
+        );
+      }
       if (typeof value === "object" && value !== null) {
         refuse(
           `\`${pathOf([...trail, "value"])}\` is a group, and a key called \`value\` makes the object holding it ONE ` +

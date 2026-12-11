@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { checkProject } from "../adapters/check";
 import { readConfig } from "../config/config";
 import { isTokenDeclaration, kind } from "../config/declared";
-import { writeGenerated } from "../config/generate";
+import { unknownMessage } from "../compiler/declaredSet";
+import { generate } from "../config/codegen";
+import { variablesSheetFor, writeGenerated } from "../config/generate";
 
 /**
  * A package's `ramonda.css.ts` says what it NEEDS: a token's name and kind, and never its value.
@@ -126,6 +128,13 @@ describe("an app's token", () => {
   test("without a value is refused, and the stylesheet is never dropped for it", () => {
     expect(() => kind("color", { brand: { value: undefined as never, range: "any" }, surface: "#fff" })).toThrow(
       "`brand` has no value",
+    );
+  });
+
+  /** A token as the long form's value is not a group: said as what it is (review round 5). */
+  test("a token as a long form's value is told why", () => {
+    expect(() => kind("color", { a: { value: kind("color", { value: "#fff" } as never) } } as never)).toThrow(
+      "`a.value` is a token made by `kind`",
     );
   });
 
@@ -258,6 +267,44 @@ describe("codegen for a package", () => {
     expect(writeGenerated(project, ts, { write: false }).files.filter((one) => one.changed)).toEqual([
       { path: join(project, "css-system", "variables.css"), changed: true, removed: true },
     ]);
+  });
+
+  /**
+   * A package that moved to `needs` without running codegen there still has its old sheet, and the
+   * app's build imported it beside every one of its blocks (review round 5). Asked of the config.
+   */
+  test("a package's leftover sheet is never imported by a build", () => {
+    write(
+      "ramonda.css.ts",
+      `import { kind } from "@ramonda/css/config";\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+    );
+    writeGenerated(project, ts);
+    const block = join(project, "src", "Card.tsx");
+    expect(variablesSheetFor(block, ts)).toBe(join(project, "css-system", "tokens.css"));
+
+    write("ramonda.css.ts", NEEDS);
+    expect(variablesSheetFor(block, ts)).toBeUndefined();
+  });
+
+  /** A sheet with nothing to set was imported beside every block, and never cleaned up (round 5). */
+  test("a config with rules and no tokens writes no stylesheet", () => {
+    write("ramonda.css.ts", `export default { properties: { "<color>": { hardcoded: false } } };\n`);
+    expect(writeGenerated(project, ts).files.map((one) => one.path)).toEqual([join(project, "css-system", "index.ts")]);
+    expect(existsSync(join(project, "css-system", "tokens.css"))).toBe(false);
+  });
+
+  /** Package or not is the config's answer, passed in — not guessed from the leaves (round 5). */
+  test("generate keeps an app's tokens unless it is told it is a package", () => {
+    const mixed = { $c: kind("color", ["a"]), $s: kind("length", { b: "1px" }) };
+    expect(generate(mixed).css).toContain("--s-b: 1px");
+    expect(generate(mixed, undefined, undefined, true).css).toBe("");
+  });
+
+  /** A need has no value, so a package is not told to put a design value in it (review round 5). */
+  test("an unknown custom property in a package is told to name the app's token", () => {
+    const said = unknownMessage("--brand", { needs: {} });
+    expect(said).toContain("Name the app's token in `needs`");
+    expect(said).not.toContain("design value");
   });
 
   /** Two needs that spell one custom property are refused, as two app tokens are (review round 2). */

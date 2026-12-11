@@ -50,6 +50,8 @@ describe("a colour written out, where the project said variables only", () => {
   test("in a package that needs nothing yet, the same", () => {
     const [only] = messagesWith("  border-left: 4px solid red;", { ...ONLY, needs: {} });
     expect(only).toContain("List the app's token in `needs`");
+    // Not "its own tokens": a package has none (review round 5).
+    expect(only).toContain("takes colours only from its app's tokens");
   });
 
   test("`currentcolor` and `var()` go in, because neither is a colour somebody wrote out", () => {

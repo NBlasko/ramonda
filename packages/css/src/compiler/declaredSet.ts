@@ -82,9 +82,12 @@ export function localNames(sets: Iterable<string>, reads: Iterable<string>): Rea
 
 /** What `unknown-custom-property` says, the same in a block and in a `style` attribute. */
 export function unknownMessage(name: string, config?: Config, how: "set" | "read" = "read"): string {
-  const where = config?.needs === undefined ? "`tokens`" : '`needs`, as `kind("…", ["name"])`';
+  const design =
+    config?.needs === undefined
+      ? "Put a design value in `tokens`"
+      : 'Name the app\'s token in `needs`, as `kind("…", ["name"])`';
   const elsewhere =
-    `Put a design value in ${where}, a value from code in \`@@property( … )\`, or a name an outside ` +
+    `${design}, a value from code in \`@@property( … )\`, or a name an outside ` +
     "stylesheet sets in `externalCustomProperties`.";
   if (config?.unknownCustomProperties === "same-block") {
     return how === "read"

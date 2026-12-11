@@ -1081,7 +1081,12 @@ const PASSED_THROUGH = [
  */
 const IMPORTED = `import type { CssProperties as Base, ${PASSED_THROUGH.join(", ")} } from "@ramonda/css/properties";`;
 
-export function generate(declarations: Declarations, rules?: PropertyRules, path?: string): Generated {
+export function generate(
+  declarations: Declarations,
+  rules?: PropertyRules,
+  path?: string,
+  isPackage = false,
+): Generated {
   const named = namesIn(declarations);
   verifyNames(named, path);
 
@@ -1106,9 +1111,9 @@ export function generate(declarations: Declarations, rules?: PropertyRules, path
    * A package's needs write no stylesheet: the app that uses the package sets every one of them, and
    * a `:root` here would fight the app's over import order (DESIGN.md, "A block in a package").
    */
-  const needs = named.some((one) => one.needed === true);
+  // Asked of the config, by the caller — the one answer `writeGenerated` and the checker use too.
   const css =
-    named.length === 0 || needs
+    named.length === 0 || isPackage
       ? ""
       : `${HEADER}\n\n:root {\n${root}\n}\n${registrations === "" ? "" : `\n${registrations}\n`}`;
 

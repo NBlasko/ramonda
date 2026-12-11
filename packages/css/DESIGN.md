@@ -5716,7 +5716,8 @@ the parse error it gives today.
 
 1. `needs` in the config: the type, the refusal of `tokens` + `needs`, types-only codegen.
 2. The app's type check compiles imported workspace files with their own config (row three).
-3. The proof (rule 2) in `ramonda-css`, the Vite plugin and the esbuild plugin.
+3. The proof (rule 2) in `ramonda-css`, the Vite plugin and the esbuild plugin — and a need's `range`
+   (the recommendation below): until it is built, a package reads every need and sets none from code.
 4. Package mode in the build plugins: no `:root`, the CSS import kept, the needs file written.
 5. The app reads a dependency's needs file; source under `node_modules` gets the "build it" message.
 6. A docs page, "A style block in a package", linked from `modules.md` and `routing/modules.md`.

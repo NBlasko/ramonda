@@ -510,7 +510,7 @@ function runCodegen(only: boolean): never {
 
     console.error(
       `\n${TAG} ${changed.length} generated file(s) no longer match ${where(result.config)}:\n\n` +
-        `${changed.map((one) => `  - ${where(one.path)}`).join("\n")}\n\n` +
+        `${changed.map((one) => `  - ${where(one.path)}${one.removed === true ? " — would be removed" : ""}`).join("\n")}\n\n` +
         "        Run `ramonda-css codegen` here and commit the result. Nothing was written.\n",
     );
     process.exit(1);

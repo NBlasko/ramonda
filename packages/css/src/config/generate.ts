@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type ts from "typescript";
 import { generate, namesIn, verifyNames } from "./codegen";
-import { ConfigError, findConfig, readConfig } from "./config";
+import { ConfigError, declaredGroups, findConfig, readConfig } from "./config";
 
 /**
  * Codegen, actually run — the step that turns everything else about `$` into something a project
@@ -91,7 +91,7 @@ export interface Written {
   readonly path: string;
   /** `false` when the content was already exactly this. See {@link writeGenerated}. */
   readonly changed: boolean;
-  /** A file an earlier run wrote that this one removes — a package's old stylesheet. */
+  /** A file an earlier run wrote that this one removes — see {@link writeGenerated}. */
   readonly removed?: true;
 }
 
@@ -148,8 +148,10 @@ function put(path: string, text: string, write: boolean): Written {
  * `from` is a directory or a file inside the project — the same thing {@link findConfig} takes, so a
  * plugin can hand it the file it is compiling and get that file's own config in a monorepo.
  *
- * Writes nothing at all when there is no config, or when the config declares no variables: two empty
- * files would be noise a reader has to dismiss, and the result says which case it was.
+ * Writes nothing when there is no config, and no stylesheet when there is nothing to set — a package's
+ * needs, or a config with no tokens — nor a module when there is nothing to type. A file an earlier run
+ * wrote and this one would not is REMOVED, and listed with `removed`: `tokens.css`, `index.ts`, and
+ * `variables.css` from before tokens were called tokens.
  */
 export function writeGenerated(
   from: string,
@@ -161,7 +163,7 @@ export function writeGenerated(
   if (path === undefined) return { config: undefined, declared: 0, files: [] };
 
   const config = readConfig(path, typescript);
-  const declarations = config.tokens ?? config.needs ?? {};
+  const declarations = declaredGroups(config) ?? {};
   const rules = config.properties;
   const folder = config.outDir ?? OUT_DIR;
   const out = join(dirname(path), folder);
@@ -179,7 +181,9 @@ export function writeGenerated(
 
   /** A package's needs are types only — see `generate` — and a config with nothing in it writes neither. */
   const writesModule = named.length > 0 || rules !== undefined;
-  const writesSheet = writesModule && !needs;
+  // A sheet only when it has something to set: an empty one was imported beside every block, and — with
+  // no header to say whose it was — never cleaned up (review round 5).
+  const writesSheet = named.length > 0 && !needs;
 
   /**
    * A file an earlier run wrote and this one does not is stale, and goes.
@@ -205,7 +209,7 @@ export function writeGenerated(
 
   if (!writesModule) return { config: path, declared: 0, files: removeStale() };
 
-  const { css, module } = generate(declarations, rules, path);
+  const { css, module } = generate(declarations, rules, path, needs);
   agreeOnTheFolder(path, folder);
   if (write) mkdirSync(out, { recursive: true });
   const written = [
@@ -267,11 +271,28 @@ export function forgetGenerated(): void {
  *
  * The same walk `propertiesFor` does, and for the same reason: a monorepo has a config per package
  * and a file belongs to the nearest one.
+ *
+ * Nothing for a PACKAGE, asked of its config rather than of the folder: a package that moved to
+ * `needs` without running codegen there still had its old `tokens.css`, and the app's build imported
+ * it beside every one of the package's blocks — the `:root` fight `needs` exists to end (review
+ * round 5). The package's own `--check` reports the file; the app does not load it meanwhile.
  */
-export function variablesSheetFor(file: string): string | undefined {
+export function variablesSheetFor(file: string, typescript: typeof ts): string | undefined {
   const config = findConfig(dirname(file));
   if (config === undefined) return undefined;
+  if (isAPackage(config, typescript)) return undefined;
 
   const sheet = join(dirname(config), outDirFor(config), "tokens.css");
   return existsSync(sheet) ? sheet : undefined;
+}
+
+/** Whether a config declares `needs`, read once per version of the file: asked per compiled file. */
+const packages = new Map<string, { readonly at: number; readonly needs: boolean }>();
+function isAPackage(config: string, typescript: typeof ts): boolean {
+  const at = statSync(config).mtimeMs;
+  const known = packages.get(config);
+  if (known?.at === at) return known.needs;
+  const needs = readConfig(config, typescript).needs !== undefined;
+  packages.set(config, { at, needs });
+  return needs;
 }

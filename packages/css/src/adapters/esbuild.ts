@@ -250,7 +250,7 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         if (args.path.includes("node_modules")) return undefined;
         const config = configFor(args.path);
         if (config === undefined || config.rules?.["token-set-against-its-declaration"] === "off") return undefined;
-        if (variablesSheetFor(args.path) === resolve(args.path)) return undefined;
+        if (variablesSheetFor(args.path, ts) === resolve(args.path)) return undefined;
         const code = readFileSync(args.path, "utf8");
         const [first] = settingsAgainst(code, config);
         if (first === undefined) return undefined;
@@ -319,7 +319,7 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
          * resolves to its registered initial value only, and the page has the right classes and none
          * of the theme. Imported for the project rather than left to it, and deduplicated by path.
          */
-        const declared = variablesSheetFor(args.path);
+        const declared = variablesSheetFor(args.path, ts);
         const contents =
           own === ""
             ? result.code
