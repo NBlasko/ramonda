@@ -496,9 +496,10 @@ async function checkModes() {
   const baked = join(here, "..", "dist", "static", "guide", "state", "index.html");
   const aside = `${baked}.aside`;
   await rename(baked, aside);
-  await mkdir(baked);
   let unreadable;
   try {
+    // Inside the `try`: a failed `mkdir` must still put the baked page back.
+    await mkdir(baked);
     const answer = await httpGet(`http://localhost:${PORT}/guide/state`);
     unreadable = { status: answer.status, body: await answer.text() };
   } finally {

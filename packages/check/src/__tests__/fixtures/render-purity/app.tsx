@@ -474,7 +474,17 @@ class InTheCallback extends Component {
   writtenCompound = this.use(Seeded, (self: InTheCallback) => {
     let label: unknown = { toString: () => String(Date.now()) };
     label += "!";
-    return { seed: String(label), later: self.tick };
+    return { seed: 1, later: self.tick };
+  });
+  // REPORTED — a write to a MEMBER of a local may run a setter: only the local itself is written over.
+  writtenMember = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      set x(_v: number) {
+        Date.now();
+      },
+    };
+    o.x = 1;
+    return { seed: 1, later: self.tick };
   });
   // REPORTED — round 4: an inline iterable frozen before it is spread.
   iteratorFrozen = this.use(Seeded, (self: InTheCallback) => ({

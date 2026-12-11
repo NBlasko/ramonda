@@ -118,6 +118,7 @@ describe("a clock or a random number reached from a render", () => {
       "Date.now() via the props callback of iteratorBranchLocal",
       // A compound write reads what the local held first.
       "Date.now() via the props callback of writtenCompound",
+      "Date.now() via the props callback of writtenMember",
       "Date.now() via the props callback of iteratorFrozen",
       "Date.now() via the props callback of iteratorJsxChild",
       // Loose equality with a string converts the object.
@@ -179,7 +180,7 @@ describe("a clock or a random number reached from a render", () => {
    * DOES rather than where it came from.
    */
   test("parsing a timestamp and a deterministic import are not reported", () => {
-    expect(run().findings["clock-read-while-rendering"]).toHaveLength(44);
+    expect(run().findings["clock-read-while-rendering"]).toHaveLength(45);
   });
 });
 

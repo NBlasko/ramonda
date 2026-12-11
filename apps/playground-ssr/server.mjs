@@ -253,10 +253,7 @@ const server = createServer(async (req, res) => {
       // under a running server, falls through to ISR or a render instead of answering 404.
       const html = await readFile(file, "utf8").catch(() => undefined);
       if (html !== undefined) {
-        res.statusCode = 200;
-        res.setHeader("Content-Type", "text/html");
-        res.setHeader("X-Ramonda-Mode", "static");
-        res.end(html);
+        sendHtml(res, html, "static");
         console.log(`${req.method} ${url} → static`);
         return;
       }
