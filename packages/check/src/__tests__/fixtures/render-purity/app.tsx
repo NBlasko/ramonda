@@ -404,6 +404,19 @@ class InTheCallback extends Component {
     };
     return { seed: [...o], later: self.tick };
   });
+  // NOT reported — round 6: an array that may be missing, a `let` array, and an object only tested by
+  // `&&` before an array is spread.
+  arrayMaybe = this.use(Seeded, (self: InTheCallback) => {
+    const fns = self.tick > 0 ? [() => Date.now()] : undefined;
+    let more = [() => Date.now()];
+    const o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    const list: (() => number)[] = [];
+    return { seed: 1, at: [...(fns ?? []), ...more, ...(o && list)], later: self.tick };
+  });
   // REPORTED — round 4: an inline iterable frozen before it is spread.
   iteratorFrozen = this.use(Seeded, (self: InTheCallback) => ({
     seed: [

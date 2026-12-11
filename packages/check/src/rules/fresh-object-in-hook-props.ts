@@ -661,7 +661,7 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
         : ts.isJsxExpression(spread) && spread.dotDotDotToken !== undefined
           ? spread.expression
           : undefined;
-      if (spreads !== undefined && !spreadsAnArray(armOn(spreads, path, resolve), resolve)) return codeRuns(spread);
+      if (spreads !== undefined && spreadsAnObject(armOn(spreads, path, resolve), resolve)) return codeRuns(spread);
     }
     if (
       ((ts.isCallExpression(around) || ts.isNewExpression(around)) &&
@@ -1249,7 +1249,10 @@ function armOn(value: ts.Expression, path: ReadonlySet<ts.Node>, resolve: RuleCo
       at = at.expression;
     } else if (ts.isConditionalExpression(at) && (path.has(at.whenTrue) || path.has(at.whenFalse))) {
       at = path.has(at.whenTrue) ? at.whenTrue : at.whenFalse;
-    } else if (ts.isBinaryExpression(at) && (path.has(at.left) || path.has(at.right))) {
+    } else if (
+      ts.isBinaryExpression(at) &&
+      (path.has(at.right) || (path.has(at.left) && at.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken))
+    ) {
       at = path.has(at.left) ? at.left : at.right;
     } else if (ts.isCallExpression(at) && path.has(at.arguments[0]) && isFreeze(at, resolve)) {
       at = at.arguments[0];
@@ -1258,44 +1261,63 @@ function armOn(value: ts.Expression, path: ReadonlySet<ts.Node>, resolve: RuleCo
 }
 
 /**
- * Whether a spread's value is PROVABLY an array, by what it is written as: an array literal, past any
- * cast, or a `const` whose initializers lead to one. Anything else may carry an iterator the app wrote,
- * so a spread of it runs. Never the type: a cast, here or on a local it passes through or on the object
- * a member is read from, made an iterable read as an array (rounds 1–3 of
- * fix/spread-runs-and-playground-slash). A `let` may be given another value later, so it is not proof.
- * A known boundary: a `const` array given its own iterator afterwards, `a[Symbol.iterator] = …`.
+ * Whether a spread's value is PROVABLY an object written in the callback, by what it is written as: an
+ * object literal, past any cast or `Object.freeze`, in either arm of a branch, `??` or `||` (one path
+ * is enough for a fault), the right of `&&` (its left reaches the spread only when falsy), or behind a
+ * local whose initializer leads to one. Only that may carry an iterator the app wrote here; a spread of
+ * it runs that iterator.
+ *
+ * Anything else is read as main always read it: handed over. The other way round — "runs unless
+ * provably an array" — reported correct code in every review round (`fns ?? []`, a `let` array, a
+ * branch with `undefined`), and the type was no help: a cast changes it (rounds 1–6 of
+ * fix/spread-runs-and-playground-slash). Known boundary: an iterable written outside the callback.
  */
-function spreadsAnArray(value: ts.Expression, resolve: RuleContext["resolve"], depth = 0): boolean {
+function spreadsAnObject(value: ts.Expression, resolve: RuleContext["resolve"], depth = 0): boolean {
   const written = unwrap(value);
-  if (ts.isArrayLiteralExpression(written)) return true;
+  if (ts.isObjectLiteralExpression(written)) return true;
   if (depth >= 20) return false;
-  // Each arm an array: `[...(c ? [fn] : [])]`, `a ?? []`, and a frozen one (round 4).
   if (ts.isConditionalExpression(written)) {
     return (
-      spreadsAnArray(written.whenTrue, resolve, depth + 1) && spreadsAnArray(written.whenFalse, resolve, depth + 1)
+      spreadsAnObject(written.whenTrue, resolve, depth + 1) || spreadsAnObject(written.whenFalse, resolve, depth + 1)
     );
   }
-  if (
-    ts.isBinaryExpression(written) &&
-    [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(
-      written.operatorToken.kind,
-    )
-  ) {
-    return spreadsAnArray(written.left, resolve, depth + 1) && spreadsAnArray(written.right, resolve, depth + 1);
+  if (ts.isBinaryExpression(written)) {
+    const op = written.operatorToken.kind;
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) return spreadsAnObject(written.right, resolve, depth + 1);
+    if (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken) {
+      return spreadsAnObject(written.left, resolve, depth + 1) || spreadsAnObject(written.right, resolve, depth + 1);
+    }
+    return false;
   }
   if (ts.isCallExpression(written) && written.arguments.length > 0 && isFreeze(written, resolve)) {
-    return spreadsAnArray(written.arguments[0], resolve, depth + 1);
+    return spreadsAnObject(written.arguments[0], resolve, depth + 1);
   }
-  if (!ts.isIdentifier(written)) return false;
+  // A member of an object written here, `o.items`: what that member is written as (a missed one is
+  // only silence, never a false report).
+  if (ts.isPropertyAccessExpression(written)) {
+    const owner = objectWritten(written.expression, resolve, depth + 1);
+    const member = owner?.properties.find(
+      (one): one is ts.PropertyAssignment =>
+        ts.isPropertyAssignment(one) && ts.isIdentifier(one.name) && one.name.text === written.name.text,
+    );
+    return member !== undefined && spreadsAnObject(member.initializer, resolve, depth + 1);
+  }
+  return objectWritten(written, resolve, depth) !== undefined;
+}
+
+/** The object literal a name leads to, past casts and through the initializers of locals. */
+function objectWritten(
+  value: ts.Expression,
+  resolve: RuleContext["resolve"],
+  depth: number,
+): ts.ObjectLiteralExpression | undefined {
+  const written = unwrap(value);
+  if (ts.isObjectLiteralExpression(written)) return written;
+  if (!ts.isIdentifier(written) || depth >= 20) return undefined;
   const declared = resolve(written)?.declarations?.[0];
-  return (
-    declared !== undefined &&
-    ts.isVariableDeclaration(declared) &&
-    ts.isVariableDeclarationList(declared.parent) &&
-    (declared.parent.flags & ts.NodeFlags.Const) !== 0 &&
-    declared.initializer !== undefined &&
-    spreadsAnArray(declared.initializer, resolve, depth + 1)
-  );
+  return declared !== undefined && ts.isVariableDeclaration(declared) && declared.initializer !== undefined
+    ? objectWritten(declared.initializer, resolve, depth + 1)
+    : undefined;
 }
 
 /**

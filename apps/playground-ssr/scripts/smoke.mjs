@@ -494,6 +494,8 @@ async function checkModes() {
   // The page template is not an asset: `/index.html` is never the shell with its holes still in it.
   const shell = await (await httpGet(`http://localhost:${PORT}/index.html`)).text();
   if (shell.includes("<!--ssr-->")) fail("/index.html served the unfilled page template");
+  const shellCased = await (await httpGet(`http://localhost:${PORT}/Index.html`)).text();
+  if (shellCased.includes("<!--ssr-->")) fail("/Index.html served the unfilled page template");
   // An asset's name is decoded: `%20` is the space in the file's name, not a page rendered instead.
   const spaced = join(here, "..", "dist", "client", "assets", "with space.txt");
   await writeFile(spaced, "spaced");

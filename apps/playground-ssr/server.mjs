@@ -57,9 +57,10 @@ const origin = `http://localhost:${PORT}`;
  * opens, so a failure is a plain 404 and not a "static" page with no body; and the file is closed when
  * the client goes away, not left open until it is collected.
  */
-function streamTo(res, file, headers) {
+function streamTo(res, file, headers, onServed = () => {}) {
   const source = createReadStream(file);
   source.once("open", () => {
+    onServed();
     res.statusCode = 200;
     for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
     source.pipe(res);
@@ -228,7 +229,8 @@ const server = createServer(async (req, res) => {
   if (
     raw !== "/" &&
     asset !== undefined &&
-    asset !== resolve(CLIENT, "index.html") &&
+    // By its name in any case: the file system on a Mac does not tell `Index.html` from it.
+    asset.toLowerCase() !== resolve(CLIENT, "index.html").toLowerCase() &&
     asset.startsWith(CLIENT + sep) &&
     isFile(asset)
   ) {
@@ -249,8 +251,10 @@ const server = createServer(async (req, res) => {
     if (staticSet.has(path)) {
       const file = path === "/" ? resolve(STATIC, "index.html") : resolve(STATIC, `.${path}`, "index.html");
       if (existsSync(file)) {
-        streamTo(res, file, { "Content-Type": "text/html", "X-Ramonda-Mode": "static" });
-        console.log(`${req.method} ${url} → static`);
+        // Logged once the file opens: a failed one answers 404, and is not "static".
+        streamTo(res, file, { "Content-Type": "text/html", "X-Ramonda-Mode": "static" }, () =>
+          console.log(`${req.method} ${url} → static`),
+        );
         return;
       }
     }
