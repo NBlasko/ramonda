@@ -45,13 +45,18 @@ function noteKey(seen: KeysSeen, rows: RowScope[], key: unknown, item: unknown, 
   const asString = String(key);
   const already = seen.keys.size;
   seen.keys.add(asString);
-  if (seen.keys.size === already && (seen.last ??= lastItems(rows)).get(asString) !== item) {
+  if (seen.keys.size === already && !sameItem((seen.last ??= lastItems(rows)).get(asString), item)) {
     diagnose("RMD002", `${owner}:${asString}`, `Two rows rendered by ${owner} carry the key "${asString}".`, {
       owner,
       key: asString,
     });
   }
   seen.last?.set(asString, item);
+}
+
+/** One item, as the engine's maps of items tell them apart: `NaN` shown twice is one value. */
+function sameItem(a: unknown, b: unknown): boolean {
+  return a === b || (a !== a && b !== b);
 }
 
 /** The item each key was last written by among `rows`. */
@@ -656,12 +661,10 @@ export class ListEngine<T> {
             if (!same) this.claimScope(nextScopes, scopeKey, existing);
             continue;
           }
-          out.push(existing.vnode);
-          // Clean only when nothing inside it changed either: a row whose own callback read nothing new
-          // can still hold a list that did, and claiming it unopened leaves that list as it was.
-          clean.push(!existing.dirtyBelow);
-          existing.dirtyBelow = false;
+          // Its key is noted before the row is placed: a collector that throws on RMD002 makes this the row that
+          // threw, as a built one is, and the rows placed so far stay in step.
           if (__DEV__ && !same) {
+            this.lastScope = existing;
             noteKey(
               (seen ??= { keys: new Set(), last: undefined }),
               rowScopes,
@@ -670,6 +673,11 @@ export class ListEngine<T> {
               host.name,
             );
           }
+          out.push(existing.vnode);
+          // Clean only when nothing inside it changed either: a row whose own callback read nothing new
+          // can still hold a list that did, and claiming it unopened leaves that list as it was.
+          clean.push(!existing.dirtyBelow);
+          existing.dirtyBelow = false;
           rowScopes.push(existing as RowScope);
           nextByIndex[i] = existing;
           if (!same) this.claimScope(nextScopes, scopeKey, existing);
@@ -753,8 +761,13 @@ export class ListEngine<T> {
     }
     // A rebuilt row of the same array wrote a key it did not have: every row's key, once, against the rest.
     if (__DEV__ && keysMoved) {
-      const all: KeysSeen = { keys: new Set(), last: new Map() };
-      for (const row of rowScopes) noteKey(all, rowScopes, row.vnode.attributes.key, row.item, host.name);
+      try {
+        const all: KeysSeen = { keys: new Set(), last: new Map() };
+        for (const row of rowScopes) noteKey(all, rowScopes, row.vnode.attributes.key, row.item, host.name);
+      } catch (error) {
+        // A collector that throws: an error of the pass, thrown once the list holds it.
+        errors = raised(errors, error);
+      }
     }
     // The last row built and the last that threw: held past the pass, they would keep their items alive.
     this.lastScope = undefined;

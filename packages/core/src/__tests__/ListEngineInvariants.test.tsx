@@ -2647,3 +2647,50 @@ describe("a row only reopened in a pass that threw", () => {
     }
   });
 });
+
+describe("a pass whose duplicate-key diagnostic throws for a kept row or a moved key", () => {
+  const throwing = (run: () => void) => {
+    const collector = globalThis.__RAMONDA_DIAGNOSTICS__;
+    globalThis.__RAMONDA_DIAGNOSTICS__ = (record) => {
+      if (record.code === "RMD002") throw new Error("collector");
+    };
+    try {
+      run();
+    } finally {
+      globalThis.__RAMONDA_DIAGNOSTICS__ = collector;
+    }
+  };
+
+  test("a kept row's report throws once the list holds the pass, every row in it", () => {
+    const host = { reBuild() {}, name: "KeptThrows" };
+    const builder = (item: Item): JSX.Element => <li key={item.id}>{item.title}</li>;
+    const engine = new ListEngine<Item>();
+    const first = { id: 1, title: "a" };
+    // The key is reported once per owner: the first pass holds no collision, so the report is the kept row's.
+    engine.build({ each: [first], builder }, host, undefined);
+    const fetched = [{ id: 1, title: "b" }, first, { id: 2, title: "c" }];
+    throwing(() => expect(() => engine.build({ each: fetched, builder }, host, undefined)).toThrow("collector"));
+    const held = ((engine as unknown as Engine).byIndex as (Row | undefined)[]).map((row) => row?.item);
+    expect(held).toEqual(fetched);
+  });
+
+  test("a key moved on the same array throws once the list holds the pass, and the next pass draws it", () => {
+    const host = { reBuild() {}, name: "MovedThrows" };
+    const shift = new State(0);
+    const builder = (item: Item): JSX.Element => (
+      <li key={item.id === 2 ? item.id - shift.get() : item.id}>{item.title}</li>
+    );
+    const engine = new ListEngine<Item>();
+    const each = [
+      { id: 1, title: "a" },
+      { id: 2, title: "b" },
+    ];
+    const shown = engine.build({ each, builder }, host, undefined);
+    shift.set(1);
+    throwing(() => expect(() => engine.build({ each, builder }, host, undefined)).toThrow("collector"));
+    // Not the shortcut for a list with nothing to draw: the moved row is drawn once the collector is quiet.
+    const next = engine.build({ each, builder }, host, undefined) as unknown as Node;
+    expect(next).not.toBe(shown);
+    expect((next.vnodes as { attributes: { key: unknown } }[]).map((vnode) => vnode.attributes.key)).toEqual([1, 1]);
+  });
+});

@@ -216,6 +216,9 @@ describe("a list of primitives", () => {
     await app.settle();
     app.instance.items = [1, null, "x"];
     await app.settle();
+    // `NaN` is not `===` itself, and is still one value, as the list's own maps tell items apart.
+    app.instance.items = [Number.NaN, Number.NaN];
+    await app.settle();
 
     expect(codes).toEqual([]);
 

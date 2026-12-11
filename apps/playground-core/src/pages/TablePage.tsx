@@ -42,7 +42,7 @@ export class TableRow extends Component<{ item: RowData }> {
 }
 
 export class TablePage extends Component {
-  // Two seeded rows; identity is the RowData object itself.
+  // Two seeded rows, each keyed by its label.
   @state rows: RowData[] = [makeRow("A"), makeRow("B")];
 
   addRow() {
@@ -63,9 +63,9 @@ export class TablePage extends Component {
       <div className="page">
         <h2>Two lists → a table</h2>
         <p className="muted">
-          Outer <code>list()</code> over rows, each row's inner one over its cells. No <code>key</code> anywhere —
-          identity is the row/cell object itself. Reorder or prepend and every row keeps its own DOM node; open devtools
-          COMPONENTS to watch.
+          Outer <code>list()</code> over rows, each row's inner one over its cells. A row's <code>key</code> is its
+          label, a cell's its value. Reorder or prepend and every row keeps its own DOM node; open devtools COMPONENTS
+          to watch.
         </p>
         <div className="row">
           <button onclick={this.addRow}>append row</button>
