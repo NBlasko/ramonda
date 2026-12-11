@@ -5629,6 +5629,113 @@ it. Whatever separates the two, it is not that.
 them, and this one hands back nothing: there is no decomposition to find, and reporting them beside
 `font` and `grid` read as thirteen families needing a grammar when it is nine.
 
+## A block in a package, and whose tokens it reads — AGREED 2026-12-11, with the three recommendations
+
+A feature lifted out of an app into a package of its own keeps its blocks, and its blocks read the
+app's tokens. Measured 2026-12-11 in a scratch monorepo (an app, `packages/league` with one block
+reading `$color.surface` and `$color.accent`, Vite 8.3.4), five shapes:
+
+| Shape | What happens |
+|---|---|
+| a workspace package, source | the APP's plugin compiles the package's block — its real path is outside `node_modules`. But `findConfig` walks up from the FILE, so the package sees its own `ramonda.css.ts` or none. With none: "this project declares no tokens", and the build stops. |
+| the package with a config of its own | its names are checked against ITS config, and its values go nowhere: only the app's `:root` is in the CSS. A token only the package declares compiles to `var(--color-brand)`, which nothing sets. **The build passes.** |
+| the app's type check | it overlays only the files its `tsconfig` includes. The package's file reaches the program by import and is read raw: `TS1005` at the `@@(`. The package's own check passes. |
+| a published package shipping source | the plugin skips `node_modules`, so the build stops at the `@@(`. |
+| a published package built by itself | it ships its OWN `:root` values and `@property` registrations (`#ff0000` against the app's `#10b981`), and its `index.js` does not import its `index.css`. In the app's bundle both `:root`s are present and import order decides which one holds. **Nothing reports it.** |
+
+Two of the five are silent, and both are the same mistake: the package was allowed to say what a
+token's VALUE is, when only the app can know it.
+
+### The proposal: the package declares what it needs, and the app proves it has it
+
+It is the rule routes already follow (`routing/modules.md`): a feature package states what it
+expects, and the app that composes it is checked against that.
+
+**1. A package's `ramonda.css.ts` says `needs`, never `tokens`.**
+
+```ts
+// packages/league/ramonda.css.ts
+import { defineConfig, kind } from "@ramonda/css/config";
+
+export default defineConfig({
+  needs: {
+    $color: kind("color", ["surface", "accent"]),
+  },
+});
+```
+
+- A name and a kind, no value. `kind` already carries the kind, so a need is checked against
+  everything a kind checks: `$color.accent` in `padding` is refused in the package, as it is in an app.
+- Codegen for a package writes the TYPES (`css-system/index.ts`, so `import { $color }` works in
+  code) and no `tokens.css`: no `:root`, no `@property`.
+- A config with both `tokens` and `needs` is refused. Which one a config holds is what makes it a
+  package's or an app's, and a file that could be both would bring the second case in the table back.
+
+**2. The app proves every need.** For each package config the app reaches, every needed name must be
+declared in the app's `tokens`, with the same kind. Missing, or of another kind, is an error that
+names the package, the token and the line to add to the app's `ramonda.css.ts`:
+
+```text
+league needs $color.brand (a color), and ramonda.css.ts declares no $color.brand.
+  Add it: $color: kind("color", { …, brand: "#…" })
+```
+
+The proof runs where the app is already checked: in `ramonda-css` (the type check) and in the build
+plugins, so a build cannot pass with a need unmet (every rule is an error by default).
+
+**3. The app's type check compiles the blocks of a workspace file it imports.** Not only the files
+its `tsconfig` includes: any file the program reaches that holds a block and is not under
+`node_modules`, each with its own config (the package's `needs`). This closes the `TS1005` row, and it
+is what makes rule 2 checkable in the editor and not only in the build.
+
+**4. A published package ships compiled output, built in package mode.** The package's own build,
+with `ramondaCss()`, sees `needs` and:
+
+- writes no `:root` and no `@property` into its CSS — the app's `tokens.css` sets them;
+- keeps its JS importing its CSS, so a consumer imports the component and gets its rules, as a
+  workspace consumer does;
+- writes its needs into the package (a generated file named from `package.json`), so an app that
+  installs it can run rule 2 without its source.
+
+The app's plugin reads that file for each dependency that names one. Source with blocks under
+`node_modules` stays refused, as now — but with a message saying the package must be built, and not
+the parse error it gives today.
+
+### What this replaces, and what it does not
+
+- `externalCustomProperties` already lets a package read `var(--color-accent)` without declaring it.
+  It is the escape for a name set outside every config, and it stays that. It is not the answer
+  here: the package loses `$color.accent`, its kind check, and the app's proof.
+- A package that owns tokens of its own — a value only it sets — is **not** in this proposal. Every
+  `:root` is global, so two packages each setting `$color.x` collide exactly as row five does. If a
+  real package needs one, the measured case decides the shape (a group named after the package, set
+  by the app's `tokens.css` and not the package's).
+- The cascade layers across a version boundary are the section above, and unchanged.
+
+### Order, each step its own pull request
+
+1. `needs` in the config: the type, the refusal of `tokens` + `needs`, types-only codegen.
+2. The app's type check compiles imported workspace files with their own config (row three).
+3. The proof (rule 2) in `ramonda-css`, the Vite plugin and the esbuild plugin.
+4. Package mode in the build plugins: no `:root`, the CSS import kept, the needs file written.
+5. The app reads a dependency's needs file; source under `node_modules` gets the "build it" message.
+6. A docs page, "A style block in a package", linked from `modules.md` and `routing/modules.md`.
+
+Steps 1–3 make the workspace case — the modular monolith's extraction — correct on their own.
+Steps 4–5 are for a package published to a registry, and can wait for one that is.
+
+### Open, for the decision
+
+- **The spelling of a need.** `kind("color", ["surface", "accent"])` reuses `kind` with a list
+  where an app writes an object of values. A nested name is a path, `"primary.main"`. The other
+  spelling is a separate `need("color", [...])`. Recommended: `kind` with a list — one word for
+  "this group is colours" in both places.
+- **A `range` token** — one the app lets code move with `toStyle`. A package that sets it from code
+  needs the range too. Recommended: the need may state a range, and the proof checks the app's range
+  contains it.
+- **Where the needs file lives for a published package**, and the field naming it. Measured before
+  step 4, not decided here.
+
 ## Still open
 
 Measured 2026-10-07 — each of these still compiles, or is still undecided:
