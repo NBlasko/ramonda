@@ -516,7 +516,10 @@ function runCodegen(only: boolean): never {
     process.exit(1);
   }
 
-  const said = changed.length === 0 ? "already up to date" : changed.map((one) => where(one.path)).join(", ");
+  const said =
+    changed.length === 0
+      ? "already up to date"
+      : changed.map((one) => (one.removed === true ? `removed ${where(one.path)}` : where(one.path))).join(", ");
 
   console.log(
     `${TAG} ${result.declared} token${result.declared === 1 ? "" : "s"} from ${where(result.config)} — ${said}`,

@@ -491,6 +491,19 @@ describe("codegen", () => {
       expect(existsSync(join(root, "css-system", "tokens.css"))).toBe(true);
     });
 
+    /** A plain run removes the leftover, and says it REMOVED it — not as if it had written it. */
+    test("a plain run says it removed a package's leftover", () => {
+      const root = bare(declaring);
+      runIn(root);
+      writeFileSync(join(root, "ramonda.css.ts"), "export default { needs: {} };\n");
+
+      const { output, status } = runIn(root);
+
+      expect(status).toBe(0);
+      expect(output).toMatch(/removed css-system[/\\]tokens\.css/);
+      expect(existsSync(join(root, "css-system", "tokens.css"))).toBe(false);
+    });
+
     test("an output edited by hand is stale, and is NOT repaired", () => {
       const root = bare(declaring);
       runIn(root);

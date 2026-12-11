@@ -350,6 +350,12 @@ function key(segment: string): string {
 /** The emitted module's shape, nested the way the config was written. */
 function moduleTree(named: readonly Named[]): string {
   const root: Record<string, unknown> = {};
+  /**
+   * A token is told from a group by being one of these, never by holding a `name` key: a group may
+   * hold a token CALLED `name` — `font.name` — and was written as a token, `var([object Object])`.
+   */
+  const tokens = new Set<unknown>(named);
+  const isToken = (next: unknown): next is Named => tokens.has(next);
 
   for (const one of named) {
     const segments = one.path.split(".");
@@ -363,7 +369,7 @@ function moduleTree(named: readonly Named[]): string {
 
   const write = (node: Record<string, unknown>, indent: string): string => {
     const lines = Object.entries(node).map(([segment, next]) => {
-      if (next !== null && typeof next === "object" && "name" in (next as Named)) {
+      if (isToken(next)) {
         const one = next as Named;
         const token = `Token<${JSON.stringify(one.kind)}, ${rangeOf(one)}>`;
         return `${docFor(one, `${indent}  `)}\n${indent}  ${key(segment)}: ${JSON.stringify(`var(${one.name})`)} as ${token},`;
@@ -391,14 +397,12 @@ function moduleTree(named: readonly Named[]): string {
    */
   return Object.entries(root)
     .map(([group, next]) => {
-      const value =
-        next !== null && typeof next === "object" && "name" in (next as Named)
-          ? `${JSON.stringify(`var(${(next as Named).name})`)} as Token<${JSON.stringify((next as Named).kind)}, ${rangeOf(next as Named)}>`
-          : `Object.freeze({\n${write(next as Record<string, unknown>, "")}\n})`;
-      const doc =
-        next !== null && typeof next === "object" && "name" in (next as Named)
-          ? docFor(next as Named, "")
-          : `/** The \`${group}\` tokens, as a block writes them: \`$${group}.…\`. */`;
+      const value = isToken(next)
+        ? `${JSON.stringify(`var(${(next as Named).name})`)} as Token<${JSON.stringify((next as Named).kind)}, ${rangeOf(next as Named)}>`
+        : `Object.freeze({\n${write(next as Record<string, unknown>, "")}\n})`;
+      const doc = isToken(next)
+        ? docFor(next as Named, "")
+        : `/** The \`${group}\` tokens, as a block writes them: \`$${group}.…\`. */`;
       return `${doc}\nexport const $${group} = ${value};\n`;
     })
     .join("\n");

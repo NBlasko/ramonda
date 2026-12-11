@@ -314,6 +314,18 @@ function needs(of: Kind, names: readonly unknown[]): Record<string, unknown> {
           "JavaScript object already has. Choose another.",
       );
     }
+    // An app's group holding `value` is the long form of ONE token, so `value.main` could never be
+    // declared beside it; nor `range.x` (review round 3).
+    const reserved = name
+      .split(".")
+      .slice(0, -1)
+      .find((part) => part === "value" || part === "range");
+    if (reserved !== undefined) {
+      refuse(
+        `\`kind(${JSON.stringify(of)}, [ … ])\` lists \`${name}\`, and an app's group holding \`${reserved}\` is ` +
+          "one token in its long form — no app could declare this. Choose another group name.",
+      );
+    }
     if (seen.has(name)) refuse(`\`kind(${JSON.stringify(of)}, [ … ])\` lists \`${name}\` twice.`);
     seen.add(name);
 

@@ -64,6 +64,11 @@ describe("kind() with a list of names", () => {
    * still reached `Object.prototype` in codegen's own walk (round 2) — and an app could never declare
    * one in an object either, so a package needing one could never be satisfied.
    */
+  /** An app's group holding `value` is one token in its long form, so no app could declare these. */
+  test.each([["value.main"], ["range.x"]])("refuses %s, which no app could declare", (name) => {
+    expect(() => kind("color", [name])).toThrow("no app could declare this");
+  });
+
   test.each([["__proto__.main"], ["constructor"], ["primary.valueOf"], ["toString"]])("refuses %s", (name) => {
     expect(() => kind("color", [name])).toThrow("a name every JavaScript object already has");
     expect(({} as Record<string, unknown>).main).toBeUndefined();
@@ -209,6 +214,36 @@ describe("codegen for a package", () => {
     expect(result.files.map((one) => one.path).sort()).toEqual(
       [join(project, "css-system", "index.ts"), join(project, "css-system", "tokens.css")].sort(),
     );
+  });
+
+  /** Removed only once the new module is written: a run that fails removes nothing (review round 3). */
+  test("a run that fails on the module keeps the old stylesheet", () => {
+    write(
+      "ramonda.css.ts",
+      `import { kind } from "@ramonda/css/config";\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+    );
+    writeGenerated(project, ts);
+    write("css-system/index.ts", "export const mine = 1;\n");
+    write("ramonda.css.ts", NEEDS);
+
+    expect(() => writeGenerated(project, ts)).toThrow("was not written by this package");
+    expect(existsSync(join(project, "css-system", "tokens.css"))).toBe(true);
+  });
+
+  /**
+   * A group holding a token CALLED `name` was taken for a token itself, and written as
+   * `var([object Object])` — on main for an app's `tokens`, and easy to reach with a list.
+   */
+  test.each([
+    ["a package's needs", `needs: { $font: kind("length", ["main.name", "main.size"]) }`],
+    ["an app's tokens", `tokens: { $font: kind("length", { main: { name: "1px", size: "2px" } }) }`],
+  ])("a token called `name` is a token in %s", (_what, body) => {
+    write("ramonda.css.ts", `import { kind } from "@ramonda/css/config";\nexport default { ${body} };\n`);
+    writeGenerated(project, ts);
+    const module = readFileSync(join(project, "css-system", "index.ts"), "utf8");
+    expect(module).toContain(`"var(--font-main-name)"`);
+    expect(module).toContain(`"var(--font-main-size)"`);
+    expect(module).not.toContain("[object Object]");
   });
 
   test("keeps a stylesheet it did not write", () => {
