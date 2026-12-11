@@ -1,5 +1,23 @@
 # @ramonda/router
 
+## 0.16.0
+
+### Minor Changes
+
+- 64eb5cb: **Breaking:** `parseUrlString`, `buildUrl` and `matchParams` are no longer exported. Each takes or gives a string nothing checks, a second way beside the typed routes and `params` that answer the same questions, and no app used them. The router keeps them inside.
+  
+  Two stay: `matchCompiled`, which a server uses to tell which route a request is (the SSR template sets its 404 status with it), and `sanitizeHref`, the guard for an href built from data. If you used `matchParams(path, "/players/:id")` in the app, the route's own `params` already hold the values. A server that asked it which route a request is asks `matchCompiled(path, routes)` of the table it registered, and compares the `key` it returns: `"*"` is the fallback, whether the table has one or not. A plain script with no route table has no replacement; copy the pattern match it needs.
+
+### Patch Changes
+
+- 01a4b43: `matchCompiled` strips a trailing slash before it matches, as the Router does. A server that set its status with it, as the SSR template does, answered `/players/8/` with a 404 while rendering the player.
+  
+  The ISR cache strips it too, so `/about/` is the cached `/about` and not a live render on every request; and the SSR template's server strips it before it looks a page up among the baked static pages; files and the `/assets/` 404 still take the path as asked.
+- 8c96680: An ISR page rebaked while its own eviction was in flight is kept. The rebake used to write first, and
+  the delete already on its way then removed the new page and left its key counted with nothing behind
+  it, so the next page evicted a live one too. The cache now waits for the delete of that key before
+  writing, so a store receives "delete, then set". `IsrStore` is unchanged.
+
 ## 0.15.0
 
 ### Minor Changes

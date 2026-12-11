@@ -1,5 +1,22 @@
 # create-ramonda
 
+## 0.20.0
+
+### Minor Changes
+
+- 64eb5cb: **Breaking:** `parseUrlString`, `buildUrl` and `matchParams` are no longer exported. Each takes or gives a string nothing checks, a second way beside the typed routes and `params` that answer the same questions, and no app used them. The router keeps them inside.
+  
+  Two stay: `matchCompiled`, which a server uses to tell which route a request is (the SSR template sets its 404 status with it), and `sanitizeHref`, the guard for an href built from data. If you used `matchParams(path, "/players/:id")` in the app, the route's own `params` already hold the values. A server that asked it which route a request is asks `matchCompiled(path, routes)` of the table it registered, and compares the `key` it returns: `"*"` is the fallback, whether the table has one or not. A plain script with no route table has no replacement; copy the pattern match it needs.
+
+### Patch Changes
+
+- 01a4b43: `matchCompiled` strips a trailing slash before it matches, as the Router does. A server that set its status with it, as the SSR template does, answered `/players/8/` with a 404 while rendering the player.
+  
+  The ISR cache strips it too, so `/about/` is the cached `/about` and not a live render on every request; and the SSR template's server strips it before it looks a page up among the baked static pages; files and the `/assets/` 404 still take the path as asked.
+- e8b321d: The SSR template's server renders a baked page it cannot read, instead of answering 500. It checked the file and then read it, so a rebuild clearing `dist/static` under a running server, or a directory where the file goes, threw inside the handler. It reads once now and falls through to the next step, logging anything other than a missing file. The prerender script writes each page beside its place and renames it in, so a request during a rebuild never reads a half-written page.
+- c566df7: `AGENTS.md` names the keys of a `--json` finding (`code`, `severity`, `file`, `line`, `column`, `message`,
+  `data`), and says a row method handed to `list()` returns one element, typed `VNode`.
+
 ## 0.19.0
 
 ### Minor Changes

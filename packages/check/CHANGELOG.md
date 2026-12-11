@@ -1,5 +1,126 @@
 # @ramonda/check
 
+## 0.20.0
+
+### Minor Changes
+
+- bde11dc: `fresh-object-in-hook-props`, `function-built-in-hook-props` and `clock-read-while-rendering` now count any use of the owner, or its props, in a hook's props callback as a read that can run it again. They no longer try to tell which uses reach a signal.
+  
+  That question has no static answer. Methods, getters, helpers, aliases and `await` were followed, and then which helpers could be trusted, over thirteen review rounds. Every round found another way a function taken off the owner runs where the walk did not look: a nested destructure, a `let`, a method handed to `map`, a field holding a function from elsewhere. So the use itself is the read now: a member read, a method called, the owner handed to a function, destructured, compared.
+  
+  **Still not counted:**
+  
+  - a use inside what the value is made of, as in `key: ["todo", self.props.id]`, including through locals it is built from and a default it takes. Not for `function-built-in-hook-props`: there any use where the callback runs counts, what the function is built of too;
+  - a use inside a function in the props, at any depth: in an object, an array or markup, or held in a `const` object or markup that is put in the props. A function that calls itself runs only when something else calls it. It runs later, not while the callback does. A getter in the props does run, because reading the props runs it, and so does every function in an object that has a getter, which can reach them through `this`;
+  - a function the callback never runs, such as one only under `void`;
+  - the owner itself handed to the hook as it is, and a method or plain field handed as it is, as in `onSubmit: this.save`, `onSubmit: this["save"]` or a `const` key that holds `"save"`, `key: this.key`, or `onSubmit: save` from a destructured `({ save })` or `const { save } = self`. Reading it runs no code. Only a method with no decorator, or a field written with a value, with no decorator and without `declare` or `accessor`. Never `props`, never under a spread, and never a member an installed base class declares, whose `.d.ts` hides a `@state`;
+  - `this` inside a `function` or class of its own, except where the object or class is built: a method's or member's computed name, a class's `extends`, and a decorator, on the class, a member or a method;
+  - the owner named in a type, as in `typeof self.load`. An instantiation expression, `self.make<number>`, runs and counts.
+  
+  **Newly reported:** a callback that uses a plain field any other way, as in `n: self.plain + 1`, and one that uses a value read off the owner both in the value and beside it, as in `const id = self.props.id` with `conf: ["todo", id]` and `n: id.length`. Neither reads a signal the value does not, so this callback does not really run again. The fix is the same as for a real read: `@StableProps`, `stableProps` where the context is created, or the literal outside the callback. Also newly reported: `onPick: self.pick.bind(self)` in `function-built-in-hook-props` — hand `self.pick` over, as its advice says; and a use inside a method of a class written in the callback, which counts as if it ran, since `new K().m()` may run it. `clock-read-while-rendering` counts uses the same way for a clock read in the callback; its fix stays: read the clock in `@created`.
+  
+  **Also:**
+  
+  - one finder for a props callback, shared by every rule that reads one: written at the `use`, or handed by name as a variable holding an arrow or `function`, a declared function (the implementation of an overloaded one), `function () {…}.bind(this)`, or a method, `this.build`. `field-read-before-it-is-declared`, `unknown-hook-option` and `ref-built-where-it-cannot-be-kept` read a callback handed by name now too;
+  - one finder for the props a callback returns, so a bag held by a `const` declared in the callback, or chosen by a branch, is checked by `fresh-object-in-hook-props` and `function-built-in-hook-props` too;
+  - `this` is taken for the owner only in an arrow written in the class, or in a method handed as `this.build`, which core binds. In a `function` callback, or one written outside the class, it is undefined at run time, and `field-read-before-it-is-declared` and `cached-read-of-a-plain-field` no longer report a read off it;
+  - the parameter destructured, and a local destructure of the owner itself, reads what it names, so a name it takes that the value is not made of counts, and so does a rest copy, under a default too;
+  - a local destructure of the owner's props, with the value made of one of its names, counts the names taken beside it;
+  - a local the value is made of whose source uses the owner in any way, as in `const s = self`, `const [s] = [self]` or `const s = c ? self : other`, counts where it is used beside the value. A member read off such a local is never taken for a method or plain field handed over as it is: it may hold the props;
+  - a destructure of an object or array written out there takes only the part it names, at any depth. A read beside that part counts, and so does a read beside a spread there. A name taken beside the value from something the owner reaches counts, through such a literal too.
+- 9c22626: New rule, `dynamic-shape-in-hook-props`: a hook's props callback that uses a shape hiding which of the owner's members it reads is refused.
+  
+  The owner, `this` or the callback's parameter, may appear only as `self.member`, `self[key]`, the source of a declared destructure with named keys and no rest copy, as in `const { save } = self`, or a value in the props the callback returns, as in `form: this` or `owner: c ? this : undefined`: written at the return, in either arm of a branch, or held by a `const` whose one use is the return. Anywhere else it is handed on whole and refused, as in `const s = self`, `[self]`, `labelOf(self)`, `labelOf({ owner: self })`, `{ ...self }`, a default or a `for … of`. Read the members it needs instead, as in `labelOf(self.tick)`. A type that names it, as in `typeof self.load`, is not refused.
+  
+  Also refused:
+  
+  - `arguments`, in a `function` callback. Name the parameter;
+  - `super`. Give the base's member its own name and call it through `this`: `this.label()` would call an override;
+  - a computed key in a destructure of the owner itself, as in `const { [k]: v } = self` or the parameter's top level. Write `self[k]`, or name the member. One nested under a member, as in `{ props: { [k]: v } }`, is not refused, as `const { [k]: v } = self.props` is not;
+  - a class written in the callback. Declare it in the module;
+  - `this` or `super` where it is not the owner: in a `function` callback, or one written outside the class. The runtime calls the callback as a plain function, so `this` there is undefined. Use the parameter. A method handed as `this.build` is bound to the instance and is not refused.
+  
+  `fresh-object-in-hook-props`, `function-built-in-hook-props` and `clock-read-while-rendering` read which members a callback uses. Each of these shapes turned a review round into a new branch of that question, and so did a list of shapes to refuse. A list of where the owner may appear is closed, so the set those rules follow stays closed.
+- fd97c0c: One run model for every rule that walks a hook's props callback. `clock-read-while-rendering`, `field-read-before-it-is-declared` and `cached-read-of-a-plain-field` now decide which functions run while the callback runs the same way `fresh-object-in-hook-props` does.
+  
+  **Newly reported:** a read inside a function held in a local object and called in the callback, as in `const o = { now: () => Date.now() }; … at: o.now()`. It runs at once, so its clock read, its read of a field declared below, or its read of a plain field counts. A getter written at the top of the props is still reported the same way: core reads the props inside `use()`. So does a function in an object handed to any call but `Object.keys` or `Object.freeze`, as in `on: wrap({ run: () => self.late })`: the call may run it.
+  
+  **No longer reported:** a clock read inside a function the callback hands to the hook in an array, as in `at: [() => Date.now()]`. The hook runs it later; the callback does not. A bag returned through a `let` or through `Object.freeze`, and a member of a local object handed over as it is, as in `on: o.run`, are handed over the same way.
+  
+  `fresh-object-in-hook-props` reads what a value is made of more precisely. **Newly reported:** a bag returned through a `let` whose one use is the return, or through `Object.freeze`, as the `const` spelling already was. `function-built-in-hook-props` and `dynamic-shape-in-hook-props` take the same bag, so they now judge these two spellings too. **No longer reported:** a value built by a function declared in the callback and called there, which is made of that function's whole body. A `let` helper is made of every function given to it; and a value taken by a computed key, as in `const { [self.props.id]: picked } = BY_ID`, which is made of the key.
+  
+  A plain field handed over as it is, as in `mode: self.mode`, is no longer taken as reading nothing when a subclass anywhere in the program, also one reached through a cast or a `const` holding a class, a cast or an alias, redeclares it as a `@state`, as a `@compute`, with a decorator of the app's own, or as an `accessor`: on that subclass's instances, reading it reads a signal. A `declare` that only narrows the type, and core's `@persist` alone, define nothing, and do not count. A mixin base, `extends withX(Base)`, is not followed.
+  
+  Known boundary: a `let` helper given a function by a destructuring or a logical assignment (`[mk] = …`, `mk ||= …`) is not counted in what the value it builds is made of, so the value may be reported as rebuilt with the same content.
+  
+  Known boundary, newly reported: a call of any member of a local object counts every function in it as run, so `o.id()` beside a handed-over `o.now` reports what `now` reads. Hold the two in separate locals.
+- c13bb35: New rule, `component-without-a-name`: a component or a hook written as a class expression
+  (`const Card = class extends Component {…}`) or as an `export default class` with no name is refused.
+  No rule about a class read either shape, so a component written that way passed the whole check in
+  silence. Declare it — `export class Card extends Component`; a class a function makes is declared inside
+  it and returned.
+- cf52a1d: A `Date` field works in `<input type="datetime-local">`: `field.dateTimeValue` shows it as
+  `yyyy-mm-ddThh:mm` in the reader's time zone, and a pick is held as a `Date`, emptied as nothing. That is
+  the control bguard's `date()` gets from `htmlConstraints`, where the field showed nothing and stored the
+  control's text. `ramonda-check` knows the new `FormDayTime`: a day and a time belongs in
+  `type="datetime-local"`, and a day there is told to use `dateTimeValue`.
+- a43ccd4: `dynamic-shape-in-hook-props` refuses two more shapes in a hook's props callback. Both have a plain way to write them, and both hide what runs while the callback does:
+  
+  - **A getter or a setter in an object written in the callback.** It runs on a read or a write of its key, wherever that is. A getter at the TOP of the props the callback returns is still allowed: core reads it inside `use()`, and every rule counts it as run. The props are the object literal returned, written at the return or held by a `const` or `let` used only there; a getter in a local used anywhere else as well is refused. Make the others methods of the class.
+  - **`this` or `super` in the getter at the top of the props**, reported once per getter. Core reads that getter inside `use()`, and its `this` reaches the other members, which no rule follows from there. Call the other function by name, or make the getter a method of the class. A method of a local object, or a handler, may use `this`: a call of any member of a local object already counts them all as run, and a handler gets its `this` from whoever calls it.
+  
+  The run model the props-callback rules share loses its cases for these shapes. It no longer follows a function in a local object by its key either: a call of any member counts them all as run; only testing a value, `if (o.size)`, `!o` or `typeof o.k`, runs nothing. Following each by its key missed a sibling run through a function written elsewhere, taken by a name, a spread, a branch or a later write, in every review round; the cost is that `o.id()` counts a handed-over `o.now` as run. Where that is reported, hold the two in separate locals.
+- 94108bd: The props-callback rules, `fresh-object-in-hook-props` among them, count a spread as running the iterator of what it spreads. `seed: [...o]`, where `o` is an object written in the callback with a generator under `[Symbol.iterator]`, was read as only handed over, so a clock read, a read of a field declared below or a read of a plain field inside it went unreported. Any spelling of the key counts, an alias included, and a cast on the object does not hide it. Only a spread of what is PROVABLY an object written in the callback counts: an object literal, past casts and `Object.freeze`, in an arm of a branch, `??`, `||` or the right of `&&`, or behind a `const` or a member that leads to one. Only that object's own members count, not a handler nested a level inside it. Anything else is still read as handed over, so an array, one that may be missing, or a `let` array runs nothing, as before.
+  
+  Known boundary: an iterable written outside the callback, or given its iterator after it is built, is not followed into its iterator.
+- c566df7: A new rule, `fresh-array-to-list`: `list()` handed an array built on every render — a literal, `.filter()`,
+  `.map()`, a `?? []` fallback, a local one line up — reported before anything runs, in `render()` and in a
+  row method alike. The runtime reports the same as `RMD020`, on the first render that runs twice. Silent in
+  a `@compute` or a `@memoized` member, where the array is built once.
+
+### Patch Changes
+
+- 4bc8b42: A core function or lifecycle decorator reached through an app's own barrel — `export * from "@ramonda/core"`, then `list` or `@created` from it, or `ui.list` through its namespace — is core's in every rule. The identity question for a function stopped at a star re-export, and `lifecycle-env` kept its own copy of the decorator one without the step that answers it, so `fresh-array-to-list`, `row-reads-a-plain-field`, `row-compares-a-shared-value`, `markup-helper-in-render`, `unguarded-async-lifecycle`, `field-set-by-an-event` and the request rules went quiet there. A namespace of core itself is read in four rules that asked a plain name only: `core.Head`, `core.createContext`, `core.requestKey` and `core.list`.
+- 9485b56: A number or a day chosen from a `<Select>` or radios is now told to hold the choice as text in the
+  schema — `string()` in bguard, `z.string()` in Zod — and to turn it into a number or a date where it is used. The
+  advice was `z.coerce.number()`, which did not clear the report: a coercing schema's input side is
+  `unknown` in bguard and Zod 4, so the field had no `inputValue`. `ramonda-check` gives the same advice
+  for a day as for a number, instead of `<input type="date">`.
+- 39e92fd: A computed key of an object literal's method or accessor — `{ [this.k]() { … } }` — is now read where it is written: it runs while the object is built, though the method's body runs later. `cached-read-of-a-plain-field`, `fresh-object-in-hook-props`, `field-read-before-it-is-declared` and `clock-read-while-rendering` see a read in one.
+- dadfa6f: `field-set-by-an-event` reads a `function` handed the component's `this` — `forEach(function () { … }, this)`, `.call(this)` — as the component's own, as the other rules on this branch do, so an edit sent from one during a commit is reported. One handed another object is still that object's.
+- fe15e14: `field-set-by-an-event` reads six more ways an edit reaches a field while a commit runs: an element a ref's callback keeps in a field, an element handed to a function of the class's, a `const` holding `this.method.bind(this)`, a `@mounted` (or other commit) method a base class declares, a query's elements taken as an array — `Array.from(…)`, `[...…]`, then `filter`, `map` and the like — and a field's initializer. A base's commit method that the class extending it writes over is read as the class's own, and a `static` field is not read.
+- 5f85f31: `form-field-without-what-the-form-needs` reads four more ways a field reaches a form: a `Form` imported through a namespace (`this.use(rf.Form, …)`), a field kept in a `const` and placed in the form, a field a helper method returns and the form calls (`{this.renderField()}`), and children handed through any number of wrappers before one places them in its form.
+- 9699828: `cached-read-of-a-plain-field` now reads a hook's props callback written as `function (self) { … }` through the functions it declares and calls: `const read = () => self.rate; return { value: read() }` is reported as the arrow-callback form already was.
+- 16225c4: `interval-with-no-cleanup` reads an id through a cast: `this.timer = setInterval(…) as unknown as number`, which a project typed for both Node and the browser writes, was read as an id kept nowhere, so a component clearing it in `@destroyed` was reported. Parentheses, `!` and `satisfies` are looked through as well, on both sides — `clearInterval(this.timer!)` clears `timer`.
+- b13d9e3: `row-compares-a-shared-value` no longer advises `Active.is` inside a `@memoized` helper, where it gains nothing. A memo reads outside the row's build, so `is` asked there is the plain comparison: measured on 100 rows, a move still ran all 100. Reached through a `@memoized` member, the report now says to ask `is` in the row — or in a helper that is not memoized — and hand the answer on, which ran 2.
+- a9ae19d: `method-written-over` now reads a field holding a `function` as the instance's — `onDone = function () { this.submit = … }` — as the cached-read rules already did, and both read a write through element access, `this["submit"] = …`. A `function` whose `this` is declared as another type is still its own.
+- dd6872b: A core export named through a namespace of an app's own module — `import * as ui from "./ui"` with `ui` handing core on, then `@ui.state` — is core's. It was read as somebody else's, so every class rule went quiet on that component, as an alias once made them. The name on the right is answered by what it resolves to, as a plain import of it is, so a local holding the namespace (`const kit = ui`) is read too, and an app's own `state` through a namespace is still the app's.
+- 791704e: `control-with-no-label` no longer reports an `<output>`. Its role is `status`, a live region read out as it changes, and WAI-ARIA 1.2 requires no name of it — unlike `meter` and `progressbar`, which it marks "Accessible Name Required: True" and which are still reported.
+- 36ffe73: A value is no longer followed into another package's source. Where a project's `paths` maps a workspace package — `@ramonda/core` among them — to its source, `fresh-object-in-props` and every rule that follows a value read that package's functions as the app's own code, development branches included, and named a local inside the package as where the app's value was built. Another package is now read as its declaration, as it is when installed, however it is reached. A package is a folder whose `package.json` has a `name`: one that only sets `"type"` for a folder of the app leaves that folder the app's own.
+- dcf7991: `form-field-without-what-the-form-needs` no longer reports the router's `Link` or `HashLevel` inside a form as a component whose render cannot be read: both render no field of their own. They are known by the name `@ramonda/router` exports, through an alias, a re-export or a namespace; an app's own component called `Link` is still reported, and so are `RouteOutlet` and `Router`, which render pages.
+- ad959b6: `row-compares-a-shared-value` reads more of how a row is written: a value read through a local
+  (`const sel = this.selected`, `const { selected } = this`, `const { current } = this.props`), a
+  comparison in a callback handed to an array's own method (`row.tags.some((tag) => tag === this.selected)`),
+  a row handed as `this.row.bind(this)` or `this["row"]`, a `this` parameter, an overloaded helper and one
+  reached through `super`. It no longer reports the outer class's row for a class declared inside a
+  method, nor a `function` row, whose `this` is not the component.
+  
+  It also no longer reports a row that reads the value some other way too — shows it, or asks
+  `here.startsWith(…)` — since that row goes on reading it with `Active`, and the advice gains nothing.
+- 84da9c0: `unexposed-env-read` is asked only of a project whose `package.json` lists `@ramonda/build`: that plugin
+  is what replaces Vite's `VITE_` prefix, so a Ramonda app on plain Vite is no longer failed for reading
+  `VITE_*`. Four rules' advice no longer calls them warnings — every rule fails the run.
+  
+  `row-compares-a-shared-value` no longer reports a hook's plain field, which never moves; a class that is
+  not a component; or one comparison twice when a base and its subclass both list over the inherited row.
+  `reset-the-model-does-not-hear` no longer reports text or a number beside a reset button as content
+  that may hold a field.
+  A line a base class writes is reported once, not once under the base and again under every subclass.
+- 916ac33: `cached-read-of-a-plain-field` and `row-reads-a-plain-field` now count a write an `async @created` makes after an `await`. Nothing waits for it, so a `@compute` or a row that read the field first keeps the old value. A write before the first `await` is still the starting value.
+- d837532: A `function` handed the component as its `this` is now read as the component's: an array method's `thisArg` (`rows.map(function () {…}, this)`), `Array.from`'s, `.call(this)`, `.apply(this)` and `.bind(this)`. `cached-read-of-a-plain-field` sees a `@compute` reading a plain field through one, and `hook-used-outside-a-field` reports `this.use()` inside one, which the runtime refuses with RMD063.
+- ed5a72c: A TypeScript `this` parameter is no longer taken as a function's first argument. `function (this: void, self: C)` handed to `this.use()` is read with `self` as the owner, so `cached-read-of-a-plain-field` and `field-read-before-it-is-declared` see it. A ref's callback and a query's `forEach` callback written that way are read by `field-set-by-an-event`, and a `@watchProp` selector by `watch-of-a-prop-that-is-not-there`. `compute-takes-no-arguments` no longer reports `@compute total(this: C)`, which takes no argument, and `unkeyable-memoized-argument` no longer reports a `this` parameter's type. `index-as-key` finds the index after a `this` parameter.
+- a3b2525: `form-field-without-what-the-form-needs` reads every spread of a prop on a field, not only the last: what a use hands in them is read together, in the order written, and each key is whoever writes it last — a spread, or an attribute the field writes after it. A handler handed in one spread no longer leaves a value in the other reported, a value with no handler in an earlier spread is reported, a handler an earlier spread takes away is reported unless a later one hands it back, and a spread that is not a prop is taken to be able to hand anything.
+
 ## 0.19.0
 
 ### Minor Changes
