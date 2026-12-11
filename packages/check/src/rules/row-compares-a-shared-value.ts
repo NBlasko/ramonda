@@ -12,7 +12,7 @@ import { hasDecorator, heritage } from "./render-reach";
  * class Table extends Component {
  *   @state selected = 0;
  *   row(row: Row) {
- *     return <tr className={this.selected === row.id ? "danger" : ""}>…</tr>;
+ *     return <tr key={row.id} className={this.selected === row.id ? "danger" : ""}>…</tr>;
  *   }
  *   render() { return <tbody>{list(this.rows, this.row)}</tbody>; }
  * }
@@ -297,7 +297,7 @@ export const rowComparesASharedValue = {
       "    @state selected = 0;\n" +
       "    private selection = this.use(Active, () => ({ value: this.selected }));\n\n" +
       "    renderRow(item: Row) {\n" +
-      '      return <tr className={this.selection.is(item.id) ? "danger" : ""}>…</tr>;\n' +
+      '      return <tr key={item.id} className={this.selection.is(item.id) ? "danger" : ""}>…</tr>;\n' +
       "    }\n\n" +
       "`this.selection.is(item.id)` is `this.selected === item.id`. A row asking it while it is built\n" +
       "listens to that key alone, so a move from `a` to `b` builds again the rows that asked about `a`\n" +

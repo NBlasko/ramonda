@@ -68,7 +68,7 @@ class KeyRows {
  *   private selection = this.use(Active, () => ({ value: this.selectedId }));
  *
  *   renderRow(item: Row) {
- *     return <tr className={this.selection.is(item.id) ? "danger" : ""}>…</tr>;
+ *     return <tr key={item.id} className={this.selection.is(item.id) ? "danger" : ""}>…</tr>;
  *   }
  *
  *   render() {

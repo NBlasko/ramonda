@@ -871,6 +871,9 @@ function hydrateLevelEntries(
         if (handler !== undefined) queuePostCommit(handler, () => addTaskToQueue(handler));
       }
       if (region !== undefined) {
+        // A `list()` row's, as the diff marks one it writes: on the first update a row that did not change keeps
+        // its region as it is, rather than reconciling it — which, its props being its own, would render nothing.
+        if (rows !== undefined) (region as { [WRITTEN_FROM]?: unknown })[WRITTEN_FROM] = rawVchild;
         entries.push(region);
         hasRegion = true;
         walk.count++;

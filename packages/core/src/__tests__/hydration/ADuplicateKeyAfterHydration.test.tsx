@@ -9,10 +9,10 @@ import { instanceOf } from "../../test/setup";
 /**
  * Two rows under one key on a HYDRATED page, as on a built one: each keeps the row it is.
  *
- * The diff marks a row's component region with the vnode it was written from, and a row that did not change keeps a
- * region as it is only when the mark is its own. A region hydration adopted carries no mark: it was once kept as it
- * was, so the first region of the key answered for whichever row asked first, and a reorder of the same two objects
- * showed them in the old order. It is reconciled now, which renders nothing for a row whose props are its own.
+ * The diff and hydration mark a row's component region with the vnode it was written from, and a row that did not
+ * change keeps a region as it is only when the mark is its own. A region with no mark was once kept as it was, so
+ * the first region of the key answered for whichever row asked first, and a reorder of the same two objects showed
+ * them in the old order.
  */
 type Line = { id: number; label: string };
 
@@ -69,7 +69,7 @@ describe("two component rows under one key, on a hydrated page", () => {
     vi.restoreAllMocks();
   });
 
-  /** Reconciled, an adopted region of a row that did not change renders nothing: its props are its own. */
+  /** A hydrated row that did not change is not rendered again. */
   test("a row that did not change is not rendered again after hydration", async () => {
     const page = await renderPage(<Distinct />);
     const element = document.createElement("div");

@@ -375,7 +375,7 @@ export class ListEngine<T> {
    *
    * ```tsx
    * const label = this.label;                                  // read here
-   * list(rows, () => <li>{label}</li>)                          // row tracks nothing
+   * list(rows, (row) => <li key={row.id}>{label}</li>)          // row tracks nothing
    * ```
    *
    * The row then depends on nothing, is never invalidated, and serves the first `label` for the life

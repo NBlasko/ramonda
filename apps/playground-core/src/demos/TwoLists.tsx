@@ -29,9 +29,8 @@ export class TwoLists extends Component {
    * a cached handler act on the wrong row, and identity still decides what moves
    * (`t !== task`).
    *
-   * The `id` is here for the handler cache and nothing else: `list()` is given no
-   * key, and works out which row is which on its own. Position would have done just
-   * as well until the mapper stopped handing over an index.
+   * The same `id` is the row's key, which `list()` needs on every row: it finds a
+   * row by its item, and by the key once a new object stands for it.
    *
    * The alternative is a fresh arrow per row per render, which RMD020 reports: each
    * one is removed and re-added on its button every time the parent renders.
