@@ -132,7 +132,9 @@ function put(path: string, text: string, write: boolean): Written {
    * LOOSELY, on the package's name rather than the whole sentence, so a file written by an older
    * version is still ours and is still replaced.
    */
-  if (already !== undefined && !already.includes("@ramonda/css")) {
+  // Empty is ours too: an older version wrote an empty `tokens.css` for a config with no tokens, and
+  // its first token was refused as overwriting somebody's file (review round 9).
+  if (already !== undefined && already !== "" && !already.includes("@ramonda/css")) {
     throw new ConfigError(
       `${path} was not written by this package, and codegen would overwrite it.\n\n` +
         `        That name belongs to \`ramonda-css codegen\`, which writes it from ` +
@@ -291,8 +293,29 @@ export function variablesSheetFor(file: string, configOf: (file: string) => Conf
 
   // Absolute: Vite's `root` may be relative, and a relative sheet is emitted as a bare specifier (round 7).
   const own = findConfig(resolve(app));
-  if (own === undefined || configOf(own).needs !== undefined) return undefined;
+  if (own === undefined || configOf(own).needs !== undefined) {
+    warnOnce(app);
+    return undefined;
+  }
   return sheetBeside(own);
+}
+
+/**
+ * Said once per folder: a package's blocks read the app's tokens, and a build that finds no app —
+ * esbuild run from the monorepo root — loaded none and rendered unthemed in silence (review rounds 7
+ * and 9). A warning, not a failure: a package built on its own has no app either, and step 4 of
+ * DESIGN.md "A block in a package" is what gives that build its own mode.
+ */
+const warned = new Set<string>();
+function warnOnce(app: string): void {
+  const where = resolve(app);
+  if (warned.has(where)) return;
+  warned.add(where);
+  console.warn(
+    `[ramonda-css] A package's blocks read the app's tokens, and ${where} has no app's \`ramonda.css.ts\`, ` +
+      "so no tokens are imported beside them. Run the build from the app's folder — `absWorkingDir` for " +
+      "esbuild, `root` for Vite.",
+  );
 }
 
 function sheetBeside(config: string): string | undefined {

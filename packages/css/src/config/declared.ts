@@ -379,6 +379,9 @@ function needs(of: Kind, names: readonly unknown[]): Record<string, unknown> {
  * literal type — a condition in its place widened `"30px"` to `string`.
  */
 // An empty list names no token: `never` puts the error on the argument, where the runtime's is (round 6).
+// The rest of `needs`'s refusals — `value` or `__proto__` in a path, an empty part, a name twice, a name
+// that is also a group — are the runtime's only: each would be a template-literal walk over every name,
+// and a config is loaded by the first build or check, which says them in a sentence (review round 9).
 type Shape<K extends Kind, T> = T extends readonly [] ? never : T extends readonly string[] ? T : Leaves<K, T>;
 
 /** `"primary.main"` as the nested object a block reads it through. */

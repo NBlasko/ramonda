@@ -83,15 +83,14 @@ export function localNames(sets: Iterable<string>, reads: Iterable<string>): Rea
 /** What `unknown-custom-property` says, the same in a block and in a `style` attribute. */
 export function unknownMessage(name: string, config?: Config, how: "set" | "read" = "read"): string {
   // A package never sets a need, so a name it SETS is not sent there (review round 6).
-  const design =
-    config?.needs === undefined
-      ? "Put a design value in `tokens`, a"
-      : how === "read"
-        ? 'Name the app\'s token in `needs`, as `kind("…", ["name"])`, a'
-        : "Put a";
+  const rest =
+    "a value from code in `@@property( … )`, or a name an outside stylesheet sets in `externalCustomProperties`.";
   const elsewhere =
-    `${design} value from code in \`@@property( … )\`, or a name an outside ` +
-    "stylesheet sets in `externalCustomProperties`.";
+    config?.needs === undefined
+      ? `Put a design value in \`tokens\`, ${rest}`
+      : how === "read"
+        ? `Name the app's token in \`needs\`, as \`kind("…", ["name"])\`. Or put ${rest}`
+        : `Put ${rest}`;
   if (config?.unknownCustomProperties === "same-block") {
     return how === "read"
       ? `\`${name}\` is read here and not set in this block, and \`unknownCustomProperties: "same-block"\` keeps a ` +

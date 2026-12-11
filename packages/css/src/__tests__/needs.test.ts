@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { checkProject } from "../adapters/check";
 import { configReader, readConfig } from "../config/config";
 import { isTokenDeclaration, kind } from "../config/declared";
@@ -150,6 +150,17 @@ describe("an app's token", () => {
   /** Keys beside `value` were dropped without a word (review round 8). */
   test("a long form with other keys beside `value` is refused", () => {
     expect(() => kind("color", { main: "#fff", value: "#000" })).toThrow("so `main` beside it would be lost");
+  });
+
+  /** And its first token replaces it, rather than being refused as somebody's file (review round 9). */
+  test("a first token replaces the empty sheet an older version wrote", () => {
+    write("css-system/tokens.css", "");
+    write(
+      "ramonda.css.ts",
+      `import { kind } from "@ramonda/css/config";\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+    );
+    writeGenerated(project, ts);
+    expect(readFileSync(join(project, "css-system", "tokens.css"), "utf8")).toContain("--color-surface");
   });
 
   /** An older version wrote an empty sheet for a config with no tokens: nothing to import (round 8). */
@@ -333,6 +344,19 @@ describe("codegen for a package", () => {
     } finally {
       process.chdir(cwd);
     }
+    // No app found from where the build runs: nothing is imported, and it is said once (review round 9).
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // Outside the project: from inside, the walk up finds the app, which is what it is for.
+      const nowhere = mkdtempSync(join(tmpdir(), "ramonda-no-app-"));
+      expect(variablesSheetFor(block, configReader(ts), nowhere)).toBeUndefined();
+      expect(variablesSheetFor(block, configReader(ts), nowhere)).toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toContain("no app's `ramonda.css.ts`");
+      rmSync(nowhere, { recursive: true, force: true });
+    } finally {
+      warn.mockRestore();
+    }
     // Built on its own, a package has no app: nothing is imported.
     expect(variablesSheetFor(block, configReader(ts), join(project, "packages", "league"))).toBeUndefined();
   });
@@ -363,6 +387,8 @@ describe("codegen for a package", () => {
     const said = unknownMessage("--brand", { needs: {} });
     expect(said).toContain("Name the app's token in `needs`");
     expect(said).not.toContain("design value");
+    // A sentence of its own, so `@@property` is not read as going in `needs` (review round 9).
+    expect(said).toContain('`kind("…", ["name"])`. Or put a value from code in `@@property( … )`');
   });
 
   /** A package never sets a need, so a name it SETS is not sent there (review round 6). */
@@ -510,7 +536,8 @@ describe("a block in a package", () => {
   test("and a name it does not need is unknown", () => {
     expect(checked("background: $color.brand;")).toEqual([
       // The way out for a package is its own list (review round 7).
-      'unknown-token: `$color.brand` is not a token this project declares. If the app declares it, list it in `needs`: $color: kind("…", ["brand"]).',
+      // The group is already listed: add the name to it, not a second `$color` (review round 9).
+      'unknown-token: `$color.brand` is not a token this project declares. If the app declares it, add "brand" to the `$color` list in `needs`.',
     ]);
   });
 });

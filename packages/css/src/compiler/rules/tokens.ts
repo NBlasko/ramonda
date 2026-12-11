@@ -214,7 +214,9 @@ export function unknownVariable(block: Block, config: Config, findings: Finding[
           ? ""
           : rest.length === 0
             ? ` A need is a name inside a group, so a package cannot read a group that is one token yet.`
-            : ` If the app declares it, list it in \`needs\`: $${group}: kind("…", ["${rest.join(".")}"]).`;
+            : tops.has(group)
+              ? ` If the app declares it, add "${rest.join(".")}" to the \`$${group}\` list in \`needs\`.`
+              : ` If the app declares it, list it in \`needs\`: $${group}: kind("…", ["${rest.join(".")}"]).`;
       const message =
         part.path === ""
           ? "a `$` on its own names nothing — write `$group.name` for a token, or `$( … )` for code."
