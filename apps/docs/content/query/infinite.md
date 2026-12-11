@@ -40,11 +40,20 @@ class Feed extends Component<{ tag: string }> {
     return last.nextCursor;
   }
 
+  // Each page with the param it was loaded with: the same across a refetch, so it is the page's key.
+  @compute get loaded(): { page: PostPage; param: unknown }[] {
+    return this.feed.pages.map((page, i) => ({ page, param: this.feed.pageParams[i] }));
+  }
+
+  renderPage(at: { page: PostPage; param: unknown }) {
+    return <PostPageView key={String(at.param)} item={at.page} />;
+  }
+
   render() {
     if (this.feed.isPending) return <p>Loading…</p>;
     return (
       <div>
-        {list(this.feed.pages, (item) => <PostPageView key={item.nextCursor ?? "last"} item={item} />)}
+        {list(this.loaded, this.renderPage)}
         <button
           type="button"
           onclick={this.feed.fetchNextPage}

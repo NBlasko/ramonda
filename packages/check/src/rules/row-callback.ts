@@ -54,15 +54,17 @@ export function rowCallbackFor(element: JsxElementLike, resolve: ElementContext[
       at = at.parent;
       continue;
     }
-    // A `return` inside a block body reaches the same place a concise body does.
-    if (ts.isReturnStatement(at) || ts.isBlock(at)) {
+    // A `return` inside a block body reaches the same place a concise body does — from inside an `if`, a
+    // `switch`, a loop or a `try` as well: every `return` of the callback hands back a row.
+    if (ts.isReturnStatement(at) || ts.isBlock(at) || holdsAReturn(at)) {
       at = at.parent;
       continue;
     }
     // `renderRow(row) { … }` handed over as `list(rows, this.renderRow)` — the shape this framework's own
-    // examples write, since an arrow in the markup is a new function every render.
-    if (ts.isMethodDeclaration(at)) {
-      return ts.isIdentifier(at.name) ? passedToARowCall(at.name, at, resolve) : undefined;
+    // examples write, since an arrow in the markup is a new function every render — or a function declared as
+    // `function renderRow(row) { … }` and handed over by its name.
+    if (ts.isMethodDeclaration(at) || ts.isFunctionDeclaration(at)) {
+      return at.name !== undefined && ts.isIdentifier(at.name) ? passedToARowCall(at.name, at, resolve) : undefined;
     }
     if (!ts.isArrowFunction(at) && !ts.isFunctionExpression(at)) return undefined;
 
@@ -80,6 +82,21 @@ export function rowCallbackFor(element: JsxElementLike, resolve: ElementContext[
     return undefined;
   }
   return undefined;
+}
+
+/** A statement a `return` of the callback can sit inside, on its way up to the callback's body. */
+function holdsAReturn(node: ts.Node): boolean {
+  return (
+    ts.isIfStatement(node) ||
+    ts.isSwitchStatement(node) ||
+    ts.isCaseBlock(node) ||
+    ts.isCaseClause(node) ||
+    ts.isDefaultClause(node) ||
+    ts.isIterationStatement(node, false) ||
+    ts.isTryStatement(node) ||
+    ts.isCatchClause(node) ||
+    ts.isLabeledStatement(node)
+  );
 }
 
 /** The name a call names, when it is one that builds rows; `undefined` for every other call. */

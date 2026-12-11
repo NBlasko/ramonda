@@ -130,6 +130,11 @@ bootstrap(<Sibling />, null);
 
 type Line = { id: string; label: string };
 
+// REPORTED — a function declared at the top level and handed over by its name.
+function renderDeclared(row: Line) {
+  return <li>{row.label}</li>;
+}
+
 /** Rows built by a method or a field handed over as `this.name` — the shape the framework's examples write. */
 class MethodRows extends Component {
   // REPORTED — a method handed to `list()`.
@@ -150,12 +155,33 @@ class MethodRows extends Component {
     return <li>alone</li>;
   }
 
+  // REPORTED — the `<li>` inside the `if`; the keyed one after it is not.
+  renderBranch(row: Line) {
+    if (row.label === "") {
+      return <li>{row.id}</li>;
+    }
+    return <li key={row.id}>{row.label}</li>;
+  }
+
+  // REPORTED — a `case` of a `switch`.
+  renderCase(row: Line) {
+    switch (row.label) {
+      case "":
+        return <li>{row.id}</li>;
+      default:
+        return <li key={row.id}>{row.label}</li>;
+    }
+  }
+
   render() {
     return (
       <ul>
         {list(rows, this.renderRow)}
         {list(rows, this.renderKeyed)}
         {list(rows, this.renderField)}
+        {list(rows, this.renderBranch)}
+        {list(rows, this.renderCase)}
+        {list(rows, renderDeclared)}
         {this.lone()}
       </ul>
     );

@@ -29,13 +29,35 @@ function rowCount(length: number): number {
   return Number.isInteger(length) && length > 0 ? length : 0;
 }
 
+/** The keys a pass's rows wrote, for RMD002 — development only. */
+interface KeysSeen {
+  /** Every key so far, as the diff matches it: a string, so `1` and `"1"` are one key. */
+  keys: Set<string>;
+  /** The item each key was last written by — made on the first repeated key, so a list with none makes nothing. */
+  last: Map<string, unknown> | undefined;
+}
+
 /**
- * The item each key was last written by among `rows` — what a repeated key is compared with: two items under one key
- * are RMD002, one item twice is not. Built once a pass, on its first repeated key, so a list with none builds nothing.
+ * Notes the key a row writes, and reports RMD002 when another item wrote it before: two items under one key are a
+ * collision, one item twice is not. `rows` are the rows noted so far, read once, to make `last` on the first repeat.
  */
-function lastItems(rows: RowScope[]): Map<unknown, unknown> {
-  const last = new Map<unknown, unknown>();
-  for (const row of rows) if (row.vnode !== undefined) last.set(row.vnode.attributes.key, row.item);
+function noteKey(seen: KeysSeen, rows: RowScope[], key: unknown, item: unknown, owner: string): void {
+  const asString = String(key);
+  const already = seen.keys.size;
+  seen.keys.add(asString);
+  if (seen.keys.size === already && (seen.last ??= lastItems(rows)).get(asString) !== item) {
+    diagnose("RMD002", `${owner}:${asString}`, `Two rows rendered by ${owner} carry the key "${asString}".`, {
+      owner,
+      key: asString,
+    });
+  }
+  seen.last?.set(asString, item);
+}
+
+/** The item each key was last written by among `rows`. */
+function lastItems(rows: RowScope[]): Map<string, unknown> {
+  const last = new Map<string, unknown>();
+  for (const row of rows) if (row.vnode !== undefined) last.set(String(row.vnode.attributes.key), row.item);
   return last;
 }
 
@@ -489,9 +511,13 @@ export class ListEngine<T> {
 
     const before = this.lastEach;
 
-    /** The keys rows wrote for themselves this pass, for the collision check. */
-    let yours: Set<unknown> | undefined;
-    let lastItem: Map<unknown, unknown> | undefined;
+    /**
+     * The keys rows wrote this pass, for the collision check (RMD002). A new array is walked whole, so every row's key
+     * is noted, a kept row's too. The same array is walked for what changed: a rebuilt row's key, and the whole list
+     * only once a rebuilt row's key is not the one it had — a key no row wrote before is the only new collision there.
+     */
+    let seen: KeysSeen | undefined;
+    let keysMoved = false;
 
     /**
      * The same array as last pass, every position holding a scope — an empty row keeps one: a row of it was invalidated
@@ -635,6 +661,15 @@ export class ListEngine<T> {
           // can still hold a list that did, and claiming it unopened leaves that list as it was.
           clean.push(!existing.dirtyBelow);
           existing.dirtyBelow = false;
+          if (__DEV__ && !same) {
+            noteKey(
+              (seen ??= { keys: new Set(), last: undefined }),
+              rowScopes,
+              existing.vnode!.attributes.key,
+              item,
+              host.name,
+            );
+          }
           rowScopes.push(existing as RowScope);
           nextByIndex[i] = existing;
           if (!same) this.claimScope(nextScopes, scopeKey, existing);
@@ -680,18 +715,8 @@ export class ListEngine<T> {
           // Two items answering the same key. Free to notice — the rows are being walked anyway — and worth
           // saying, because the key you chose is not unique. Each row still gets a node of its own. One object
           // shown twice is no collision: its key is computed from it, and both rows show the same. See RMD002.
-          const key = vnode.attributes.key;
-          const already = (yours ??= new Set()).size;
-          yours.add(key);
-          if (yours.size === already && (lastItem ??= lastItems(rowScopes)).get(key) !== item) {
-            diagnose(
-              "RMD002",
-              `${host.name}:${String(vnode.attributes.key)}`,
-              `Two rows rendered by ${host.name} carry the key "${String(vnode.attributes.key)}".`,
-              { owner: host.name, key: String(vnode.attributes.key) },
-            );
-          }
-          lastItem?.set(key, item);
+          noteKey((seen ??= { keys: new Set(), last: undefined }), rowScopes, vnode.attributes.key, item, host.name);
+          if (same && String(this.lastScope!.vnode?.attributes.key) !== String(vnode.attributes.key)) keysMoved = true;
         }
 
         this.lastScope!.vnode = vnode;
@@ -725,6 +750,11 @@ export class ListEngine<T> {
         }
         // The pass goes on, and throws the first error once it ends.
       }
+    }
+    // A rebuilt row of the same array wrote a key it did not have: every row's key, once, against the rest.
+    if (__DEV__ && keysMoved) {
+      const all: KeysSeen = { keys: new Set(), last: new Map() };
+      for (const row of rowScopes) noteKey(all, rowScopes, row.vnode.attributes.key, row.item, host.name);
     }
     // The last row built and the last that threw: held past the pass, they would keep their items alive.
     this.lastScope = undefined;

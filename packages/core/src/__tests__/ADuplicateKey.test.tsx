@@ -192,3 +192,71 @@ describe("one element handed back for two rows", () => {
     ]);
   });
 });
+
+/**
+ * RMD002 names a key two different items share, whichever of the two the render built: a row kept from the last
+ * render counts as a new one does, and two keys the diff matches as one — `1` and `"1"` — are one key.
+ */
+describe("RMD002, for two items under one key", () => {
+  const codes: string[] = [];
+  beforeEach(() => {
+    resetDiagnostics();
+    codes.length = 0;
+    globalThis.__RAMONDA_DIAGNOSTICS__ = (record) => codes.push(record.code);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    globalThis.__RAMONDA_DIAGNOSTICS__ = undefined;
+    vi.restoreAllMocks();
+  });
+
+  test("is reported when a new row takes the key of a row kept from the last render", async () => {
+    const app = await getDOM<Table>(<Table />);
+    app.instance.rows = [
+      { id: 1, label: "first" },
+      { id: 2, label: "second" },
+    ];
+    await app.settle();
+    expect(codes).toEqual([]);
+
+    app.instance.rows = [...app.instance.rows, { id: 1, label: "third" }];
+    await app.settle();
+    expect(codes).toContain("RMD002");
+  });
+
+  test("is reported for the number and the string the diff matches as one key", async () => {
+    const app = await getDOM<Table>(<Table />);
+    app.instance.rows = [
+      { id: 1, label: "first" },
+      { id: "1" as unknown as number, label: "second" },
+    ];
+    await app.settle();
+    expect(codes).toContain("RMD002");
+  });
+
+  test("is reported when a row of the same array takes another's key in place", async () => {
+    const app = await getDOM<Shifting>(<Shifting />);
+    await app.settle();
+    expect(codes).toEqual([]);
+
+    app.instance.shift = 1;
+    await app.settle();
+    expect(codes).toContain("RMD002");
+  });
+});
+
+/** The second row's key is read from state, so the same array can hand it the first row's key. */
+class Shifting extends Component {
+  @state shift = 0;
+  rows: Row[] = [
+    { id: 1, label: "first" },
+    { id: 2, label: "second" },
+  ];
+  row(row: Row) {
+    return <li key={row.id === 2 ? row.id - this.shift : row.id}>{row.label}</li>;
+  }
+  render() {
+    return <ul>{list(this.rows, this.row)}</ul>;
+  }
+}

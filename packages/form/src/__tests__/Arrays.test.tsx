@@ -344,19 +344,17 @@ describe("array fields", () => {
 });
 
 /**
- * A row keeps its element across a remove WITHOUT a key.
+ * A row keeps its element across a remove, by its `row.id` key.
  *
- * The arrays page said `key={row.id}` "is the whole point", and that stopped being true. A row
- * object IS rebuilt whenever its position changes — that part still holds — but the row carries a
- * generated `id` that survives, and `list()` aligns the incoming array against the one on screen by
- * what the rows still have in common. The `id` is what they have in common; `index` restates the
- * position and is deliberately ignored, which is a fix that was made FOR this shape.
+ * A row object IS rebuilt whenever its position changes, but the row carries a generated `id` that
+ * survives, and the row keyed by it finds its element again. `index` restates the position and is
+ * never the key.
  *
- * So the identity carries on its own, and this is what says so. If it ever stops, the docs are
+ * So the element carries on, and this is what says so. If it ever stops, the docs are
  * wrong before anyone notices — a rebuilt row looks identical and only loses what the browser was
  * holding: the caret, the selection, an open datalist.
  */
-describe("a row's element survives a remove with no key written", () => {
+describe("a row's element survives a remove, keyed by its id", () => {
   test("the survivors keep their nodes, and their ids", async () => {
     let form!: Form<typeof schema>;
 
