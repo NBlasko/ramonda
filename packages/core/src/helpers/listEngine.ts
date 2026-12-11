@@ -71,8 +71,13 @@ function keylessRow(owner: string): string {
   return `[RMD067] A row rendered by ${owner} has no key: give the element its row callback returns one, computed from the item — \`key={item.id}\`, or \`key={tag}\` for a string.`;
 }
 
-function objectKeyRow(owner: string): string {
-  return `[RMD067] A row rendered by ${owner} has an object for its key, which reads as one key for every row: give it a value computed from the item — \`key={item.id}\`, not \`key={item}\`.`;
+function objectKeyRow(owner: string, kind: string): string {
+  return `[RMD067] A row rendered by ${owner} has ${kind} for its key, which reads as one key for every row: give it a value computed from the item — \`key={item.id}\`, not \`key={item}\`.`;
+}
+
+/** What a key that is no value is, for RMD067. */
+function keyKind(key: unknown): string {
+  return typeof key === "symbol" ? "a symbol" : typeof key === "function" ? "a function" : "an object";
 }
 
 /** The array a list with no array at all is built from. */
@@ -355,8 +360,8 @@ export interface ListHost {
 }
 
 /**
- * The whole list algorithm: minted identity, per-item reactive scopes, and the
- * whole-list skip.
+ * The whole list algorithm: rows found by their item and their key, per-item
+ * reactive scopes, and the whole-list skip.
  *
  * Extracted when the `For` hook and `list()` briefly coexisted, so the subtlety
  * lived in one place. `For` is gone; the split is kept because the engine holds
@@ -722,11 +727,12 @@ export class ListEngine<T> {
           if (__DEV__) diagnose("RMD067", host.name, `The row for item ${i} has no key.`);
           throw new Error(keylessRow(host.name));
         }
-        // An object or a function is no key: the diff compares keys as strings, and every one reads
-        // "[object Object]" — one key for all the rows, which no row can be found by.
-        if (typeof written === "object" || typeof written === "function") {
-          if (__DEV__) diagnose("RMD067", `${host.name}:object`, `The row for item ${i} has an object for its key.`);
-          throw new Error(objectKeyRow(host.name));
+        // An object, a function or a symbol is no key: the diff compares keys as strings, and every one reads
+        // the same — "[object Object]", "Symbol()" — one key for all the rows, which no row can be found by.
+        if (typeof written === "object" || typeof written === "function" || typeof written === "symbol") {
+          const kind = keyKind(written);
+          if (__DEV__) diagnose("RMD067", `${host.name}:object`, `The row for item ${i} has ${kind} for its key.`);
+          throw new Error(objectKeyRow(host.name, kind));
         }
         if (__DEV__) {
           // Two items answering the same key. Free to notice — the rows are being walked anyway — and worth

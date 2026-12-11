@@ -2154,7 +2154,8 @@ no key has no answer to give there, so the list refuses it, in every build.
 Give the element the row callback returns a key computed from the item: an id from your data, or
 the value itself for a list of strings — `key={tag}`. Never the array index: the index is the
 position, which is exactly what stops being true when rows move. Never the item object either —
-`key={item}` reads as the same `[object Object]` for every row, so it throws as a missing key does.
+`key={item}` reads as the same `[object Object]` for every row, so it throws as a missing key does,
+and so does a function or a symbol.
 
 The throw is the row's, as a throw from its callback is: in a list already on the page, the row
 shows what it showed, and the other rows are drawn on the owner's next render. [`ramonda-check`](/reference/check) reports the

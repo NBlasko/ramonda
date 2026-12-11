@@ -475,7 +475,7 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     // An error, and it THROWS in every build — see `ListEngine.buildPass`.
     severity: "error",
     title: "A list row without a key",
-    fix: "Give the element a row callback returns a `key` computed from the item: `list(this.todos, this.row)` with `row(todo: Todo) { return <li key={todo.id}>{todo.title}</li>; }`, and `key={tag}` for a list of strings — a value, never the item itself: an object reads as one key for every row, and throws the same. The key is how a row finds its node again when the array is a new one — a refetch, a `JSON.parse`, a `.map()` over a response — so its input, focus and component state stay with it. Two rows with one key each still get a node of their own, and RMD002 says so. `ramonda-check` reports a row without a key before it runs, as `row-without-a-key`.",
+    fix: "Give the element a row callback returns a `key` computed from the item: `list(this.todos, this.row)` with `row(todo: Todo) { return <li key={todo.id}>{todo.title}</li>; }`, and `key={tag}` for a list of strings — a value, never the item itself: an object, a function or a symbol reads as one key for every row, and throws the same. The key is how a row finds its node again when the array is a new one — a refetch, a `JSON.parse`, a `.map()` over a response — so its input, focus and component state stay with it. Two rows with one key each still get a node of their own, and RMD002 says so. `ramonda-check` reports a row without a key before it runs, as `row-without-a-key`.",
   },
   RMD060: {
     // error: nothing renders. The component's output is a promise, so the diff is handed an object

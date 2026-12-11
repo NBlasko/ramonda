@@ -1514,7 +1514,7 @@ export function reconcileEntries(
 
           // A `list()` descriptor has not run its mapper yet. This is the moment to:
           // the previous region is in hand, and with it the engine holding the
-          // minted ids, the per-item scopes and the whole-list skip.
+          // rows by item, the per-item scopes and the whole-list skip.
           let listNode = rawVchild;
           /**
            * Only a `list()` has an engine. A GROUP — an array among the children — has none, and must

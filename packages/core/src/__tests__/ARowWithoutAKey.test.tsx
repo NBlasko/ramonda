@@ -64,6 +64,21 @@ describe("a list row whose key is an object", () => {
     expect(messages.find((message) => message.startsWith("RMD067") && message.includes("item 0"))).toBeDefined();
   });
 
+  test('a symbol is no key either: each reads "Symbol()"', () => {
+    class Table extends Component {
+      rows: Row[] = [{ id: 1 }, { id: 2 }];
+      row(row: Row) {
+        return <li key={Symbol() as unknown as string}>{row.id}</li>;
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    expect(() => bootstrap(<Table />, container())).toThrow(
+      /^\[RMD067\] A row rendered by Table has a symbol for its key/,
+    );
+  });
+
   test("a function is no key either", () => {
     class Table extends Component {
       rows: Row[] = [{ id: 1 }];
@@ -74,7 +89,9 @@ describe("a list row whose key is an object", () => {
         return <ul>{list(this.rows, this.row)}</ul>;
       }
     }
-    expect(() => bootstrap(<Table />, container())).toThrow(/^\[RMD067\]/);
+    expect(() => bootstrap(<Table />, container())).toThrow(
+      /^\[RMD067\] A row rendered by Table has a function for its key/,
+    );
   });
 });
 
