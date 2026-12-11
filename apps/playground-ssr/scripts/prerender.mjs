@@ -5,7 +5,7 @@
 
 import { fillDocument } from "@ramonda/server";
 import { installDom } from "../installDom.mjs";
-import { mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile, readFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,6 +14,17 @@ const root = resolve(here, "..");
 const OUT = resolve(root, "dist/static");
 const PORT = 5180;
 const origin = `http://localhost:${PORT}`;
+
+/**
+ * A page, written beside its place and renamed in. `writeFile` creates or truncates the file before it
+ * writes, so a server reading it meanwhile served an empty or cut-off page as `static`; a rename swaps
+ * the whole file at once.
+ */
+async function writePage(file, html) {
+  const partial = `${file}.partial`;
+  await writeFile(partial, html);
+  await rename(partial, file);
+}
 
 /** A fresh DOM seeded at a URL — the router reads `window.location`, so this is how it learns the page. */
 
@@ -78,7 +89,7 @@ for (const path of paths) {
   await mkdir(dirname(file), { recursive: true });
   // A baked page is the whole of what a crawler that runs no JavaScript sees, so the
   // title and the meta have to be IN the file rather than applied on hydration.
-  await writeFile(file, fillDocument({ template, html, title, head, lang, dir, data, portals }));
+  await writePage(file, fillDocument({ template, html, title, head, lang, dir, data, portals }));
   console.log(`  ✓ ${path} → ${file.replace(root + "/", "")}`);
 }
 

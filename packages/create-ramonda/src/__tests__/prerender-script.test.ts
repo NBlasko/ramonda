@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +30,7 @@ const template = join(
 let project: string;
 afterEach(() => rmSync(project, { recursive: true, force: true }));
 
-function arrange(paths: string[]): void {
+function arrange(paths: string[], missingAt?: string): void {
   project = mkdtempSync(join(tmpdir(), "ramonda-prerender-"));
   mkdirSync(join(project, "scripts"));
   cpSync(template, join(project, "scripts", "prerender.mjs"));
@@ -50,13 +50,14 @@ function arrange(paths: string[]): void {
   writeFileSync(
     join(project, "dist", "server", "entry-server.js"),
     `export const staticPaths = () => ${JSON.stringify(paths)};\n` +
-      "export const notFoundPath = () => undefined;\n" +
+      `export const notFoundPath = () => ${JSON.stringify(missingAt)};\n` +
       "export const prerender = async (path) => ({ html: `<p>${path}</p>`, title: '', head: '', lang: 'en', dir: 'ltr', portals: '' });\n",
   );
 }
 
-function prerender(): void {
-  const run = spawnSync(process.execPath, [join(project, "scripts", "prerender.mjs")], {
+function prerender(preload?: string): void {
+  const flags = preload === undefined ? [] : ["--import", preload];
+  const run = spawnSync(process.execPath, [...flags, join(project, "scripts", "prerender.mjs")], {
     cwd: project,
     encoding: "utf8",
   });
@@ -83,5 +84,36 @@ describe("the scaffolded prerender script", () => {
     expect(existsSync(join(project, "dist", "static", "index.html"))).toBe(true);
     expect(existsSync(join(project, "dist", "static", "old-route"))).toBe(false);
     expect(existsSync(join(project, "dist", "static", "sitemap.xml"))).toBe(false);
+  });
+
+  /**
+   * A page is never written where the server reads it. `writeFile` creates or truncates the file before
+   * it writes, so a request landing in between read an empty or cut-off page and served it as `static`
+   * with a 200. Written beside it and renamed over, a reader sees no page — the folder was cleared, and
+   * the server renders instead — or the whole new one.
+   * Measured by recording every `writeFile` the script makes.
+   */
+  test("writes each page beside its place and renames it in", () => {
+    arrange(["/", "/about"], "/missing");
+    const log = join(project, "writes.log");
+    const spy = join(project, "spy.mjs");
+    writeFileSync(
+      spy,
+      [
+        'import { appendFileSync } from "node:fs";',
+        'import fs from "node:fs/promises";',
+        'import { syncBuiltinESMExports } from "node:module";',
+        "const original = fs.writeFile;",
+        `fs.writeFile = (file, ...rest) => { appendFileSync(${JSON.stringify(log)}, String(file) + "\\n"); return original(file, ...rest); };`,
+        "syncBuiltinESMExports();",
+      ].join("\n"),
+    );
+    prerender(spy);
+    const writes = readFileSync(log, "utf8").trim().split("\n");
+    expect(writes.length).toBeGreaterThanOrEqual(2);
+    expect(writes.some((file) => file.includes("404.html"))).toBe(true);
+    for (const file of writes) expect(/(index|404)\.html$/.test(file), file).toBe(false);
+    expect(readFileSync(join(project, "dist", "static", "about", "index.html"), "utf8")).toBe("<p>/about</p>");
+    expect(readdirSync(join(project, "dist", "static", "about"))).toEqual(["index.html"]);
   });
 });

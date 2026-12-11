@@ -2,7 +2,7 @@
 // LOUDLY if a route marked prerender read per-request data (it cannot be baked safely). Run
 // after the server bundle is built; `npm run build` wires this up.
 
-import { mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile, readFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fillDocument, installDom } from "@ramonda/server";
@@ -11,6 +11,17 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
 const OUT = resolve(root, "dist/static");
 const origin = "http://localhost:5173";
+
+/**
+ * A page, written beside its place and renamed in. `writeFile` creates or truncates the file before it
+ * writes, so a server reading it meanwhile served an empty or cut-off page as `static`; a rename swaps
+ * the whole file at once.
+ */
+async function writePage(file, html) {
+  const partial = `${file}.partial`;
+  await writeFile(partial, html);
+  await rename(partial, file);
+}
 
 // The DOM must exist before the app module is imported (class fields/decorators run at import).
 installDom(`${origin}/`);
@@ -45,7 +56,7 @@ for (const path of paths) {
 
   const file = path === "/" ? join(OUT, "index.html") : join(OUT, path, "index.html");
   await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, fillDocument({ template, html, title, head, lang, dir, data, portals }));
+  await writePage(file, fillDocument({ template, html, title, head, lang, dir, data, portals }));
   console.log(`  ✓ ${path}`);
 }
 
@@ -63,7 +74,7 @@ if (missingAt === undefined) {
     blocked++;
   } else {
     await mkdir(OUT, { recursive: true });
-    await writeFile(
+    await writePage(
       join(OUT, "404.html"),
       fillDocument({
         template,
