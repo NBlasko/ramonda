@@ -355,6 +355,20 @@ class InTheCallback extends Component {
     };
     return { seed: [...o], later: self.tick };
   });
+  // REPORTED — a cast cannot make an object an array: what it is written as decides (round 2).
+  iteratorCast = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    } as unknown as number[];
+    return { seed: [...(o as unknown as number[])], later: self.tick };
+  });
+  // NOT reported — an array literal annotated wider than an array, and the plain array.
+  iterableArray = this.use(Seeded, (self: InTheCallback) => {
+    const fns: Iterable<() => number> = [() => Date.now()];
+    return { seed: 1, at: [...fns], later: self.tick };
+  });
   arraySpread = this.use(Seeded, (self: InTheCallback) => {
     const fns = [() => Date.now()];
     return { seed: 1, at: [...fns], later: self.tick };

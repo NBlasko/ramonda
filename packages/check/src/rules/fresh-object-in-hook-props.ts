@@ -639,10 +639,10 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     if (ts.isPropertyAccessExpression(around) && around.expression === at && depth < 20) {
       return valueRuns(around, depth + 1);
     }
-    // A spread runs the iterator of what it spreads, wherever that was written and however its key is
-    // spelled — unless the type says it is an array, whose iterator is the library's (round 1 of
-    // fix/spread-runs-and-playground-slash: `seed: [...o]` was read as only handed over).
-    if (ts.isSpreadElement(around) && !resolve.isPlainArray(at as ts.Expression)) return codeRuns(around);
+    // A spread runs the iterator of what it spreads, however its key is spelled — unless it is an array,
+    // whose iterator is the library's (rounds 1–2 of fix/spread-runs-and-playground-slash: `seed: [...o]`
+    // was read as only handed over).
+    if (ts.isSpreadElement(around) && !spreadsAnArray(around.expression, resolve)) return codeRuns(around);
     if (
       ((ts.isCallExpression(around) || ts.isNewExpression(around)) &&
         around.arguments?.includes(at as ts.Expression) &&
@@ -1208,6 +1208,28 @@ function isFreeze(call: ts.CallExpression, resolve: RuleContext["resolve"]): boo
  * cast, a branch of a conditional, and the markup. One list for the bag and for a local, so a handler
  * in markup held by a local is held as it is in the bag (twentieth review).
  */
+/**
+ * Whether a spread's value is an array. What it is WRITTEN as decides first, past any cast: an array
+ * literal, or a local holding one, is an array whatever its annotation (`Iterable<…>`); an object
+ * literal is not, whatever it is cast to (`as unknown as number[]` hid an iterator by its type). Only
+ * where neither shows does the type answer: an array or a tuple, in every member of a union.
+ */
+function spreadsAnArray(value: ts.Expression, resolve: RuleContext["resolve"]): boolean {
+  const written = unwrap(value);
+  if (ts.isArrayLiteralExpression(written)) return true;
+  if (ts.isObjectLiteralExpression(written)) return false;
+  if (ts.isIdentifier(written)) {
+    const declared = resolve(written)?.declarations?.[0];
+    const initializer =
+      declared !== undefined && ts.isVariableDeclaration(declared) && declared.initializer !== undefined
+        ? unwrap(declared.initializer)
+        : undefined;
+    if (initializer !== undefined && ts.isArrayLiteralExpression(initializer)) return true;
+    if (initializer !== undefined && ts.isObjectLiteralExpression(initializer)) return false;
+  }
+  return resolve.isPlainArray(written);
+}
+
 function holdsAsValue(around: ts.Node, at: ts.Node): boolean {
   return (
     ts.isObjectLiteralExpression(around) ||

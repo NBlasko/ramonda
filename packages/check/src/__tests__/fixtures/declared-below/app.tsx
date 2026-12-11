@@ -43,6 +43,15 @@ class Reported extends Base {
     const o = { run: () => self.limit };
     return { on: o.run() };
   });
+  // A spread runs the iterator it spreads (fix/spread-runs-and-playground-slash).
+  sp = this.use(Uses, (self: Reported) => {
+    const o = {
+      *[Symbol.iterator]() {
+        yield self.limit;
+      },
+    };
+    return { on: [...o] };
+  });
 
   browser = this.use(Ready);
   limit = 10;
@@ -67,6 +76,11 @@ class Silent extends Base {
   c = this.use(Uses, (self: Silent) => ({ on: self.inherited }));
   // Read inside a function handed over in the bag: run later, when everything is set.
   d = this.use(Uses, (self: Silent) => ({ on: () => self.late }));
+  // An array spread runs the library's iterator, whatever the annotation says.
+  sp = this.use(Uses, (self: Silent) => {
+    const fns: Iterable<() => unknown> = [() => self.late];
+    return { on: [...fns] };
+  });
   // A `declare` field and one with no initialiser emit no assignment here: `props` is the base's, set
   // before this class's fields, and the other is `undefined` wherever it is declared.
   e = this.use(Uses, (self: Silent) => ({ on: self.props }));

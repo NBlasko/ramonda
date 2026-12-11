@@ -13,7 +13,7 @@
  * a smoke test must not depend on the network.
  */
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -479,6 +479,13 @@ async function checkModes() {
   await httpGet(`http://localhost:${PORT}/assets`).catch(() => undefined);
   const after = await modeOf("/guide/state");
   if (after.mode !== "static") fail("the server stopped answering after a request for a directory");
+  // An asset asked for with a query is the file, not a page rendered in its place.
+  const [script] = (await readdir(join(here, "..", "dist", "client", "assets"))).filter((name) => name.endsWith(".js"));
+  const versioned = await httpGet(`http://localhost:${PORT}/assets/${script}?v=1`);
+  if (!(versioned.headers.get("content-type") ?? "").includes("javascript")) {
+    fail(`/assets/${script}?v=1 answered ${versioned.headers.get("content-type")}, not the script`);
+  }
+  await versioned.text();
 
   // ISR — served from the cache, and rebaked behind the visitor's back.
   const first = await modeOf("/about");

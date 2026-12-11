@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync, createReadStream, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import { escapeHtml, fillDocument, installDom, mimeFor, parseCookies } from "@ramonda/server";
 import { createIsrCache, fileStore } from "@ramonda/router/server";
 
@@ -50,6 +50,19 @@ const isr = createIsrCache({
 });
 
 const origin = `http://localhost:${PORT}`;
+
+/**
+ * A file, streamed with a listener for its failure: a file a rebuild removes, or one that cannot be
+ * read, emitted an `error` nothing heard, and the process exited.
+ */
+function streamTo(res, file) {
+  createReadStream(file)
+    .on("error", () => {
+      if (!res.headersSent) res.statusCode = 404;
+      res.end();
+    })
+    .pipe(res);
+}
 
 function sendHtml(res, html, mode) {
   res.statusCode = 200;
@@ -169,19 +182,21 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  const asset = resolve(CLIENT, "." + url);
-  // A file, not only something that exists: a directory, `/assets`, streamed as one threw EISDIR with no
-  // listener and took the server down.
-  if (url !== "/" && asset.startsWith(CLIENT) && existsSync(asset) && statSync(asset).isFile()) {
+  // The path as asked, without its query: `/assets/x.js?v=1` is the file `x.js`.
+  const raw = url.split("?")[0];
+  const asset = resolve(CLIENT, "." + raw);
+  // Inside the client build, by a separator — `dist/client-old` starts with `dist/client` too — and a
+  // file, not a directory: `/assets` streamed as one threw EISDIR with no listener and took the server
+  // down. One stat, so a file removed by a rebuild between two calls is simply not there.
+  if (raw !== "/" && asset.startsWith(CLIENT + sep) && statSync(asset, { throwIfNoEntry: false })?.isFile()) {
     res.setHeader("Content-Type", mimeFor(asset));
-    createReadStream(asset).pipe(res);
+    streamTo(res, asset);
     return;
   }
 
   // A page's path: a trailing slash is the same route, as the Router has it — a static host redirects
-  // `/x` to `/x/`. Assets above take the URL as asked. A loop, not a regex: `\/+$` backtracks
+  // `/x` to `/x/`. Assets above take the path as asked. A loop, not a regex: `\/+$` backtracks
   // quadratically on a long run of slashes.
-  const raw = url.split("?")[0];
   let end = raw.length;
   while (end > 1 && raw[end - 1] === "/") end--;
   const path = raw.slice(0, end);
@@ -195,7 +210,7 @@ const server = createServer(async (req, res) => {
         res.statusCode = 200;
         res.setHeader("Content-Type", "text/html");
         res.setHeader("X-Ramonda-Mode", "static");
-        createReadStream(file).pipe(res);
+        streamTo(res, file);
         console.log(`${req.method} ${url} → static`);
         return;
       }
