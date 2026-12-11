@@ -328,6 +328,16 @@ class InTheCallback extends Component {
     const isObj = o instanceof Object;
     return { seed: has && isObj ? 1 : 0, at: o.now, later: self.tick };
   });
+  // NOT reported here — an iterator in an object written in the callback is refused by
+  // `dynamic-shape-in-hook-props`: a spread straight into the props ran it unseen (measured).
+  iteratorSpread = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    return { seed: [...o], later: self.tick };
+  });
   // REPORTED — loose equality with a string converts the object, and calls its `toString` (round 8).
   memberLooseEqual = this.use(Seeded, (self: InTheCallback) => {
     const o = { label: { toString: () => String(Date.now()) } };

@@ -470,6 +470,10 @@ async function checkModes() {
   const guide = await modeOf("/guide/state");
   if (guide.mode !== "static") fail(`/guide/state served as ${guide.mode}, expected a baked file`);
   if (!guide.body.includes("<h2>Guide: state</h2>")) fail("the baked :param page has no content in it");
+  // A trailing slash is the same page, as the Router has it: a static host redirects `/x` to `/x/`,
+  // and the lookup missed the baked file and rendered it live on every request.
+  const slashed = await modeOf("/guide/state/");
+  if (slashed.mode !== "static") fail(`/guide/state/ served as ${slashed.mode}, expected the baked file`);
 
   // ISR — served from the cache, and rebaked behind the visitor's back.
   const first = await modeOf("/about");

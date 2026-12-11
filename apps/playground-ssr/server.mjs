@@ -176,7 +176,13 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  const path = url.split("?")[0];
+  // A page's path: a trailing slash is the same route, as the Router has it — a static host redirects
+  // `/x` to `/x/`. Assets above take the URL as asked. A loop, not a regex: `\/+$` backtracks
+  // quadratically on a long run of slashes.
+  const raw = url.split("?")[0];
+  let end = raw.length;
+  while (end > 1 && raw[end - 1] === "/") end--;
+  const path = raw.slice(0, end);
 
   try {
     // 1. STATIC — a route the build baked. Serve the file; fall through to a live render only if
