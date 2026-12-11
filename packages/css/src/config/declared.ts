@@ -305,6 +305,15 @@ function needs(of: Kind, names: readonly unknown[]): Record<string, unknown> {
           `A need is a name, or a path of names joined by dots, like "primary.main".`,
       );
     }
+    // A name every object already has is refused: a block reads `$color.constructor` through an
+    // object, and an app could never declare it in one either (review round 2).
+    const inherited = name.split(".").find((part) => part in Object.prototype);
+    if (inherited !== undefined) {
+      refuse(
+        `\`kind(${JSON.stringify(of)}, [ … ])\` lists \`${name}\`, and \`${inherited}\` is a name every ` +
+          "JavaScript object already has. Choose another.",
+      );
+    }
     if (seen.has(name)) refuse(`\`kind(${JSON.stringify(of)}, [ … ])\` lists \`${name}\` twice.`);
     seen.add(name);
 
@@ -348,5 +357,5 @@ type Merged<U> = (U extends unknown ? (one: U) => void : never) extends (one: in
 
 /** Every listed name, nested by its path, each a token of the group's kind that may be ANY such value. */
 export type Needed<K extends Kind, Names extends string> = Merged<
-  Names extends unknown ? PathTo<Names, TokenDeclaration<K, ValueByKind[K]>> : never
+  Names extends unknown ? PathTo<Names, TokenDeclaration<K, ValueByKind[K]> & { readonly needed: true }> : never
 >;

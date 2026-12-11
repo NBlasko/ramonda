@@ -77,6 +77,7 @@ const TYPES = [
   "Fixed",
   "Kind",
   "Setting",
+  "SetByTheApp",
   "StyleValue",
   "Token",
   "ValueByKind",

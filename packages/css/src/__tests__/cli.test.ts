@@ -475,6 +475,22 @@ describe("codegen", () => {
       expect(runIn(root, "--check").status).toBe(0);
     });
 
+    /**
+     * A package that moved to `needs: {}` declares nothing, and its old pair is still committed. The
+     * run said "declares no tokens, so nothing was written" and exited 0 before looking (review round 2).
+     */
+    test("a package's leftover pair is stale even when it needs nothing yet", () => {
+      const root = bare(declaring);
+      runIn(root);
+      writeFileSync(join(root, "ramonda.css.ts"), "export default { needs: {} };\n");
+
+      const { output, status } = runIn(root, "--check");
+
+      expect(status).toBe(1);
+      expect(output).toContain("tokens.css");
+      expect(existsSync(join(root, "css-system", "tokens.css"))).toBe(true);
+    });
+
     test("an output edited by hand is stale, and is NOT repaired", () => {
       const root = bare(declaring);
       runIn(root);

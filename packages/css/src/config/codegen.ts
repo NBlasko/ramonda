@@ -181,18 +181,20 @@ export function verifyNames(named: readonly Named[], path?: string): void {
      * The second is the one that decides: the rest of a project's variables land outside the rule
      * that was meant to carry them, and the page renders without any of them.
      */
-    if (one.value === undefined) continue;
-    const value = String(one.value);
-    const broken = /[;{}]/.exec(value) ?? /[\r\n]/.exec(value);
-    if (broken !== null) {
-      const said = broken[0] === "\n" || broken[0] === "\r" ? "a line break" : `\`${broken[0]}\``;
-      refuse(
-        `\`${one.path}\` has a value holding ${said}, which cannot go in a stylesheet.\n\n` +
-          `        A token is written as \`--name: value;\` inside \`:root\`, so a \`;\`, a brace ` +
-          `or a\n        line break ends the declaration or leaves the rule. The value was ` +
-          `\`${value.replace(/[\r\n]/g, "\u23ce").slice(0, 40)}\`.`,
-        path,
-      );
+    // A need has no value to check; its NAME still takes part in the collision check below.
+    if (one.value !== undefined) {
+      const value = String(one.value);
+      const broken = /[;{}]/.exec(value) ?? /[\r\n]/.exec(value);
+      if (broken !== null) {
+        const said = broken[0] === "\n" || broken[0] === "\r" ? "a line break" : `\`${broken[0]}\``;
+        refuse(
+          `\`${one.path}\` has a value holding ${said}, which cannot go in a stylesheet.\n\n` +
+            `        A token is written as \`--name: value;\` inside \`:root\`, so a \`;\`, a brace ` +
+            `or a\n        line break ends the declaration or leaves the rule. The value was ` +
+            `\`${value.replace(/[\r\n]/g, "\u23ce").slice(0, 40)}\`.`,
+          path,
+        );
+      }
     }
 
     const already = claimed.get(one.name);
@@ -304,7 +306,7 @@ function rangeOf(one: Named): string {
    * setting the variable to that value is a thing the project said it may do.
    */
   // A need is read and never set: fixed, as any value of its kind — the app decides which.
-  if (one.needed === true) return `Fixed<ValueByKind[${JSON.stringify(one.kind)}]>`;
+  if (one.needed === true) return `SetByTheApp<ValueByKind[${JSON.stringify(one.kind)}]>`;
   if (one.range === undefined) return `Fixed<${JSON.stringify(one.value)}>`;
   if (one.range === "any") return `ValueByKind[${JSON.stringify(one.kind)}]`;
   return one.range.map((each) => JSON.stringify(each)).join(" | ");
@@ -1106,7 +1108,9 @@ export function generate(declarations: Declarations, rules?: PropertyRules, path
   /** `ValueByKind` is named only by a token whose range is `"any"` — see `rangeOf`. */
   const open = named.some((one) => one.range === "any" || one.needed === true);
   /** And `Fixed` only by one declared BARE, which is the mark that it never changes. */
-  const bare = named.some((one) => one.range === undefined);
+  const bare = named.some((one) => one.range === undefined && one.needed !== true);
+  /** And `SetByTheApp` only by a package's need. */
+  const needed = named.some((one) => one.needed === true);
   const fromPackage = [
     "CssColor",
     "CssDimension",
@@ -1115,10 +1119,17 @@ export function generate(declarations: Declarations, rules?: PropertyRules, path
     "CssResolutionUnit",
     "CssTimeUnit",
     "Fixed",
+    "SetByTheApp",
     "Token",
     "ValueByKind",
   ]
-    .filter((one) => uses.has(one) || (one === "ValueByKind" && open) || (one === "Fixed" && bare))
+    .filter(
+      (one) =>
+        uses.has(one) ||
+        (one === "ValueByKind" && open) ||
+        (one === "Fixed" && bare) ||
+        (one === "SetByTheApp" && needed),
+    )
     .join(", ");
 
   const module =

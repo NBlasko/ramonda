@@ -65,9 +65,15 @@ describe("what kind() with a list produces, as a type", () => {
   test("each name, nested by its path, of the group's kind", () => {
     const needed = kind("color", ["surface", "primary.main", "primary.alt"]);
 
-    expectTypeOf(needed.surface).toEqualTypeOf<TokenDeclaration<"color", ValueByKind["color"]>>();
-    expectTypeOf(needed.primary.main).toEqualTypeOf<TokenDeclaration<"color", ValueByKind["color"]>>();
-    expectTypeOf(needed.primary.alt).toEqualTypeOf<TokenDeclaration<"color", ValueByKind["color"]>>();
+    expectTypeOf(needed.surface).toEqualTypeOf<
+      TokenDeclaration<"color", ValueByKind["color"]> & { readonly needed: true }
+    >();
+    expectTypeOf(needed.primary.main).toEqualTypeOf<
+      TokenDeclaration<"color", ValueByKind["color"]> & { readonly needed: true }
+    >();
+    expectTypeOf(needed.primary.alt).toEqualTypeOf<
+      TokenDeclaration<"color", ValueByKind["color"]> & { readonly needed: true }
+    >();
     // @ts-expect-error — a name the list does not hold is not there.
     void needed.brand;
   });

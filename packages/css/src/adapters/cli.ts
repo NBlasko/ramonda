@@ -481,7 +481,9 @@ function runCodegen(only: boolean): never {
     process.exit(0);
   }
 
-  if (result.declared === 0) {
+  // A package's leftover files are a change even when it declares nothing yet: `--check` must fail on
+  // them, and a plain run must not say nothing was written after removing them.
+  if (result.declared === 0 && !result.files.some((one) => one.changed)) {
     console.log(`${TAG} ${where(result.config)} declares no tokens, so nothing was written.`);
     process.exit(0);
   }

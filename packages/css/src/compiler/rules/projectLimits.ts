@@ -212,6 +212,9 @@ function wayOut(text: string, kind: string, tokens: ReadonlyMap<string, Named> |
    */
   if (holders.length > 0)
     return ` \`ramonda.css.ts\` holds it as ${holders.join(" or ")} — write that.\n\n        Or set`;
+  // A package declares no values: it names the app's token it reads.
+  if ([...(tokens?.values() ?? [])].some((one) => one.needed === true))
+    return '\n\n        List the app\'s token in `needs` — kind("…", ["name"]) — and write `$group.name`, or set';
   return "\n\n        Declare it in `ramonda.css.ts` and write `$group.name`, or set";
 }
 
@@ -219,7 +222,9 @@ function holdersOf(text: string, kind: string, tokens: ReadonlyMap<string, Named
   const wanted = text.toLowerCase();
   return [...(tokens?.values() ?? [])]
     .filter((one) => one.kind === kind || (kind === "percentage" && one.kind === "length-percentage"))
-    .filter((one) => halvesOf(String(one.value)).some((half) => half.toLowerCase() === wanted))
+    .filter(
+      (one) => one.value !== undefined && halvesOf(String(one.value)).some((half) => half.toLowerCase() === wanted),
+    )
     .map((one) => `\`$${one.path}\``);
 }
 

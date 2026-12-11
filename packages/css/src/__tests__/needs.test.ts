@@ -60,21 +60,13 @@ describe("kind() with a list of names", () => {
   });
 
   /**
-   * A name is a key like any other. The tree was a plain `{}`, so `__proto__.main` wrote onto
-   * `Object.prototype` and declared nothing, and `constructor` was refused as "a token and a group".
+   * A name every object already has is refused. Taken as a key (review round 1), `__proto__.main`
+   * still reached `Object.prototype` in codegen's own walk (round 2) — and an app could never declare
+   * one in an object either, so a package needing one could never be satisfied.
    */
-  test("a name the language uses for itself is a name like any other", () => {
-    const needed = kind("color", ["__proto__.main", "constructor", "valueOf.x", "toString"]) as never as Record<
-      string,
-      Record<string, unknown>
-    >;
-
-    expect(isTokenDeclaration(Object.getOwnPropertyDescriptor(needed, "__proto__")?.value?.main)).toBe(true);
-    expect(isTokenDeclaration(needed.constructor)).toBe(true);
-    expect(isTokenDeclaration(Reflect.get(Reflect.get(needed, "valueOf"), "x"))).toBe(true);
-    expect(isTokenDeclaration(needed.toString)).toBe(true);
+  test.each([["__proto__.main"], ["constructor"], ["primary.valueOf"], ["toString"]])("refuses %s", (name) => {
+    expect(() => kind("color", [name])).toThrow("a name every JavaScript object already has");
     expect(({} as Record<string, unknown>).main).toBeUndefined();
-    expect(({} as Record<string, unknown>).x).toBeUndefined();
   });
 
   test.each([
@@ -136,7 +128,7 @@ describe("codegen for a package", () => {
     expect(module).toContain(`"var(--color-primary-main)"`);
     // Fixed: a package reads the app's token and never sets it, so `toStyle` refuses it as it refuses
     // an app's fixed one (review round 1: `range: "any"` let a package override the app silently).
-    expect(module).toContain(`Token<"color", Fixed<ValueByKind["color"]>>`);
+    expect(module).toContain(`Token<"color", SetByTheApp<ValueByKind["color"]>>`);
     expect(module).not.toContain("Starts as");
   });
 
@@ -186,6 +178,37 @@ describe("codegen for a package", () => {
       join(project, "css-system", "tokens.css"),
     ]);
     expect(existsSync(join(project, "css-system", "tokens.css"))).toBe(true);
+  });
+
+  /** Two needs that spell one custom property are refused, as two app tokens are (review round 2). */
+  test("two names that spell one custom property stop the run, and nothing is removed", () => {
+    write(
+      "ramonda.css.ts",
+      `import { kind } from "@ramonda/css/config";\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+    );
+    writeGenerated(project, ts);
+    write(
+      "ramonda.css.ts",
+      `import { kind } from "@ramonda/css/config";\nexport default { needs: { $color: kind("color", ["a-b.c", "a.b-c"]) } };\n`,
+    );
+    expect(() => writeGenerated(project, ts)).toThrow("two tokens spell one custom property");
+    // A run that fails removes nothing.
+    expect(existsSync(join(project, "css-system", "tokens.css"))).toBe(true);
+  });
+
+  /** A module left from `tokens` typed `$color.surface` the checker calls unknown (review round 2). */
+  test("with no names left, the old module goes too", () => {
+    write(
+      "ramonda.css.ts",
+      `import { kind } from "@ramonda/css/config";\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+    );
+    writeGenerated(project, ts);
+    write("ramonda.css.ts", `export default { needs: {} };\n`);
+    const result = writeGenerated(project, ts);
+    expect(existsSync(join(project, "css-system", "index.ts"))).toBe(false);
+    expect(result.files.map((one) => one.path).sort()).toEqual(
+      [join(project, "css-system", "index.ts"), join(project, "css-system", "tokens.css")].sort(),
+    );
   });
 
   test("keeps a stylesheet it did not write", () => {
@@ -238,7 +261,7 @@ describe("a block in a package", () => {
   test("checks its kind as an app's token is checked", () => {
     const [only, ...rest] = checked("padding: $color.surface;");
     expect(rest).toEqual([]);
-    expect(only).toMatch(/^2322: Type 'Token<"color", Fixed<CssColor>>' is not assignable/);
+    expect(only).toMatch(/^2322: Type 'Token<"color", SetByTheApp<CssColor>>' is not assignable/);
   });
 
   test("never sets one: the app's value is the app's", () => {
