@@ -459,8 +459,10 @@ class InTheCallback extends Component {
       later: self.tick,
     };
   });
-  // NOT reported — a local written over is not run by the write: `src = [1, 2]` only replaces what it
-  // held, and what is spread afterwards is the array.
+  // REPORTED — a KNOWN BOUNDARY: a write over a local counts as a use of it, so the iterator it held
+  // is reported though `src` is an array by the spread. Treating the write as running nothing silenced
+  // a write on one path only, `if (c) src = [1, 2]`, where the iterator does run; telling the two apart
+  // needs every path through the callback (round 2 of fix/assignment-target-and-playground-url).
   writtenOver = this.use(Seeded, (self: InTheCallback) => {
     let src: Iterable<number> = {
       *[Symbol.iterator]() {
@@ -470,7 +472,7 @@ class InTheCallback extends Component {
     src = [1, 2];
     return { seed: [...src], later: self.tick };
   });
-  // REPORTED — but a compound write reads it first: `+=` converts what it held.
+  // REPORTED — a compound write reads it first: `+=` converts what it held.
   writtenCompound = this.use(Seeded, (self: InTheCallback) => {
     let label: unknown = { toString: () => String(Date.now()) };
     label += "!";

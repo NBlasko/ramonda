@@ -13,6 +13,7 @@
  * a smoke test must not depend on the network.
  */
 import { spawn } from "node:child_process";
+import { existsSync, renameSync, rmSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -495,16 +496,23 @@ async function checkModes() {
   // dist/static while the server runs must not take pages down.
   const baked = join(here, "..", "dist", "static", "guide", "state", "index.html");
   const aside = `${baked}.aside`;
+  // Put back synchronously, and on exit too: `fail` exits at once — a server that dies mid-request
+  // calls it — and a `finally` never runs then. A directory left as `index.html` wedges every later
+  // prerender with EISDIR.
+  const putBack = () => {
+    if (!existsSync(aside)) return;
+    rmSync(baked, { recursive: true, force: true });
+    renameSync(aside, baked);
+  };
+  process.once("exit", putBack);
   await rename(baked, aside);
   let unreadable;
   try {
-    // Inside the `try`: a failed `mkdir` must still put the baked page back.
     await mkdir(baked);
     const answer = await httpGet(`http://localhost:${PORT}/guide/state`);
     unreadable = { status: answer.status, body: await answer.text() };
   } finally {
-    await rm(baked, { recursive: true, force: true });
-    await rename(aside, baked);
+    putBack();
   }
   if (unreadable.status !== 200 || !unreadable.body.includes("<h2>Guide: state</h2>")) {
     fail(`an unreadable baked /guide/state answered ${unreadable.status}, not a rendered page`);
