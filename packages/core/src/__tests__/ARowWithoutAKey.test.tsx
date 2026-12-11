@@ -34,6 +34,50 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("a list row whose key is an object", () => {
+  /**
+   * `key={item}` — the item, not a value of it. Every row's key then reads "[object Object]": one key for all the
+   * rows, which no row can be found by. TypeScript rejects it; a cast or plain JavaScript does not, so the list does.
+   */
+  test("throws RMD067, as a row without a key does", () => {
+    const messages: string[] = [];
+    const collector = globalThis.__RAMONDA_DIAGNOSTICS__;
+    globalThis.__RAMONDA_DIAGNOSTICS__ = (record) => {
+      messages.push(`${record.code} ${record.message}`);
+    };
+    class Table extends Component {
+      rows: Row[] = [{ id: 1 }, { id: 2 }];
+      row(row: Row) {
+        return <li key={row as unknown as string}>{row.id}</li>;
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    try {
+      expect(() => bootstrap(<Table />, container())).toThrow(
+        /^\[RMD067\] A row rendered by Table has an object for its key/,
+      );
+    } finally {
+      globalThis.__RAMONDA_DIAGNOSTICS__ = collector;
+    }
+    expect(messages.find((message) => message.startsWith("RMD067") && message.includes("item 0"))).toBeDefined();
+  });
+
+  test("a function is no key either", () => {
+    class Table extends Component {
+      rows: Row[] = [{ id: 1 }];
+      row(row: Row) {
+        return <li key={this.row as unknown as string}>{row.id}</li>;
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    expect(() => bootstrap(<Table />, container())).toThrow(/^\[RMD067\]/);
+  });
+});
+
 describe("a list row without a key", () => {
   test("throws RMD067, naming the owner, and development names the row", () => {
     const codes: string[] = [];

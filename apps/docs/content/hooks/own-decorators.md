@@ -101,4 +101,4 @@ subscription just like a component can.
 
 ## Next
 
-- [Rendering lists](/lists) — `list()`, and why it takes the key away.
+- [Rendering lists](/lists) — `list()`, and the key each row computes from its item.

@@ -950,6 +950,29 @@ function firstSlot(map: Map<string, Slots>, key: string): number | undefined {
   return typeof at === "object" ? at[0] : at;
 }
 
+/**
+ * The first unclaimed place of a key's nodes holding a node `vchild` could be — of its kind. A node of another kind
+ * under a key two share is no earlier claim on this child's node.
+ */
+function firstSimilarSlot(
+  map: Map<string, Slots>,
+  key: string,
+  cloneChildren: (EnhancedChildNode | DONE)[],
+  vchild: ComponentChild,
+): number | undefined {
+  const at = map.get(key);
+  if (at === undefined) return undefined;
+  if (typeof at === "number") {
+    const node = cloneChildren[at];
+    return node !== DONE && areSimilarNodes(node, vchild) ? at : undefined;
+  }
+  for (const slot of at) {
+    const node = cloneChildren[slot];
+    if (node !== DONE && areSimilarNodes(node, vchild)) return slot;
+  }
+  return undefined;
+}
+
 /** Takes `slot` out of the places of a key's nodes, once its node is claimed. */
 function takeSlot(map: Map<string, Slots>, key: string, slot: number): void {
   const at = map.get(key);
@@ -1003,14 +1026,14 @@ function claimOrMount(
     const candidate = cloneChildren[preferredIndex];
     if (candidate !== DONE && areSimilarNodes(candidate, vchild)) {
       if (keyed) {
-        // Its own key's node — unless an earlier node of a key two answer is still unclaimed: that one is the
-        // earlier child's, and this one takes the next. Asked only once the index exists, which a child that
-        // moved builds; until then every earlier child took its own place.
+        // Its own key's node — unless an earlier node of a key two answer, of this child's kind, is still
+        // unclaimed: that one is the earlier child's, and this one takes the next. Asked only once the index
+        // exists, which a child that moved builds; until then every earlier child took its own place.
         const map = keyIndex.map;
         if (map === null || !keyIndex.shared) matchedIndex = preferredIndex;
         else {
           const asString = String(key);
-          const first = firstSlot(map, asString);
+          const first = firstSimilarSlot(map, asString, cloneChildren, vchild);
           if (first === undefined || first === preferredIndex) {
             matchedIndex = preferredIndex;
             if (first !== undefined) takeSlot(map, asString, preferredIndex);
@@ -1034,7 +1057,9 @@ function claimOrMount(
   if (matchedIndex === -1 && keyed) {
     const asString = String(key);
     const map = keyIndexOf(keyIndex);
-    const childIndex = firstSlot(map, asString);
+    const childIndex = keyIndex.shared
+      ? firstSimilarSlot(map, asString, cloneChildren, vchild)
+      : firstSlot(map, asString);
     if (childIndex !== undefined) {
       matchedIndex = childIndex;
       takeSlot(map, asString, childIndex);
@@ -2367,6 +2392,10 @@ export function disposeRegions(entries: RecordEntry[]): void {
        * because each one already calls `releaseChildRecord` or `disposeRegions` on what it drops.
        */
       lifecycleCleanupManagement(entry.instance);
+      // A row's vnode, held for the next render to find the region by — let go of, as a row's element lets go
+      // of its own in `unmountNodeInPlace`.
+      const held = entry as WrittenFrom;
+      if (held[WRITTEN_FROM] !== undefined) held[WRITTEN_FROM] = undefined;
       continue;
     }
 

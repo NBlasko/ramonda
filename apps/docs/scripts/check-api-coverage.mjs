@@ -24,10 +24,10 @@ const packages = join(root, "..", "..", "packages");
  * A quoted export name in one of the lists below.
  *
  * The underscore is the whole point. This was `[A-Za-z][A-Za-z0-9]*`, which cannot match a name
- * containing one and cannot match a name starting with one — so `SAME_ITEM`, `PORTAL_TARGET_ATTR`
- * and `__h` were dropped from the expected list, silently, and were never checked against the
- * reference at all. Two of the three happened to be documented anyway; `__h` was not, and had been
- * public and absent from the API reference for as long as this check has existed.
+ * containing one and cannot match a name starting with one — so `PORTAL_TARGET_ATTR` and `__h`
+ * were dropped from the expected list, silently, and were never checked against the reference at
+ * all. `PORTAL_TARGET_ATTR` happened to be documented anyway; `__h` was not, and had been public
+ * and absent from the API reference for as long as this check has existed.
  *
  * Nothing could have noticed. `atLeast` guards the list against coming back EMPTY, which is the
  * failure it was written for, and a list that comes back three names short is exactly as green.

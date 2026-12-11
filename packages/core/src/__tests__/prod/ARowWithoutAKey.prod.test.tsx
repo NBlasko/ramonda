@@ -31,3 +31,19 @@ test("a row without a key throws in production", () => {
   containers.push(element);
   expect(() => bootstrap(<Table />, element)).toThrow(/^\[RMD067\] A row rendered by Table has no key/);
 });
+
+test("a row whose key is the item object throws in production too", () => {
+  class Table extends Component {
+    rows = [{ id: 1 }, { id: 2 }];
+    row(row: { id: number }) {
+      return <li key={row as unknown as string}>{row.id}</li>;
+    }
+    render() {
+      return <ul>{list(this.rows, this.row)}</ul>;
+    }
+  }
+  const element = document.createElement("div");
+  document.body.appendChild(element);
+  containers.push(element);
+  expect(() => bootstrap(<Table />, element)).toThrow(/^\[RMD067\] A row rendered by Table has an object for its key/);
+});

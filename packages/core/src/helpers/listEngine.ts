@@ -71,6 +71,10 @@ function keylessRow(owner: string): string {
   return `[RMD067] A row rendered by ${owner} has no key: give the element its row callback returns one, computed from the item — \`key={item.id}\`, or \`key={tag}\` for a string.`;
 }
 
+function objectKeyRow(owner: string): string {
+  return `[RMD067] A row rendered by ${owner} has an object for its key, which reads as one key for every row: give it a value computed from the item — \`key={item.id}\`, not \`key={item}\`.`;
+}
+
 /** The array a list with no array at all is built from. */
 const NO_ITEMS: readonly never[] = Object.freeze([]);
 
@@ -713,9 +717,16 @@ export class ListEngine<T> {
 
         // Every row carries the key its callback wrote: it is what the DOM match finds the row's node by, through a
         // refetch that hands over new objects too. In every build (RMD067).
-        if (vnode.attributes.key == null) {
+        const written = vnode.attributes.key;
+        if (written == null) {
           if (__DEV__) diagnose("RMD067", host.name, `The row for item ${i} has no key.`);
           throw new Error(keylessRow(host.name));
+        }
+        // An object or a function is no key: the diff compares keys as strings, and every one reads
+        // "[object Object]" — one key for all the rows, which no row can be found by.
+        if (typeof written === "object" || typeof written === "function") {
+          if (__DEV__) diagnose("RMD067", `${host.name}:object`, `The row for item ${i} has an object for its key.`);
+          throw new Error(objectKeyRow(host.name));
         }
         if (__DEV__) {
           // Two items answering the same key. Free to notice — the rows are being walked anyway — and worth

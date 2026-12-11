@@ -3,8 +3,9 @@ import { getDOM } from "../test/setup";
 import { state, destroyed } from "../base/decorators";
 import { Component } from "../base/Component";
 import { componentsIn } from "../core/DiffAndMerge";
-import { list } from "../index";
+import { list, type RamondaNode } from "../index";
 import { resetDiagnostics } from "../debug/diagnostics";
+import { CHILD_RECORD, WRITTEN_FROM } from "../helpers/constants";
 
 /**
  * Two sibling components answering the SAME key.
@@ -263,5 +264,112 @@ describe("a keyed swap with no key shared", () => {
   test("costs a row that stayed in place three Map operations", async () => {
     const perRow = ((await mapWork(1000)) - (await mapWork(10))) / 990;
     expect(perRow).toBeCloseTo(3, 1);
+  });
+});
+
+/**
+ * Of a key two nodes share, a child takes the first node of that key it could be — one of its own kind. A node of
+ * another kind under the same key is no earlier claim on it: the child at its own place keeps its own node.
+ */
+describe("a key two nodes of different kinds share", () => {
+  class Mixed extends Component {
+    @state moved = false;
+    children(): RamondaNode[] {
+      const b = <b key="c">c</b>;
+      const span = <span key="a">span</span>;
+      const p = <p key="a">p</p>;
+      return this.moved ? [b, span, p] : [p, span];
+    }
+    render() {
+      return <div>{this.children()}</div>;
+    }
+  }
+
+  class Swapped extends Component {
+    @state swapped = false;
+    children(): RamondaNode[] {
+      const span = <span key="a">span</span>;
+      const p = <p key="a">p</p>;
+      return this.swapped ? [span, p] : [p, span];
+    }
+    render() {
+      return <div>{this.children()}</div>;
+    }
+  }
+
+  test("finds each child's own node when the two swap", async () => {
+    const app = await getDOM<Swapped>(<Swapped />);
+    const span = app.container.querySelector("span");
+    const p = app.container.querySelector("p");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    app.instance.swapped = true;
+    await app.settle();
+    expect({
+      span: app.container.querySelector("span") === span,
+      p: app.container.querySelector("p") === p,
+      order: Array.from(app.container.querySelector("div")!.children, (child) => child.tagName),
+    }).toEqual({ span: true, p: true, order: ["SPAN", "P"] });
+    app.unmount();
+  });
+
+  test("leaves each child its own node", async () => {
+    const app = await getDOM<Mixed>(<Mixed />);
+    const span = app.container.querySelector("span");
+    const p = app.container.querySelector("p");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    app.instance.moved = true;
+    await app.settle();
+    expect({
+      span: app.container.querySelector("span") === span,
+      p: app.container.querySelector("p") === p,
+    }).toEqual({ span: true, p: true });
+    app.unmount();
+  });
+});
+
+/**
+ * A component row's region holds the vnode it was written from — the row's props, children and handlers — for the
+ * next render to find it by. Once the row is gone, the region lets go of it, as a plain row's element does: a region
+ * something still reaches would otherwise keep every row's tree alive.
+ */
+describe("a component row that is let go of", () => {
+  class Cell extends Component<{ id: number }> {
+    render() {
+      return <li>{this.props.id}</li>;
+    }
+  }
+  class Cells extends Component {
+    @state ids = [1, 2, 3];
+    @state tick = 0;
+    cell(id: number) {
+      return <Cell key={id} id={id} />;
+    }
+    render() {
+      return <ul data-tick={this.tick}>{list(this.ids, this.cell)}</ul>;
+    }
+  }
+  type Entry = { entries?: Entry[]; instance?: unknown; [WRITTEN_FROM]?: unknown };
+  const rowRegions = (ul: Element): Entry[] => {
+    const record = (ul as unknown as { [CHILD_RECORD]: Entry[] })[CHILD_RECORD];
+    return record.flatMap((entry) => entry.entries ?? []).filter((entry) => entry.instance !== undefined);
+  };
+
+  test("lets go of the vnode it was written from", async () => {
+    const app = await getDOM<Cells>(<Cells />);
+    // A render that keeps every row as it is: each region is then marked with its row's vnode.
+    app.instance.tick++;
+    await app.settle();
+    const regions = rowRegions(app.container.querySelector("ul") as Element);
+    const marked = regions.filter((region) => region[WRITTEN_FROM] !== undefined).length;
+
+    app.instance.ids = [];
+    await app.settle();
+    expect({ marked, after: regions.filter((region) => region[WRITTEN_FROM] !== undefined).length }).toEqual({
+      marked: 3,
+      after: 0,
+    });
+    app.unmount();
   });
 });
