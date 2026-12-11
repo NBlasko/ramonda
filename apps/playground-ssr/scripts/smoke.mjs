@@ -13,7 +13,7 @@
  * a smoke test must not depend on the network.
  */
 import { spawn } from "node:child_process";
-import { readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -491,6 +491,23 @@ async function checkModes() {
   await httpGet(`http://localhost:${PORT}/%00`).catch(() => undefined);
   await httpGet(`http://localhost:${PORT}/${"a".repeat(300)}`).catch(() => undefined);
   if ((await modeOf("/guide/state")).mode !== "static") fail("the server stopped answering after `/%00`");
+  // A baked page that cannot be read falls through to a render, not to a 404: a rebuild that clears
+  // dist/static while the server runs must not take pages down.
+  const baked = join(here, "..", "dist", "static", "guide", "state", "index.html");
+  const aside = `${baked}.aside`;
+  await rename(baked, aside);
+  await mkdir(baked);
+  let unreadable;
+  try {
+    const answer = await httpGet(`http://localhost:${PORT}/guide/state`);
+    unreadable = { status: answer.status, body: await answer.text() };
+  } finally {
+    await rm(baked, { recursive: true, force: true });
+    await rename(aside, baked);
+  }
+  if (unreadable.status !== 200 || !unreadable.body.includes("<h2>Guide: state</h2>")) {
+    fail(`an unreadable baked /guide/state answered ${unreadable.status}, not a rendered page`);
+  }
   // The page template is not an asset: `/index.html` is never the shell with its holes still in it.
   const shell = await (await httpGet(`http://localhost:${PORT}/index.html`)).text();
   if (shell.includes("<!--ssr-->")) fail("/index.html served the unfilled page template");

@@ -676,6 +676,15 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
       return codeRuns(around);
     }
     if (ts.isVoidExpression(around) || ts.isExpressionStatement(around) || isComparison(around, at)) return false;
+    // Written over, `src = [1, 2]`: a plain write replaces what the local held and runs none of it. Not
+    // `src += x`, which reads it first and may convert it.
+    if (
+      ts.isBinaryExpression(around) &&
+      around.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      around.left === at
+    ) {
+      return false;
+    }
     // Returned by the callback: handed to the hook, which runs it later — a bag held by a `let` too
     // (round 1 of fix/hook-props-followups: `let p = { on: () => … }; return p`).
     if ((ts.isReturnStatement(around) && enclosingFunction(around) === body) || around === body) return false;

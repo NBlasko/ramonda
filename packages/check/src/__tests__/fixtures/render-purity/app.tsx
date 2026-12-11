@@ -459,6 +459,23 @@ class InTheCallback extends Component {
       later: self.tick,
     };
   });
+  // NOT reported — a local written over is not run by the write: `src = [1, 2]` only replaces what it
+  // held, and what is spread afterwards is the array.
+  writtenOver = this.use(Seeded, (self: InTheCallback) => {
+    let src: Iterable<number> = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    src = [1, 2];
+    return { seed: [...src], later: self.tick };
+  });
+  // REPORTED — but a compound write reads it first: `+=` converts what it held.
+  writtenCompound = this.use(Seeded, (self: InTheCallback) => {
+    let label: unknown = { toString: () => String(Date.now()) };
+    label += "!";
+    return { seed: String(label), later: self.tick };
+  });
   // REPORTED — round 4: an inline iterable frozen before it is spread.
   iteratorFrozen = this.use(Seeded, (self: InTheCallback) => ({
     seed: [
