@@ -52,15 +52,14 @@ const isr = createIsrCache({
 const origin = `http://localhost:${PORT}`;
 
 /**
- * A file, streamed with a listener for its failure: a file a rebuild removes, or one that cannot be
+ * An asset, streamed with a listener for its failure: a file a rebuild removes, or one that cannot be
  * read, emitted an `error` nothing heard, and the process exited. Its headers are set once the file
- * opens, so a failure is a plain 404 and not a "static" page with no body; and the file is closed when
- * the client goes away, not left open until it is collected.
+ * opens, so a failure is a plain 404 and not a typed answer with no body; and the file is closed when
+ * the client goes away, not left open until it is collected. Baked pages are read whole instead, so
+ * one that fails falls through to a render.
  */
-function streamTo(res, file, headers, onServed = () => {}) {
+function streamTo(res, file, headers) {
   const source = createReadStream(file);
-  // Told once the first bytes are read: a directory opens, and fails only on its first read.
-  source.once("data", () => onServed());
   source.once("open", () => {
     res.statusCode = 200;
     for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
@@ -71,7 +70,7 @@ function streamTo(res, file, headers, onServed = () => {}) {
       res.destroy();
       return;
     }
-    // Opened and then not read — a directory named `index.html` — set them already: take them back.
+    // Opened and then not read — a directory that opens — set them already: take them back.
     for (const name of Object.keys(headers)) res.removeHeader(name);
     res.statusCode = 404;
     res.end("Not found");
@@ -247,15 +246,20 @@ const server = createServer(async (req, res) => {
   const path = raw.slice(0, end);
 
   try {
-    // 1. STATIC — a route the build baked. Serve the file; fall through to a live render only if
-    //    it was never prerendered (a dev convenience — in production these always exist).
+    // 1. STATIC — a route the build baked. Serve the file; fall through to a live render if it is
+    //    missing (never prerendered, a dev convenience) or cannot be read.
     if (staticSet.has(path)) {
       const file = path === "/" ? resolve(STATIC, "index.html") : resolve(STATIC, `.${path}`, "index.html");
-      if (existsSync(file)) {
-        // Logged once the file opens: a failed one answers 404, and is not "static".
-        streamTo(res, file, { "Content-Type": "text/html", "X-Ramonda-Mode": "static" }, () =>
-          console.log(`${req.method} ${url} → static`),
-        );
+      // Read whole — a page is small — so one that cannot be read, a rebuild clearing dist/static
+      // under a running server, falls through to ISR or a render instead of answering 404.
+      const html = await readFile(file, "utf8").catch((error) => {
+        // Missing is ordinary; anything else — permissions, a directory — is a deploy fault worth seeing.
+        if (error.code !== "ENOENT") console.error(`static ${file} unreadable (${error.code}); rendering instead`);
+        return undefined;
+      });
+      if (html !== undefined) {
+        sendHtml(res, html, "static");
+        console.log(`${req.method} ${url} → static`);
         return;
       }
     }

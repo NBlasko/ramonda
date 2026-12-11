@@ -459,6 +459,35 @@ class InTheCallback extends Component {
       later: self.tick,
     };
   });
+  // REPORTED — a KNOWN BOUNDARY: a write over a local counts as a use of it, so the iterator it held
+  // is reported though `src` is an array by the spread. Treating the write as running nothing silenced
+  // a write on one path only, `if (c) src = [1, 2]`, where the iterator does run; telling the two apart
+  // needs every path through the callback (round 2 of fix/assignment-target-and-playground-url).
+  writtenOver = this.use(Seeded, (self: InTheCallback) => {
+    let src: Iterable<number> = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    src = [1, 2];
+    return { seed: [...src], later: self.tick };
+  });
+  // REPORTED — and must stay so if a plain write is ever exempted: `+=` reads what it held first.
+  writtenCompound = this.use(Seeded, (self: InTheCallback) => {
+    let label: unknown = { toString: () => String(Date.now()) };
+    label += "!";
+    return { seed: 1, later: self.tick };
+  });
+  // REPORTED — and must stay so if a plain write is ever exempted: a write to a MEMBER may run a setter.
+  writtenMember = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      set x(_v: number) {
+        Date.now();
+      },
+    };
+    o.x = 1;
+    return { seed: 1, later: self.tick };
+  });
   // REPORTED — round 4: an inline iterable frozen before it is spread.
   iteratorFrozen = this.use(Seeded, (self: InTheCallback) => ({
     seed: [
