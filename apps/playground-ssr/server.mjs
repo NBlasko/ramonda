@@ -246,13 +246,17 @@ const server = createServer(async (req, res) => {
   const path = raw.slice(0, end);
 
   try {
-    // 1. STATIC — a route the build baked. Serve the file; fall through to a live render only if
-    //    it was never prerendered (a dev convenience — in production these always exist).
+    // 1. STATIC — a route the build baked. Serve the file; fall through to a live render if it is
+    //    missing (never prerendered, a dev convenience) or cannot be read.
     if (staticSet.has(path)) {
       const file = path === "/" ? resolve(STATIC, "index.html") : resolve(STATIC, `.${path}`, "index.html");
       // Read whole — a page is small — so one that cannot be read, a rebuild clearing dist/static
       // under a running server, falls through to ISR or a render instead of answering 404.
-      const html = await readFile(file, "utf8").catch(() => undefined);
+      const html = await readFile(file, "utf8").catch((error) => {
+        // Missing is ordinary; anything else — permissions, a directory — is a deploy fault worth seeing.
+        if (error.code !== "ENOENT") console.error(`static ${file} unreadable (${error.code}); rendering instead`);
+        return undefined;
+      });
       if (html !== undefined) {
         sendHtml(res, html, "static");
         console.log(`${req.method} ${url} → static`);

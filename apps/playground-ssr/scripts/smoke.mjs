@@ -449,6 +449,17 @@ async function checkForm() {
  * ends the stale window.
  */
 async function checkModes() {
+  // The step below moves a baked page aside; a run interrupted there left it so. Put back first, before
+  // any check that would read it as missing.
+  const baked = join(here, "..", "dist", "static", "guide", "state", "index.html");
+  const aside = `${baked}.aside`;
+  const putBack = () => {
+    if (!existsSync(aside)) return;
+    rmSync(baked, { recursive: true, force: true });
+    renameSync(aside, baked);
+  };
+  putBack();
+
   const modeOf = async (path) => {
     const answer = await httpGet(`http://localhost:${PORT}${path}`);
     if (!answer.ok) fail(`GET ${path} answered ${answer.status}`);
@@ -494,16 +505,10 @@ async function checkModes() {
   if ((await modeOf("/guide/state")).mode !== "static") fail("the server stopped answering after `/%00`");
   // A baked page that cannot be read falls through to a render, not to a 404: a rebuild that clears
   // dist/static while the server runs must not take pages down.
-  const baked = join(here, "..", "dist", "static", "guide", "state", "index.html");
-  const aside = `${baked}.aside`;
   // Put back synchronously, and on exit too: `fail` exits at once — a server that dies mid-request
   // calls it — and a `finally` never runs then. A signal skips both; prerender clears dist/static, so a
   // directory left as `index.html` does not outlive the next build.
-  const putBack = () => {
-    if (!existsSync(aside)) return;
-    rmSync(baked, { recursive: true, force: true });
-    renameSync(aside, baked);
-  };
+
   process.once("exit", putBack);
   await rename(baked, aside);
   let unreadable;
