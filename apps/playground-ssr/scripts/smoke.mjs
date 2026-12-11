@@ -13,7 +13,7 @@
  * a smoke test must not depend on the network.
  */
 import { spawn } from "node:child_process";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -486,6 +486,17 @@ async function checkModes() {
     fail(`/assets/${script}?v=1 answered ${versioned.headers.get("content-type")}, not the script`);
   }
   await versioned.text();
+  // An asset's name is decoded: `%20` is the space in the file's name, not a page rendered instead.
+  const spaced = join(here, "..", "dist", "client", "assets", "with space.txt");
+  await writeFile(spaced, "spaced");
+  try {
+    const answer = await httpGet(`http://localhost:${PORT}/assets/with%20space.txt`);
+    const text = await answer.text();
+    if (text !== "spaced")
+      fail(`/assets/with%20space.txt answered ${answer.status} ${text.slice(0, 40)}, not the file`);
+  } finally {
+    await rm(spaced, { force: true });
+  }
 
   // ISR — served from the cache, and rebaked behind the visitor's back.
   const first = await modeOf("/about");

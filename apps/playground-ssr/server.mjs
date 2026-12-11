@@ -53,15 +53,35 @@ const origin = `http://localhost:${PORT}`;
 
 /**
  * A file, streamed with a listener for its failure: a file a rebuild removes, or one that cannot be
- * read, emitted an `error` nothing heard, and the process exited.
+ * read, emitted an `error` nothing heard, and the process exited. Its headers are set once the file
+ * opens, so a failure is a plain 404 and not a "static" page with no body; and the file is closed when
+ * the client goes away, not left open until it is collected.
  */
-function streamTo(res, file) {
-  createReadStream(file)
-    .on("error", () => {
-      if (!res.headersSent) res.statusCode = 404;
-      res.end();
-    })
-    .pipe(res);
+function streamTo(res, file, headers) {
+  const source = createReadStream(file);
+  source.once("open", () => {
+    res.statusCode = 200;
+    for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
+    source.pipe(res);
+  });
+  source.once("error", () => {
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    res.statusCode = 404;
+    res.end("Not found");
+  });
+  res.once("close", () => source.destroy());
+}
+
+/** A URL's path as the file system names it: `%20` is a space. `undefined` for a malformed escape. */
+function decoded(path) {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return undefined;
+  }
 }
 
 function sendHtml(res, html, mode) {
@@ -184,13 +204,19 @@ const server = createServer(async (req, res) => {
 
   // The path as asked, without its query: `/assets/x.js?v=1` is the file `x.js`.
   const raw = url.split("?")[0];
-  const asset = resolve(CLIENT, "." + raw);
+  const named = decoded(raw);
+  const asset = named === undefined ? undefined : resolve(CLIENT, "." + named);
   // Inside the client build, by a separator — `dist/client-old` starts with `dist/client` too — and a
   // file, not a directory: `/assets` streamed as one threw EISDIR with no listener and took the server
   // down. One stat, so a file removed by a rebuild between two calls is simply not there.
-  if (raw !== "/" && asset.startsWith(CLIENT + sep) && statSync(asset, { throwIfNoEntry: false })?.isFile()) {
-    res.setHeader("Content-Type", mimeFor(asset));
-    streamTo(res, asset);
+  // Decoded first, then held to the build: `%2e%2e` is `..` only after decoding.
+  if (
+    raw !== "/" &&
+    asset !== undefined &&
+    asset.startsWith(CLIENT + sep) &&
+    statSync(asset, { throwIfNoEntry: false })?.isFile()
+  ) {
+    streamTo(res, asset, { "Content-Type": mimeFor(asset) });
     return;
   }
 
@@ -207,10 +233,7 @@ const server = createServer(async (req, res) => {
     if (staticSet.has(path)) {
       const file = path === "/" ? resolve(STATIC, "index.html") : resolve(STATIC, `.${path}`, "index.html");
       if (existsSync(file)) {
-        res.statusCode = 200;
-        res.setHeader("Content-Type", "text/html");
-        res.setHeader("X-Ramonda-Mode", "static");
-        streamTo(res, file);
+        streamTo(res, file, { "Content-Type": "text/html", "X-Ramonda-Mode": "static" });
         console.log(`${req.method} ${url} → static`);
         return;
       }

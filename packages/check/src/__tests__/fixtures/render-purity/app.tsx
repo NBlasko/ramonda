@@ -364,6 +364,46 @@ class InTheCallback extends Component {
     } as unknown as number[];
     return { seed: [...(o as unknown as number[])], later: self.tick };
   });
+  // REPORTED — round 3: the iterable written in the spread itself, a cast on a second local, a cast on
+  // the object a member is read from, and a `let` given an iterable after an array.
+  iteratorInline = this.use(Seeded, (self: InTheCallback) => ({
+    seed: [
+      ...{
+        *[Symbol.iterator]() {
+          yield Date.now();
+        },
+      },
+    ],
+    later: self.tick,
+  }));
+  iteratorTwoLocals = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    const p = o as unknown as number[];
+    return { seed: [...p], later: self.tick };
+  });
+  iteratorMember = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      items: {
+        *[Symbol.iterator]() {
+          yield Date.now();
+        },
+      },
+    } as unknown as { items: number[] };
+    return { seed: [...o.items], later: self.tick };
+  });
+  iteratorLet = this.use(Seeded, (self: InTheCallback) => {
+    let o: Iterable<number> = [];
+    o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    return { seed: [...o], later: self.tick };
+  });
   // NOT reported — an array literal annotated wider than an array, and the plain array.
   iterableArray = this.use(Seeded, (self: InTheCallback) => {
     const fns: Iterable<() => number> = [() => Date.now()];

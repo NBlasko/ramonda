@@ -770,12 +770,6 @@ export function analyzeProgram(
     fromPackage: (id: ts.Node, pkg: string, exportedAs?: string) =>
       importedFromPackage(id, pkg, resolveLocal, resolveStep, exportedAs),
     formValue: (expression: ts.Expression) => formValueOf(checker.getTypeAtLocation(expression)),
-    isPlainArray: (expression: ts.Expression) => {
-      const type = checker.getTypeAtLocation(expression);
-      return (type.isUnion() ? type.types : [type]).every(
-        (member) => checker.isArrayType(member) || checker.isTupleType(member),
-      );
-    },
     holdsOnlyText: (expression: ts.Expression) => {
       const type = checker.getTypeAtLocation(expression);
       const TEXT =
