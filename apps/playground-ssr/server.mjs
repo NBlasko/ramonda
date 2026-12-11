@@ -69,10 +69,24 @@ function streamTo(res, file, headers) {
       res.destroy();
       return;
     }
+    // Opened and then not read — a directory named `index.html` — set them already: take them back.
+    for (const name of Object.keys(headers)) res.removeHeader(name);
     res.statusCode = 404;
     res.end("Not found");
   });
   res.once("close", () => source.destroy());
+}
+
+/**
+ * Whether a path names a file. A path the file system refuses — a NUL byte, `/%00`, or a name too long —
+ * is not one: `statSync` throws for those, and outside the handler's `try` that ended the process.
+ */
+function isFile(path) {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    return false;
+  }
 }
 
 /** A URL's path as the file system names it: `%20` is a space. `undefined` for a malformed escape. */
@@ -210,12 +224,7 @@ const server = createServer(async (req, res) => {
   // file, not a directory: `/assets` streamed as one threw EISDIR with no listener and took the server
   // down. One stat, so a file removed by a rebuild between two calls is simply not there.
   // Decoded first, then held to the build: `%2e%2e` is `..` only after decoding.
-  if (
-    raw !== "/" &&
-    asset !== undefined &&
-    asset.startsWith(CLIENT + sep) &&
-    statSync(asset, { throwIfNoEntry: false })?.isFile()
-  ) {
+  if (raw !== "/" && asset !== undefined && asset.startsWith(CLIENT + sep) && isFile(asset)) {
     streamTo(res, asset, { "Content-Type": mimeFor(asset) });
     return;
   }

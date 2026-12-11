@@ -481,11 +481,16 @@ async function checkModes() {
   if (after.mode !== "static") fail("the server stopped answering after a request for a directory");
   // An asset asked for with a query is the file, not a page rendered in its place.
   const [script] = (await readdir(join(here, "..", "dist", "client", "assets"))).filter((name) => name.endsWith(".js"));
+  if (script === undefined) fail("the client build has no script under dist/client/assets to ask for");
   const versioned = await httpGet(`http://localhost:${PORT}/assets/${script}?v=1`);
   if (!(versioned.headers.get("content-type") ?? "").includes("javascript")) {
     fail(`/assets/${script}?v=1 answered ${versioned.headers.get("content-type")}, not the script`);
   }
   await versioned.text();
+  // A path the file system refuses — a NUL byte, a name too long — is not a file, and not a crash.
+  await httpGet(`http://localhost:${PORT}/%00`).catch(() => undefined);
+  await httpGet(`http://localhost:${PORT}/${"a".repeat(300)}`).catch(() => undefined);
+  if ((await modeOf("/guide/state")).mode !== "static") fail("the server stopped answering after `/%00`");
   // An asset's name is decoded: `%20` is the space in the file's name, not a page rendered instead.
   const spaced = join(here, "..", "dist", "client", "assets", "with space.txt");
   await writeFile(spaced, "spaced");

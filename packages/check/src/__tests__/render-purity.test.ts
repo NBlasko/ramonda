@@ -114,6 +114,7 @@ describe("a clock or a random number reached from a render", () => {
       "Date.now() via the props callback of iteratorTwoLocals",
       "Date.now() via the props callback of iteratorMember",
       "Date.now() via the props callback of iteratorLet",
+      "Date.now() via the props callback of iteratorFrozen",
       // Loose equality with a string converts the object.
       "Date.now() via the props callback of memberLooseEqual",
       // Converted or handed on: a template, a tagged template, `??=`.
@@ -173,7 +174,7 @@ describe("a clock or a random number reached from a render", () => {
    * DOES rather than where it came from.
    */
   test("parsing a timestamp and a deterministic import are not reported", () => {
-    expect(run().findings["clock-read-while-rendering"]).toHaveLength(39);
+    expect(run().findings["clock-read-while-rendering"]).toHaveLength(40);
   });
 });
 

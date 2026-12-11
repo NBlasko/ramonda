@@ -404,6 +404,27 @@ class InTheCallback extends Component {
     };
     return { seed: [...o], later: self.tick };
   });
+  // REPORTED — round 4: an inline iterable frozen before it is spread.
+  iteratorFrozen = this.use(Seeded, (self: InTheCallback) => ({
+    seed: [
+      ...Object.freeze({
+        *[Symbol.iterator]() {
+          yield Date.now();
+        },
+      }),
+    ],
+    later: self.tick,
+  }));
+  // NOT reported — round 4: arrays chosen by a branch, by `??`, and frozen.
+  arrayBranches = this.use(Seeded, (self: InTheCallback) => {
+    const fns = self.tick > 0 ? [() => Date.now()] : [];
+    const more: (() => number)[] | undefined = undefined;
+    return {
+      seed: 1,
+      at: [...(self.tick > 0 ? [() => Date.now()] : []), ...fns, ...(more ?? []), ...Object.freeze([() => Date.now()])],
+      later: self.tick,
+    };
+  });
   // NOT reported — an array literal annotated wider than an array, and the plain array.
   iterableArray = this.use(Seeded, (self: InTheCallback) => {
     const fns: Iterable<() => number> = [() => Date.now()];

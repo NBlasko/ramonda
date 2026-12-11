@@ -643,7 +643,14 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     // whose iterator is the library's (rounds 1–2 of fix/spread-runs-and-playground-slash: `seed: [...o]`
     // was read as only handed over).
     // Through every literal that holds it, as well as at once: `[...{ *[Symbol.iterator]() { … } }]`.
-    for (let held: ts.Node = at; held.parent !== undefined && holdsAsValue(held.parent, held); held = held.parent) {
+    // `Object.freeze` too, as `heldIn` steps through it (round 4).
+    for (
+      let held: ts.Node = at;
+      held.parent !== undefined &&
+      (holdsAsValue(held.parent, held) ||
+        (ts.isCallExpression(held.parent) && held.parent.arguments[0] === held && isFreeze(held.parent, resolve)));
+      held = held.parent
+    ) {
       const spread = held.parent;
       if (ts.isSpreadElement(spread) && !spreadsAnArray(spread.expression, resolve)) return codeRuns(spread);
     }
@@ -1217,7 +1224,25 @@ function isFreeze(call: ts.CallExpression, resolve: RuleContext["resolve"]): boo
 function spreadsAnArray(value: ts.Expression, resolve: RuleContext["resolve"], depth = 0): boolean {
   const written = unwrap(value);
   if (ts.isArrayLiteralExpression(written)) return true;
-  if (!ts.isIdentifier(written) || depth >= 20) return false;
+  if (depth >= 20) return false;
+  // Each arm an array: `[...(c ? [fn] : [])]`, `a ?? []`, and a frozen one (round 4).
+  if (ts.isConditionalExpression(written)) {
+    return (
+      spreadsAnArray(written.whenTrue, resolve, depth + 1) && spreadsAnArray(written.whenFalse, resolve, depth + 1)
+    );
+  }
+  if (
+    ts.isBinaryExpression(written) &&
+    [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(
+      written.operatorToken.kind,
+    )
+  ) {
+    return spreadsAnArray(written.left, resolve, depth + 1) && spreadsAnArray(written.right, resolve, depth + 1);
+  }
+  if (ts.isCallExpression(written) && written.arguments.length > 0 && isFreeze(written, resolve)) {
+    return spreadsAnArray(written.arguments[0], resolve, depth + 1);
+  }
+  if (!ts.isIdentifier(written)) return false;
   const declared = resolve(written)?.declarations?.[0];
   return (
     declared !== undefined &&
