@@ -272,6 +272,19 @@ class Cart extends Component {
     const o = { read: () => self.rate };
     return { value: o.read() };
   });
+  /* REPORTED — a spread runs the iterator it spreads; NOT an array spread (fix/spread-runs-and-playground-slash). */
+  spreadIterator = this.use(Takes, (self: Cart) => {
+    const o = {
+      *[Symbol.iterator]() {
+        yield self.rate;
+      },
+    };
+    return { value: [...o] };
+  });
+  spreadArray = this.use(Takes, (self: Cart) => {
+    const fns: Iterable<() => number> = [() => self.rate];
+    return { value: [...fns] };
+  });
   /* NOT reported — the thirty-first review: `this` in a `function` callback is undefined, not the owner;
      `dynamic-shape-in-hook-props` refuses it, and `@state` would fix nothing. */
   // biome-ignore lint/complexity/useArrowFunction: the shape under test

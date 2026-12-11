@@ -639,6 +639,34 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     if (ts.isPropertyAccessExpression(around) && around.expression === at && depth < 20) {
       return valueRuns(around, depth + 1);
     }
+    // A spread runs the iterator of what it spreads, however its key is spelled — unless it is an array,
+    // whose iterator is the library's (rounds 1–2 of fix/spread-runs-and-playground-slash: `seed: [...o]`
+    // was read as only handed over).
+    // Through every literal that holds it, as well as at once: `[...{ *[Symbol.iterator]() { … } }]`;
+    // `Object.freeze`, as `heldIn` steps through it, and `??`, `||`, `&&` (round 4). What is asked about
+    // is the ARM it is in — `[...(c ? [fn] : list)]` spreads `[fn]` as an array (round 5); and a spread
+    // child in markup, `<div>{...o}</div>`, is a spread too.
+    // What `chosenFrom` already stepped through, `more ?? fns`, is on the path too.
+    const path = new Set<ts.Node>();
+    for (let below: ts.Node = node; below !== at; below = below.parent) path.add(below);
+    // Only the object spread itself: a handler a level further in is not its iterator (round 7).
+    let objects = 0;
+    for (
+      let held: ts.Node = at;
+      held.parent !== undefined && passesOn(held.parent, held, resolve);
+      held = held.parent
+    ) {
+      path.add(held);
+      const spread = held.parent;
+      if (ts.isObjectLiteralExpression(spread)) objects += 1;
+      const spreads = ts.isSpreadElement(spread)
+        ? spread.expression
+        : ts.isJsxExpression(spread) && spread.dotDotDotToken !== undefined
+          ? spread.expression
+          : undefined;
+      const arm = spreads === undefined || objects > 1 ? undefined : armOn(spreads, path, resolve);
+      if (arm !== undefined && spreadsAnObject(arm, resolve)) return codeRuns(spread);
+    }
     if (
       ((ts.isCallExpression(around) || ts.isNewExpression(around)) &&
         around.arguments?.includes(at as ts.Expression) &&
@@ -1197,6 +1225,129 @@ function isFreeze(call: ts.CallExpression, resolve: RuleContext["resolve"]): boo
     callee.name.text === "freeze" &&
     isLibraryMember(callee.name, resolve)
   );
+}
+
+/** One step up that hands a value on as it is: a literal holding it, `Object.freeze`, `??`, `||`, `&&`. */
+function passesOn(around: ts.Node, at: ts.Node, resolve: RuleContext["resolve"]): boolean {
+  return (
+    holdsAsValue(around, at) ||
+    (ts.isCallExpression(around) && around.arguments[0] === at && isFreeze(around, resolve)) ||
+    (ts.isBinaryExpression(around) &&
+      [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(
+        around.operatorToken.kind,
+      ))
+  );
+}
+
+/**
+ * Down from a spread's value to the arm on `path`: through casts, branches, `??`/`||`/`&&` and a freeze.
+ * `undefined` when the path is the LEFT of `&&`: that reaches the spread only when falsy, and a falsy
+ * value is never spread (round 7).
+ */
+function armOn(
+  value: ts.Expression,
+  path: ReadonlySet<ts.Node>,
+  resolve: RuleContext["resolve"],
+): ts.Expression | undefined {
+  let at = value;
+  for (;;) {
+    if (
+      ts.isParenthesizedExpression(at) ||
+      ts.isAsExpression(at) ||
+      ts.isSatisfiesExpression(at) ||
+      ts.isNonNullExpression(at) ||
+      ts.isTypeAssertionExpression(at)
+    ) {
+      at = at.expression;
+    } else if (ts.isConditionalExpression(at) && (path.has(at.whenTrue) || path.has(at.whenFalse))) {
+      at = path.has(at.whenTrue) ? at.whenTrue : at.whenFalse;
+    } else if (ts.isBinaryExpression(at) && (path.has(at.right) || path.has(at.left))) {
+      if (path.has(at.left) && at.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return undefined;
+      at = path.has(at.left) ? at.left : at.right;
+    } else if (ts.isCallExpression(at) && path.has(at.arguments[0]) && isFreeze(at, resolve)) {
+      at = at.arguments[0];
+    } else return at;
+  }
+}
+
+/**
+ * Whether a spread's value is PROVABLY an object written in the callback, by what it is written as: an
+ * object literal, past any cast or `Object.freeze`, in either arm of a branch, `??` or `||` (one path
+ * is enough for a fault), the right of `&&` (its left reaches the spread only when falsy), or behind a
+ * local whose initializer leads to one. Only that may carry an iterator the app wrote here; a spread of
+ * it runs that iterator.
+ *
+ * Anything else is read as main always read it: handed over. The other way round — "runs unless
+ * provably an array" — reported correct code in every review round (`fns ?? []`, a `let` array, a
+ * branch with `undefined`), and the type was no help: a cast changes it (rounds 1–6 of
+ * fix/spread-runs-and-playground-slash). Known boundary: an iterable written outside the callback.
+ */
+function spreadsAnObject(value: ts.Expression, resolve: RuleContext["resolve"], depth = 0): boolean {
+  const written = unwrap(value);
+  if (ts.isObjectLiteralExpression(written)) return true;
+  if (depth >= 20) return false;
+  if (ts.isConditionalExpression(written)) {
+    return (
+      spreadsAnObject(written.whenTrue, resolve, depth + 1) || spreadsAnObject(written.whenFalse, resolve, depth + 1)
+    );
+  }
+  if (ts.isBinaryExpression(written)) {
+    const op = written.operatorToken.kind;
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) return spreadsAnObject(written.right, resolve, depth + 1);
+    if (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken) {
+      return spreadsAnObject(written.left, resolve, depth + 1) || spreadsAnObject(written.right, resolve, depth + 1);
+    }
+    return false;
+  }
+  if (ts.isCallExpression(written) && written.arguments.length > 0 && isFreeze(written, resolve)) {
+    return spreadsAnObject(written.arguments[0], resolve, depth + 1);
+  }
+  // A member of an object written here, `o.items`: what that member is written as (a missed one is
+  // only silence, never a false report).
+  if (ts.isPropertyAccessExpression(written)) {
+    return objectsWritten(written.expression, resolve, depth + 1).some((owner) =>
+      owner.properties.some(
+        (one) =>
+          ts.isPropertyAssignment(one) &&
+          ts.isIdentifier(one.name) &&
+          one.name.text === written.name.text &&
+          spreadsAnObject(one.initializer, resolve, depth + 1),
+      ),
+    );
+  }
+  return objectsWritten(written, resolve, depth).length > 0;
+}
+
+/**
+ * The object literals a value can be, past casts and `Object.freeze`, in either arm of a branch, and
+ * through the initializer of a `const` (a `let` may be given an array later, round 7).
+ */
+function objectsWritten(
+  value: ts.Expression,
+  resolve: RuleContext["resolve"],
+  depth: number,
+): ts.ObjectLiteralExpression[] {
+  const written = unwrap(value);
+  if (ts.isObjectLiteralExpression(written)) return [written];
+  if (depth >= 20) return [];
+  if (ts.isConditionalExpression(written)) {
+    return [
+      ...objectsWritten(written.whenTrue, resolve, depth + 1),
+      ...objectsWritten(written.whenFalse, resolve, depth + 1),
+    ];
+  }
+  if (ts.isCallExpression(written) && written.arguments.length > 0 && isFreeze(written, resolve)) {
+    return objectsWritten(written.arguments[0], resolve, depth + 1);
+  }
+  if (!ts.isIdentifier(written)) return [];
+  const declared = resolve(written)?.declarations?.[0];
+  return declared !== undefined &&
+    ts.isVariableDeclaration(declared) &&
+    ts.isVariableDeclarationList(declared.parent) &&
+    (declared.parent.flags & ts.NodeFlags.Const) !== 0 &&
+    declared.initializer !== undefined
+    ? objectsWritten(declared.initializer, resolve, depth + 1)
+    : [];
 }
 
 /**

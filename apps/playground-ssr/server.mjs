@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { existsSync, createReadStream } from "node:fs";
+import { existsSync, createReadStream, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import { escapeHtml, fillDocument, installDom, mimeFor, parseCookies } from "@ramonda/server";
 import { createIsrCache, fileStore } from "@ramonda/router/server";
 
@@ -50,6 +50,55 @@ const isr = createIsrCache({
 });
 
 const origin = `http://localhost:${PORT}`;
+
+/**
+ * A file, streamed with a listener for its failure: a file a rebuild removes, or one that cannot be
+ * read, emitted an `error` nothing heard, and the process exited. Its headers are set once the file
+ * opens, so a failure is a plain 404 and not a "static" page with no body; and the file is closed when
+ * the client goes away, not left open until it is collected.
+ */
+function streamTo(res, file, headers, onServed = () => {}) {
+  const source = createReadStream(file);
+  // Told once the first bytes are read: a directory opens, and fails only on its first read.
+  source.once("data", () => onServed());
+  source.once("open", () => {
+    res.statusCode = 200;
+    for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
+    source.pipe(res);
+  });
+  source.once("error", () => {
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    // Opened and then not read — a directory named `index.html` — set them already: take them back.
+    for (const name of Object.keys(headers)) res.removeHeader(name);
+    res.statusCode = 404;
+    res.end("Not found");
+  });
+  res.once("close", () => source.destroy());
+}
+
+/**
+ * Whether a path names a file. A path the file system refuses — a NUL byte, `/%00`, or a name too long —
+ * is not one: `statSync` throws for those, and outside the handler's `try` that ended the process.
+ */
+function isFile(path) {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    return false;
+  }
+}
+
+/** A URL's path as the file system names it: `%20` is a space. `undefined` for a malformed escape. */
+function decoded(path) {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return undefined;
+  }
+}
 
 function sendHtml(res, html, mode) {
   res.statusCode = 200;
@@ -169,14 +218,33 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  const asset = resolve(CLIENT, "." + url);
-  if (url !== "/" && asset.startsWith(CLIENT) && existsSync(asset)) {
-    res.setHeader("Content-Type", mimeFor(asset));
-    createReadStream(asset).pipe(res);
+  // The path as asked, without its query: `/assets/x.js?v=1` is the file `x.js`.
+  const raw = url.split("?")[0];
+  const named = decoded(raw);
+  const asset = named === undefined ? undefined : resolve(CLIENT, "." + named);
+  // Inside the client build, by a separator — `dist/client-old` starts with `dist/client` too — and a
+  // file, not a directory: `/assets` streamed as one threw EISDIR with no listener and took the server
+  // down. One stat, so a file removed by a rebuild between two calls is simply not there.
+  // Decoded first, then held to the build: `%2e%2e` is `..` only after decoding.
+  // Not the page template: `/index.html` served as a file was the shell with its holes still in it.
+  if (
+    raw !== "/" &&
+    asset !== undefined &&
+    // By its name in any case: the file system on a Mac does not tell `Index.html` from it.
+    asset.toLowerCase() !== resolve(CLIENT, "index.html").toLowerCase() &&
+    asset.startsWith(CLIENT + sep) &&
+    isFile(asset)
+  ) {
+    streamTo(res, asset, { "Content-Type": mimeFor(asset) });
     return;
   }
 
-  const path = url.split("?")[0];
+  // A page's path: a trailing slash is the same route, as the Router has it — a static host redirects
+  // `/x` to `/x/`. Assets above take the path as asked. A loop, not a regex: `\/+$` backtracks
+  // quadratically on a long run of slashes.
+  let end = raw.length;
+  while (end > 1 && raw[end - 1] === "/") end--;
+  const path = raw.slice(0, end);
 
   try {
     // 1. STATIC — a route the build baked. Serve the file; fall through to a live render only if
@@ -184,11 +252,10 @@ const server = createServer(async (req, res) => {
     if (staticSet.has(path)) {
       const file = path === "/" ? resolve(STATIC, "index.html") : resolve(STATIC, `.${path}`, "index.html");
       if (existsSync(file)) {
-        res.statusCode = 200;
-        res.setHeader("Content-Type", "text/html");
-        res.setHeader("X-Ramonda-Mode", "static");
-        createReadStream(file).pipe(res);
-        console.log(`${req.method} ${url} → static`);
+        // Logged once the file opens: a failed one answers 404, and is not "static".
+        streamTo(res, file, { "Content-Type": "text/html", "X-Ramonda-Mode": "static" }, () =>
+          console.log(`${req.method} ${url} → static`),
+        );
         return;
       }
     }

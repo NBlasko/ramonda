@@ -328,6 +328,196 @@ class InTheCallback extends Component {
     const isObj = o instanceof Object;
     return { seed: has && isObj ? 1 : 0, at: o.now, later: self.tick };
   });
+  // REPORTED — an iterator a spread runs, however its key is spelled; NOT an array spread, nor an
+  // iterator in a handler that runs later (round 1 of fix/spread-runs-and-playground-slash).
+  iteratorSpread = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    return { seed: [...o], later: self.tick };
+  });
+  iteratorBracketed = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      *[Symbol["iterator"]]() {
+        yield Date.now();
+      },
+    };
+    return { seed: Math.max(...o), later: self.tick };
+  });
+  iteratorAliased = this.use(Seeded, (self: InTheCallback) => {
+    const it: typeof Symbol.iterator = Symbol.iterator;
+    const o = {
+      *[it]() {
+        yield Date.now();
+      },
+    };
+    return { seed: [...o], later: self.tick };
+  });
+  // REPORTED — a cast cannot make an object an array: what it is written as decides (round 2).
+  iteratorCast = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    } as unknown as number[];
+    return { seed: [...(o as unknown as number[])], later: self.tick };
+  });
+  // REPORTED — round 3: the iterable written in the spread itself, a cast on a second local, a cast on
+  // the object a member is read from, and a `let` given an iterable after an array.
+  iteratorInline = this.use(Seeded, (self: InTheCallback) => ({
+    seed: [
+      ...{
+        *[Symbol.iterator]() {
+          yield Date.now();
+        },
+      },
+    ],
+    later: self.tick,
+  }));
+  iteratorTwoLocals = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    const p = o as unknown as number[];
+    return { seed: [...p], later: self.tick };
+  });
+  iteratorMember = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      items: {
+        *[Symbol.iterator]() {
+          yield Date.now();
+        },
+      },
+    } as unknown as { items: number[] };
+    return { seed: [...o.items], later: self.tick };
+  });
+  iteratorLet = this.use(Seeded, (self: InTheCallback) => {
+    let o: Iterable<number> = [];
+    o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    return { seed: [...o], later: self.tick };
+  });
+  // NOT reported — round 6: an array that may be missing, a `let` array, and an object only tested by
+  // `&&` before an array is spread.
+  arrayMaybe = this.use(Seeded, (self: InTheCallback) => {
+    const fns = self.tick > 0 ? [() => Date.now()] : undefined;
+    let more = [() => Date.now()];
+    const o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    const list: (() => number)[] = [];
+    return { seed: 1, at: [...(fns ?? []), ...more, ...(o && list)], later: self.tick };
+  });
+  // REPORTED — round 7: a local frozen, or chosen by a branch, that is an iterable object.
+  iteratorFrozenLocal = this.use(Seeded, (self: InTheCallback) => {
+    const o = Object.freeze({
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    });
+    return { seed: [...o], later: self.tick };
+  });
+  iteratorBranchLocal = this.use(Seeded, (self: InTheCallback) => {
+    const o =
+      self.tick > 0
+        ? {
+            *[Symbol.iterator]() {
+              yield Date.now();
+            },
+          }
+        : [];
+    return { seed: [...o], later: self.tick };
+  });
+  // NOT reported — round 7: a function only tested on the left of `&&`, and a handler nested a level
+  // inside an iterable spread.
+  notTheIterator = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    const it = {
+      *[Symbol.iterator]() {
+        yield 1;
+      },
+    };
+    return {
+      seed: [...(o && it)],
+      nested: [
+        ...{
+          *[Symbol.iterator]() {
+            yield 1;
+          },
+          cfg: { onclick: () => Date.now() },
+        },
+      ],
+      later: self.tick,
+    };
+  });
+  // REPORTED — round 4: an inline iterable frozen before it is spread.
+  iteratorFrozen = this.use(Seeded, (self: InTheCallback) => ({
+    seed: [
+      ...Object.freeze({
+        *[Symbol.iterator]() {
+          yield Date.now();
+        },
+      }),
+    ],
+    later: self.tick,
+  }));
+  // NOT reported — round 4: arrays chosen by a branch, by `??`, and frozen.
+  arrayBranches = this.use(Seeded, (self: InTheCallback) => {
+    const fns = self.tick > 0 ? [() => Date.now()] : [];
+    const more: (() => number)[] | undefined = undefined;
+    const list = (self as unknown as { list: (() => number)[] }).list;
+    return {
+      seed: 1,
+      at: [
+        ...(self.tick > 0 ? [() => Date.now()] : []),
+        ...fns,
+        ...(more ?? fns),
+        ...Object.freeze([() => Date.now()]),
+      ],
+      // The arm the function is in decides, not the other one (round 5).
+      also: [...(self.tick > 0 ? [() => Date.now()] : list)],
+      later: self.tick,
+    };
+  });
+  // REPORTED — a spread child in markup runs the iterator too (round 5).
+  iteratorJsxChild = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    return { seed: 1, view: <div>{...(o as unknown as number[])}</div>, later: self.tick };
+  });
+  // NOT reported — an array literal annotated wider than an array, and the plain array.
+  iterableArray = this.use(Seeded, (self: InTheCallback) => {
+    const fns: Iterable<() => number> = [() => Date.now()];
+    return { seed: 1, at: [...fns], later: self.tick };
+  });
+  arraySpread = this.use(Seeded, (self: InTheCallback) => {
+    const fns = [() => Date.now()];
+    return { seed: 1, at: [...fns], later: self.tick };
+  });
+  iteratorLater = this.use(Seeded, (self: InTheCallback) => ({
+    seed: 1,
+    at: () => {
+      const o = {
+        *[Symbol.iterator]() {
+          yield Date.now();
+        },
+      };
+      return [...o];
+    },
+    later: self.tick,
+  }));
   // REPORTED — loose equality with a string converts the object, and calls its `toString` (round 8).
   memberLooseEqual = this.use(Seeded, (self: InTheCallback) => {
     const o = { label: { toString: () => String(Date.now()) } };
