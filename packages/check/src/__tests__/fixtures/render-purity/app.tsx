@@ -417,6 +417,48 @@ class InTheCallback extends Component {
     const list: (() => number)[] = [];
     return { seed: 1, at: [...(fns ?? []), ...more, ...(o && list)], later: self.tick };
   });
+  // REPORTED — round 7: a local frozen, or chosen by a branch, that is an iterable object.
+  iteratorFrozenLocal = this.use(Seeded, (self: InTheCallback) => {
+    const o = Object.freeze({
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    });
+    return { seed: [...o], later: self.tick };
+  });
+  iteratorBranchLocal = this.use(Seeded, (self: InTheCallback) => {
+    const o =
+      self.tick > 0
+        ? {
+            *[Symbol.iterator]() {
+              yield Date.now();
+            },
+          }
+        : [];
+    return { seed: [...o], later: self.tick };
+  });
+  // NOT reported — round 7: a function only tested on the left of `&&`, and a handler nested a level
+  // inside an iterable spread.
+  notTheIterator = this.use(Seeded, (self: InTheCallback) => {
+    const o = { now: () => Date.now() };
+    const it = {
+      *[Symbol.iterator]() {
+        yield 1;
+      },
+    };
+    return {
+      seed: [...(o && it)],
+      nested: [
+        ...{
+          *[Symbol.iterator]() {
+            yield 1;
+          },
+          cfg: { onclick: () => Date.now() },
+        },
+      ],
+      later: self.tick,
+    };
+  });
   // REPORTED — round 4: an inline iterable frozen before it is spread.
   iteratorFrozen = this.use(Seeded, (self: InTheCallback) => ({
     seed: [

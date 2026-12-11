@@ -649,6 +649,8 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     // What `chosenFrom` already stepped through, `more ?? fns`, is on the path too.
     const path = new Set<ts.Node>();
     for (let below: ts.Node = node; below !== at; below = below.parent) path.add(below);
+    // Only the object spread itself: a handler a level further in is not its iterator (round 7).
+    let objects = 0;
     for (
       let held: ts.Node = at;
       held.parent !== undefined && passesOn(held.parent, held, resolve);
@@ -656,12 +658,14 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     ) {
       path.add(held);
       const spread = held.parent;
+      if (ts.isObjectLiteralExpression(spread)) objects += 1;
       const spreads = ts.isSpreadElement(spread)
         ? spread.expression
         : ts.isJsxExpression(spread) && spread.dotDotDotToken !== undefined
           ? spread.expression
           : undefined;
-      if (spreads !== undefined && spreadsAnObject(armOn(spreads, path, resolve), resolve)) return codeRuns(spread);
+      const arm = spreads === undefined || objects > 1 ? undefined : armOn(spreads, path, resolve);
+      if (arm !== undefined && spreadsAnObject(arm, resolve)) return codeRuns(spread);
     }
     if (
       ((ts.isCallExpression(around) || ts.isNewExpression(around)) &&
@@ -1235,8 +1239,16 @@ function passesOn(around: ts.Node, at: ts.Node, resolve: RuleContext["resolve"])
   );
 }
 
-/** Down from a spread's value to the arm on `path`: through casts, branches, `??`/`||`/`&&` and a freeze. */
-function armOn(value: ts.Expression, path: ReadonlySet<ts.Node>, resolve: RuleContext["resolve"]): ts.Expression {
+/**
+ * Down from a spread's value to the arm on `path`: through casts, branches, `??`/`||`/`&&` and a freeze.
+ * `undefined` when the path is the LEFT of `&&`: that reaches the spread only when falsy, and a falsy
+ * value is never spread (round 7).
+ */
+function armOn(
+  value: ts.Expression,
+  path: ReadonlySet<ts.Node>,
+  resolve: RuleContext["resolve"],
+): ts.Expression | undefined {
   let at = value;
   for (;;) {
     if (
@@ -1249,10 +1261,8 @@ function armOn(value: ts.Expression, path: ReadonlySet<ts.Node>, resolve: RuleCo
       at = at.expression;
     } else if (ts.isConditionalExpression(at) && (path.has(at.whenTrue) || path.has(at.whenFalse))) {
       at = path.has(at.whenTrue) ? at.whenTrue : at.whenFalse;
-    } else if (
-      ts.isBinaryExpression(at) &&
-      (path.has(at.right) || (path.has(at.left) && at.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken))
-    ) {
+    } else if (ts.isBinaryExpression(at) && (path.has(at.right) || path.has(at.left))) {
+      if (path.has(at.left) && at.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return undefined;
       at = path.has(at.left) ? at.left : at.right;
     } else if (ts.isCallExpression(at) && path.has(at.arguments[0]) && isFreeze(at, resolve)) {
       at = at.arguments[0];
@@ -1295,29 +1305,49 @@ function spreadsAnObject(value: ts.Expression, resolve: RuleContext["resolve"], 
   // A member of an object written here, `o.items`: what that member is written as (a missed one is
   // only silence, never a false report).
   if (ts.isPropertyAccessExpression(written)) {
-    const owner = objectWritten(written.expression, resolve, depth + 1);
-    const member = owner?.properties.find(
-      (one): one is ts.PropertyAssignment =>
-        ts.isPropertyAssignment(one) && ts.isIdentifier(one.name) && one.name.text === written.name.text,
+    return objectsWritten(written.expression, resolve, depth + 1).some((owner) =>
+      owner.properties.some(
+        (one) =>
+          ts.isPropertyAssignment(one) &&
+          ts.isIdentifier(one.name) &&
+          one.name.text === written.name.text &&
+          spreadsAnObject(one.initializer, resolve, depth + 1),
+      ),
     );
-    return member !== undefined && spreadsAnObject(member.initializer, resolve, depth + 1);
   }
-  return objectWritten(written, resolve, depth) !== undefined;
+  return objectsWritten(written, resolve, depth).length > 0;
 }
 
-/** The object literal a name leads to, past casts and through the initializers of locals. */
-function objectWritten(
+/**
+ * The object literals a value can be, past casts and `Object.freeze`, in either arm of a branch, and
+ * through the initializer of a `const` (a `let` may be given an array later, round 7).
+ */
+function objectsWritten(
   value: ts.Expression,
   resolve: RuleContext["resolve"],
   depth: number,
-): ts.ObjectLiteralExpression | undefined {
+): ts.ObjectLiteralExpression[] {
   const written = unwrap(value);
-  if (ts.isObjectLiteralExpression(written)) return written;
-  if (!ts.isIdentifier(written) || depth >= 20) return undefined;
+  if (ts.isObjectLiteralExpression(written)) return [written];
+  if (depth >= 20) return [];
+  if (ts.isConditionalExpression(written)) {
+    return [
+      ...objectsWritten(written.whenTrue, resolve, depth + 1),
+      ...objectsWritten(written.whenFalse, resolve, depth + 1),
+    ];
+  }
+  if (ts.isCallExpression(written) && written.arguments.length > 0 && isFreeze(written, resolve)) {
+    return objectsWritten(written.arguments[0], resolve, depth + 1);
+  }
+  if (!ts.isIdentifier(written)) return [];
   const declared = resolve(written)?.declarations?.[0];
-  return declared !== undefined && ts.isVariableDeclaration(declared) && declared.initializer !== undefined
-    ? objectWritten(declared.initializer, resolve, depth + 1)
-    : undefined;
+  return declared !== undefined &&
+    ts.isVariableDeclaration(declared) &&
+    ts.isVariableDeclarationList(declared.parent) &&
+    (declared.parent.flags & ts.NodeFlags.Const) !== 0 &&
+    declared.initializer !== undefined
+    ? objectsWritten(declared.initializer, resolve, depth + 1)
+    : [];
 }
 
 /**

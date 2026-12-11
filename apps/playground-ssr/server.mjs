@@ -59,8 +59,9 @@ const origin = `http://localhost:${PORT}`;
  */
 function streamTo(res, file, headers, onServed = () => {}) {
   const source = createReadStream(file);
+  // Told once the first bytes are read: a directory opens, and fails only on its first read.
+  source.once("data", () => onServed());
   source.once("open", () => {
-    onServed();
     res.statusCode = 200;
     for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
     source.pipe(res);

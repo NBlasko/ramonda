@@ -499,13 +499,16 @@ async function checkModes() {
   // An asset's name is decoded: `%20` is the space in the file's name, not a page rendered instead.
   const spaced = join(here, "..", "dist", "client", "assets", "with space.txt");
   await writeFile(spaced, "spaced");
+  // Removed before any `fail`, which exits: the file must not stay in the build.
+  let spacedAnswer;
   try {
     const answer = await httpGet(`http://localhost:${PORT}/assets/with%20space.txt`);
-    const text = await answer.text();
-    if (text !== "spaced")
-      fail(`/assets/with%20space.txt answered ${answer.status} ${text.slice(0, 40)}, not the file`);
+    spacedAnswer = { status: answer.status, text: await answer.text() };
   } finally {
     await rm(spaced, { force: true });
+  }
+  if (spacedAnswer.text !== "spaced") {
+    fail(`/assets/with%20space.txt answered ${spacedAnswer.status} ${spacedAnswer.text.slice(0, 40)}, not the file`);
   }
 
   // ISR — served from the cache, and rebaked behind the visitor's back.
