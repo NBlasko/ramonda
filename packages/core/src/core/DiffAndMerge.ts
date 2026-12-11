@@ -815,7 +815,7 @@ function applyDiffOnChildren(
       : Array.isArray(previousOrder)
         ? (previousOrder as EnhancedChildNode[]).slice()
         : [previousOrder as EnhancedChildNode];
-  const keyIndex: KeyIndex = { map: null, shared: false, source: cloneChildren, firstFree: 0 };
+  const keyIndex: KeyIndex = { map: null, shared: false, written: null, source: cloneChildren, firstFree: 0 };
 
   // The nodes the vnode list wants, in its order. Feeds the reorder pass.
   const orderedNodes: ChildNode[] = [];
@@ -847,6 +847,7 @@ const NO_POOL: readonly (EnhancedChildNode | DONE)[] = Object.freeze([]);
 const NO_KEY_INDEX: KeyIndex = {
   map: new Map(),
   shared: false,
+  written: null,
   source: NO_POOL as (EnhancedChildNode | DONE)[],
   firstFree: 0,
 };
@@ -881,6 +882,12 @@ interface KeyIndex {
    * always did, with no lookup: only a shared key has an earlier node another child must take first.
    */
   shared: boolean;
+  /**
+   * For a key two nodes share: the position, in its key's places, of each node a vnode was written into — so a clean
+   * row finds its own node in one step, or learns in one step that another row took it. Without it, every clean row
+   * behind a new one of its key searched all of that key's places: 5.5 million steps for 10,000 rows of three keys.
+   */
+  written: Map<unknown, number> | null;
   source: (EnhancedChildNode | DONE)[];
   /**
    * Everything below this is claimed, so the backward slot search stops here.
@@ -898,7 +905,33 @@ interface KeyIndex {
  * Where the nodes of one key are: one place, or — for a key two children answer (RMD002) — every place, in their
  * order. The first child with the key takes the first, each later one the next: none takes another's node.
  */
-type Slots = number | number[];
+type Slots = number | SlotList;
+
+/**
+ * Every place of a key two nodes share, in order. A place is taken once its node is `DONE` in the pool, and `head`
+ * moves past the taken ones at the front, so each take costs about one step however many places the key has — a key
+ * shared by thousands of rows (`key={row.status}`) stays linear.
+ */
+interface SlotList {
+  slots: number[];
+  head: number;
+}
+
+/**
+ * Whether the place at `k` of `list` is still free. Its node in the pool says: every path that takes a node of a
+ * key two share marks it `DONE`, as each takes only a node of its own kind, which the diff keeps.
+ */
+function freeAt(list: SlotList, k: number, source: (EnhancedChildNode | DONE)[]): boolean {
+  return source[list.slots[k]] !== DONE;
+}
+
+/** The first free position of `list`, moving its head past the taken ones. */
+function liveHead(list: SlotList, source: (EnhancedChildNode | DONE)[]): number {
+  let k = list.head;
+  while (k < list.slots.length && !freeAt(list, k, source)) k++;
+  list.head = k;
+  return k;
+}
 
 function keyIndexOf(index: KeyIndex): Map<string, Slots> {
   let map = index.map;
@@ -918,15 +951,19 @@ function keyIndexOf(index: KeyIndex): Map<string, Slots> {
       map.set(String(key), i);
       if (map.size === size) index.shared = true;
     }
-    if (index.shared) gatherShared(map, source);
+    if (index.shared) index.written = gatherShared(map, source);
     index.map = map;
   }
   return map;
 }
 
-/** Every place of each key two nodes share, in their order — the first walk kept only the last of them. */
-function gatherShared(map: Map<string, Slots>, source: (EnhancedChildNode | DONE)[]): void {
+/**
+ * Every place of each key two nodes share, in their order — the first walk kept only the last of them — and, for each
+ * of those nodes a vnode was written into, its position among its key's places. See `KeyIndex.written`.
+ */
+function gatherShared(map: Map<string, Slots>, source: (EnhancedChildNode | DONE)[]): Map<unknown, number> {
   const seen = new Set<string>();
+  const written = new Map<unknown, number>();
   for (let i = 0; i < source.length; i++) {
     const entry = source[i];
     if (entry === DONE) continue;
@@ -938,16 +975,26 @@ function gatherShared(map: Map<string, Slots>, source: (EnhancedChildNode | DONE
       map.set(asString, i);
       continue;
     }
-    const at = map.get(asString) as Slots;
-    if (typeof at === "number") map.set(asString, [at, i]);
-    else at.push(i);
+    let at = map.get(asString) as Slots;
+    if (typeof at === "number") {
+      const from = (source[at] as WrittenFrom)[WRITTEN_FROM];
+      if (from !== undefined) written.set(from, 0);
+      at = { slots: [at], head: 0 };
+      map.set(asString, at);
+    }
+    const from = (entry as WrittenFrom)[WRITTEN_FROM];
+    if (from !== undefined) written.set(from, at.slots.length);
+    at.slots.push(i);
   }
+  return written;
 }
 
 /** The first unclaimed place of a key's nodes, if it has one. */
-function firstSlot(map: Map<string, Slots>, key: string): number | undefined {
+function firstSlot(map: Map<string, Slots>, key: string, source: (EnhancedChildNode | DONE)[]): number | undefined {
   const at = map.get(key);
-  return typeof at === "object" ? at[0] : at;
+  if (typeof at !== "object") return at;
+  const k = liveHead(at, source);
+  return k === at.slots.length ? undefined : at.slots[k];
 }
 
 /**
@@ -966,25 +1013,19 @@ function firstSimilarSlot(
     const node = cloneChildren[at];
     return node !== DONE && areSimilarNodes(node, vchild) ? at : undefined;
   }
-  for (const slot of at) {
-    const node = cloneChildren[slot];
-    if (node !== DONE && areSimilarNodes(node, vchild)) return slot;
+  for (let k = liveHead(at, cloneChildren); k < at.slots.length; k++) {
+    if (!freeAt(at, k, cloneChildren)) continue;
+    if (areSimilarNodes(cloneChildren[at.slots[k]] as EnhancedChildNode, vchild)) return at.slots[k];
   }
   return undefined;
 }
 
-/** Takes `slot` out of the places of a key's nodes, once its node is claimed. */
+/**
+ * Takes `slot` out of the places of a key's nodes, once its node is claimed. A key one node answers is dropped; a
+ * place of a key two share is taken by the node's `DONE`, which its caller writes.
+ */
 function takeSlot(map: Map<string, Slots>, key: string, slot: number): void {
-  const at = map.get(key);
-  if (at === undefined) return;
-  if (typeof at === "number") {
-    if (at === slot) map.delete(key);
-    return;
-  }
-  const k = at.indexOf(slot);
-  if (k === -1) return;
-  at.splice(k, 1);
-  if (at.length === 1) map.set(key, at[0]);
+  if (map.get(key) === slot) map.delete(key);
 }
 
 /**
@@ -1059,7 +1100,7 @@ function claimOrMount(
     const map = keyIndexOf(keyIndex);
     const childIndex = keyIndex.shared
       ? firstSimilarSlot(map, asString, cloneChildren, vchild)
-      : firstSlot(map, asString);
+      : firstSlot(map, asString, cloneChildren);
     if (childIndex !== undefined) {
       matchedIndex = childIndex;
       takeSlot(map, asString, childIndex);
@@ -1429,7 +1470,7 @@ export function reconcileEntries(
    * as nodes of a key two answer do. One that no child takes is retired with the rest. Made by the first owner
    * two regions answer.
    */
-  let waitingRegions: Map<unknown, (ListRegion | ComponentRegion)[]> | undefined;
+  let waitingRegions: Map<unknown, Waiting> | undefined;
   /** The engines of lists that became groups in their slot this pass — released with `retire`, below. */
   let retiredEngines: NonNullable<ListRegion["engine"]>[] | undefined;
 
@@ -1459,8 +1500,8 @@ export function reconcileEntries(
     else {
       waitingRegions ??= new Map();
       const waiting = waitingRegions.get(entry.owner);
-      if (waiting === undefined) waitingRegions.set(entry.owner, [entry]);
-      else waiting.push(entry);
+      if (waiting === undefined) waitingRegions.set(entry.owner, { list: [entry], head: 0 });
+      else waiting.list.push(entry);
     }
   }
 
@@ -1474,7 +1515,7 @@ export function reconcileEntries(
    */
   const keyIndex: KeyIndex = building
     ? NO_KEY_INDEX
-    : { map: null, shared: false, source: cloneChildren, firstFree: 0 };
+    : { map: null, shared: false, written: null, source: cloneChildren, firstFree: 0 };
 
   /**
    * As long as the children, from the start — a level never holds more entries than it has children
@@ -1628,6 +1669,7 @@ export function reconcileEntries(
             waitingRegions,
             owner,
             clean !== undefined && clean[i] === true ? rawVchild : undefined,
+            rawVchild.name,
           );
           const before = found !== undefined && isComponentRegion(found) ? found : undefined;
 
@@ -1736,7 +1778,8 @@ export function reconcileEntries(
   }
   if (waitingRegions !== undefined) {
     for (const waiting of waitingRegions.values()) {
-      for (const region of waiting) {
+      for (const region of waiting.list) {
+        if (region === undefined) continue;
         retireRegion(region, unclaimed);
         changed = true;
       }
@@ -1757,28 +1800,77 @@ type WrittenFrom = { [WRITTEN_FROM]?: unknown };
 type Region = ListRegion | ComponentRegion;
 
 /**
+ * The regions of one owner waiting behind the first, in order. A region taken is `undefined`, and `head` moves past
+ * the taken ones at the front, so a take costs about one step however many regions share the owner.
+ */
+interface Waiting {
+  list: (Region | undefined)[];
+  head: number;
+}
+
+/** Takes the waiting region at `k`. */
+function takeWaiting(waiting: Waiting, k: number): Region {
+  const region = waiting.list[k] as Region;
+  waiting.list[k] = undefined;
+  return region;
+}
+
+/** The position of the first waiting region `matches`, moving the head past the taken ones; `-1` for none. */
+function findWaiting(waiting: Waiting, matches: (region: Region) => boolean): number {
+  const list = waiting.list;
+  let k = waiting.head;
+  while (k < list.length && list[k] === undefined) k++;
+  waiting.head = k;
+  for (; k < list.length; k++) {
+    const region = list[k];
+    if (region !== undefined && matches(region)) return k;
+  }
+  return -1;
+}
+
+/** Whether `region` holds an instance of the component `definition`. */
+function holds(region: Region, definition: unknown): boolean {
+  return isComponentRegion(region) && region.definition === definition;
+}
+
+/**
  * The region of `owner` a child takes, and the next of that owner waiting, if any, takes its place. A clean row's
  * child — `vnode` — takes the region it was written from, wherever it waits: the row is the same, and so is its
- * component. See `waitingRegions` in `reconcileEntries`.
+ * component. Any other child of a component — `definition` — takes the first region holding that component: a
+ * region of another component under the same owner is no earlier claim on it. See `waitingRegions` in
+ * `reconcileEntries`.
  */
 function takeRegion(
   regions: Map<unknown, Region>,
-  waitingRegions: Map<unknown, Region[]> | undefined,
+  waitingRegions: Map<unknown, Waiting> | undefined,
   owner: unknown,
   vnode: unknown,
+  definition?: unknown,
 ): Region | undefined {
   const found = regions.get(owner);
   if (found === undefined) return undefined;
   const waiting = waitingRegions?.get(owner);
-  if (vnode !== undefined && waiting !== undefined && (found as WrittenFrom)[WRITTEN_FROM] !== vnode) {
-    for (let k = 0; k < waiting.length; k++) {
-      if ((waiting[k] as WrittenFrom)[WRITTEN_FROM] === vnode) return waiting.splice(k, 1)[0];
-    }
+  if (waiting === undefined) {
+    regions.delete(owner);
+    return found;
   }
-  const next = waiting?.shift();
-  if (next !== undefined) regions.set(owner, next);
+  if (vnode !== undefined && (found as WrittenFrom)[WRITTEN_FROM] !== vnode) {
+    const k = findWaiting(waiting, (region) => (region as WrittenFrom)[WRITTEN_FROM] === vnode);
+    if (k !== -1) return takeWaiting(waiting, k);
+  }
+  if (definition !== undefined && !holds(found, definition)) {
+    const k = findWaiting(waiting, (region) => holds(region, definition));
+    if (k !== -1) return takeWaiting(waiting, k);
+  }
+  const k = findWaiting(waiting, isAny);
+  if (k !== -1) regions.set(owner, takeWaiting(waiting, k));
   else regions.delete(owner);
   return found;
+}
+
+/** Any waiting region: the next in order. */
+function isAny(): boolean {
+  return true;
 }
 
 /**
@@ -1822,12 +1914,8 @@ function claimByKey(
   if (typeof at === "number") {
     if ((cloneChildren[at] as WrittenFrom)[WRITTEN_FROM] === vnode) index = at;
   } else {
-    for (const slot of at) {
-      if ((cloneChildren[slot] as WrittenFrom)[WRITTEN_FROM] === vnode) {
-        index = slot;
-        break;
-      }
-    }
+    const k = keyIndex.written?.get(vnode);
+    if (k !== undefined && freeAt(at, k, cloneChildren)) index = at.slots[k];
   }
   if (index === -1) return undefined;
 

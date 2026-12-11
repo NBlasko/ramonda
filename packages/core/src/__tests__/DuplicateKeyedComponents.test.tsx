@@ -373,3 +373,135 @@ describe("a component row that is let go of", () => {
     app.unmount();
   });
 });
+
+/**
+ * Of a key two component rows share, a row takes the first region of that key holding its own component. A region of
+ * another component under the same key is no earlier claim on it: reordered, each row keeps its own instance.
+ */
+describe("a key two rows of different components share", () => {
+  const built: string[] = [];
+  class A extends Component<{ id: number }> {
+    // A field set as the instance is made: one entry each time this component is built.
+    made = built.push("A");
+    render() {
+      return <i>a</i>;
+    }
+  }
+  class B extends Component<{ id: number }> {
+    // A field set as the instance is made: one entry each time this component is built.
+    made = built.push("B");
+    render() {
+      return <u>b</u>;
+    }
+  }
+  type Kind = { id: number; kind: "a" | "b" };
+  class Kinds extends Component {
+    @state rows: Kind[] = [
+      { id: 1, kind: "a" },
+      { id: 1, kind: "b" },
+    ];
+    row(row: Kind) {
+      return row.kind === "a" ? <A key={row.id} id={row.id} /> : <B key={row.id} id={row.id} />;
+    }
+    render() {
+      return <div>{list(this.rows, this.row)}</div>;
+    }
+  }
+
+  test("reordered as new objects, each row keeps its own instance", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = await getDOM<Kinds>(<Kinds />);
+    built.length = 0;
+    app.instance.rows = [
+      { id: 1, kind: "b" },
+      { id: 1, kind: "a" },
+    ];
+    await app.settle();
+    expect({ built, shown: app.container.querySelector("div")!.textContent }).toEqual({ built: [], shown: "ba" });
+    app.unmount();
+  });
+});
+
+/**
+ * A key shared by many rows — `key={row.status}` — costs each row about the same however many share it. A new row put
+ * in front takes the first node of its key, and each row behind it of that key finds in one step that its own node
+ * was taken, instead of searching every node of the key. Counted as reads of the mark a row's node carries
+ * (`WRITTEN_FROM`) per row, 300 rows against 3,000: equal per row when linear, ten times more when every row searches.
+ */
+describe("a key shared by many rows", () => {
+  type Status = { id: number; status: number };
+  class Statuses extends Component {
+    @state rows: Status[] = [];
+    row(row: Status) {
+      return <li key={row.status}>{row.id}</li>;
+    }
+    render() {
+      return <ul>{list(this.rows, this.row)}</ul>;
+    }
+  }
+
+  const readsPerRow = async (n: number): Promise<number> => {
+    const app = await getDOM<Statuses>(<Statuses />);
+    app.instance.rows = Array.from({ length: n }, (_, i) => ({ id: i, status: i % 3 }));
+    await app.settle();
+    // The mark is stored through a setter, so each read of it is counted.
+    const marks = new WeakMap<object, unknown>();
+    let reads = 0;
+    Object.defineProperty(Node.prototype, WRITTEN_FROM, {
+      configurable: true,
+      get(this: object) {
+        reads++;
+        return marks.get(this);
+      },
+      set(this: object, value: unknown) {
+        marks.set(this, value);
+      },
+    });
+    // Moved onto the setter: the mark each node already carries.
+    for (const li of app.container.querySelectorAll("li")) {
+      const own = Object.getOwnPropertyDescriptor(li, WRITTEN_FROM);
+      if (own !== undefined) {
+        delete (li as unknown as Record<symbol, unknown>)[WRITTEN_FROM];
+        marks.set(li, own.value);
+      }
+    }
+    try {
+      app.instance.rows = [{ id: -1, status: 0 }, ...app.instance.rows];
+      await app.settle();
+    } finally {
+      delete (Node.prototype as unknown as Record<symbol, unknown>)[WRITTEN_FROM];
+    }
+    expect(app.container.querySelectorAll("li")).toHaveLength(n + 1);
+    app.unmount();
+    return reads / n;
+  };
+
+  /**
+   * A row put in front whose key no node has builds the index first; the new row behind it then takes the first node
+   * of the shared key, and the row that node was written from finds it taken — and is built, not handed a taken one.
+   */
+  test("a row whose node a new row took after the index was built is built again, in its place", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = await getDOM<Statuses>(<Statuses />);
+    const [a, b] = [
+      { id: 1, status: 7 },
+      { id: 2, status: 7 },
+    ];
+    app.instance.rows = [a, b];
+    await app.settle();
+    app.instance.rows = [{ id: 0, status: 9 }, { id: 3, status: 7 }, a, b];
+    await app.settle();
+    expect(Array.from(app.container.querySelectorAll("li"), (li) => li.textContent)).toEqual(["0", "3", "1", "2"]);
+    app.unmount();
+  });
+
+  test("costs each row the same whether 300 or 3,000 share three keys", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const small = await readsPerRow(300);
+    const large = await readsPerRow(3000);
+    expect(large).toBeLessThan(small * 1.5);
+  });
+});

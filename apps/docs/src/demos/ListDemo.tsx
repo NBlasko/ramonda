@@ -5,8 +5,8 @@ interface Task {
   done: boolean;
 }
 
-// One row. The `as` shorthand hands it the item as an `item` prop, so there is
-// no per-item closure to write anywhere.
+// One row: the row callback below hands it its task as the `item` prop, keyed
+// by the task's title.
 class TaskRow extends Component<{ item: Task }> {
   // Proves identity: each row keeps its own count across reorders. If the diff
   // matched rows by POSITION, these numbers would follow the position instead of
