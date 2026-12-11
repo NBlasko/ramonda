@@ -419,11 +419,28 @@ class InTheCallback extends Component {
   arrayBranches = this.use(Seeded, (self: InTheCallback) => {
     const fns = self.tick > 0 ? [() => Date.now()] : [];
     const more: (() => number)[] | undefined = undefined;
+    const list = (self as unknown as { list: (() => number)[] }).list;
     return {
       seed: 1,
-      at: [...(self.tick > 0 ? [() => Date.now()] : []), ...fns, ...(more ?? []), ...Object.freeze([() => Date.now()])],
+      at: [
+        ...(self.tick > 0 ? [() => Date.now()] : []),
+        ...fns,
+        ...(more ?? fns),
+        ...Object.freeze([() => Date.now()]),
+      ],
+      // The arm the function is in decides, not the other one (round 5).
+      also: [...(self.tick > 0 ? [() => Date.now()] : list)],
       later: self.tick,
     };
+  });
+  // REPORTED — a spread child in markup runs the iterator too (round 5).
+  iteratorJsxChild = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      *[Symbol.iterator]() {
+        yield Date.now();
+      },
+    };
+    return { seed: 1, view: <div>{...(o as unknown as number[])}</div>, later: self.tick };
   });
   // NOT reported — an array literal annotated wider than an array, and the plain array.
   iterableArray = this.use(Seeded, (self: InTheCallback) => {

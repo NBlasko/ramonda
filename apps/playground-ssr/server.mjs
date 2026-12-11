@@ -224,7 +224,14 @@ const server = createServer(async (req, res) => {
   // file, not a directory: `/assets` streamed as one threw EISDIR with no listener and took the server
   // down. One stat, so a file removed by a rebuild between two calls is simply not there.
   // Decoded first, then held to the build: `%2e%2e` is `..` only after decoding.
-  if (raw !== "/" && asset !== undefined && asset.startsWith(CLIENT + sep) && isFile(asset)) {
+  // Not the page template: `/index.html` served as a file was the shell with its holes still in it.
+  if (
+    raw !== "/" &&
+    asset !== undefined &&
+    asset !== resolve(CLIENT, "index.html") &&
+    asset.startsWith(CLIENT + sep) &&
+    isFile(asset)
+  ) {
     streamTo(res, asset, { "Content-Type": mimeFor(asset) });
     return;
   }

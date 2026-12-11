@@ -491,6 +491,9 @@ async function checkModes() {
   await httpGet(`http://localhost:${PORT}/%00`).catch(() => undefined);
   await httpGet(`http://localhost:${PORT}/${"a".repeat(300)}`).catch(() => undefined);
   if ((await modeOf("/guide/state")).mode !== "static") fail("the server stopped answering after `/%00`");
+  // The page template is not an asset: `/index.html` is never the shell with its holes still in it.
+  const shell = await (await httpGet(`http://localhost:${PORT}/index.html`)).text();
+  if (shell.includes("<!--ssr-->")) fail("/index.html served the unfilled page template");
   // An asset's name is decoded: `%20` is the space in the file's name, not a page rendered instead.
   const spaced = join(here, "..", "dist", "client", "assets", "with space.txt");
   await writeFile(spaced, "spaced");

@@ -642,17 +642,26 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     // A spread runs the iterator of what it spreads, however its key is spelled — unless it is an array,
     // whose iterator is the library's (rounds 1–2 of fix/spread-runs-and-playground-slash: `seed: [...o]`
     // was read as only handed over).
-    // Through every literal that holds it, as well as at once: `[...{ *[Symbol.iterator]() { … } }]`.
-    // `Object.freeze` too, as `heldIn` steps through it (round 4).
+    // Through every literal that holds it, as well as at once: `[...{ *[Symbol.iterator]() { … } }]`;
+    // `Object.freeze`, as `heldIn` steps through it, and `??`, `||`, `&&` (round 4). What is asked about
+    // is the ARM it is in — `[...(c ? [fn] : list)]` spreads `[fn]` as an array (round 5); and a spread
+    // child in markup, `<div>{...o}</div>`, is a spread too.
+    // What `chosenFrom` already stepped through, `more ?? fns`, is on the path too.
+    const path = new Set<ts.Node>();
+    for (let below: ts.Node = node; below !== at; below = below.parent) path.add(below);
     for (
       let held: ts.Node = at;
-      held.parent !== undefined &&
-      (holdsAsValue(held.parent, held) ||
-        (ts.isCallExpression(held.parent) && held.parent.arguments[0] === held && isFreeze(held.parent, resolve)));
+      held.parent !== undefined && passesOn(held.parent, held, resolve);
       held = held.parent
     ) {
+      path.add(held);
       const spread = held.parent;
-      if (ts.isSpreadElement(spread) && !spreadsAnArray(spread.expression, resolve)) return codeRuns(spread);
+      const spreads = ts.isSpreadElement(spread)
+        ? spread.expression
+        : ts.isJsxExpression(spread) && spread.dotDotDotToken !== undefined
+          ? spread.expression
+          : undefined;
+      if (spreads !== undefined && !spreadsAnArray(armOn(spreads, path, resolve), resolve)) return codeRuns(spread);
     }
     if (
       ((ts.isCallExpression(around) || ts.isNewExpression(around)) &&
@@ -1214,12 +1223,47 @@ function isFreeze(call: ts.CallExpression, resolve: RuleContext["resolve"]): boo
   );
 }
 
+/** One step up that hands a value on as it is: a literal holding it, `Object.freeze`, `??`, `||`, `&&`. */
+function passesOn(around: ts.Node, at: ts.Node, resolve: RuleContext["resolve"]): boolean {
+  return (
+    holdsAsValue(around, at) ||
+    (ts.isCallExpression(around) && around.arguments[0] === at && isFreeze(around, resolve)) ||
+    (ts.isBinaryExpression(around) &&
+      [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(
+        around.operatorToken.kind,
+      ))
+  );
+}
+
+/** Down from a spread's value to the arm on `path`: through casts, branches, `??`/`||`/`&&` and a freeze. */
+function armOn(value: ts.Expression, path: ReadonlySet<ts.Node>, resolve: RuleContext["resolve"]): ts.Expression {
+  let at = value;
+  for (;;) {
+    if (
+      ts.isParenthesizedExpression(at) ||
+      ts.isAsExpression(at) ||
+      ts.isSatisfiesExpression(at) ||
+      ts.isNonNullExpression(at) ||
+      ts.isTypeAssertionExpression(at)
+    ) {
+      at = at.expression;
+    } else if (ts.isConditionalExpression(at) && (path.has(at.whenTrue) || path.has(at.whenFalse))) {
+      at = path.has(at.whenTrue) ? at.whenTrue : at.whenFalse;
+    } else if (ts.isBinaryExpression(at) && (path.has(at.left) || path.has(at.right))) {
+      at = path.has(at.left) ? at.left : at.right;
+    } else if (ts.isCallExpression(at) && path.has(at.arguments[0]) && isFreeze(at, resolve)) {
+      at = at.arguments[0];
+    } else return at;
+  }
+}
+
 /**
  * Whether a spread's value is PROVABLY an array, by what it is written as: an array literal, past any
  * cast, or a `const` whose initializers lead to one. Anything else may carry an iterator the app wrote,
  * so a spread of it runs. Never the type: a cast, here or on a local it passes through or on the object
  * a member is read from, made an iterable read as an array (rounds 1–3 of
  * fix/spread-runs-and-playground-slash). A `let` may be given another value later, so it is not proof.
+ * A known boundary: a `const` array given its own iterator afterwards, `a[Symbol.iterator] = …`.
  */
 function spreadsAnArray(value: ts.Expression, resolve: RuleContext["resolve"], depth = 0): boolean {
   const written = unwrap(value);
