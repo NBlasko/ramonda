@@ -211,6 +211,9 @@ describe("a list of primitives", () => {
     await app.settle();
     app.instance.items = ["x", "x", "x"];
     await app.settle();
+    // A second value repeated after the first: each compared with its own, not with nothing.
+    app.instance.items = ["x", "x", "y", "y"];
+    await app.settle();
     app.instance.items = [1, null, "x"];
     await app.settle();
 

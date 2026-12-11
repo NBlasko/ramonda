@@ -29,10 +29,14 @@ function rowCount(length: number): number {
   return Number.isInteger(length) && length > 0 ? length : 0;
 }
 
-/** Whether a row of `rows` other than `item`'s writes `key` — two items under one key (RMD002), not one item twice. */
-function anotherItemKeyed(rows: RowScope[], key: unknown, item: unknown): boolean {
-  for (const row of rows) if (row.vnode?.attributes.key === key && row.item !== item) return true;
-  return false;
+/**
+ * The item each key was last written by among `rows` — what a repeated key is compared with: two items under one key
+ * are RMD002, one item twice is not. Built once a pass, on its first repeated key, so a list with none builds nothing.
+ */
+function lastItems(rows: RowScope[]): Map<unknown, unknown> {
+  const last = new Map<unknown, unknown>();
+  for (const row of rows) if (row.vnode !== undefined) last.set(row.vnode.attributes.key, row.item);
+  return last;
 }
 
 /** What a list row without a key throws, in every build — RMD067. */
@@ -487,6 +491,7 @@ export class ListEngine<T> {
 
     /** The keys rows wrote for themselves this pass, for the collision check. */
     let yours: Set<unknown> | undefined;
+    let lastItem: Map<unknown, unknown> | undefined;
 
     /**
      * The same array as last pass, every position holding a scope — an empty row keeps one: a row of it was invalidated
@@ -678,7 +683,7 @@ export class ListEngine<T> {
           const key = vnode.attributes.key;
           const already = (yours ??= new Set()).size;
           yours.add(key);
-          if (yours.size === already && anotherItemKeyed(rowScopes, key, item)) {
+          if (yours.size === already && (lastItem ??= lastItems(rowScopes)).get(key) !== item) {
             diagnose(
               "RMD002",
               `${host.name}:${String(vnode.attributes.key)}`,
@@ -686,6 +691,7 @@ export class ListEngine<T> {
               { owner: host.name, key: String(vnode.attributes.key) },
             );
           }
+          lastItem?.set(key, item);
         }
 
         this.lastScope!.vnode = vnode;

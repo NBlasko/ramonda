@@ -58,7 +58,11 @@ export class DataTable extends Component<DataTableProps> {
     return this.props.rows.map((cells) => ({ cells, labels }));
   }
 
-  /** The headings, each with its column — its key: a heading is often empty, and two empty ones are two columns. */
+  /**
+   * The headings, each with its column — its key: a heading is often empty, and two empty ones are two columns. A
+   * table from content has a fixed set of columns, so the column's number is which column it is; it is a row's
+   * position that must never be its key, and a row here is keyed by its text.
+   */
   @compute private get headings(): Heading[] {
     return this.props.columns.map((cell, column) => ({ cell, column }));
   }
@@ -100,7 +104,8 @@ class DataTableRow extends Component<{ item: Row }> {
    * The position is resolved HERE, where the data is, rather than in the row
    * mapper — which takes the item and nothing else on purpose. A mapper handed
    * its position has to be re-run whenever a row moves, and the position is the
-   * one thing that must never become a row's identity.
+   * one thing that must never become a row's identity. A cell's column is its key
+   * all the same: the columns of a table from content never move.
    */
   @compute
   private get cells(): LabelledCell[] {
