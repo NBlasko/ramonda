@@ -502,6 +502,8 @@ describe("codegen", () => {
 
       expect(status).toBe(0);
       expect(output).toMatch(/removed css-system[/\\]tokens\.css/);
+      // A package's count is of needs, not tokens (review round 6).
+      expect(output).toContain("0 needs from");
       expect(existsSync(join(root, "css-system", "tokens.css"))).toBe(false);
     });
 

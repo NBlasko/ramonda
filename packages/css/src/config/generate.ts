@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type ts from "typescript";
 import { generate, namesIn, verifyNames } from "./codegen";
-import { ConfigError, declaredGroups, findConfig, readConfig } from "./config";
+import { type Config, ConfigError, declaredGroups, findConfig, readConfig } from "./config";
 
 /**
  * Codegen, actually run — the step that turns everything else about `$` into something a project
@@ -100,6 +100,8 @@ export interface CodegenResult {
   readonly config: string | undefined;
   /** How many variables it declares. Zero is a config with other settings and no variables. */
   readonly declared: number;
+  /** Set when they are a package's needs, so a summary does not call them tokens. */
+  readonly needs?: true;
   readonly files: readonly Written[];
 }
 
@@ -180,7 +182,8 @@ export function writeGenerated(
   verifyNames(named, path);
 
   /** A package's needs are types only — see `generate` — and a config with nothing in it writes neither. */
-  const writesModule = named.length > 0 || rules !== undefined;
+  // The condition `generate` uses: `properties: {}` constrains nothing, and wrote an empty module (round 6).
+  const writesModule = named.length > 0 || Object.keys(rules ?? {}).length > 0;
   // A sheet only when it has something to set: an empty one was imported beside every block, and — with
   // no header to say whose it was — never cleaned up (review round 5).
   const writesSheet = named.length > 0 && !needs;
@@ -207,7 +210,8 @@ export function writeGenerated(
     return stale;
   };
 
-  if (!writesModule) return { config: path, declared: 0, files: removeStale() };
+  const said = needs ? ({ needs: true } as const) : {};
+  if (!writesModule) return { config: path, declared: 0, files: removeStale(), ...said };
 
   const { css, module } = generate(declarations, rules, path, needs);
   agreeOnTheFolder(path, folder);
@@ -216,7 +220,7 @@ export function writeGenerated(
     ...(writesSheet ? [put(join(out, "tokens.css"), css, write)] : []),
     put(join(out, "index.ts"), module, write),
   ];
-  return { config: path, declared: named.length, files: [...removeStale(), ...written] };
+  return { config: path, declared: named.length, files: [...removeStale(), ...written], ...said };
 }
 
 /**
@@ -267,32 +271,30 @@ export function forgetGenerated(): void {
 }
 
 /**
- * The stylesheet codegen wrote for a file's project, or nothing when there is none.
+ * The stylesheet a file's blocks read their tokens from, or nothing when there is none.
  *
  * The same walk `propertiesFor` does, and for the same reason: a monorepo has a config per package
  * and a file belongs to the nearest one.
  *
- * Nothing for a PACKAGE, asked of its config rather than of the folder: a package that moved to
- * `needs` without running codegen there still had its old `tokens.css`, and the app's build imported
- * it beside every one of the package's blocks — the `:root` fight `needs` exists to end (review
- * round 5). The package's own `--check` reports the file; the app does not load it meanwhile.
+ * A PACKAGE's blocks read the APP's tokens, so theirs is the sheet of the app being built — `app`, the
+ * directory the bundler runs in. Its own is never imported: a package that moved to `needs` without
+ * running codegen there still had its old `tokens.css`, the `:root` fight `needs` exists to end
+ * (review round 5); and with no sheet at all, an app whose every block lives in a package loaded no
+ * tokens anywhere and rendered unthemed (round 6).
+ *
+ * `configOf` is the caller's own reader, so the bundler and the checker give one answer per file.
  */
-export function variablesSheetFor(file: string, typescript: typeof ts): string | undefined {
+export function variablesSheetFor(file: string, configOf: (file: string) => Config, app: string): string | undefined {
   const config = findConfig(dirname(file));
   if (config === undefined) return undefined;
-  if (isAPackage(config, typescript)) return undefined;
+  if (configOf(file).needs === undefined) return sheetBeside(config);
 
-  const sheet = join(dirname(config), outDirFor(config), "tokens.css");
-  return existsSync(sheet) ? sheet : undefined;
+  const own = findConfig(app);
+  if (own === undefined || configOf(own).needs !== undefined) return undefined;
+  return sheetBeside(own);
 }
 
-/** Whether a config declares `needs`, read once per version of the file: asked per compiled file. */
-const packages = new Map<string, { readonly at: number; readonly needs: boolean }>();
-function isAPackage(config: string, typescript: typeof ts): boolean {
-  const at = statSync(config).mtimeMs;
-  const known = packages.get(config);
-  if (known?.at === at) return known.needs;
-  const needs = readConfig(config, typescript).needs !== undefined;
-  packages.set(config, { at, needs });
-  return needs;
+function sheetBeside(config: string): string | undefined {
+  const sheet = join(dirname(config), outDirFor(config), "tokens.css");
+  return existsSync(sheet) ? sheet : undefined;
 }

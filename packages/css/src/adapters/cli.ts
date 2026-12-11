@@ -484,7 +484,9 @@ function runCodegen(only: boolean): never {
   // A package's leftover files are a change even when it declares nothing yet: `--check` must fail on
   // them, and a plain run must not say nothing was written after removing them.
   if (result.declared === 0 && !result.files.some((one) => one.changed)) {
-    console.log(`${TAG} ${where(result.config)} declares no tokens, so nothing was written.`);
+    console.log(
+      `${TAG} ${where(result.config)} ${result.needs === true ? "needs no tokens yet" : "declares no tokens"}, so nothing was written.`,
+    );
     process.exit(0);
   }
 
@@ -522,7 +524,7 @@ function runCodegen(only: boolean): never {
       : changed.map((one) => (one.removed === true ? `removed ${where(one.path)}` : where(one.path))).join(", ");
 
   console.log(
-    `${TAG} ${result.declared} token${result.declared === 1 ? "" : "s"} from ${where(result.config)} — ${said}`,
+    `${TAG} ${result.declared} ${result.needs === true ? "need" : "token"}${result.declared === 1 ? "" : "s"} from ${where(result.config)} — ${said}`,
   );
   process.exit(0);
 }

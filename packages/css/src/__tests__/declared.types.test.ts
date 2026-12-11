@@ -79,6 +79,12 @@ describe("what kind() with a list produces, as a type", () => {
     void needed.brand;
   });
 
+  /** On the argument, where the runtime's refusal is — not as `unknown` somewhere else (round 6). */
+  test("an empty list is refused in the editor", () => {
+    // @ts-expect-error — an empty list names no token.
+    expect(() => kind("color", [])).toThrow("names no token");
+  });
+
   /** The editor says which is which, not only the config load (review rounds 2–4). */
   test("a list goes under `needs`, and values under `tokens`", () => {
     const right: Config = {

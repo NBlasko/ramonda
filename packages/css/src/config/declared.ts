@@ -370,7 +370,8 @@ function needs(of: Kind, names: readonly unknown[]): Record<string, unknown> {
  * accepts. The bare `T` beside it in the signature is what `const` infers from, so a value keeps its
  * literal type — a condition in its place widened `"30px"` to `string`.
  */
-type Shape<K extends Kind, T> = T extends readonly string[] ? T : Leaves<K, T>;
+// An empty list names no token: `never` puts the error on the argument, where the runtime's is (round 6).
+type Shape<K extends Kind, T> = T extends readonly [] ? never : T extends readonly string[] ? T : Leaves<K, T>;
 
 /** `"primary.main"` as the nested object a block reads it through. */
 type PathTo<P extends string, Leaf> = P extends `${infer Head}.${infer Rest}`
