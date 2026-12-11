@@ -497,8 +497,8 @@ async function checkModes() {
   const baked = join(here, "..", "dist", "static", "guide", "state", "index.html");
   const aside = `${baked}.aside`;
   // Put back synchronously, and on exit too: `fail` exits at once — a server that dies mid-request
-  // calls it — and a `finally` never runs then. A directory left as `index.html` wedges every later
-  // prerender with EISDIR.
+  // calls it — and a `finally` never runs then. A signal skips both; prerender clears dist/static, so a
+  // directory left as `index.html` does not outlive the next build.
   const putBack = () => {
     if (!existsSync(aside)) return;
     rmSync(baked, { recursive: true, force: true });
@@ -510,13 +510,14 @@ async function checkModes() {
   try {
     await mkdir(baked);
     const answer = await httpGet(`http://localhost:${PORT}/guide/state`);
-    unreadable = { status: answer.status, body: await answer.text() };
+    unreadable = { status: answer.status, mode: answer.headers.get("x-ramonda-mode"), body: await answer.text() };
   } finally {
     putBack();
   }
-  if (unreadable.status !== 200 || !unreadable.body.includes("<h2>Guide: state</h2>")) {
-    fail(`an unreadable baked /guide/state answered ${unreadable.status}, not a rendered page`);
+  if (unreadable.status !== 200 || unreadable.mode === "static" || !unreadable.body.includes("<h2>Guide: state</h2>")) {
+    fail(`an unreadable baked /guide/state answered ${unreadable.status} ${unreadable.mode}, not a rendered page`);
   }
+  if ((await modeOf("/guide/state")).mode !== "static") fail("/guide/state is not static again after it was put back");
   // The page template is not an asset: `/index.html` is never the shell with its holes still in it.
   const shell = await (await httpGet(`http://localhost:${PORT}/index.html`)).text();
   if (shell.includes("<!--ssr-->")) fail("/index.html served the unfilled page template");

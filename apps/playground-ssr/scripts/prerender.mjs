@@ -54,6 +54,10 @@ const template = raw.replace(SOURCE_ENTRY, BUILT_ENTRY);
 // content until that route's revalidate window happens to pass. A build is the deploy boundary, so
 // clearing it here is the one place it cannot be forgotten.
 await rm(resolve(root, "dist/isr"), { recursive: true, force: true });
+// The baked pages are this build's too, written fresh below: one left over — a route since removed, or
+// a page an interrupted smoke run moved aside, leaving a directory where `index.html` goes — must not
+// outlive it, and the directory made every later prerender fail with EISDIR.
+await rm(OUT, { recursive: true, force: true });
 
 const paths = staticPaths();
 console.log(`Prerendering ${paths.length} static route(s): ${paths.join(", ")}\n`);

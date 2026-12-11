@@ -472,13 +472,13 @@ class InTheCallback extends Component {
     src = [1, 2];
     return { seed: [...src], later: self.tick };
   });
-  // REPORTED — a compound write reads it first: `+=` converts what it held.
+  // REPORTED — and must stay so if a plain write is ever exempted: `+=` reads what it held first.
   writtenCompound = this.use(Seeded, (self: InTheCallback) => {
     let label: unknown = { toString: () => String(Date.now()) };
     label += "!";
     return { seed: 1, later: self.tick };
   });
-  // REPORTED — a write to a MEMBER of a local may run a setter: only the local itself is written over.
+  // REPORTED — and must stay so if a plain write is ever exempted: a write to a MEMBER may run a setter.
   writtenMember = this.use(Seeded, (self: InTheCallback) => {
     const o = {
       set x(_v: number) {

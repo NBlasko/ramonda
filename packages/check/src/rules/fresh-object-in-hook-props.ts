@@ -620,6 +620,11 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
    * and-shapes). The cost is a known boundary: `o.id()` counts `o.now` as run, though only `o.now`
    * handed over is reported then; two locals, one for each, is the way out.
    *
+   * A write over a local counts as a use of what it held, so `src = [1, 2]` before `[...src]` reports
+   * the iterator `src` held first. Known boundary: treating the write as running nothing silenced a write
+   * on one path only, `if (c) src = [1, 2]`, where the iterator does run, and telling the two apart
+   * needs every path through the callback (round 2 of fix/assignment-target-and-playground-url).
+   *
    * Only TESTED — a condition, `!`, `typeof` — a value runs nothing, whether a function, a local holding
    * one or a member read off it: `if (o.size)`, `if (!o)` (rounds 5–8 of fix/router-lock-and-shapes).
    * Anywhere else it may: `o.fns[0]()`, `for (const f of o.fns)`, a template, a destructure.

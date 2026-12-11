@@ -118,9 +118,9 @@ describe("a clock or a random number reached from a render", () => {
       "Date.now() via the props callback of iteratorBranchLocal",
       // A known boundary: a write over a local counts as a use of what it held.
       "Date.now() via the props callback of writtenOver",
-      // A compound write reads what the local held first.
+      // Guards for a future plain-write exemption: a compound write reads first,
       "Date.now() via the props callback of writtenCompound",
-      // A write to a member may run a setter.
+      // and a write to a member may run a setter.
       "Date.now() via the props callback of writtenMember",
       "Date.now() via the props callback of iteratorFrozen",
       "Date.now() via the props callback of iteratorJsxChild",

@@ -52,10 +52,11 @@ const isr = createIsrCache({
 const origin = `http://localhost:${PORT}`;
 
 /**
- * A file, streamed with a listener for its failure: a file a rebuild removes, or one that cannot be
+ * An asset, streamed with a listener for its failure: a file a rebuild removes, or one that cannot be
  * read, emitted an `error` nothing heard, and the process exited. Its headers are set once the file
- * opens, so a failure is a plain 404 and not a "static" page with no body; and the file is closed when
- * the client goes away, not left open until it is collected.
+ * opens, so a failure is a plain 404 and not a typed answer with no body; and the file is closed when
+ * the client goes away, not left open until it is collected. Baked pages are read whole instead, so
+ * one that fails falls through to a render.
  */
 function streamTo(res, file, headers) {
   const source = createReadStream(file);
