@@ -47,16 +47,11 @@ import type { Rule } from "./rule";
  *   use. A getter at the top of the props the callback returns is allowed: core reads it inside
  *   `use()` (measured), and every rule counts it as run. Make the others methods of the class.
  * - **`this` or `super` in the getter at the top of the props** — core reads it inside `use()`, and
- *   its `this` reaches the other members, which no rule follows from there. Call the other function
- *   by name, or make the getter a method of the class. A method of a local object may use `this`: a
- *   call of any of its members already counts them all as run. A handler gets its `this` from whoever
- *   calls it.
- * - **An iterator in an object written in the callback** — `*[Symbol.iterator]() { … }`. It runs on
- *   a spread, a `for…of`, a destructure or `Array.from`, wherever the object goes, and `[...o]` in the
- *   props was read as only handed over (measured). Write a generator function and call it by name:
- *   `[...ticks()]`.
+ *   its `this` reaches the other members, which no rule follows from there. Call the other function by name, or
+ *   make the getter a method of the class. A method of a local object may use `this`: a call of any of
+ *   its members already counts them all as run. A handler gets its `this` from whoever calls it.
  *
- * The last three were cut out of the run model `fresh-object-in-hook-props` shares (`runModelOf`): seven
+ * The last two were cut out of the run model `fresh-object-in-hook-props` shares (`runModelOf`): seven
  * review rounds on fix/hook-props-followups found faults in nothing but these shapes — a setter written
  * by a destructure, a `this` method copied in by a spread — and a refusal is a closed answer where the
  * model never was.
@@ -70,7 +65,7 @@ export interface DynamicShapeInHookPropsIssue {
   /** The hook, as written. */
   hook: string;
   /** Which shape. */
-  shape: "arguments" | "super" | "computed key" | "class" | "value" | "this" | "accessor" | "object this" | "iterator";
+  shape: "arguments" | "super" | "computed key" | "class" | "value" | "this" | "accessor" | "object this";
   /** What is written there. */
   written: string;
   file: string;
@@ -87,7 +82,6 @@ const INSTEAD: Record<DynamicShapeInHookPropsIssue["shape"], string> = {
   this: "only an arrow written in the class, or a method, has the owner for `this`; use the parameter",
   accessor: "make it a method of the class, and hand it over or call it",
   "object this": "call the other function by name, or make the getter a method of the class",
-  iterator: "write a generator function and call it by name, as `[...ticks()]`",
 };
 
 export const dynamicShapeInHookProps = {
@@ -96,7 +90,7 @@ export const dynamicShapeInHookProps = {
   report: {
     severity: "error",
     reportedWhen:
-      "a hook's props callback uses the owner other than as `self.member`, `self[key]` or the source of a destructure with named keys, or uses `arguments`, `super`, a computed key in a destructure of the owner, a class written there, a getter or setter in an object written there (but a getter at the top of the props), `this` or `super` in the getter at the top of the props, or an iterator in an object written there — shapes that hide which members it reads or what runs, each with a plain way to write it",
+      "a hook's props callback uses the owner other than as `self.member`, `self[key]` or the source of a destructure with named keys, or uses `arguments`, `super`, a computed key in a destructure of the owner, a class written there, a getter or setter in an object written there (but a getter at the top of the props), or `this` or `super` in the getter at the top of the props — shapes that hide which members it reads or what runs, each with a plain way to write it",
     heading: (found) => `${found.length} shape(s) in a hook's props that hide what is read:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
@@ -273,18 +267,6 @@ export const dynamicShapeInHookProps = {
         ts.isObjectLiteralExpression(fn.parent) &&
         !(ts.isGetAccessorDeclaration(fn) && isReturned(fn.parent));
 
-      /** `[Symbol.iterator]` or `[Symbol.asyncIterator]` in an object literal, as a method or a value. */
-      const isIterator = (
-        node: ts.Node,
-      ): node is (ts.MethodDeclaration | ts.PropertyAssignment) & { name: ts.ComputedPropertyName } =>
-        (ts.isMethodDeclaration(node) || ts.isPropertyAssignment(node)) &&
-        ts.isObjectLiteralExpression(node.parent) &&
-        ts.isComputedPropertyName(node.name) &&
-        ts.isPropertyAccessExpression(node.name.expression) &&
-        ts.isIdentifier(node.name.expression.expression) &&
-        node.name.expression.expression.text === "Symbol" &&
-        (node.name.expression.name.text === "iterator" || node.name.expression.name.text === "asyncIterator");
-
       (function look(node: ts.Node): void {
         if (ts.isClassLike(node)) {
           report("class", node.name ?? node);
@@ -295,7 +277,6 @@ export const dynamicShapeInHookProps = {
           reportedAccessors.add(`${node.parent.pos}:${node.name.getText()}`);
           report("accessor", node.name);
         }
-        if (isIterator(node)) report("iterator", node.name);
         // `super` too: with a `__proto__` in the props it reaches another object's members (round 8).
         const owning =
           (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) && !inType(node)

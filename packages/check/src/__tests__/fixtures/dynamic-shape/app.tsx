@@ -164,14 +164,6 @@ class Shapes extends Base {
       },
     };
   });
-  o9 = this.use(Plain, (self: Shapes) => {
-    const o = {
-      *[Symbol.iterator]() {
-        yield self.tick;
-      },
-    };
-    return { n: [...o].length };
-  });
   o6 = this.use(Plain, () => ({
     get n() {
       return labelOf(this as unknown as Shapes);

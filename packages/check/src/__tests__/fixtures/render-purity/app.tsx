@@ -328,8 +328,8 @@ class InTheCallback extends Component {
     const isObj = o instanceof Object;
     return { seed: has && isObj ? 1 : 0, at: o.now, later: self.tick };
   });
-  // NOT reported here — an iterator in an object written in the callback is refused by
-  // `dynamic-shape-in-hook-props`: a spread straight into the props ran it unseen (measured).
+  // REPORTED — an iterator a spread runs, however its key is spelled; NOT an array spread, nor an
+  // iterator in a handler that runs later (round 1 of fix/spread-runs-and-playground-slash).
   iteratorSpread = this.use(Seeded, (self: InTheCallback) => {
     const o = {
       *[Symbol.iterator]() {
@@ -338,6 +338,39 @@ class InTheCallback extends Component {
     };
     return { seed: [...o], later: self.tick };
   });
+  iteratorBracketed = this.use(Seeded, (self: InTheCallback) => {
+    const o = {
+      *[Symbol["iterator"]]() {
+        yield Date.now();
+      },
+    };
+    return { seed: Math.max(...o), later: self.tick };
+  });
+  iteratorAliased = this.use(Seeded, (self: InTheCallback) => {
+    const it: typeof Symbol.iterator = Symbol.iterator;
+    const o = {
+      *[it]() {
+        yield Date.now();
+      },
+    };
+    return { seed: [...o], later: self.tick };
+  });
+  arraySpread = this.use(Seeded, (self: InTheCallback) => {
+    const fns = [() => Date.now()];
+    return { seed: 1, at: [...fns], later: self.tick };
+  });
+  iteratorLater = this.use(Seeded, (self: InTheCallback) => ({
+    seed: 1,
+    at: () => {
+      const o = {
+        *[Symbol.iterator]() {
+          yield Date.now();
+        },
+      };
+      return [...o];
+    },
+    later: self.tick,
+  }));
   // REPORTED — loose equality with a string converts the object, and calls its `toString` (round 8).
   memberLooseEqual = this.use(Seeded, (self: InTheCallback) => {
     const o = { label: { toString: () => String(Date.now()) } };

@@ -474,6 +474,11 @@ async function checkModes() {
   // and the lookup missed the baked file and rendered it live on every request.
   const slashed = await modeOf("/guide/state/");
   if (slashed.mode !== "static") fail(`/guide/state/ served as ${slashed.mode}, expected the baked file`);
+  // A directory under the client build is not a file: streaming it threw EISDIR with no listener and
+  // took the whole server down.
+  await httpGet(`http://localhost:${PORT}/assets`).catch(() => undefined);
+  const after = await modeOf("/guide/state");
+  if (after.mode !== "static") fail("the server stopped answering after a request for a directory");
 
   // ISR — served from the cache, and rebaked behind the visitor's back.
   const first = await modeOf("/about");

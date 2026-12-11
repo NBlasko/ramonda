@@ -57,8 +57,6 @@ describe("a dynamic shape in a hook's props", () => {
       "accessor v",
       "object this this.now",
       "object this super.now",
-      // An iterator in an object written in the callback: a spread runs it.
-      "iterator [Symbol.iterator]",
       "object this this",
     ]);
   });
@@ -67,6 +65,6 @@ describe("a dynamic shape in a hook's props", () => {
     const found = run().findings["dynamic-shape-in-hook-props"];
     expect(silentFrom).toBeGreaterThan(1);
     expect(found.filter((one) => one.line >= silentFrom)).toEqual([]);
-    expect(found).toHaveLength(31);
+    expect(found).toHaveLength(30);
   });
 });

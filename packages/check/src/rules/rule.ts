@@ -540,6 +540,11 @@ export interface Resolver {
    */
   holdsOnlyText(expression: ts.Expression): boolean;
   /**
+   * Whether this expression's TYPE is an array or a tuple, in every member of a union: spreading it runs
+   * the library's iterator, never one the app wrote. `any` and `unknown` are not.
+   */
+  isPlainArray(expression: ts.Expression): boolean;
+  /**
    * The strings this expression can be, read off its TYPE: `this.props.type` typed `"text" | "email"`
    * is those two. `undefined` when its type is not a union of string literals — `string` included. A
    * member that is `undefined` or `null` leaves the attribute off, which reads as `absentAs` where the

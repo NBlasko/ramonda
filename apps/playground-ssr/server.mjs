@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { existsSync, createReadStream } from "node:fs";
+import { existsSync, createReadStream, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { escapeHtml, fillDocument, installDom, mimeFor, parseCookies } from "@ramonda/server";
@@ -170,7 +170,9 @@ const server = createServer(async (req, res) => {
   }
 
   const asset = resolve(CLIENT, "." + url);
-  if (url !== "/" && asset.startsWith(CLIENT) && existsSync(asset)) {
+  // A file, not only something that exists: a directory, `/assets`, streamed as one threw EISDIR with no
+  // listener and took the server down.
+  if (url !== "/" && asset.startsWith(CLIENT) && existsSync(asset) && statSync(asset).isFile()) {
     res.setHeader("Content-Type", mimeFor(asset));
     createReadStream(asset).pipe(res);
     return;

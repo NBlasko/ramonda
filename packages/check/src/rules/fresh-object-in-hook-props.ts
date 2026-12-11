@@ -639,6 +639,10 @@ export function runModelOf(body: PropsCallback, resolve: RuleContext["resolve"])
     if (ts.isPropertyAccessExpression(around) && around.expression === at && depth < 20) {
       return valueRuns(around, depth + 1);
     }
+    // A spread runs the iterator of what it spreads, wherever that was written and however its key is
+    // spelled — unless the type says it is an array, whose iterator is the library's (round 1 of
+    // fix/spread-runs-and-playground-slash: `seed: [...o]` was read as only handed over).
+    if (ts.isSpreadElement(around) && !resolve.isPlainArray(at as ts.Expression)) return codeRuns(around);
     if (
       ((ts.isCallExpression(around) || ts.isNewExpression(around)) &&
         around.arguments?.includes(at as ts.Expression) &&
