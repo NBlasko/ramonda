@@ -365,6 +365,16 @@ class AnyUse extends Component<{ id: string; page: number }> {
     const id = self.props.id;
     return { conf: ["todo", id], n: id.length };
   });
+  // REPORTED — an iterator a spread runs reads the owner while the callback runs (fix/spread-runs-and-
+  // playground-slash).
+  u30 = this.use(Plain, (self: AnyUse) => {
+    const o = {
+      *[Symbol.iterator]() {
+        yield self.tick;
+      },
+    };
+    return { conf: { dense: true }, n: 0, all: [...o] };
+  });
 
   // Not reported: the owner used only inside a function in the props, at any depth, or one held in a
   // `const` object put in the props; a function the callback never runs; a default the value is made
@@ -486,6 +496,11 @@ class AnyUse extends Component<{ id: string; page: number }> {
       return { dense };
     };
     return { conf: mk(), n: 0 };
+  });
+  // An array spread runs the library's iterator: the arrow is only handed over.
+  v32 = this.use(Plain, (self: AnyUse) => {
+    const fns = [() => self.tick];
+    return { conf: { dense: true }, n: 0, on: [...fns] };
   });
   v31 = this.use(Plain, (self) => {
     const mk = () => {

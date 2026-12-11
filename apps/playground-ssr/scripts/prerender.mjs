@@ -5,7 +5,7 @@
 
 import { fillDocument } from "@ramonda/server";
 import { installDom } from "../installDom.mjs";
-import { mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile, readFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,6 +14,17 @@ const root = resolve(here, "..");
 const OUT = resolve(root, "dist/static");
 const PORT = 5180;
 const origin = `http://localhost:${PORT}`;
+
+/**
+ * A page, written beside its place and renamed in. `writeFile` creates or truncates the file before it
+ * writes, so a server reading it meanwhile served an empty or cut-off page as `static`; a rename swaps
+ * the whole file at once.
+ */
+async function writePage(file, html) {
+  const partial = `${file}.partial`;
+  await writeFile(partial, html);
+  await rename(partial, file);
+}
 
 /** A fresh DOM seeded at a URL — the router reads `window.location`, so this is how it learns the page. */
 
@@ -54,6 +65,10 @@ const template = raw.replace(SOURCE_ENTRY, BUILT_ENTRY);
 // content until that route's revalidate window happens to pass. A build is the deploy boundary, so
 // clearing it here is the one place it cannot be forgotten.
 await rm(resolve(root, "dist/isr"), { recursive: true, force: true });
+// The baked pages are this build's too, written fresh below: one left over — a route since removed, or
+// a page an interrupted smoke run moved aside, leaving a directory where `index.html` goes — must not
+// outlive it, and the directory made every later prerender fail with EISDIR.
+await rm(OUT, { recursive: true, force: true });
 
 const paths = staticPaths();
 console.log(`Prerendering ${paths.length} static route(s): ${paths.join(", ")}\n`);
@@ -74,7 +89,7 @@ for (const path of paths) {
   await mkdir(dirname(file), { recursive: true });
   // A baked page is the whole of what a crawler that runs no JavaScript sees, so the
   // title and the meta have to be IN the file rather than applied on hydration.
-  await writeFile(file, fillDocument({ template, html, title, head, lang, dir, data, portals }));
+  await writePage(file, fillDocument({ template, html, title, head, lang, dir, data, portals }));
   console.log(`  ✓ ${path} → ${file.replace(root + "/", "")}`);
 }
 

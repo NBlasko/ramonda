@@ -13,7 +13,8 @@
  * a smoke test must not depend on the network.
  */
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { existsSync, renameSync, rmSync } from "node:fs";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -448,6 +449,17 @@ async function checkForm() {
  * ends the stale window.
  */
 async function checkModes() {
+  // The step below moves a baked page aside; a run interrupted there left it so. Put back first, before
+  // any check that would read it as missing.
+  const baked = join(here, "..", "dist", "static", "guide", "state", "index.html");
+  const aside = `${baked}.aside`;
+  const putBack = () => {
+    if (!existsSync(aside)) return;
+    rmSync(baked, { recursive: true, force: true });
+    renameSync(aside, baked);
+  };
+  putBack();
+
   const modeOf = async (path) => {
     const answer = await httpGet(`http://localhost:${PORT}${path}`);
     if (!answer.ok) fail(`GET ${path} answered ${answer.status}`);
@@ -470,6 +482,66 @@ async function checkModes() {
   const guide = await modeOf("/guide/state");
   if (guide.mode !== "static") fail(`/guide/state served as ${guide.mode}, expected a baked file`);
   if (!guide.body.includes("<h2>Guide: state</h2>")) fail("the baked :param page has no content in it");
+  // A trailing slash is the same page, as the Router has it: a static host redirects `/x` to `/x/`,
+  // and the lookup missed the baked file and rendered it live on every request.
+  const slashed = await modeOf("/guide/state/");
+  if (slashed.mode !== "static") fail(`/guide/state/ served as ${slashed.mode}, expected the baked file`);
+  // A directory under the client build is not a file: streaming it threw EISDIR with no listener and
+  // took the whole server down.
+  await httpGet(`http://localhost:${PORT}/assets`).catch(() => undefined);
+  const after = await modeOf("/guide/state");
+  if (after.mode !== "static") fail("the server stopped answering after a request for a directory");
+  // An asset asked for with a query is the file, not a page rendered in its place.
+  const [script] = (await readdir(join(here, "..", "dist", "client", "assets"))).filter((name) => name.endsWith(".js"));
+  if (script === undefined) fail("the client build has no script under dist/client/assets to ask for");
+  const versioned = await httpGet(`http://localhost:${PORT}/assets/${script}?v=1`);
+  if (!(versioned.headers.get("content-type") ?? "").includes("javascript")) {
+    fail(`/assets/${script}?v=1 answered ${versioned.headers.get("content-type")}, not the script`);
+  }
+  await versioned.text();
+  // A path the file system refuses — a NUL byte, a name too long — is not a file, and not a crash.
+  await httpGet(`http://localhost:${PORT}/%00`).catch(() => undefined);
+  await httpGet(`http://localhost:${PORT}/${"a".repeat(300)}`).catch(() => undefined);
+  if ((await modeOf("/guide/state")).mode !== "static") fail("the server stopped answering after `/%00`");
+  // A baked page that cannot be read falls through to a render, not to a 404: a rebuild that clears
+  // dist/static while the server runs must not take pages down.
+  // Put back synchronously, and on exit too: `fail` exits at once — a server that dies mid-request
+  // calls it — and a `finally` never runs then. A signal skips both; prerender clears dist/static, so a
+  // directory left as `index.html` does not outlive the next build.
+
+  process.once("exit", putBack);
+  await rename(baked, aside);
+  let unreadable;
+  try {
+    await mkdir(baked);
+    const answer = await httpGet(`http://localhost:${PORT}/guide/state`);
+    unreadable = { status: answer.status, mode: answer.headers.get("x-ramonda-mode"), body: await answer.text() };
+  } finally {
+    putBack();
+  }
+  if (unreadable.status !== 200 || unreadable.mode === "static" || !unreadable.body.includes("<h2>Guide: state</h2>")) {
+    fail(`an unreadable baked /guide/state answered ${unreadable.status} ${unreadable.mode}, not a rendered page`);
+  }
+  if ((await modeOf("/guide/state")).mode !== "static") fail("/guide/state is not static again after it was put back");
+  // The page template is not an asset: `/index.html` is never the shell with its holes still in it.
+  const shell = await (await httpGet(`http://localhost:${PORT}/index.html`)).text();
+  if (shell.includes("<!--ssr-->")) fail("/index.html served the unfilled page template");
+  const shellCased = await (await httpGet(`http://localhost:${PORT}/Index.html`)).text();
+  if (shellCased.includes("<!--ssr-->")) fail("/Index.html served the unfilled page template");
+  // An asset's name is decoded: `%20` is the space in the file's name, not a page rendered instead.
+  const spaced = join(here, "..", "dist", "client", "assets", "with space.txt");
+  await writeFile(spaced, "spaced");
+  // Removed before any `fail`, which exits: the file must not stay in the build.
+  let spacedAnswer;
+  try {
+    const answer = await httpGet(`http://localhost:${PORT}/assets/with%20space.txt`);
+    spacedAnswer = { status: answer.status, text: await answer.text() };
+  } finally {
+    await rm(spaced, { force: true });
+  }
+  if (spacedAnswer.text !== "spaced") {
+    fail(`/assets/with%20space.txt answered ${spacedAnswer.status} ${spacedAnswer.text.slice(0, 40)}, not the file`);
+  }
 
   // ISR — served from the cache, and rebaked behind the visitor's back.
   const first = await modeOf("/about");
