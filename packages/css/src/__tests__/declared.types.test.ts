@@ -7,6 +7,7 @@ import { expect, expectTypeOf } from "vitest";
 
 const here = dirname(fileURLToPath(import.meta.url));
 import { describe, test } from "vitest";
+import type { Config } from "../config/config";
 import { type TokenDeclaration, type ValueByKind, kind } from "../config/declared";
 
 /**
@@ -76,6 +77,19 @@ describe("what kind() with a list produces, as a type", () => {
     >();
     // @ts-expect-error — a name the list does not hold is not there.
     void needed.brand;
+  });
+
+  /** The editor says which is which, not only the config load (review rounds 2–4). */
+  test("a list goes under `needs`, and values under `tokens`", () => {
+    const right: Config = {
+      tokens: { $color: kind("color", { surface: "#fff" }) },
+      needs: { $space: kind("length", ["gap"]) },
+    };
+    // @ts-expect-error — a list of names is a package's need, never an app's token.
+    const listed: Config = { tokens: { $color: kind("color", ["surface"]) } };
+    // @ts-expect-error — a need has no value.
+    const valued: Config = { needs: { $color: kind("color", { surface: "#fff" }) } };
+    void [right, listed, valued];
   });
 });
 

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { type Groups, namesIn } from "./codegen";
+import { type AppToken, type Groups, type NeededToken, namesIn } from "./codegen";
 import { isTokenDeclaration, type TokenDeclaration } from "./declared";
 import { KINDS } from "./declared";
 import { PRIMITIVE, PROPERTIES, UNIT_TYPE } from "../compiler/keywords.generated";
@@ -74,7 +74,7 @@ export interface Config {
    * naming nothing here is reported — see the `unknown-token` rule, which is the only thing
    * standing between a typo and a `var()` into a name nothing sets.
    */
-  readonly tokens?: Groups;
+  readonly tokens?: Groups<AppToken>;
   /**
    * The tokens a PACKAGE reads and the app that uses it declares — a name and a kind each, no value.
    *
@@ -90,7 +90,7 @@ export interface Config {
    * A config holds `tokens` or `needs`, never both: which one it holds is what makes it an app's or a
    * package's.
    */
-  readonly needs?: Groups;
+  readonly needs?: Groups<NeededToken>;
   /**
    * Custom property names this compiler cannot see, so a `var()` reading one is not reported.
    *
@@ -957,13 +957,13 @@ function validate(config: Record<string, unknown>, path: string): void {
         );
       }
       const leaves = leavesOf(value);
-      if (key === "tokens" && leaves.some((one) => one.needed === true)) {
+      if (key === "tokens" && leaves.some((one) => "needed" in one && one.needed === true)) {
         refuse(
           `declares \`tokens.${group}\` with a list of names and no values. A list is what a package NEEDS — ` +
             `put it under \`needs\`; an app's \`tokens\` give each name a value: kind("…", { name: "…" }).`,
         );
       }
-      if (key === "needs" && leaves.some((one) => one.needed !== true)) {
+      if (key === "needs" && leaves.some((one) => !("needed" in one && one.needed === true))) {
         refuse(
           `declares \`needs.${group}\` with values, and a need has no value: the app the package is used in ` +
             `sets it. List the names instead: kind("…", ["name", "group.name"]).`,

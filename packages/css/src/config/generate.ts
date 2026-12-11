@@ -167,12 +167,9 @@ export function writeGenerated(
   const out = join(dirname(path), folder);
 
   const needs = config.needs !== undefined;
-  if (config.tokens === undefined && !needs && rules === undefined) {
-    return { config: path, declared: 0, files: [] };
-  }
 
   /**
-   * Checked before anything is written, so a collision cannot leave half a pair of files behind.
+   * Checked before anything is written or removed, so a collision cannot leave half a pair behind.
    *
    * `generate` verifies too — this is the same call, made early rather than a second rule. See
    * `verifyNames` for why the walk and the verdict are separate to begin with.
@@ -180,66 +177,54 @@ export function writeGenerated(
   const named = namesIn(declarations);
   verifyNames(named, path);
 
+  /** A package's needs are types only — see `generate` — and a config with nothing in it writes neither. */
+  const writesModule = named.length > 0 || rules !== undefined;
+  const writesSheet = writesModule && !needs;
+
   /**
-   * A package's needs are types only — see `generate` — and a stylesheet an earlier run wrote must go,
-   * before the early return below: a package that moved to `needs: {}` still had its old `:root`
-   * imported beside every block. So must the module, when no name is left for one: its old `$` types
-   * would accept what the checker calls unknown. Removed only after the config proved sound and its
-   * folder agreed, so a run that fails removes nothing; without `write` each is reported as a change,
-   * so `--check` does not call a committed stale file agreed.
+   * A file an earlier run wrote and this one does not is stale, and goes.
+   *
+   * Left behind, each is still read: `tokens.css` is imported beside every block, so a package that
+   * moved to `needs` — or a config that dropped its `tokens` — kept setting the old `:root`; a module
+   * left with no names in the config typed what the checker calls unknown; and `variables.css` is the
+   * sheet's name from before tokens were called tokens. Each is reported as a change, so `--check`
+   * does not call a committed stale file agreed, and the CLI says it was removed. Removed LAST, once
+   * everything that can still throw has run, so a run that fails removes nothing.
    */
-  const stale: Written[] = [];
-  if (needs) {
-    agreeOnTheFolder(path, folder);
-    const leftover = [
-      join(out, "tokens.css"),
-      ...(named.length === 0 && rules === undefined ? [join(out, "index.ts")] : []),
-    ];
-    for (const file of leftover) if (isOurs(file)) stale.push({ path: file, changed: true, removed: true });
-  }
-  /** Removed last, once everything that can still throw has run — so a run that fails removes nothing. */
+  const leftover = [
+    join(out, "variables.css"),
+    ...(writesSheet ? [] : [join(out, "tokens.css")]),
+    ...(writesModule ? [] : [join(out, "index.ts")]),
+  ].filter(wroteIt);
+  if (leftover.length > 0) agreeOnTheFolder(path, folder);
+  const stale: Written[] = leftover.map((file) => ({ path: file, changed: true, removed: true }));
   const removeStale = () => {
     if (write) for (const one of stale) rmSync(one.path);
     return stale;
   };
-  if (named.length === 0 && rules === undefined) {
-    return { config: path, declared: 0, files: removeStale() };
-  }
+
+  if (!writesModule) return { config: path, declared: 0, files: removeStale() };
 
   const { css, module } = generate(declarations, rules, path);
   agreeOnTheFolder(path, folder);
   if (write) mkdirSync(out, { recursive: true });
-  if (write) removeTheOldSheet(out);
-  if (needs) {
-    const written = put(join(out, "index.ts"), module, write);
-    return { config: path, declared: named.length, files: [...removeStale(), written] };
-  }
-
-  return {
-    config: path,
-    declared: named.length,
-    files: [put(join(out, "tokens.css"), css, write), put(join(out, "index.ts"), module, write)],
-  };
+  const written = [
+    ...(writesSheet ? [put(join(out, "tokens.css"), css, write)] : []),
+    put(join(out, "index.ts"), module, write),
+  ];
+  return { config: path, declared: named.length, files: [...removeStale(), ...written] };
 }
 
 /**
- * The sheet's name before tokens were called tokens, removed once — and only when this package
- * wrote it, which its first line says. Left behind, it would keep setting every token from a file
- * nothing regenerates, and a project importing it by hand would read stale values in silence.
+ * Whether this package wrote a file, which its FIRST line says — the only kind it removes.
+ *
+ * Stricter than the test `put` makes before overwriting, and on purpose: `put` replaces a file with
+ * what codegen owns at that name, so a file that merely mentions `@ramonda/css` is still asked about
+ * by name; removing one that only mentioned the package deleted a hand-written `src/index.ts` that
+ * re-exported from it, under `outDir: "src"` (review round 4).
  */
-function removeTheOldSheet(out: string): void {
-  const old = join(out, "variables.css");
-  if (isOurs(old)) rmSync(old);
-}
-
-/**
- * Whether a generated file is one this package wrote, which its first line says — the only kind it
- * removes. A package's needs write none, so one left from when it held `tokens` would keep a `:root`
- * of its own imported beside every block.
- */
-function isOurs(file: string): boolean {
-  // The same test `put` makes, loosely on the package's name, so a file an older version wrote is ours.
-  return existsSync(file) && readFileSync(file, "utf8").includes("@ramonda/css");
+function wroteIt(file: string): boolean {
+  return existsSync(file) && readFileSync(file, "utf8").startsWith("/* Generated by @ramonda/css");
 }
 
 /** Where a file's own generated module is, once found, so the walk happens per directory. */

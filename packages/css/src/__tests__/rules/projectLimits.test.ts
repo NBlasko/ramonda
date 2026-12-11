@@ -46,6 +46,12 @@ describe("a colour written out, where the project said variables only", () => {
     expect(only).not.toContain("undefined");
   });
 
+  /** A package with nothing listed yet is a package: asked of the config, not of its tokens (round 4). */
+  test("in a package that needs nothing yet, the same", () => {
+    const [only] = messagesWith("  border-left: 4px solid red;", { ...ONLY, needs: {} });
+    expect(only).toContain("List the app's token in `needs`");
+  });
+
   test("`currentcolor` and `var()` go in, because neither is a colour somebody wrote out", () => {
     expect(rulesWith("  border-left: 4px solid currentcolor;", ONLY)).toEqual([]);
     expect(rulesWith("  border-left: 4px solid var(--brand);", ONLY)).toEqual([]);

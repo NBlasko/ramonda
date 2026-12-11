@@ -60,17 +60,25 @@ describe("kind() with a list of names", () => {
   });
 
   /**
-   * A name every object already has is refused. Taken as a key (review round 1), `__proto__.main`
-   * still reached `Object.prototype` in codegen's own walk (round 2) — and an app could never declare
-   * one in an object either, so a package needing one could never be satisfied.
+   * An app's object holding `value` is ONE token in its long form, so no app could declare a need with
+   * `value` anywhere in its path — the last segment included (review round 4).
    */
-  /** An app's group holding `value` is one token in its long form, so no app could declare these. */
-  test.each([["value.main"], ["range.x"]])("refuses %s, which no app could declare", (name) => {
+  test.each([["value.main"], ["brand.value"], ["value"]])("refuses %s, which no app could declare", (name) => {
     expect(() => kind("color", [name])).toThrow("no app could declare this");
   });
 
-  test.each([["__proto__.main"], ["constructor"], ["primary.valueOf"], ["toString"]])("refuses %s", (name) => {
-    expect(() => kind("color", [name])).toThrow("a name every JavaScript object already has");
+  /** And `range` is not reserved: an app writes `{ range: { x: "#fff" } }` and declares `range.x`. */
+  test("needs `range.x`, which an app can declare", () => {
+    expect(isTokenDeclaration(kind("color", ["range.x"]).range.x)).toBe(true);
+    expect(isTokenDeclaration((kind("color", { range: { x: "#fff" } }) as { range: { x: unknown } }).range.x)).toBe(
+      true,
+    );
+  });
+
+  /** `"__proto__":` in the generated module would set a prototype, so it is refused on both sides. */
+  test("refuses `__proto__`, in a need and in an app's token", () => {
+    expect(() => kind("color", ["__proto__.main"])).toThrow("`__proto__` cannot be a token's name");
+    expect(() => kind("color", { ["__proto__"]: "#fff" })).toThrow("`__proto__` cannot be a token's name");
     expect(({} as Record<string, unknown>).main).toBeUndefined();
   });
 
@@ -118,6 +126,13 @@ describe("an app's token", () => {
   test("without a value is refused, and the stylesheet is never dropped for it", () => {
     expect(() => kind("color", { brand: { value: undefined as never, range: "any" }, surface: "#fff" })).toThrow(
       "`brand` has no value",
+    );
+  });
+
+  /** A group called `value` is the cause, not a missing value: the message names it (review round 4). */
+  test("a group called `value` is told why", () => {
+    expect(() => kind("color", { value: { main: "#fff" } } as never)).toThrow(
+      "`value` is a group, and a key called `value` makes the object holding it ONE token",
     );
   });
 });
@@ -183,6 +198,66 @@ describe("codegen for a package", () => {
       join(project, "css-system", "tokens.css"),
     ]);
     expect(existsSync(join(project, "css-system", "tokens.css"))).toBe(true);
+  });
+
+  /**
+   * A name an object already has is a key like any other: an app declares `constructor` as an own key,
+   * so a package may need it — and codegen's walk once wrote it onto `Object` instead (round 2).
+   */
+  test("a token called `constructor` or `valueOf` is written as one", () => {
+    write(
+      "ramonda.css.ts",
+      `import { kind } from "@ramonda/css/config";\nexport default { needs: { $color: kind("color", ["constructor", "primary.valueOf"]) } };\n`,
+    );
+    writeGenerated(project, ts);
+    const module = readFileSync(join(project, "css-system", "index.ts"), "utf8");
+    expect(module).toContain(`"constructor": "var(--color-constructor)"`);
+    expect(module).toContain(`"valueOf": "var(--color-primary-valueOf)"`);
+    expect(Object.hasOwn(Object, "primary")).toBe(false);
+  });
+
+  /** Removing is stricter than overwriting: a file that only MENTIONS the package is somebody's (round 4). */
+  test("a hand-written file that mentions the package is never removed", () => {
+    write("ramonda.css.ts", `export default { needs: {} };\n`);
+    write("css-system/index.ts", `export { kind } from "@ramonda/css";\n`);
+    write("css-system/tokens.css", `/* themed for @ramonda/css */\n:root {}\n`);
+
+    expect(writeGenerated(project, ts).files).toEqual([]);
+    expect(existsSync(join(project, "css-system", "index.ts"))).toBe(true);
+    expect(existsSync(join(project, "css-system", "tokens.css"))).toBe(true);
+  });
+
+  /** An app that dropped its `tokens` kept its old `:root` imported beside every block (round 4). */
+  test("a config that declares nothing any more removes the pair it wrote", () => {
+    write(
+      "ramonda.css.ts",
+      `import { kind } from "@ramonda/css/config";\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+    );
+    writeGenerated(project, ts);
+    write("ramonda.css.ts", `export default {};\n`);
+
+    expect(
+      writeGenerated(project, ts, { write: false })
+        .files.map((one) => one.path)
+        .sort(),
+    ).toEqual([join(project, "css-system", "index.ts"), join(project, "css-system", "tokens.css")].sort());
+    writeGenerated(project, ts);
+    expect(existsSync(join(project, "css-system", "tokens.css"))).toBe(false);
+    expect(existsSync(join(project, "css-system", "index.ts"))).toBe(false);
+  });
+
+  /** The sheet's name before tokens were called tokens: `--check` reports it too (round 4). */
+  test("a check reports the old `variables.css`", () => {
+    write(
+      "ramonda.css.ts",
+      `import { kind } from "@ramonda/css/config";\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+    );
+    writeGenerated(project, ts);
+    write("css-system/variables.css", "/* Generated by @ramonda/css from ramonda.css.ts. Do not edit. */\n:root {}\n");
+
+    expect(writeGenerated(project, ts, { write: false }).files.filter((one) => one.changed)).toEqual([
+      { path: join(project, "css-system", "variables.css"), changed: true, removed: true },
+    ]);
   });
 
   /** Two needs that spell one custom property are refused, as two app tokens are (review round 2). */

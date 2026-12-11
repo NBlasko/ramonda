@@ -42,10 +42,11 @@ export function literalNotAllowed(
   rules: PropertyRules | undefined,
   findings: Finding[],
   tokens: ReadonlyMap<string, Named> | undefined = undefined,
+  isPackage = false,
 ): void {
   const kinds = tokensOnlyKinds(rules);
   if (kinds.length === 0) return;
-  dimensionNotAllowed(block, rules, findings, tokens);
+  dimensionNotAllowed(block, rules, findings, tokens, isPackage);
   if (!kinds.includes("color")) return;
 
   for (const item of declarationsIn(block)) {
@@ -77,7 +78,7 @@ export function literalNotAllowed(
         length: found[0].length,
         message:
           `\`${found[0].trim()}\` is a colour written out, and this project takes colours only from its ` +
-          `own tokens.${wayOut(found[0].trim(), "color", tokens)} ` +
+          `own tokens.${wayOut(found[0].trim(), "color", tokens, isPackage)} ` +
           `\`${JSON.stringify(property)}: { hardcoded: true }\` beside \`"<color>"\`.`,
       });
       break;
@@ -108,6 +109,7 @@ function dimensionNotAllowed(
   rules: PropertyRules | undefined,
   findings: Finding[],
   tokens: ReadonlyMap<string, Named> | undefined,
+  isPackage: boolean,
 ): void {
   const kinds = tokensOnlyKinds(rules);
 
@@ -187,7 +189,7 @@ function dimensionNotAllowed(
         length: text.length,
         message:
           `\`${text}\` is ${NARROW[kind]?.said ?? NARROW[primitive]?.said ?? "a value"} written out, and this ` +
-          `project takes them only from its own tokens.${wayOut(text, kind, tokens)} ` +
+          `project takes them only from its own tokens.${wayOut(text, kind, tokens, isPackage)} ` +
           `\`${JSON.stringify(property)}: { hardcoded: true }\`.`,
       });
       break;
@@ -203,7 +205,12 @@ function dimensionNotAllowed(
  * token of the same kind whose value is this one — or either half of its `light-dark()` pair, the
  * value a reader sees in one scheme — is named, and every one of them when several are.
  */
-function wayOut(text: string, kind: string, tokens: ReadonlyMap<string, Named> | undefined): string {
+function wayOut(
+  text: string,
+  kind: string,
+  tokens: ReadonlyMap<string, Named> | undefined,
+  isPackage: boolean,
+): string {
   const holders = holdersOf(text, kind, tokens);
   /**
    * The token on the FIRST line, once. The second trial read only that line — the one a terminal and
@@ -212,8 +219,9 @@ function wayOut(text: string, kind: string, tokens: ReadonlyMap<string, Named> |
    */
   if (holders.length > 0)
     return ` \`ramonda.css.ts\` holds it as ${holders.join(" or ")} — write that.\n\n        Or set`;
-  // A package declares no values: it names the app's token it reads.
-  if ([...(tokens?.values() ?? [])].some((one) => one.needed === true))
+  // A package declares no values: it names the app's token it reads — asked of the config, as the
+  // other messages do, so `needs: {}` with nothing listed yet is a package too (review round 4).
+  if (isPackage)
     return '\n\n        List the app\'s token in `needs` — kind("…", ["name"]) — and write `$group.name`, or set';
   return "\n\n        Declare it in `ramonda.css.ts` and write `$group.name`, or set";
 }

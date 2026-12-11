@@ -94,8 +94,6 @@ export interface TokenDeclaration<K extends Kind = Kind, V = unknown> {
    * package declares and the app that uses it sets: see {@link kind} with a list.
    */
   readonly value?: string | number;
-  /** A package's need: a name and a kind, no value. */
-  readonly needed?: true;
   /** Every value it may take, or `"any"`. Absent means it never changes. */
   readonly range?: readonly (string | number)[] | "any";
   /** Phantom: `V` is what it may BE, and nothing reads this. */
@@ -240,6 +238,12 @@ export function kind(of: Kind, group: Group | readonly unknown[]): unknown {
      */
     if (typeof one === "object" && one !== null && !Array.isArray(one) && "value" in one) {
       const { value, range } = one as { value: string | number; range?: readonly (string | number)[] | "any" };
+      if (typeof value === "object" && value !== null) {
+        refuse(
+          `\`${pathOf([...trail, "value"])}\` is a group, and a key called \`value\` makes the object holding it ONE ` +
+            "token in its long form — { value, range }. Give the group another name.",
+        );
+      }
       // An app's token has a value: without one codegen has nothing to set, and a missing environment
       // variable here would read as a package's need.
       if (typeof value !== "string" && typeof value !== "number") {
@@ -273,13 +277,25 @@ export function kind(of: Kind, group: Group | readonly unknown[]): unknown {
       );
     }
     const copy: Record<string, unknown> = {};
-    for (const [name, next] of Object.entries(one)) copy[name] = box(next, [...trail, name]);
+    for (const [name, next] of Object.entries(one)) {
+      if (name === "__proto__") refuse(UNSPEAKABLE(pathOf([...trail, name])));
+      copy[name] = box(next, [...trail, name]);
+    }
     return copy;
   };
 
   if (Array.isArray(group)) return needs(of, group);
   return box(group, []);
 }
+
+/**
+ * The one name refused on both sides: the generated module writes each name as a quoted key, and
+ * `"__proto__":` in an object literal sets the prototype instead of declaring a key. Any other name an
+ * object already has — `constructor`, `valueOf` — is a key like any other.
+ */
+const UNSPEAKABLE = (where: string): string =>
+  `\`${where}\`: \`__proto__\` cannot be a token's name — in the generated module it would set an object's ` +
+  "prototype instead. Choose another.";
 
 /**
  * What a package NEEDS: each name, with the group's kind and no value.
@@ -295,7 +311,8 @@ function needs(of: Kind, names: readonly unknown[]): Record<string, unknown> {
   if (names.length === 0) {
     refuse(`\`kind(${JSON.stringify(of)}, [])\` names no token. List the names this package reads, like ["surface"].`);
   }
-  // No prototype: a name is a key, and `__proto__`, `constructor` or `valueOf` must be one like any other.
+  // No prototype: a name is a key, and `constructor` or `valueOf` is one like any other — an app declares
+  // either as an own key, and the generated module serves it.
   const tree: Record<string, unknown> = Object.create(null);
   const seen = new Set<string>();
   for (const name of names) {
@@ -305,25 +322,14 @@ function needs(of: Kind, names: readonly unknown[]): Record<string, unknown> {
           `A need is a name, or a path of names joined by dots, like "primary.main".`,
       );
     }
-    // A name every object already has is refused: a block reads `$color.constructor` through an
-    // object, and an app could never declare it in one either (review round 2).
-    const inherited = name.split(".").find((part) => part in Object.prototype);
-    if (inherited !== undefined) {
+    if (name.split(".").includes("__proto__")) refuse(UNSPEAKABLE(`kind(${JSON.stringify(of)}, [ … ]) lists ${name}`));
+    // An app's object holding `value` is ONE token in its long form, so a need with `value` anywhere in
+    // its path is a name no app could declare (review rounds 3 and 4). `range` is not: without a
+    // `value` beside it, an app's `range` is a group like any other.
+    if (name.split(".").includes("value")) {
       refuse(
-        `\`kind(${JSON.stringify(of)}, [ … ])\` lists \`${name}\`, and \`${inherited}\` is a name every ` +
-          "JavaScript object already has. Choose another.",
-      );
-    }
-    // An app's group holding `value` is the long form of ONE token, so `value.main` could never be
-    // declared beside it; nor `range.x` (review round 3).
-    const reserved = name
-      .split(".")
-      .slice(0, -1)
-      .find((part) => part === "value" || part === "range");
-    if (reserved !== undefined) {
-      refuse(
-        `\`kind(${JSON.stringify(of)}, [ … ])\` lists \`${name}\`, and an app's group holding \`${reserved}\` is ` +
-          "one token in its long form — no app could declare this. Choose another group name.",
+        `\`kind(${JSON.stringify(of)}, [ … ])\` lists \`${name}\`, and an app's object holding \`value\` is one ` +
+          "token in its long form — { value, range } — so no app could declare this. Choose another name.",
       );
     }
     if (seen.has(name)) refuse(`\`kind(${JSON.stringify(of)}, [ … ])\` lists \`${name}\` twice.`);

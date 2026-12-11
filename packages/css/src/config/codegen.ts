@@ -61,7 +61,15 @@ export type Declarations = { readonly [name: string]: unknown };
  * block's `$color.primary.main`, and the `$color` code imports. It is not part of the custom
  * property — `--color-primary-main` — the way CSS declares `--x` and reads it as `var(--x)`.
  */
-export type Groups = { readonly [group: `$${string}`]: TokenGroup };
+export type Groups<Leaf extends TokenDeclaration = TokenDeclaration> = {
+  readonly [group: `$${string}`]: TokenGroup<Leaf>;
+};
+
+/** An app's token: it has a value, and is never a need. */
+export type AppToken = TokenDeclaration & { readonly needed?: never };
+
+/** A package's need: a name and a kind, set by the app. See `kind` with a list. */
+export type NeededToken = TokenDeclaration & { readonly needed: true };
 
 /**
  * What a group's value must be: what `kind( … )` makes — a token, or a group of them.
@@ -70,7 +78,9 @@ export type Groups = { readonly [group: `$${string}`]: TokenGroup };
  * sheet, and the first `$color.accent` was told the project declares no tokens. The kind is what
  * makes a value a token, so without it there is no token to have.
  */
-export type TokenGroup = TokenDeclaration | { readonly [name: string]: TokenGroup };
+export type TokenGroup<Leaf extends TokenDeclaration = TokenDeclaration> =
+  | Leaf
+  | { readonly [name: string]: TokenGroup<Leaf> };
 
 /**
  * A `ConfigError`, because the fault is in the author's `ramonda.css.ts` and not in this package.
@@ -104,7 +114,7 @@ export function namesIn(declarations: Declarations): readonly Named[] {
           name: nameFor(here.join(".")),
           kind: one.kind,
           ...(one.value === undefined ? {} : { value: one.value }),
-          ...(one.needed === true ? { needed: true as const } : {}),
+          ...("needed" in one && one.needed === true ? { needed: true as const } : {}),
           ...(one.range === undefined ? {} : { range: one.range }),
         });
         continue;
@@ -349,7 +359,9 @@ function key(segment: string): string {
 
 /** The emitted module's shape, nested the way the config was written. */
 function moduleTree(named: readonly Named[]): string {
-  const root: Record<string, unknown> = {};
+  // No prototype, so a group or token called `constructor` or `valueOf` is a key like any other: `??=`
+  // on an inherited one assigned nothing, and wrote the token onto `Object` itself (review round 2).
+  const root: Record<string, unknown> = Object.create(null);
   /**
    * A token is told from a group by being one of these, never by holding a `name` key: a group may
    * hold a token CALLED `name` — `font.name` — and was written as a token, `var([object Object])`.
@@ -361,7 +373,7 @@ function moduleTree(named: readonly Named[]): string {
     const segments = one.path.split(".");
     let here = root;
     for (const segment of segments.slice(0, -1)) {
-      here[segment] ??= {};
+      here[segment] ??= Object.create(null);
       here = here[segment] as Record<string, unknown>;
     }
     here[segments[segments.length - 1]] = one;
