@@ -208,6 +208,25 @@ describe("an app's token", () => {
     },
   );
 
+  /**
+   * In `css-system`, a folder codegen owns, an empty module an older version wrote is codegen's: the
+   * first token replaces it, and a config with nothing removes it (review round 19).
+   */
+  test("an empty module in css-system is replaced by the first token, and removed when nothing is left", () => {
+    write("ramonda.css.ts", `export default { properties: {} };\n`);
+    write("css-system/index.ts", "");
+    expect(writeGenerated(project, ts, { write: false }).files).toEqual([
+      { path: join(project, "css-system", "index.ts"), changed: true, removed: true },
+    ]);
+
+    write(
+      "ramonda.css.ts",
+      `import { kind } from "@ramonda/css/config";\nexport default { tokens: { $color: kind("color", { a: "#fff" }) } };\n`,
+    );
+    writeGenerated(project, ts);
+    expect(readFileSync(join(project, "css-system", "index.ts"), "utf8")).toContain("$color");
+  });
+
   /** An older version wrote an empty sheet for a config with no tokens: nothing to import (round 8). */
   test("an empty sheet is not imported", () => {
     write("ramonda.css.ts", `export default { properties: { "<color>": { hardcoded: false } } };\n`);
