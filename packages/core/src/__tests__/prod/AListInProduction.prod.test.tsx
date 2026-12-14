@@ -20,8 +20,8 @@ import { list } from "../../base/list";
  *
  * Everything below came back identical to the development behaviour, so nothing here is a fix. The
  * strongest one is the REFETCH: every row object is replaced and the order changes, and each row
- * still keeps its own `@state` and its own DOM node with no `key` written anywhere. The plain
- * reverse is weaker than it looks and says so where it stands.
+ * still keeps its own `@state` and its own DOM node, found by its key. The plain reverse is weaker
+ * than it looks and says so where it stands.
  *
  * Run it the way `test:prod` does — `NODE_ENV=production` is what makes `__DEV__` false. Without it
  * this file measures the development build while reading as a production one.
@@ -43,7 +43,7 @@ describe("a list in a production build", () => {
       { id: 3, label: "c" },
     ];
     render() {
-      return <ul>{list(this.rows, (row) => (<RowView row={row} />) as never)}</ul>;
+      return <ul>{list(this.rows, (row) => (<RowView key={row.id} row={row} />) as never)}</ul>;
     }
   }
 
@@ -56,14 +56,14 @@ describe("a list in a production build", () => {
     expect(app.container.textContent).toBe("a|b|c|");
     expect(rows()).toHaveLength(3);
 
-    // State on the MIDDLE row, so identity has something to carry that the markup cannot fake.
+    // State on the MIDDLE row, so the row has something to keep that the markup cannot fake.
     const middle = rows()[1]!;
     instanceOf<RowView>(middle).typed = "X";
     await app.settle();
     expect(app.container.textContent).toBe("a|b|Xc|");
 
-    // Reversed with no `key` anywhere. These are the SAME row objects, so this much is reference
-    // matching — the test below is the one that reaches the identity machinery.
+    // Reversed. These are the SAME row objects, so this much is reference matching — the test below
+    // is the one where only the key finds the row.
     app.instance.rows = [...app.instance.rows].reverse();
     await app.settle();
     expect(app.container.textContent).toBe("c|b|Xa|");
@@ -97,14 +97,11 @@ describe("a list in a production build", () => {
   /**
    * The harder promise, and the one the first test does NOT reach.
    *
-   * Reversing the array above keeps the same row OBJECTS, so the diff can match them by reference
-   * and every identity mechanism can be broken without that test noticing — planted three ways:
-   * `identityOf` answering nothing, `stampIdentity` writing nothing, `carryIdentity` not carrying.
-   * All three left it green, which is what sent me to write this one.
+   * Reversing the array above keeps the same row OBJECTS, so the list finds them by reference.
    *
    * A refetch is the real case: every object is NEW, the data is the same, and the order changed.
-   * Reference matching has nothing to work with, so what carries a row's `@state` across it is the
-   * identity `list()` infers from a distinguishing field — with no `key` written anywhere.
+   * Reference matching has nothing to work with, so what carries a row's `@state` across it is its
+   * key.
    */
   test("a refetch that replaces every row object still carries each row's state", async () => {
     expect(__DEV__).toBe(false);

@@ -22,7 +22,7 @@ class List extends Component {
       <div>
         <ul>
           {list(this.items, (row: Row) => (
-            <li>{row.label}</li>
+            <li key={row.label}>{row.label}</li>
           ))}
         </ul>
       </div>

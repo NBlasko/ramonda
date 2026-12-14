@@ -16,7 +16,42 @@ describe("a row built from data with no key", () => {
       "li/map",
       "li/map",
       "Panel/list",
+      "li/list",
+      "li/list",
+      "li/list",
+      "li/list",
+      "li/list",
+      "li/list",
     ]);
+  });
+
+  /**
+   * `list(rows, this.renderRow)` is the shape the framework's own examples write — an arrow in the markup is a new
+   * function every render — and a row there with no key throws in every build. The walk stopped at a `const`, so
+   * a method's row and a field's were never asked.
+   */
+  test("a row built by a method or a field handed over as `this.name` is asked too", () => {
+    const found = run().findings["row-without-a-key"];
+    expect(found.slice(-6).map((issue) => issue.line)).toEqual([135, 142, 151, 161, 170, 178]);
+  });
+
+  /** `this.#renderRow` — a private method, handed over as a public one is. It throws in every build all the same. */
+  test("a row built by a private method handed over as `this.#name` is asked too", () => {
+    const found = run().findings["row-without-a-key"];
+    expect(found.map((issue) => issue.line)).toContain(178);
+  });
+
+  /**
+   * Every `return` of a row callback hands back a row — from inside an `if` or a `case` as well as at the end — and a
+   * function declared by name is handed over as a method is. The walk stopped at the first statement above the
+   * `return`, so a row returned from a branch was never asked, and it throws in every build.
+   */
+  test("a row returned from an `if` or a `case`, or by a declared function, is asked too", () => {
+    const found = run().findings["row-without-a-key"];
+    const lines = found.map((issue) => issue.line);
+    expect(lines).toEqual(expect.arrayContaining([135, 161, 170]));
+    // The keyed `return` after each branch is not.
+    expect(lines.filter((line) => line > 161 && line < 175)).toEqual([170]);
   });
 
   /**
@@ -47,8 +82,9 @@ describe("a row built from data with no key", () => {
 
   test("an element that is not built from data is left alone", () => {
     const found = run().findings["row-without-a-key"];
-    // The fixture writes a lone `<li>`; six reports means it was not one of them.
-    expect(found).toHaveLength(6);
+    // The fixture writes a lone `<li>` twice, once from a method nothing hands to a list; twelve reports means
+    // neither was one of them.
+    expect(found).toHaveLength(12);
   });
 });
 

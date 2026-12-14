@@ -17,7 +17,7 @@ const demoNames = Object.keys(demos);
 
 export class ExamplesIndex extends Component {
   renderDemo(name: string): VNode {
-    return <Demo name={name} titled={true} />;
+    return <Demo key={name} name={name} titled={true} />;
   }
 
   render(): RamondaNode {

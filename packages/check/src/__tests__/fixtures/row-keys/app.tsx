@@ -31,7 +31,7 @@ class Rows extends Component {
             ))}
           </ul>
 
-          {/* REPORTED — from a list, so the identity is inferred rather than chosen. */}
+          {/* REPORTED — from a list, which throws for a row without a key (RMD067). */}
           <ul>
             {list(rows, (row) => (
               <li>{row.label}</li>
@@ -127,3 +127,71 @@ class Sibling extends Component {
 }
 
 bootstrap(<Sibling />, null);
+
+type Line = { id: string; label: string };
+
+// REPORTED — a function declared at the top level and handed over by its name.
+function renderDeclared(row: Line) {
+  return <li>{row.label}</li>;
+}
+
+/** Rows built by a method or a field handed over as `this.name` — the shape the framework's examples write. */
+class MethodRows extends Component {
+  // REPORTED — a method handed to `list()`.
+  renderRow(row: Line) {
+    return <li>{row.label}</li>;
+  }
+
+  // Not reported: it has its key.
+  renderKeyed(row: Line) {
+    return <li key={row.id}>{row.label}</li>;
+  }
+
+  // REPORTED — a field holding the callback.
+  renderField = (row: Line) => <li>{row.label}</li>;
+
+  // Not reported: called, never handed to a list.
+  lone() {
+    return <li>alone</li>;
+  }
+
+  // REPORTED — the `<li>` inside the `if`; the keyed one after it is not.
+  renderBranch(row: Line) {
+    if (row.label === "") {
+      return <li>{row.id}</li>;
+    }
+    return <li key={row.id}>{row.label}</li>;
+  }
+
+  // REPORTED — a `case` of a `switch`.
+  renderCase(row: Line) {
+    switch (row.label) {
+      case "":
+        return <li>{row.id}</li>;
+      default:
+        return <li key={row.id}>{row.label}</li>;
+    }
+  }
+
+  // REPORTED — a private method, handed over as `this.#renderPrivate`.
+  #renderPrivate(row: Line) {
+    return <li>{row.label}</li>;
+  }
+
+  render() {
+    return (
+      <ul>
+        {list(rows, this.renderRow)}
+        {list(rows, this.renderKeyed)}
+        {list(rows, this.renderField)}
+        {list(rows, this.renderBranch)}
+        {list(rows, this.renderCase)}
+        {list(rows, renderDeclared)}
+        {list(rows, this.#renderPrivate)}
+        {this.lone()}
+      </ul>
+    );
+  }
+}
+
+bootstrap(<MethodRows />, null);

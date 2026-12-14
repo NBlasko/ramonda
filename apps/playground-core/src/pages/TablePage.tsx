@@ -12,7 +12,7 @@ interface RowData {
 
 let nextRowId = 3;
 function makeRow(label: string): RowData {
-  // Fresh cell objects → the list gives each its own identity, no keys written.
+  // Fresh cell objects: each a row of its own, keyed by its value.
   return {
     label,
     cells: [{ value: `${label}·1` }, { value: `${label}·2` }, { value: `${label}·3` }],
@@ -34,7 +34,7 @@ export class TableRow extends Component<{ item: RowData }> {
       <tr>
         <td className="rowlabel">{this.props.item.label}</td>
         {list(this.props.item.cells, (cell: Cell) => (
-          <td>{cell.value}</td>
+          <td key={cell.value}>{cell.value}</td>
         ))}
       </tr>
     );
@@ -42,7 +42,7 @@ export class TableRow extends Component<{ item: RowData }> {
 }
 
 export class TablePage extends Component {
-  // Two seeded rows; identity is the RowData object itself.
+  // Two seeded rows, each keyed by its label.
   @state rows: RowData[] = [makeRow("A"), makeRow("B")];
 
   addRow() {
@@ -63,9 +63,9 @@ export class TablePage extends Component {
       <div className="page">
         <h2>Two lists → a table</h2>
         <p className="muted">
-          Outer <code>list()</code> over rows, each row's inner one over its cells. No <code>key</code> anywhere —
-          identity is the row/cell object itself. Reorder or prepend and every row keeps its own DOM node; open devtools
-          COMPONENTS to watch.
+          Outer <code>list()</code> over rows, each row's inner one over its cells. A row's <code>key</code> is its
+          label, a cell's its value. Reorder or prepend and every row keeps its own DOM node; open devtools COMPONENTS
+          to watch.
         </p>
         <div className="row">
           <button onclick={this.addRow}>append row</button>
@@ -86,7 +86,7 @@ export class TablePage extends Component {
               <TableRow item={row} /> itself. */}
           <tbody>
             {list(this.rows, (item) => (
-              <TableRow item={item} />
+              <TableRow key={item.label} item={item} />
             ))}
           </tbody>
         </table>

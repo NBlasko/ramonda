@@ -28,7 +28,7 @@ export { forwarded } from "./base/forwarded";
 export type { TextAreaProps } from "./base/TextArea";
 export { list } from "./base/list";
 export type { Each, ItemRender } from "./base/list";
-export { merge, SAME_ITEM } from "./base/merge";
+export { merge } from "./base/merge";
 
 export type { Identity } from "./base/merge";
 export { Head } from "./base/Head";

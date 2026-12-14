@@ -86,7 +86,7 @@ describe("the slot boundary", () => {
           <div>
             <Panel>
               {list(this.items, (i: { l: string }) => (
-                <Chip label={i.l} />
+                <Chip key={i.l} label={i.l} />
               ))}
             </Panel>
           </div>

@@ -12,7 +12,7 @@ time. `InfiniteQuery` holds the whole list as **one cache entry**, so it behaves
 other query: one request per key however many components watch it, one `invalidate` to mark
 the list stale, one snapshot across the SSR boundary.
 
-```tsx expect-report:row-without-a-key
+```tsx
 import { InfiniteQuery, type PageContext } from "@ramonda/query";
 
 // One page of the feed. A `render:` callback has to produce an element, so a nested
@@ -40,11 +40,21 @@ class Feed extends Component<{ tag: string }> {
     return last.nextCursor;
   }
 
+  // Each page with the param it was loaded with: the same across a refetch, so it is the page's key. The params
+  // here are numbers; a param that is an object is keyed by the field that tells pages apart, such as its cursor.
+  @compute get loaded(): { page: PostPage; param: unknown }[] {
+    return this.feed.pages.map((page, i) => ({ page, param: this.feed.pageParams[i] }));
+  }
+
+  renderPage(at: { page: PostPage; param: unknown }) {
+    return <PostPageView key={String(at.param)} item={at.page} />;
+  }
+
   render() {
     if (this.feed.isPending) return <p>Loading…</p>;
     return (
       <div>
-        {list(this.feed.pages, (item) => <PostPageView item={item} />)}
+        {list(this.loaded, this.renderPage)}
         <button
           type="button"
           onclick={this.feed.fetchNextPage}

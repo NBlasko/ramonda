@@ -349,7 +349,7 @@ describe("ErrorBoundary", () => {
     class Broken extends Component {
       render() {
         return [
-          list([1], () => <Early />),
+          list([1], (n) => <Early key={n} />),
           list([2], () => {
             throw new Error("mapper boom");
           }),

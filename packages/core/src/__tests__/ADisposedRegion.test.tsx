@@ -169,7 +169,7 @@ describe("a region's own refresh", () => {
     class Page extends Component {
       @state rows: Row[] = [{ t: "x" }];
       portal = this.use(Portal, () => ({
-        children: list(this.rows, () => <li>{label.get()}</li>),
+        children: list(this.rows, (row) => <li key={row.t}>{label.get()}</li>),
         target,
       }));
       render() {

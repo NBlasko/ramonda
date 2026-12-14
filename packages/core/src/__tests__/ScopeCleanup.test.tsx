@@ -28,7 +28,7 @@ class Consumer extends Component {
       <div>
         <ul>
           {list(this.rows, (row: Row) => (
-            <li>
+            <li key={row.t}>
               {row.t}-{this.ctx.theme}
             </li>
           ))}

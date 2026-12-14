@@ -41,7 +41,9 @@ describe("a list row that reads a signal", () => {
         return (
           <ul>
             {list(this.rows, (item) => (
-              <Row item={item}>{String(this.suffix)}</Row>
+              <Row key={item} item={item}>
+                {String(this.suffix)}
+              </Row>
             ))}
           </ul>
         );
@@ -81,7 +83,9 @@ describe("a list row that reads a signal", () => {
               // Only the "a" row reads the signal. The "b" row has no dependency on it, so its
               // scope stays clean and it is reused — which is the optimisation this is checking is
               // not paid for with a stale row somewhere else.
-              <Row item={item}>{item === "a" ? String(this.flag) : "-"}</Row>
+              <Row key={item} item={item}>
+                {item === "a" ? String(this.flag) : "-"}
+              </Row>
             ))}
           </ul>
         );
@@ -117,7 +121,9 @@ describe("a list row that reads a signal", () => {
         return (
           <ul>
             {list(this.rows, (item) => (
-              <Row item={item}>{String(this.doubled)}</Row>
+              <Row key={item} item={item}>
+                {String(this.doubled)}
+              </Row>
             ))}
           </ul>
         );
@@ -163,7 +169,7 @@ describe("a list row that reads a signal", () => {
        */
       row(item: string) {
         builds++;
-        return <Row item={item} />;
+        return <Row key={item} item={item} />;
       }
 
       render() {

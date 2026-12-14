@@ -11,10 +11,11 @@ import { ListEngine } from "../helpers/listEngine";
  *
  * `ListEngine.build` answers "which row was this item last pass" through several doors: the whole-list
  * skip (the same array, nothing read moved), the same array with a row invalidated, an item found by
- * the object it is, an object new to the list carrying an identity from a refetch, a minted id for a
- * row that is new, and a callback that is not last pass's. Each door has to put a row's state on the
- * same item, build what changed and nothing else, keep each live row subscribed once, and let go of
- * what left — the item, its id and its scope.
+ * the object it is, a new object — a row of its own, whose node the DOM match finds by its key — and a
+ * callback that is not last pass's. Each door has to put a row's state on the same entity, build what
+ * changed and nothing else, keep each live row subscribed once, and let go of what left — the item, its
+ * id and its scope. Every row is keyed: by its id, or by the string it is; `twice` holds one object twice,
+ * and so one key twice (RMD002).
  *
  * A row here is a component that counts itself in as it is created, so `rows` says which instance is
  * on which line: `1,2,3,4` is the four rows the list started with, in order, and a `5` is a row built
@@ -63,7 +64,7 @@ class RowView extends Component<{ item: Item | string }> {
   }
 
   tag(tag: string) {
-    return <i>{tag}</i>;
+    return <i key={tag}>{tag}</i>;
   }
 
   render() {
@@ -79,7 +80,7 @@ class RowView extends Component<{ item: Item | string }> {
   }
 }
 
-type Kind = "objects" | "keyed" | "strings" | "twice" | "empty" | "nested";
+type Kind = "objects" | "strings" | "twice" | "empty" | "nested";
 
 class App extends Component<{ kind: Kind; start: (Item | string)[] }> {
   @state rows: (Item | string)[] = this.props.start;
@@ -92,8 +93,7 @@ class App extends Component<{ kind: Kind; start: (Item | string)[] }> {
     shared.get();
     const kind = this.props.kind;
     if (kind === "empty" && typeof item !== "string" && item.title === "c") return null;
-    if (kind === "keyed" && typeof item !== "string") return <RowView key={item.id} item={item} />;
-    return <RowView item={item} />;
+    return <RowView key={typeof item === "string" ? item : item.id} item={item} />;
   }
 
   again(item: Item | string) {
@@ -299,9 +299,9 @@ async function operate(kind: Kind, op: Op) {
   ].join(" | ");
 }
 
-const KINDS: Kind[] = ["objects", "keyed", "strings", "twice", "empty", "nested"];
+const KINDS: Kind[] = ["objects", "strings", "twice", "empty", "nested"];
 
-/** What each cell gives on main be184e33 — the contract. A cell that moves is the change asking to be justified. */
+/** What each cell gives — the contract. A cell that moves is the change asking to be justified. */
 const EXPECTED: Record<Kind, Record<string, string>> = {
   objects: {
     "the same array, an unrelated render":
@@ -354,60 +354,6 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
       "text a b c d a | rows 1,2,3,4,5 | created 1 destroyed 0 rendered 5 | listeners 5 ids 4 scopes 5",
     "a refetch, then the third put in front":
       "text c a b c d | rows 3,1,2,5,4 | created 1 destroyed 0 rendered 5 | listeners 5 ids 4 scopes 5",
-    "a nested list changed in one row":
-      "text at b c d | rows 1,2,3,4 | created 0 destroyed 0 rendered 1 | listeners 4 ids 4 scopes 4",
-  },
-  keyed: {
-    "the same array, an unrelated render":
-      "text a b c d | rows 1,2,3,4 | created 0 destroyed 0 rendered 0 | listeners 4 ids 4 scopes 4",
-    "the same array, a signal every row read":
-      "text a b c d | rows 1,2,3,4 | created 0 destroyed 0 rendered 4 | listeners 4 ids 4 scopes 4",
-    "the same array, the callback changed":
-      "text a b c d | rows 1,2,3,4 | created 0 destroyed 0 rendered 4 | listeners 4 ids 4 scopes 4",
-    "a new array, the same objects":
-      "text a b c d | rows 1,2,3,4 | created 0 destroyed 0 rendered 0 | listeners 4 ids 4 scopes 4",
-    "a new array, the callback changed":
-      "text a b c d | rows 1,2,3,4 | created 0 destroyed 0 rendered 4 | listeners 4 ids 4 scopes 4",
-    "one item replaced by its edited copy":
-      "text a B c d | rows 1,2,3,4 | created 0 destroyed 0 rendered 1 | listeners 4 ids 4 scopes 4",
-    "every second item edited":
-      "text a! b c! d | rows 1,2,3,4 | created 0 destroyed 0 rendered 2 | listeners 4 ids 4 scopes 4",
-    reversed: "text d c b a | rows 4,3,2,1 | created 0 destroyed 0 rendered 0 | listeners 4 ids 4 scopes 4",
-    "first and last swapped":
-      "text d b c a | rows 4,2,3,1 | created 0 destroyed 0 rendered 0 | listeners 4 ids 4 scopes 4",
-    "the first removed": "text b c d | rows 2,3,4 | created 0 destroyed 1 rendered 0 | listeners 3 ids 3 scopes 3",
-    "a middle one removed": "text a c d | rows 1,3,4 | created 0 destroyed 1 rendered 0 | listeners 3 ids 3 scopes 3",
-    "one appended": "text a b c d n5 | rows 1,2,3,4,5 | created 1 destroyed 0 rendered 1 | listeners 5 ids 5 scopes 5",
-    "one prepended": "text n5 a b c d | rows 5,1,2,3,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 5 scopes 5",
-    "one inserted in the middle":
-      "text a b n5 c d | rows 1,2,5,3,4 | created 1 destroyed 0 rendered 1 | listeners 5 ids 5 scopes 5",
-    "the first item put in once more, at the front":
-      "text a a b c d | rows 5,6,2,3,4 | created 2 destroyed 1 rendered 1 | listeners 5 ids 4 scopes 5",
-    "the second put over the first, so it stands twice":
-      "text b b c d | rows 5,6,3,4 | created 2 destroyed 2 rendered 1 | listeners 4 ids 3 scopes 4",
-    "the last put in once more, at the front":
-      "text d a b c d | rows 5,1,2,3,6 | created 2 destroyed 1 rendered 1 | listeners 5 ids 4 scopes 5",
-    "the first two swapped":
-      "text b a c d | rows 2,1,3,4 | created 0 destroyed 0 rendered 0 | listeners 4 ids 4 scopes 4",
-    "one replaced by a different entity":
-      "text a n5 c d | rows 1,5,3,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 4 scopes 4",
-    "a refetch of the same data":
-      "text a b c d | rows 1,2,3,4 | created 0 destroyed 0 rendered 4 | listeners 4 ids 4 scopes 4",
-    "a page of other entities": "text n6 n7 | rows 5,6 | created 2 destroyed 4 rendered 2 | listeners 2 ids 2 scopes 2",
-    emptied: "text  | rows  | created 0 destroyed 4 rendered 0 | listeners 0 ids 0 scopes 0",
-    "a copy of the first added at the end":
-      "text a b c d a | rows 5,2,3,4,6 | created 2 destroyed 1 rendered 1 | listeners 5 ids 5 scopes 5",
-    "reversed in place": "text d c b a | rows 4,3,2,1 | created 0 destroyed 0 rendered 0 | listeners 4 ids 4 scopes 4",
-    "the first removed in place":
-      "text b c d | rows 2,3,4 | created 0 destroyed 1 rendered 0 | listeners 3 ids 3 scopes 3",
-    "a refetch, then the first removed":
-      "text b c d | rows 2,3,4 | created 0 destroyed 1 rendered 4 | listeners 3 ids 3 scopes 3",
-    "a refetch, then reversed":
-      "text d c b a | rows 4,3,2,1 | created 0 destroyed 0 rendered 4 | listeners 4 ids 4 scopes 4",
-    "a refetch, then the first put in once more at the end":
-      "text a b c d a | rows 5,2,3,4,6 | created 2 destroyed 1 rendered 5 | listeners 5 ids 4 scopes 5",
-    "a refetch, then the third put in front":
-      "text c a b c d | rows 5,1,2,6,4 | created 2 destroyed 1 rendered 5 | listeners 5 ids 4 scopes 5",
     "a nested list changed in one row":
       "text at b c d | rows 1,2,3,4 | created 0 destroyed 0 rendered 1 | listeners 4 ids 4 scopes 4",
   },
@@ -479,7 +425,7 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
     "one item replaced by its edited copy":
       "text a B a d | rows 1,2,3,4 | created 0 destroyed 0 rendered 1 | listeners 4 ids 3 scopes 4",
     "every second item edited":
-      "text a! b a! d | rows 5,2,6,4 | created 2 destroyed 2 rendered 2 | listeners 4 ids 4 scopes 4",
+      "text a! b a! d | rows 1,2,3,4 | created 0 destroyed 0 rendered 2 | listeners 4 ids 4 scopes 4",
     reversed: "text d a b a | rows 4,1,2,3 | created 0 destroyed 0 rendered 0 | listeners 4 ids 3 scopes 4",
     "first and last swapped":
       "text d b a a | rows 4,2,1,3 | created 0 destroyed 0 rendered 0 | listeners 4 ids 3 scopes 4",
@@ -517,7 +463,7 @@ const EXPECTED: Record<Kind, Record<string, string>> = {
     "a refetch, then the third put in front":
       "text a a b a d | rows 3,1,2,5,4 | created 1 destroyed 0 rendered 5 | listeners 5 ids 4 scopes 5",
     "a nested list changed in one row":
-      "text at b a d | rows 5,2,1,4 | created 1 destroyed 1 rendered 1 | listeners 4 ids 4 scopes 4",
+      "text at b a d | rows 1,2,3,4 | created 0 destroyed 0 rendered 1 | listeners 4 ids 4 scopes 4",
   },
   empty: {
     "the same array, an unrelated render":
@@ -659,7 +605,7 @@ describe("a pass that throws part-way", () => {
     const host = { reBuild() {}, name: "Table" };
     const builder = (item: Item) => {
       if (boom.get() && item === y) throw new Error("boom");
-      return <li>{item.title}</li>;
+      return <li key={item.id}>{item.title}</li>;
     };
     const ids = () => (engine as unknown as Engine).ids;
     engine.build({ each: [x, x], builder }, host, undefined);
@@ -674,7 +620,7 @@ describe("a pass that throws part-way", () => {
     });
   });
 
-  test("lets go of an item whose row it handed to a refetched copy, once the copy leaves", () => {
+  test("lets go of a refetched copy and the item it replaced, once they leave", () => {
     const a = make(1, "a");
     const b = make(2, "b");
     const b2 = { ...b };
@@ -684,7 +630,7 @@ describe("a pass that throws part-way", () => {
     const host = { reBuild() {}, name: "Table" };
     const builder = (item: Item) => {
       if (boom && item === d) throw new Error("boom");
-      return <li>{item.title}</li>;
+      return <li key={item.id}>{item.title}</li>;
     };
     engine.build({ each: [a, b], builder }, host, undefined);
     boom = true;
@@ -709,13 +655,12 @@ describe("a pass that throws part-way", () => {
         state = (state * 1103515245 + 12345) & 0x7fffffff;
         return state / 0x7fffffff;
       };
-      const keyed = random() < 0.4;
       let id = 0;
       const fresh = () => make(id++, "t");
       let boom: Item | undefined;
       const builder = (item: Item) => {
         if (item === boom) throw new Error("boom");
-        return keyed ? <li key={item.id}>{item.title}</li> : <li>{item.title}</li>;
+        return <li key={item.id}>{item.title}</li>;
       };
       const engine = new ListEngine<Item>();
       const maps = engine as unknown as Engine;
@@ -762,9 +707,6 @@ describe("a pass that throws part-way", () => {
  * deletes made while the engine builds, per row, as the difference between a list of 1,000 rows and one of
  * 10: three for a row that stayed where it was, against seven for a row looked up — every row of a reversed
  * list.
- *
- * Keyed rows, as js-framework-benchmark's. A list whose rows carry no key also aligns the old array with
- * the new one when an object is new to it (`carryIdentity`, for a refetch), and that walks both arrays.
  */
 describe("the rows that did not move", () => {
   test("cost the maps less than a row looked up", () => {

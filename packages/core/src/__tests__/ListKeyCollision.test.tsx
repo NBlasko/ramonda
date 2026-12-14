@@ -53,10 +53,10 @@ class TwoLists extends Component {
       <div>
         <ul>
           {list(this.listA, (row: Row) => (
-            <Item row={row} />
+            <Item key={row.label} row={row} />
           ))}
           {list(this.listB, (row: Row) => (
-            <Item row={row} />
+            <Item key={row.label} row={row} />
           ))}
         </ul>
       </div>

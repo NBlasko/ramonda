@@ -21,7 +21,7 @@ import { staleFieldsOf } from "./stale-field";
  * ```tsx
  * class Board extends Component {
  *   label = "old";                                    // not `@state`
- *   row(t: Task) { return <li>{t.title} {this.label}</li>; }
+ *   row(t: Task) { return <li key={t.id}>{t.title} {this.label}</li>; }
  *   render() { return <ul>{list(this.tasks, this.row)}</ul>; }
  * }
  * ```
@@ -178,7 +178,7 @@ export const rowReadsAPlainField = {
       "reused row does not run at all, which is why one field can show two values in one component.\n\n" +
       "Two fixes, and the first is a word:\n\n" +
       "    @state label = 'old';                        // recorded, so the row wakes up\n\n" +
-      "    list(this.tasks, (t) => <li>{this.label}</li>)   // inline: every row rebuilds anyway\n\n" +
+      "    list(this.tasks, (t) => <li key={t.id}>{this.label}</li>)   // inline: every row rebuilds anyway\n\n" +
       "An inline callback costs a callback call and a vnode per row per render, and — measured at\n" +
       "10 000 rows over five re-renders — no extra DOM work at all, so a short list pays nothing you\n" +
       "can notice.\n\n" +

@@ -288,7 +288,7 @@ describe("reactivity graph", () => {
       row(row: { t: string }) {
         mapperRuns++;
         return (
-          <li>
+          <li key={row.t}>
             {row.t}-{this.useFlag ? this.flag : this.other}
           </li>
         );

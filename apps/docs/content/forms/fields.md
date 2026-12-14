@@ -468,7 +468,7 @@ class EmailField extends Component<{ of: FieldNode<string> }> {
 Because the subscription is per path, an edit wakes the fields that changed and no others. Measured
 over 300 rows, one keystroke rebuilds **one row**; without a per-field subscription the same
 keystroke rebuilds all 300, at **45 ms**. Inside a list the node arrives already —
-`list(rows, (item) => <Row item={item} />)` hands each row its own — so a row component is the same
+`list(rows, (item) => <Row key={item.id} item={item} />)` hands each row its own — so a row component is the same
 shape:
 
 ```tsx

@@ -2,6 +2,12 @@
 export {};
 
 declare global {
+  /** A row of the reader's data, as a list draws it. */
+  interface RowItem {
+    id: string;
+    name: string;
+  }
+
   /** The value about to be written, in a `@watchProp` or a setter example. */
   const next: any;
 

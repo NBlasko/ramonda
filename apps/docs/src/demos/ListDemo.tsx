@@ -5,12 +5,12 @@ interface Task {
   done: boolean;
 }
 
-// One row. The `as` shorthand hands it the item as an `item` prop, so there is
-// no per-item closure to write anywhere.
+// One row: the row callback below hands it its task as the `item` prop, keyed
+// by the task's title.
 class TaskRow extends Component<{ item: Task }> {
   // Proves identity: each row keeps its own count across reorders. If the diff
   // matched rows by POSITION, these numbers would follow the position instead of
-  // the task, which is exactly the bug a hand-written key gets wrong.
+  // the task — what an index used as the key does.
   @state clicks = 0;
 
   bump() {
@@ -36,9 +36,8 @@ class TaskRow extends Component<{ item: Task }> {
 // <List> tag to name. It returns a descriptor the diff understands, and being an
 // expression is what lets it sit anywhere one can.
 //
-// Note what is NOT here: a key. Identity comes from the item itself (its object
-// reference), so there is nothing to write and nothing to get wrong. A wrong key
-// is an accident; using .map() is a decision.
+// Every row carries a key computed from its task — here its title — and the
+// row keeps its node and its state wherever the task moves.
 export class ListDemo extends Component {
   @state tasks: Task[] = [
     { title: "write the docs", done: false },
@@ -47,8 +46,7 @@ export class ListDemo extends Component {
   ];
 
   shuffle() {
-    // A new array of the SAME objects. Identity is the object, so every row
-    // moves with its own state.
+    // A new array of the same objects: every row moves with its own state.
     this.tasks = [...this.tasks].reverse();
   }
 

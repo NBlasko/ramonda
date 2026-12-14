@@ -168,7 +168,7 @@ const DETAIL: Record<Kind, (owner: string, path: string) => string> = {
     `That is not just an allocation: an event handler whose identity changed is removed and re-added on the element every render (and a component prop that is a function makes the child re-render).`,
   object: (owner, path) =>
     `<${owner} /> builds a new object or array for \`${path}\` on every render, with the same contents.\n` +
-    `A child receiving it re-renders every time, a \`@compute\` reading it recomputes every time, and if it is a list's items every row loses its identity and the whole list is rebuilt.`,
+    `A child receiving it re-renders every time, a \`@compute\` reading it recomputes every time, and if it is a list's items every row's callback runs again every time.`,
   instance: (owner, path) =>
     `<${owner} /> constructs a new object for \`${path}\` on every render — a \`Date\`, a \`Map\`, a \`Set\` or a class instance.\n` +
     `A child receiving it re-renders every time and a \`@compute\` reading it recomputes every time. Its contents are not compared here, so this says the object is FRESH, not that it changed.`,
@@ -528,7 +528,7 @@ function detailOf(kind: Kind, owner: string, path: string): string {
   const inside = items[1] === "" ? "" : ` (inside \`${items[1]}\`)`;
   return (
     `<${owner} /> passes \`list()\` a new array of items on every render${inside}, with the same contents.\n` +
-    `Every row loses its identity and the whole list is rebuilt — its rows re-render, and their state and focus go.`
+    `Every item is a new object, so every row's callback runs again on every render: the rows keep their nodes by their keys, but none is skipped.`
   );
 }
 

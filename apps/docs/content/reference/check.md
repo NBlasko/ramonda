@@ -66,7 +66,7 @@ of contexts provided so far. It follows:
 - **JSX** in your components — including children: `<Shell><Reader /></Shell>` puts `Reader` under
   `Shell`, because `Shell` is what decides where its children mount. A provider on `Shell` covers
   them.
-- **[`list()`](/lists)** — `list(each, (item) => <Row item={item} />)` renders `Row` where the list sits.
+- **[`list()`](/lists)** — `list(each, (item) => <Row key={item.id} item={item} />)` renders `Row` where the list sits.
 - **[Route tables](/routing)** — the views in `createRoutes` hang under the `<RouteOutlet>` that
   renders them, which is also what publishes the matched params.
 - **Contexts a hook carries** — `this.use(Router)` provides the route context because `Router`
@@ -273,7 +273,7 @@ so a rule cannot be added without appearing here.
 | [`dev-guard-as-an-expression`](/rules/dev-guard-as-an-expression) | a `__DEV__` guard is written as `&&` or `?:` where an `if` would do the same thing |
 | [`lens-path-through-a-gap`](/rules/lens-path-through-a-gap) | a `focusOn` write walks through a hop the types say may be `null` or `undefined`, which only the LAST hop creates — also [`RML001`](/reference/diagnostics/rml001) |
 | [`duplicate-key-among-siblings`](/rules/duplicate-key-among-siblings) | two children written side by side claim the same literal `key` — also [`RMD002`](/reference/diagnostics/rmd002) |
-| [`row-without-a-key`](/rules/row-without-a-key) | a row built by `map` or by `list()` has no `key` — also [`RMD023`](/reference/diagnostics/rmd023), [`RMD051`](/reference/diagnostics/rmd051) |
+| [`row-without-a-key`](/rules/row-without-a-key) | a row built by `map` or by `list()` has no `key` — also [`RMD023`](/reference/diagnostics/rmd023), [`RMD067`](/reference/diagnostics/rmd067) |
 | [`index-as-key`](/rules/index-as-key) | a row's `key` is built from the `.map` index and nothing else, which is the identity the diff already had — also [`RMD023`](/reference/diagnostics/rmd023) |
 | [`class-instead-of-classname`](/rules/class-instead-of-classname) | an element carries `class` where Ramonda reads `className` — also [`RMD039`](/reference/diagnostics/rmd039) |
 | [`tag-needs-its-parent`](/rules/tag-needs-its-parent) | a tag is written outside the parent it requires — `<tr>` with no table above it, `<option>` with no select — also [`RMD028`](/reference/diagnostics/rmd028) |
@@ -380,17 +380,8 @@ somebody in a hurry reaches for.
 ### The bar a rule has to clear before it ships
 
 Every rule above was measured against every app and package in the Ramonda repository when it was
-written, and **all but one report zero.** That is deliberately hard to clear: a rule that already
+written, and **every one reports zero.** That is deliberately hard to clear: a rule that already
 has something to say about correct code is not ready to be written.
-
-The exception is worth naming, because a bar with an unexplained exception is not a bar. **A row
-built by `list()` with no `key` is reported, and there are seventeen of them here.** They are not
-mistakes — `list()` infers an identity from what makes a row different from its siblings, and every
-one of these relies on that inference and gets a correct answer. The rule reports them anyway,
-because an inferred identity is one that can fail and a written one cannot: a row whose every field
-is nested or shared with its siblings has nothing to be told apart by, which is what
-[`RMD051`](/reference/diagnostics/rmd051) exists to say. Where that inference is the right answer,
-the directive above says so in one line and the run stays green.
 
 ### Reading the request after the render yielded
 

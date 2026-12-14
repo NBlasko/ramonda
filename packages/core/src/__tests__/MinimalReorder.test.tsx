@@ -46,7 +46,7 @@ class List extends Component {
       <div>
         <ul>
           {list(this.rows, (row: Row) => (
-            <Item row={row} />
+            <Item key={row.id} row={row} />
           ))}
         </ul>
       </div>

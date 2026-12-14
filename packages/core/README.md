@@ -201,9 +201,9 @@ class Clock extends Component {
 `list()` is a function call in an expression slot, not a component — a `<List>` tag would have to
 *be* an element, so it could not put N siblings into the parent.
 
-```tsx expect-report:row-without-a-key
+```tsx
 render() {
-  return <ul>{list(this.items, (item) => <RowView item={item} />)}</ul>;
+  return <ul>{list(this.items, (item: RowItem) => <RowView key={item.id} item={item} />)}</ul>;
 }
 ```
 

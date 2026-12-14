@@ -6,7 +6,6 @@ import { trackerContainer } from "../reactivity/tracker";
 import type { Heard, State } from "../reactivity/State";
 import { diagnose } from "../debug/diagnostics";
 import { checkRowStability, isStrictRender } from "../debug/renderStability";
-import { identityOf, stampIdentity, carryIdentity, rowCount } from "./itemIdentity";
 import { reportUncaught } from "./reportUncaught";
 import { createId } from "./createId";
 import type { Each, ItemRender } from "../base/list";
@@ -19,6 +18,68 @@ const NO_DEPS: Set<State<unknown>> = new Set();
 /** What a list built again inside its own build throws, in every build — RMD066. */
 export const LIST_BUILT_INSIDE_ITSELF =
   "[RMD066] A list was built again while it was being built: a row's callback ran the renders, which build it. Run them after the render: in a test, after the call that rendered; in an app, from a handler or `@mounted`.";
+
+/**
+ * How many rows a value a list is given has room for, from its `length`: a count, or none for a length that is no
+ * count — negative, a fraction. A length no array can have throws, as building an array of it does: read up to
+ * it, the list would read for ever.
+ */
+function rowCount(length: number): number {
+  if (length > 4294967295) throw new RangeError("Invalid array length");
+  return Number.isInteger(length) && length > 0 ? length : 0;
+}
+
+/** The keys a pass's rows wrote, for RMD002 — development only. */
+interface KeysSeen {
+  /** Every key so far, as the diff matches it: a string, so `1` and `"1"` are one key. */
+  keys: Set<string>;
+  /** The item each key was last written by — made on the first repeated key, so a list with none makes nothing. */
+  last: Map<string, unknown> | undefined;
+}
+
+/**
+ * Notes the key a row writes, and reports RMD002 when another item wrote it before: two items under one key are a
+ * collision, one item twice is not. `rows` are the rows noted so far, read once, to make `last` on the first repeat.
+ */
+function noteKey(seen: KeysSeen, rows: RowScope[], key: unknown, item: unknown, owner: string): void {
+  const asString = String(key);
+  const already = seen.keys.size;
+  seen.keys.add(asString);
+  if (seen.keys.size === already && !sameItem((seen.last ??= lastItems(rows)).get(asString), item)) {
+    diagnose("RMD002", `${owner}:${asString}`, `Two rows rendered by ${owner} carry the key "${asString}".`, {
+      owner,
+      key: asString,
+    });
+  }
+  seen.last?.set(asString, item);
+}
+
+/** One item, as the engine's maps of items tell them apart: `NaN` shown twice is one value. */
+function sameItem(a: unknown, b: unknown): boolean {
+  return a === b || (a !== a && b !== b);
+}
+
+/** The item each key was last written by among `rows`. */
+function lastItems(rows: RowScope[]): Map<string, unknown> {
+  const last = new Map<string, unknown>();
+  for (const row of rows) if (row.vnode !== undefined) last.set(String(row.vnode.attributes.key), row.item);
+  return last;
+}
+
+/** What a list row without a key throws, in every build — RMD067. */
+function keylessRow(owner: string): string {
+  return `[RMD067] A row rendered by ${owner} has no key: give the element its row callback returns one, computed from the item — \`key={item.id}\`, or \`key={tag}\` for a string.`;
+}
+
+function notAKeyRow(owner: string, kind: string): string {
+  return `[RMD067] A row rendered by ${owner} has ${kind} for its key: a key is a string or a number computed from the item — \`key={item.id}\`, not \`key={item}\`.`;
+}
+
+/** What a key that is neither a string nor a number is, for RMD067. */
+function keyKind(key: unknown): string {
+  const type = typeof key;
+  return type === "object" ? "an object" : `a ${type}`;
+}
 
 /** The array a list with no array at all is built from. */
 const NO_ITEMS: readonly never[] = Object.freeze([]);
@@ -127,8 +188,6 @@ interface ItemScope<T> {
    * the row back when what it read changes — and is used again, never replaced by a new one.
    */
   empty: boolean;
-  /** The element the row shows carries a key its callback wrote, not one the list did — see `keyedRows`. */
-  keyed: boolean;
   /**
    * Something INSIDE this row changed while the row itself did not: a list in it has a row that is
    * dirty. The callback need not run again — its vnode is still right — but the diff must open the
@@ -172,7 +231,6 @@ class Scope implements ItemScope<unknown> {
   dirty = false;
   empty = false;
   dirtyBelow = false;
-  keyed = false;
   key?: string = undefined;
   taken = 0;
   alone = false;
@@ -303,8 +361,8 @@ export interface ListHost {
 }
 
 /**
- * The whole list algorithm: minted identity, per-item reactive scopes, and the
- * whole-list skip.
+ * The whole list algorithm: rows found by their item and their key, per-item
+ * reactive scopes, and the whole-list skip.
  *
  * Extracted when the `For` hook and `list()` briefly coexisted, so the subtlety
  * lived in one place. `For` is gone; the split is kept because the engine holds
@@ -358,7 +416,7 @@ export class ListEngine<T> {
    *
    * ```tsx
    * const label = this.label;                                  // read here
-   * list(rows, () => <li>{label}</li>)                          // row tracks nothing
+   * list(rows, (row) => <li key={row.id}>{label}</li>)          // row tracks nothing
    * ```
    *
    * The row then depends on nothing, is never invalidated, and serves the first `label` for the life
@@ -404,8 +462,6 @@ export class ListEngine<T> {
 
   /** Last pass's scope at each position of `each`, `undefined` where the position produced no row. */
   private byIndex: (ItemScope<T> | undefined)[] | undefined;
-  /** Whether last pass's rows carried keys of their own. See `keyed`. */
-  private wasKeyed = false;
   /**
    * The maps hold rows a pass the array cut built for an array the list does not show: the next pass lets go
    * of those, over the array the list shows too, so it is not taken as `same`.
@@ -471,52 +527,12 @@ export class ListEngine<T> {
     const before = this.lastEach;
 
     /**
-     * Whether identity has already been carried from last pass's array to this
-     * one, done ONCE and only when something needs it.
-     *
-     * The trigger is a reference that missed, which is precisely the signal that
-     * an array came from outside — a refetch, a deserialize. An update that kept
-     * its references never misses, so it never runs this: measured at 10 000 rows,
-     * 1.02 ms for an untouched array and 2.12 ms for a local edit, against 14.94 ms
-     * for a refetch that replaced every object. The list only pays where the
-     * alternative was destroying and rebuilding every row.
+     * The keys rows wrote this pass, for the collision check (RMD002). A new array is walked whole, so every row's key
+     * is noted, a kept row's too. The same array is walked for what changed: a rebuilt row's key, and the whole list
+     * only once a rebuilt row's key is not the one it had — a key no row wrote before is the only new collision there.
      */
-    let aligned = false;
-    /**
-     * For each position of `each`, the id this list gave the row of the object a refetch replaced there — see
-     * `carryIdentity`. It finds the row in THIS list: an id minted for an object held twice, or beside one carrying
-     * the same identity, is on no object, and another list showing the objects knows its own.
-     */
-    let carriedRows: (string | undefined)[] | undefined;
-    /** Those ids, made only when an identity an object carries is asked whether the pairing took its row. */
-    let pairedRows: Set<string | undefined> | undefined;
-    /** The items of `each`, made only when an identity carried onto an object names another object's row. */
-    let present: Set<T> | undefined;
-
-    /**
-     * How many rows carried a key of their own, out of how many there were.
-     *
-     * Remembered for the NEXT pass, where it decides whether aligning the two
-     * arrays is worth starting: a list whose every row answers "which row is
-     * this" from a key would never read the result.
-     *
-     * **Every row, not any row.** Counting "any" made a list where only some rows
-     * are keyed WORSE than one with none: the alignment was skipped for all of
-     * them, so the unkeyed rows had nothing left to be recognised by. Measured on
-     * three rows with a key on the first — one row survived a refetch instead of
-     * three, and the marked row was lost. A list that is only partly keyed is
-     * unusual and is exactly the shape a half-finished migration leaves behind,
-     * which is when it must not silently get worse.
-     */
-    let rows = 0;
-    let keyedRows = 0;
-    /** The keys rows wrote for themselves this pass, for the collision check. */
-    let yours: Set<unknown> | undefined;
-    /**
-     * The elements rows rebuilt this pass handed back already keyed by the list — kept outside the callback — to
-     * tell, once the pass ends, whether two rows show one: in development.
-     */
-    let kept: Set<unknown> | undefined;
+    let seen: KeysSeen | undefined;
+    let keysMoved = false;
 
     /**
      * The same array as last pass, every position holding a scope — an empty row keeps one: a row of it was invalidated
@@ -626,69 +642,12 @@ export class ListEngine<T> {
 
           // Reuse the id this occurrence had last render, or mint a new one.
           let id: string | undefined = idAt(had, occurrence);
-          /** The identity the item carries — `read` once it was looked at. */
-          let worn: string | undefined;
-          let read = false;
 
-          // The reference missed, so this object is new HERE — but it may be a row
-          // that already exists, handed over as a fresh object by a refetch. Align
-          // the two arrays once, and then the identity is on the item to be read.
-          // Only the first occurrence: a second one is a second row and mints its own.
-          if (id === undefined && occurrence === 0 && !this.wasKeyed) {
-            if (!aligned && before !== undefined) {
-              // The id the list gave the row of each object of the last array: the row at its position, which says
-              // which occurrence it is — unless the array was changed in place since (RMD005): then its first row.
-              // It reads the items' fields, and a getter may throw: the pass goes on with nothing carried, and throws
-              // that error at its end, as it throws a row's.
-              try {
-                carriedRows = carryIdentity(
-                  before,
-                  each,
-                  (from) => {
-                    const row = (byIndex as (ItemScope<T> | undefined)[])[from];
-                    return row !== undefined && row.item === before[from]
-                      ? row.key
-                      : idAt(this.ids.get(before[from]), 0);
-                  },
-                  host.name,
-                );
-              } catch (error) {
-                errors = raised(errors, error);
-              }
-              aligned = true;
-            }
-            worn = identityOf(item);
-            read = true;
-            // Paired with an object of the last array: that object's row.
-            id = carriedRows?.[i];
-            if (id === undefined && worn !== undefined) {
-              id = worn;
-              // The row the identity it carries names was built for another object, and that object is in this
-              // array too — the row is that object's, found by the object itself — or the pairing gave it to the
-              // object that replaced that one. This one gets an id of its own.
-              const named = this.scopes.get(id)?.item;
-              if (named !== undefined && named !== item && (present ??= itemsOf(each)).has(named)) id = undefined;
-              else if (carriedRows !== undefined && (pairedRows ??= new Set(carriedRows)).has(id)) id = undefined;
-            }
-          }
-
-          // One row per id in a pass. An id a row of this pass already holds — carried by a refetch onto two
-          // objects, or onto an object shown beside the item it was taken from — would hand the one row to two
-          // items, so the second gets an id of its own.
+          // One row per id in a pass: an id a row of this pass already holds is never handed to a second.
           if (id === undefined || nextScopes.has(id)) {
-            // From the process-wide counter, not a per-list one. A per-list counter
-            // was right while identity lived in the region: two lists both starting
-            // at `f0` could not see each other, because neither id ever left. It
-            // travels with the ITEM now, so the same object shown in a second list
-            // carries `f0` into a list that has already minted `f0` for a different
-            // row — one key on two rows, and the diff hands one row's node to the
-            // other. A global id cannot collide with one carried in from anywhere.
+            // From the process-wide counter: an id is the engine's own, never written on an item or as a key, and
+            // one counter keeps any two of them apart without asking which list minted them.
             id = `f${createId()}`;
-            // Written onto an item that carries none, so the array that replaces this one can carry it
-            // across — see `carryIdentity`, which writes by the same rule. One it carries is its row in
-            // another list, which a refetch there finds by it.
-            if (!read) worn = identityOf(item);
-            if (worn === undefined) stampIdentity(item, id);
           }
           if (carried === undefined) next.set(item, id);
           else if (typeof carried === "string") next.set(item, [carried, id]);
@@ -712,8 +671,18 @@ export class ListEngine<T> {
             if (!same) this.claimScope(nextScopes, scopeKey, existing);
             continue;
           }
-          rows++;
-          if (existing.keyed) keyedRows++;
+          // Its key is noted before the row is placed: a collector that throws on RMD002 makes this the row that
+          // threw, as a built one is, and the rows placed so far stay in step.
+          if (__DEV__ && !same) {
+            this.lastScope = existing;
+            noteKey(
+              (seen ??= { keys: new Set(), last: undefined }),
+              rowScopes,
+              existing.vnode!.attributes.key,
+              item,
+              host.name,
+            );
+          }
           out.push(existing.vnode);
           // Clean only when nothing inside it changed either: a row whose own callback read nothing new
           // can still hold a list that did, and claiming it unopened leaves that list as it was.
@@ -737,11 +706,9 @@ export class ListEngine<T> {
           continue;
         }
 
-        // One item is one element, because the key is written onto it below and the
-        // key is what the diff matches rows on. Anything else — a string, a number,
-        // an array, a nested `list()` — has no `attributes`, and the assignment used
-        // to throw "Cannot set properties of undefined", which named the line rather
-        // than the mistake. Guards production too: skipping keeps the list rendering.
+        // One item is one element: the element carries the row's key, and the key is what the diff matches rows
+        // on. Anything else — a string, a number, an array, a nested `list()` — has no `attributes`, so nowhere to
+        // carry a key. Guards production too: skipping keeps the list rendering.
         if (typeof vnode !== "object" || (vnode as { attributes?: unknown }).attributes === undefined) {
           if (__DEV__) {
             diagnose(
@@ -754,46 +721,30 @@ export class ListEngine<T> {
           continue;
         }
 
-        // YOUR key wins, and this only fills in when there is none.
-        //
-        // That order is the whole rule. While the row is the same OBJECT it is
-        // recognised without either — the scope was found by the item itself, up
-        // there. A key matters exactly when the object is new (a refetch, a `for`
-        // and `push` in a `@compute`), and then it is the one thing that still
-        // says which row this is. Overwriting it, which is what this used to do,
-        // threw away the only reliable answer and left the guessing below to
-        // reconstruct it.
-        //
-        // With no key the minted id goes on instead, so a list that declares
-        // nothing behaves exactly as it did.
-        const written = markOf(vnode);
-        const keyed = vnode.attributes.key != null && vnode.attributes.key !== written;
-        if (!keyed) {
-          if (__DEV__ && written !== undefined && vnode.attributes.key === written) (kept ??= new Set()).add(vnode);
-          vnode.attributes.key = key;
-          mark(vnode, key);
-        } else {
-          if (__DEV__) {
-            // Two rows answering the same key. Free to notice — the rows are being
-            // walked anyway — and worth saying loudly, because the field you chose
-            // is not unique and the DOM match it drives will hand one row's node to
-            // another. The row itself is not lost: its scope was found by the OBJECT
-            // above, and the fallback below still has something to say. See RMD002.
-            const already = (yours ??= new Set()).size;
-            yours.add(vnode.attributes.key);
-            if (yours.size === already) {
-              diagnose(
-                "RMD002",
-                `${host.name}:${String(vnode.attributes.key)}`,
-                `Two rows rendered by ${host.name} carry the key "${String(vnode.attributes.key)}".`,
-                { owner: host.name, key: String(vnode.attributes.key) },
-              );
-            }
-          }
+        // Every row carries the key its callback wrote: it is what the DOM match finds the row's node by, through a
+        // refetch that hands over new objects too. In every build (RMD067).
+        const written = vnode.attributes.key;
+        if (written == null) {
+          if (__DEV__) diagnose("RMD067", host.name, `The row for item ${i} has no key.`);
+          throw new Error(keylessRow(host.name));
+        }
+        // A key is a string or a number, as its type says. Anything else is refused: the diff compares keys as
+        // strings, and an object or a symbol reads the same for every row — "[object Object]", "Symbol()" — a
+        // boolean as one of two.
+        if (typeof written !== "string" && typeof written !== "number") {
+          const kind = keyKind(written);
+          if (__DEV__) diagnose("RMD067", `${host.name}:not-a-key`, `The row for item ${i} has ${kind} for its key.`);
+          throw new Error(notAKeyRow(host.name, kind));
+        }
+        if (__DEV__) {
+          // Two items answering the same key. Free to notice — the rows are being walked anyway — and worth
+          // saying, because the key you chose is not unique. Each row still gets a node of its own. One object
+          // shown twice is no collision: its key is computed from it, and both rows show the same. See RMD002.
+          noteKey((seen ??= { keys: new Set(), last: undefined }), rowScopes, vnode.attributes.key, item, host.name);
+          if (same && String(this.lastScope!.vnode?.attributes.key) !== String(vnode.attributes.key)) keysMoved = true;
         }
 
         this.lastScope!.vnode = vnode;
-        this.lastScope!.keyed = keyed;
         out.push(vnode);
         clean.push(false);
         this.lastScope!.empty = false;
@@ -802,14 +753,11 @@ export class ListEngine<T> {
         rowScopes.push(this.lastScope! as RowScope);
         nextByIndex[i] = this.lastScope;
         if (!same) this.claimScope(nextScopes, scopeKey, this.lastScope!);
-        // Counted once it is placed: one that throws before is counted by the catch, by what it shows.
-        rows++;
-        if (keyed) keyedRows++;
       } catch (error) {
         // The first error is the one the pass throws; a later one is reported as an uncaught error is.
         errors = raised(errors, error);
-        // The row that threw: the one whose callback finished, when what followed it threw — a diagnostic, or the
-        // key written onto its element — or else the one whose callback threw. Both are set again for every
+        // The row that threw: the one whose callback finished, when what followed it threw — a diagnostic, or a
+        // missing key (RMD067) — or else the one whose callback threw. Both are set again for every
         // position; TypeScript holds them at the `undefined` they were set to there.
         const threw = (this.lastScope ?? this.thrown) as ItemScope<T> | undefined;
         if (threw !== undefined) {
@@ -821,54 +769,32 @@ export class ListEngine<T> {
           threw.item = item;
           threw.key = rowKey;
           if (threw.vnode === undefined) threw.empty = true;
-          // A row, keyed as what it shows is; an empty one is no row, as when its callback produced nothing: see
-          // the note on `keyedRows`.
-          if (!threw.empty) {
-            rows++;
-            if (threw.keyed) keyedRows++;
-          }
+          // It keeps its id; an empty one shows nothing, as when its callback produced nothing.
           nextByIndex[i] = threw;
           if (!same) this.claimScope(nextScopes, rowKey as string, threw);
         }
         // The pass goes on, and throws the first error once it ends.
       }
     }
+    // A rebuilt row of the same array wrote a key it did not have: every row's key, once, against the rest.
+    if (__DEV__ && keysMoved) {
+      try {
+        const all: KeysSeen = { keys: new Set(), last: new Map() };
+        for (const row of rowScopes) noteKey(all, rowScopes, row.vnode.attributes.key, row.item, host.name);
+      } catch (error) {
+        // A collector that throws: an error of the pass, thrown once the list holds it.
+        errors = raised(errors, error);
+      }
+    }
     // The last row built and the last that threw: held past the pass, they would keep their items alive.
     this.lastScope = undefined;
     this.thrown = undefined;
 
-    // One element handed back for two rows — one kept outside the callback — carries one key for both, the last
-    // row's, and the DOM match hands every one of them the same node. Only an element a row was handed back
-    // already keyed can be: the walk is paid for those passes alone. See RMD002. A collector that throws is an
-    // error of the pass, as one in a row is.
-    if (__DEV__ && kept !== undefined) {
-      const shown = new Set<unknown>();
-      for (const vnode of out) {
-        if (!kept.has(vnode)) continue;
-        if (shown.has(vnode)) {
-          try {
-            diagnose(
-              "RMD002",
-              `${host.name}:one-element`,
-              `Two rows rendered by ${host.name} hand back one element, and with it one key.`,
-              { owner: host.name },
-            );
-          } catch (error) {
-            errors = raised(errors, error);
-          }
-          break;
-        }
-        shown.add(vnode);
-      }
-    }
-
     // A new array whose reads threw before its end is not one the list can hold: it keeps the array it had — what
-    // the next array is paired with — where its rows stood, and whether they were keyed. The rows of the positions
+    // the next array is paired with — and where its rows stood. The rows of the positions
     // that array never reached are still the page's: the list keeps them too, for the next pass to find by their
     // items. A pass that finishes lets go of those it does not find.
     const held = cut && !same;
-    // Every row, or none of it counts — see the note on `keyedRows` — and a pass the array cut counted only some.
-    if (!cut) this.wasKeyed = rows > 0 && keyedRows === rows;
     if (!held) {
       this.byIndex = nextByIndex;
       this.lastEach = each;
@@ -928,8 +854,6 @@ export class ListEngine<T> {
       const vnode = shown.get(scope);
       if (scope.vnode === vnode) continue;
       scope.vnode = vnode as VNode;
-      // Keyed as when it was placed: an element the list keyed carries the list's mark.
-      scope.keyed = vnode !== undefined && vnode.attributes.key !== markOf(vnode);
       scope.empty = vnode === undefined;
       scope.dirty = true;
     }
@@ -991,7 +915,6 @@ export class ListEngine<T> {
     // vnode, and holding it kept the whole subtree — nested lists, their owners — alive while the row
     // stayed empty. A new scope starts without one too.
     scope.vnode = undefined as unknown as VNode;
-    scope.keyed = false;
     scope.key = scopeKey;
     nextByIndex[index] = scope;
     if (!same) this.claimScope(nextScopes, scopeKey, scope);
@@ -1171,44 +1094,6 @@ export class ListEngine<T> {
     this.lastScope = undefined;
     this.ids.clear();
   }
-}
-
-/**
- * Marks an element a list wrote its own id onto as its key, with that key. A callback that hands back an element it
- * kept — one per item, built once — hands back the key the list wrote, which is the list's, not the callback's;
- * one that copies such an element and writes a key of its own hands back its own, and the copy carries the mark
- * with a key that is no longer the element's. From the
- * global symbol registry, as `ITEM_ID`: two copies of core in one build read one mark. On the element itself, so
- * it goes with it: measured beside a module WeakSet on 10,000 rows (Node 24, the old Linux laptop, median of 300,
- * two runs), 0.1–0.2 ms to mark them against 3.7–3.9 ms, and about 39 bytes a row while the row lives — none
- * once it goes, where a WeakSet's table stays grown. An element that takes no new property — a frozen one, kept
- * and handed back — is marked in `frozenMarks` instead, which is this copy's alone.
- */
-const LIST_KEYED = Symbol.for("ramonda.list.keyed");
-
-interface ListKeyed {
-  [LIST_KEYED]?: unknown;
-}
-
-/** The marks of elements that take no new property: see `LIST_KEYED`. Made by the first such element. */
-let frozenMarks: WeakMap<object, unknown> | undefined;
-
-/** The key the list wrote onto `vnode`, if it wrote one: see `LIST_KEYED`. */
-function markOf(vnode: VNode): unknown {
-  return frozenMarks?.get(vnode) ?? (vnode as ListKeyed)[LIST_KEYED];
-}
-
-/** Marks `vnode` as keyed by the list with `key`: see `LIST_KEYED`. */
-function mark(vnode: VNode, key: unknown): void {
-  if (Object.isExtensible(vnode)) (vnode as ListKeyed)[LIST_KEYED] = key;
-  else (frozenMarks ??= new WeakMap()).set(vnode, key);
-}
-
-/** The items of `each`, read by index as a pass reads them: a value that has a length need not be iterable. */
-function itemsOf<T>(each: readonly T[]): Set<T> {
-  const items = new Set<T>();
-  for (let k = 0; k < each.length; k++) items.add(each[k]);
-  return items;
 }
 
 /** The errors of a pass with `error` raised: the first one starts them. */

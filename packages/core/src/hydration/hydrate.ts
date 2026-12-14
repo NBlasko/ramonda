@@ -443,13 +443,10 @@ function hydrateComponentRegion(
     // path ever refreshes them: the build path does it at the top of `updateBuild`,
     // and hydration had no equivalent.
     //
-    // The sharpest case is a list. Its identity is the ITEM — an object reference
-    // — and a restored array is a JSON round trip, so those are new objects. It was
-    // still holding the initializer's array, minted ids for those, and adopted the
-    // server's DOM with them. The first reorder then handed it the restored
-    // objects, which it had never seen, so it minted fresh ids (`f2`, `f3` against
-    // the nodes' `f0`, `f1`), every key missed, and the entire list was rebuilt —
-    // per-item state lost, @destroyed and @created run again.
+    // The sharpest case is a list over a hook's value. A restored array is a JSON
+    // round trip, so its items are new objects; a hook still holding the
+    // initializer's array adopts the server's DOM with items no later render hands
+    // it, and the server's rows with them.
     //
     // It also fixes the POSITION of this block. Refreshing before @created made
     // `RouterHydration.test.tsx` fail: `init()` is an @created that corrects the
@@ -871,6 +868,9 @@ function hydrateLevelEntries(
         if (handler !== undefined) queuePostCommit(handler, () => addTaskToQueue(handler));
       }
       if (region !== undefined) {
+        // A `list()` row's, as the diff marks one it writes: on the first update a row that did not change keeps
+        // its region as it is, rather than reconciling it — which, its props being its own, would render nothing.
+        if (rows !== undefined) (region as { [WRITTEN_FROM]?: unknown })[WRITTEN_FROM] = rawVchild;
         entries.push(region);
         hasRegion = true;
         walk.count++;

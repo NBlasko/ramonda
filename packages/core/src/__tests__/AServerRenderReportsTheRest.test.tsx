@@ -23,7 +23,7 @@ test("a server render throws a list's first error, and its second goes to the co
     row(row: { id: number }) {
       if (row.id === 1) throw new TypeError("first");
       if (row.id === 2) throw new RangeError("second");
-      return <li>{row.id}</li>;
+      return <li key={row.id}>{row.id}</li>;
     }
     render() {
       return <ul>{list(this.rows, this.row)}</ul>;
@@ -57,7 +57,7 @@ test("a list a server render draws again from its queue, after its first part, r
     row(row: { id: number }) {
       if (this.broken && row.id === 1) throw new TypeError("first");
       if (this.broken && row.id === 2) throw new RangeError("second");
-      return <li>{row.id}</li>;
+      return <li key={row.id}>{row.id}</li>;
     }
     render() {
       return <ul>{list(this.rows, this.row)}</ul>;
@@ -80,7 +80,7 @@ test("a list a server render draws in a portal reports its second to the console
   const row = (row: { id: number }) => {
     if (row.id === 1) throw new TypeError("first");
     if (row.id === 2) throw new RangeError("second");
-    return <li>{row.id}</li>;
+    return <li key={row.id}>{row.id}</li>;
   };
   class Page extends Component {
     portal = this.use(Portal, () => ({
@@ -111,7 +111,7 @@ test("a list with no owner, at the root of a server render, reports its second t
   const row = (row: { id: number }) => {
     if (row.id === 1) throw new TypeError("first");
     if (row.id === 2) throw new RangeError("second");
-    return <li>{row.id}</li>;
+    return <li key={row.id}>{row.id}</li>;
   };
   await expect(renderToString(<ul>{list([{ id: 1 }, { id: 2 }, { id: 3 }], row)}</ul>)).rejects.toThrow("first");
   await Promise.resolve();

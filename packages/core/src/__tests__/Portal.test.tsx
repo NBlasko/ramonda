@@ -336,7 +336,7 @@ describe("Portal follows a reactive target", () => {
       @state open = true;
       @state fresh = false;
       items = [{ id: 1 }];
-      row = (_item: { id: number }) => <li>{this.fresh ? <Badge /> : "old"}</li>;
+      row = (item: { id: number }) => <li key={item.id}>{this.fresh ? <Badge /> : "old"}</li>;
       portal = this.use(Portal, (self: Page) => ({
         children: <ul>{list(self.items, self.row)}</ul>,
         target: (self.open ? document.body : undefined) as Element,
@@ -734,7 +734,7 @@ describe("Portal follows a reactive target", () => {
     class Page extends Component {
       @state open = true;
       items = [{ id: 1 }];
-      row = (_item: { id: number }) => <li>{price.get()}</li>;
+      row = (item: { id: number }) => <li key={item.id}>{price.get()}</li>;
       portal = this.use(Portal, (self: Page) => ({
         children: <ul>{list(self.items, self.row)}</ul>,
         target: (self.open ? document.body : undefined) as Element,
@@ -1300,7 +1300,7 @@ describe("Portal follows its props", () => {
     class Page extends Component {
       @state tick = 0;
       row(r: string) {
-        return <i>{r}</i>;
+        return <i key={r}>{r}</i>;
       }
       portal = this.use(Portal, (self: Page) => ({
         children: list(ROWS, self.row),

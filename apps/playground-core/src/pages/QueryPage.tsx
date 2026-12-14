@@ -215,7 +215,7 @@ class TodoPanel extends Component {
   }
 
   renderTodo(title: string) {
-    return <li>{title}</li>;
+    return <li key={title}>{title}</li>;
   }
 
   render() {
@@ -261,7 +261,7 @@ export class QueryPage extends Component {
 
   renderPerson(id: string) {
     return (
-      <button disabled={this.selection.is(id)} onclick={this.select(id)}>
+      <button key={id} disabled={this.selection.is(id)} onclick={this.select(id)}>
         {id}
       </button>
     );

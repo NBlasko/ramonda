@@ -63,7 +63,7 @@ describe("list() inside a hook's children", () => {
           <ul>
             {list(this.rows, (r: Row) => {
               mapperCalls++;
-              return <li>{r.t}</li>;
+              return <li key={r.t}>{r.t}</li>;
             })}
           </ul>
         ),
@@ -91,7 +91,7 @@ describe("list() inside a hook's children", () => {
       portal = this.use(Portal, () => ({
         children: list(this.rows, (r: Row) => {
           mapperCalls++;
-          return <li>{r.t}</li>;
+          return <li key={r.t}>{r.t}</li>;
         }),
         target,
       }));
@@ -118,7 +118,7 @@ describe("list() inside a hook's children", () => {
     class Page extends Component {
       @state rows: Row[] = [{ t: "a" }, { t: "b" }];
       portal = this.use(Portal, () => ({
-        children: list(this.rows, (r: Row) => <li>{r.t}</li>),
+        children: list(this.rows, (r: Row) => <li key={r.t}>{r.t}</li>),
         target,
       }));
       render() {
@@ -154,7 +154,7 @@ describe("list() inside a hook's children", () => {
       portal = this.use(Portal, () => ({
         children: list(this.rows, (r: Row) => {
           mapperCalls++;
-          return <li>{r.t}</li>;
+          return <li key={r.t}>{r.t}</li>;
         }),
         target,
       }));
@@ -197,7 +197,7 @@ describe("list() inside a hook's children", () => {
           // for the others, so only its scope subscribes. A test where every
           // mapper evaluates `this.highlight === r.t` would subscribe them all
           // and prove nothing about which row was rebuilt.
-          return <li>{r.t === "b" ? this.highlight : ""}</li>;
+          return <li key={r.t}>{r.t === "b" ? this.highlight : ""}</li>;
         }),
         target,
       }));
@@ -250,7 +250,7 @@ describe("list() inside a hook's children", () => {
       @state rows: Row[] = [{ t: "a" }, { t: "b" }];
       @state highlight = "";
       portal = this.use(Portal, () => ({
-        children: wrap(list(this.rows, (r: Row) => <li>{r.t === "b" ? this.highlight : r.t}</li>)),
+        children: wrap(list(this.rows, (r: Row) => <li key={r.t}>{r.t === "b" ? this.highlight : r.t}</li>)),
         target,
       }));
       render() {
@@ -280,7 +280,7 @@ describe("list() inside a hook's children", () => {
         return (
           <ul>
             {list(this.props.rows, (r: Row) => (
-              <li>{r.t === "b" ? this.props.page.highlight : r.t}</li>
+              <li key={r.t}>{r.t === "b" ? this.props.page.highlight : r.t}</li>
             ))}
           </ul>
         );
@@ -320,11 +320,11 @@ describe("list() inside a hook's children", () => {
       @state left: Row[] = [{ t: "l1" }, { t: "l2" }];
       @state right: Row[] = [{ t: "r1" }];
       a = this.use(Portal, () => ({
-        children: list(this.left, (r: Row) => <li>{r.t}</li>),
+        children: list(this.left, (r: Row) => <li key={r.t}>{r.t}</li>),
         target,
       }));
       b = this.use(Portal, () => ({
-        children: list(this.right, (r: Row) => <li>{r.t}</li>),
+        children: list(this.right, (r: Row) => <li key={r.t}>{r.t}</li>),
         target,
       }));
       render() {

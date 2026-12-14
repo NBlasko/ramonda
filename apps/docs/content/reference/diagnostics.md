@@ -142,11 +142,13 @@ is a response to something. If it is a value derived from other state, that is
 
 ## RMD002 — Duplicate key in a child list
 
-Two siblings claiming the same identity. The diff will match one of them to the wrong node, and
-the symptom is state appearing on the wrong row.
+Two different items under one key. Each still gets a node of its own — the first takes the first
+node of that key, each later one the next, in order — but the key no longer says which row is which:
+a row put between them, or one of them gone, can hand a node, with its input and its component's
+state, to the other.
 
-The real fix is usually to stop writing keys: [`list()`](/lists) derives identity from the items
-themselves and cannot collide.
+Key each row from something that tells it apart — an id from your data, never the array index. The
+same object shown twice is no collision: its key is computed from it, and both rows show the same.
 
 ## RMD003 — Context consumed without a provider above it
 
@@ -366,8 +368,8 @@ with `@StableProps`.
 
 **An object or array built in place**, with the same contents. A child receiving it re-renders every
 time, a [`@compute`](/concepts/compute) reading it recomputes every time, and if it is a
-[list's](/lists) items then every row loses its identity and the whole list is rebuilt — per-item
-state lost, `@destroyed` and `@created` run again.
+[list's](/lists) items then every row's callback runs again on every render: the rows keep their
+nodes by their keys, but none is skipped.
 
 ```tsx
 <Chart config={{ smooth: true }} />    // ✗ rebuilt every render
@@ -593,7 +595,8 @@ space, so an element toggling in or out beside the array never reaches into it, 
 array never reaches out. A missing key costs you which row *inside* the array is which.
 
 [`list()`](/lists) is the same thing without the eager build — the descriptor is rebuilt on
-a render and the rows are not — and a key is good practice there too.
+a render and the rows are not — and there a key is required
+([`RMD067`](#rmd067-a-list-row-without-a-key)).
 
 It does not fire for a single child, which has no sibling to be reordered against, nor when
 any child carries a key, which means you are managing identity yourself.
@@ -849,17 +852,17 @@ this one during a describe.
 
 ```tsx expect-error
 // reported: a nested list() is a descriptor, not an element
-list(pages, (page: Post[]) => list(page, (item) => <PostRow item={item} />));
+list(pages, (page: Post[]) => list(page, (item) => <PostRow key={item.id} item={item} />));
 
 // the way: a component, which is ONE item and renders the inner rows
-list(pages, (item) => <PostPage item={item} />);
+list(pages, (item) => <PostPage key={item.id} item={item} />);
 ```
 
 One item becomes exactly one element. The element is what carries the row's key and what the
 diff matches rows on, so a string, a number, an array or a nested `list()` has nowhere to carry
 its identity — the item is **skipped**, and the page renders one row short.
 
-For plain values, wrap them: `list(names, (name) => <li>{name}</li>)`. For a nested list — a
+For plain values, wrap them: `list(names, (name) => <li key={name}>{name}</li>)`. For a nested list — a
 list of pages, each holding rows — put a component between them, as
 [nested lists](/lists/nested) shows: the component is one item to the outer list, and the rows are
 what it renders.
@@ -1481,29 +1484,10 @@ to drop first: `focusOn(state).get("home").remove()`.
 control flow to rely on — do not wrap either in a `try` expecting to catch something in a shipped
 build.
 
-## RMD051 — A list row cannot be told apart from its siblings
+## RMD051 — retired
 
-A list identifies a row by what sets it apart from the others, which is what lets a row
-replaced by fresh objects — a refetch, a `JSON.parse` — be recognised as the row it replaces
-and updated rather than destroyed and rebuilt. This row carries nothing that could do that:
-every field it has is either nested (compared, but never counted as evidence) or a value its
-siblings share.
-
-```ts
-[{ tags: ["a"] }, { tags: ["b"] }];                              // nothing but nested data
-[{ done: false, kind: "task" }, { done: false, kind: "task" }];  // only shared flags
-```
-
-So the row is rebuilt whenever the array is replaced, and a half-typed input or an open menu
-on it goes with it. Give the row a field of its own — an id is the usual answer — or say which
-row is which where the data arrives, rather than on every list that renders it:
-
-```ts
-this.rows = merge(this.rows, incoming, (row) => row.id);
-```
-
-It does **not** fire for a row that is simply new. Page 2 of a table is unpaired too, and
-warning about that would put a report on correct code. See [lists](/lists).
+Superseded by the key every list row carries ([`RMD067`](#rmd067-a-list-row-without-a-key)): a row
+is told apart by its key, never by its fields.
 
 ## RMD052 — A component among JSX children, where an element was meant
 
@@ -2148,3 +2132,31 @@ same list again, inside its own build, so it throws, in every build. `fireEvent`
 Run the renders after the render: in a test, call `flushSync()` after the call that rendered; in an
 app, the updates run on their own, and work that needs the page drawn goes in a handler or
 `@mounted`.
+
+## RMD067 — A list row without a key
+
+```tsx
+renderItem(item: Item) {
+  return <li>{item.label}</li>; // ✗ throws: the row has no key
+}
+```
+
+```tsx
+renderItem(item: Item) {
+  return <li key={item.id}>{item.label}</li>; // ✓
+}
+```
+
+A list finds a row by its item while the item is the same object, and by its `key` once a new
+object stands for it — a refetch, a `JSON.parse`, an array built fresh in a `@compute`. A row with
+no key has no answer to give there, so the list refuses it, in every build.
+
+Give the element the row callback returns a key computed from the item: an id from your data, or
+the value itself for a list of strings — `key={tag}`. Never the array index: the index is the
+position, which is exactly what stops being true when rows move. A key is a string or a number;
+any other value throws as a missing key does — the item itself, `key={item}`, reads as the same
+`[object Object]` for every row. A date is written as its number: `key={event.at.getTime()}`.
+
+The throw is the row's, as a throw from its callback is: in a list already on the page, the row
+shows what it showed, and the other rows are drawn on the owner's next render. [`ramonda-check`](/reference/check) reports the
+same row from the source, as `row-without-a-key`.

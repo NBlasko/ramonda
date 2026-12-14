@@ -206,7 +206,7 @@ describe("rows through list()", () => {
         return (
           <div>
             {list(this.f.fields.rows.$.rows, (item) => (
-              <RowField item={item} />
+              <RowField key={item.id} item={item} />
             ))}
           </div>
         );
@@ -317,7 +317,7 @@ describe("at three hundred rows", () => {
           <div>
             {list(this.f.fields.rows.$.rows, (row) => {
               const R = as;
-              return <R item={row} />;
+              return <R key={row.id} item={row} />;
             })}
           </div>
         );
@@ -385,7 +385,7 @@ describe("a watcher hears only about what it reads", () => {
       return (
         <div>
           {list(this.f.rows, (item) => (
-            <RowField item={item} />
+            <RowField key={item.id} item={item} />
           ))}
         </div>
       );

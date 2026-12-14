@@ -71,7 +71,7 @@ export class MutationDemo extends Component {
   }
 
   renderTodo(title: string) {
-    return <li>{title}</li>;
+    return <li key={title}>{title}</li>;
   }
 
   /** A bound method, not an inline arrow: RMD020 reports a handler built per render. */

@@ -193,7 +193,7 @@ describe("the in-place mutation guard", () => {
         return (
           <ul>
             {list(this.rows, (r: Row) => (
-              <li>{r.id}</li>
+              <li key={r.id}>{r.id}</li>
             ))}
           </ul>
         );
@@ -282,5 +282,31 @@ describe("the in-place mutation guard", () => {
     expect(app.instance.when.getTime()).toBe(0);
     expect(app.instance.seen.get("a")).toBe(1);
     expect(app.instance.price.double()).toBe(10);
+  });
+});
+
+/**
+ * Two copies of core in one page share values: each reads back the value behind the other's guard proxy, through a
+ * symbol in the global registry, so a value is guarded once and an array is unwrapped whole.
+ */
+describe("another copy of core's guard proxy", () => {
+  const foreignGuard = <T extends object>(value: T): T =>
+    new Proxy(value, {
+      get(target, key, receiver) {
+        if (key === Symbol.for("ramonda.raw")) return target;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+
+  test("is read back to the value behind it", async () => {
+    const { unwrapArray } = await import("../debug/mutationGuard");
+    const items = [1, 2];
+    expect(unwrapArray(foreignGuard(items))).toBe(items);
+  });
+
+  test("is not guarded again", async () => {
+    const { guardArray } = await import("../debug/mutationGuard");
+    const foreign = foreignGuard([1, 2]);
+    expect(guardArray(foreign, {})).toBe(foreign);
   });
 });

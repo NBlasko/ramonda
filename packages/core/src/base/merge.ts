@@ -1,5 +1,3 @@
-import { ITEM_ID, giveIdentity, identityOf } from "../helpers/itemIdentity";
-
 /**
  * Keeps the previous value where the new one is equal to it, so an answer that did not change
  * does not look like a change.
@@ -38,15 +36,9 @@ import { ITEM_ID, giveIdentity, identityOf } from "../helpers/itemIdentity";
  * That is right for a cache and wrong for rows: reorder a list, or add one row, and nothing is
  * shared even though every row is the same row.
  *
- * With it, rows are paired by what you say identifies them, and then two things follow. An
- * unchanged row comes back as the SAME OBJECT wherever it moved to. A CHANGED row comes back
- * as a new object carrying its predecessor's identity, so `list()` updates that row in place
- * instead of destroying the component on it.
- *
- * That is the one place an app can state what only it knows. `list()` infers identity, and for
- * the shapes real data takes it is right — but it is inference, and it has no way to be told
- * otherwise. Saying it HERE says it once, where the data enters, rather than on every list
- * that renders it.
+ * With it, rows are paired by what you say identifies them, and an unchanged row comes back as
+ * the SAME OBJECT wherever it moved to: `list()` takes its row as it was, without running its
+ * callback. A changed row is a new object, and its row finds its node again by its `key`.
  *
  * ```ts
  * this.rows = merge(this.rows, await api.getRows(), (row) => row.id);
@@ -187,7 +179,7 @@ function mergeArray(
   for (let i = 0; i < next.length; i++) {
     const from = paired === undefined ? i : paired[i];
     if (from === -1) {
-      // A row this array did not have. Nothing to share and nothing to carry.
+      // A row this array did not have. Nothing to share.
       merged[i] = next[i];
       allSame = false;
       continue;
@@ -196,44 +188,9 @@ function mergeArray(
     const was = previous[from];
     merged[i] = walk(was, next[i], state, depth + 1);
 
-    if (!Object.is(merged[i], was)) {
-      allSame = false;
-      // The row CHANGED, so it is a new object — and it is still the row it was.
-      // Carrying the identity is what lets `list()` update it in place rather than
-      // destroying the component sitting on it. An unchanged row needs none of
-      // this: it came back as the same object, identity and all.
-      const id = identityOf(was);
-      if (id !== undefined) giveIdentity(merged[i], id);
-    } else if (from !== i) {
-      // Same object, different position: shared, but the array did move.
-      allSame = false;
-    }
+    // A changed row is a new object; the same object in another place is shared, but the array did move.
+    if (!Object.is(merged[i], was) || from !== i) allSame = false;
   }
 
   return allSame ? previous : merged;
 }
-
-/**
- * Hands `@ramonda/lens` the one thing it needs to keep a list item's identity
- * across a `set`, without either package importing the other.
- *
- * A lens carries hidden data across an EDIT on its own — `merge`, `update`, a
- * write aimed deeper — because an edit is a continuation of the value. A `set`
- * is handed a value instead of deriving one, so it cannot know whether the new
- * value is the same item or a different one, and it keeps nothing unless told.
- *
- * Told is this:
- *
- * ```ts
- * import { focusOn } from "@ramonda/lens";
- * import { SAME_ITEM } from "@ramonda/core";
- *
- * this.items = focusOn(this.items).at(0).set(rebuilt, SAME_ITEM);
- * ```
- *
- * The name states the FACT the caller knows — this is that same item — and
- * leaves the consequence to the framework. Ready-made rather than left to the
- * caller, because the alternative is an app writing out a symbol it should
- * never have to name.
- */
-export const SAME_ITEM: { keepSymbols: readonly symbol[] } = { keepSymbols: [ITEM_ID] };

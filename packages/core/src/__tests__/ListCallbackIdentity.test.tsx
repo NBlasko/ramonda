@@ -13,7 +13,7 @@ import { list } from "../base/list";
  *
  * ```tsx
  * const label = this.label;                    // read here
- * list(rows, () => <li>{label}</li>)            // the row tracks nothing, and never refreshes
+ * list(rows, (r) => <li key={r.id}>{label}</li>)          // the row tracks nothing, and never refreshes
  * ```
  *
  * Nothing can look inside a closure and enumerate what it captured. But a closure that COULD have
@@ -39,7 +39,11 @@ const INNER: Row[] = [{ id: "1" }];
 let moduleCalls = 0;
 const moduleRow = (row: Row) => {
   moduleCalls++;
-  return <li class="m">{row.id}</li>;
+  return (
+    <li key={row.id} class="m">
+      {row.id}
+    </li>
+  );
 };
 
 describe("a row callback that CANNOT capture keeps the fast path", () => {
@@ -59,7 +63,11 @@ describe("a row callback that CANNOT capture keeps the fast path", () => {
 
       row(r: Row) {
         calls++;
-        return <li id={`r-${r.id}`}>{this.label}</li>;
+        return (
+          <li key={r.id} id={`r-${r.id}`}>
+            {this.label}
+          </li>
+        );
       }
 
       render() {
@@ -140,7 +148,9 @@ describe("an INLINE row callback is rebuilt, so it cannot serve a stale capture"
               <p id="outside">{this.label}</p>
               <ul>
                 {list(ROWS, (r: Row) => (
-                  <li id={`r-${r.id}`}>{captured}</li>
+                  <li key={r.id} id={`r-${r.id}`}>
+                    {captured}
+                  </li>
                 ))}
               </ul>
               <span id="t">{this.tick}</span>
@@ -176,7 +186,7 @@ describe("an INLINE row callback is rebuilt, so it cannot serve a stale capture"
               <ul>
                 {list(ROWS, (r: Row) => {
                   calls++;
-                  return <li>{r.id}</li>;
+                  return <li key={r.id}>{r.id}</li>;
                 })}
               </ul>
               <span id="u">{this.unrelated}</span>
@@ -222,11 +232,13 @@ describe("nested lists, every combination of stable and inline", () => {
           <div>
             <div>
               <ul>
-                {list(OUTER, (_o: Row) => (
-                  <li>
+                {list(OUTER, (o: Row) => (
+                  <li key={o.id}>
                     <ul>
                       {list(INNER, (i: Row) => (
-                        <span id={`b-x${i.id}`}>{captured}</span>
+                        <span key={i.id} id={`b-x${i.id}`}>
+                          {captured}
+                        </span>
                       ))}
                     </ul>
                   </li>
@@ -263,11 +275,15 @@ describe("nested lists, every combination of stable and inline", () => {
 
       innerRow(i: Row) {
         inner++;
-        return <span id={`s-${i.id}`}>{this.label}</span>;
-      }
-      outerRow(_o: Row) {
         return (
-          <li>
+          <span key={i.id} id={`s-${i.id}`}>
+            {this.label}
+          </span>
+        );
+      }
+      outerRow(o: Row) {
+        return (
+          <li key={o.id}>
             <ul>{list(INNER, this.innerRow)}</ul>
           </li>
         );
@@ -321,10 +337,12 @@ describe("nested lists, every combination of stable and inline", () => {
         // Read INSIDE the outer callback, then handed to an inline inner one.
         const captured = this.label;
         return (
-          <li>
+          <li key={o.id}>
             <ul>
               {list(INNER, (i: Row) => (
-                <span id={`o-${o.id}${i.id}`}>{captured}</span>
+                <span key={i.id} id={`o-${o.id}${i.id}`}>
+                  {captured}
+                </span>
               ))}
             </ul>
           </li>
@@ -360,7 +378,11 @@ describe("nested lists, every combination of stable and inline", () => {
       @state tick = 0;
 
       innerRow(i: Row) {
-        return <span id={`i-${i.id}`}>{this.label}</span>;
+        return (
+          <span key={i.id} id={`i-${i.id}`}>
+            {this.label}
+          </span>
+        );
       }
 
       render() {
@@ -368,8 +390,8 @@ describe("nested lists, every combination of stable and inline", () => {
           <div>
             <div>
               <ul>
-                {list(OUTER, (_o: Row) => (
-                  <li>
+                {list(OUTER, (o: Row) => (
+                  <li key={o.id}>
                     <ul>{list(INNER, this.innerRow)}</ul>
                   </li>
                 ))}
@@ -423,7 +445,11 @@ describe("the boundary: a plain field is untrackable, and a row is where that SH
       @state tick = 0;
 
       row(r: Row) {
-        return <li id={`p-${r.id}`}>{this.label}</li>;
+        return (
+          <li key={r.id} id={`p-${r.id}`}>
+            {this.label}
+          </li>
+        );
       }
 
       render() {
@@ -474,14 +500,14 @@ describe("an array that goes away and comes back", () => {
         @state rows: Row[] | undefined = ROWS;
 
         row(r: Row) {
-          return <li>{r.id}</li>;
+          return <li key={r.id}>{r.id}</li>;
         }
 
         render() {
           const each = this.rows as Row[];
           return (
             <div>
-              <ul>{useMethod ? list(each, this.row) : list(each, (r: Row) => <li>{r.id}</li>)}</ul>
+              <ul>{useMethod ? list(each, this.row) : list(each, (r: Row) => <li key={r.id}>{r.id}</li>)}</ul>
             </div>
           );
         }
