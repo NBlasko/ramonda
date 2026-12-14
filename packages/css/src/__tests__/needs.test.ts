@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -186,6 +187,26 @@ describe("an app's token", () => {
     expect(() => writeGenerated(project, ts)).toThrow("was not written by this package");
     expect(readFileSync(join(project, "src", "index.ts"), "utf8")).toBe("");
   });
+
+  /** An unreadable folder is "not there", not an EACCES out of the editor (review round 18). */
+  test.skipIf(process.getuid?.() === 0)(
+    "a generated folder nobody may read imports nothing, and nothing throws",
+    () => {
+      write(
+        "ramonda.css.ts",
+        `import { kind } from "@ramonda/css/config";\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+      );
+      writeGenerated(project, ts);
+      chmodSync(join(project, "css-system"), 0o000);
+      try {
+        const block = join(project, "src", "Card.tsx");
+        expect(propertiesFor(block)).toBeUndefined();
+        expect(variablesSheetFor(block, configReader(ts), project)).toBeUndefined();
+      } finally {
+        chmodSync(join(project, "css-system"), 0o755);
+      }
+    },
+  );
 
   /** An older version wrote an empty sheet for a config with no tokens: nothing to import (round 8). */
   test("an empty sheet is not imported", () => {
@@ -377,6 +398,17 @@ describe("codegen for a package", () => {
       expect(variablesSheetFor(block, configReader(ts), nowhere)).toBeUndefined();
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0]?.[0])).toContain("no app's `ramonda.css.ts`");
+
+      // Found, with nothing to import — an app with only `properties` — is said too (review round 18).
+      const bare = mkdtempSync(join(tmpdir(), "ramonda-bare-app-"));
+      writeFileSync(
+        join(bare, "ramonda.css.ts"),
+        `export default { properties: { "<color>": { hardcoded: false } } };\n`,
+      );
+      expect(variablesSheetFor(block, configReader(ts), bare)).toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(String(warn.mock.calls[1]?.[0])).toContain("has no generated `tokens.css`");
+      rmSync(bare, { recursive: true, force: true });
       rmSync(nowhere, { recursive: true, force: true });
     } finally {
       warn.mockRestore();

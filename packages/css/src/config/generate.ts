@@ -315,10 +315,23 @@ export function variablesSheetFor(file: string, configOf: (file: string) => Conf
   // Absolute: Vite's `root` may be relative, and a relative sheet is emitted as a bare specifier (round 7).
   const own = findConfig(resolve(app));
   if (own === undefined || configOf(own).needs !== undefined) {
-    warnOnce(app);
+    warnOnce(
+      app,
+      `${resolve(app)} has no app's \`ramonda.css.ts\`, so no tokens are imported beside them. ` +
+        "Run the build from the app's folder — `absWorkingDir` for esbuild, `root` for Vite.",
+    );
     return undefined;
   }
-  return sheetBeside(own);
+  const sheet = sheetBeside(own);
+  // Found, and nothing to import: an app with only `properties`, or codegen not run there yet (round 18).
+  if (sheet === undefined) {
+    warnOnce(
+      app,
+      `the app's \`${own}\` has no generated \`tokens.css\` to import beside them, so every ` +
+        "need reads a variable nothing sets. Declare the tokens there, and run `ramonda-css codegen`.",
+    );
+  }
+  return sheet;
 }
 
 /**
@@ -328,15 +341,11 @@ export function variablesSheetFor(file: string, configOf: (file: string) => Conf
  * DESIGN.md "A block in a package" is what gives that build its own mode.
  */
 const warned = new Set<string>();
-function warnOnce(app: string): void {
+function warnOnce(app: string, why: string): void {
   const where = resolve(app);
   if (warned.has(where)) return;
   warned.add(where);
-  console.warn(
-    `[ramonda-css] A package's blocks read the app's tokens, and ${where} has no app's \`ramonda.css.ts\`, ` +
-      "so no tokens are imported beside them. Run the build from the app's folder — `absWorkingDir` for " +
-      "esbuild, `root` for Vite.",
-  );
+  console.warn(`[ramonda-css] A package's blocks read the app's tokens, and ${why}`);
 }
 
 function sheetBeside(config: string): string | undefined {
@@ -351,5 +360,11 @@ function sheetBeside(config: string): string | undefined {
  * codegen removed the file between the two, out of the editor's `getScriptSnapshot` (review round 16).
  */
 function hasContent(file: string): boolean {
-  return (statSync(file, { throwIfNoEntry: false })?.size ?? 0) > 0;
+  // Any error is "not there", as `existsSync` had it: `throwIfNoEntry` spares only ENOENT, and an
+  // unreadable folder threw EACCES out of the editor (review round 18).
+  try {
+    return (statSync(file, { throwIfNoEntry: false })?.size ?? 0) > 0;
+  } catch {
+    return false;
+  }
 }
