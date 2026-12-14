@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import type ts from "typescript";
 import { generate, namesIn, verifyNames } from "./codegen";
 import { type Config, ConfigError, declaredGroups, findConfig, readConfig } from "./config";
@@ -134,9 +134,12 @@ function put(path: string, text: string, write: boolean): Written {
    * LOOSELY, on the package's name rather than the whole sentence, so a file written by an older
    * version is still ours and is still replaced.
    */
-  // Empty is ours too: an older version wrote an empty `tokens.css` for a config with no tokens, and
-  // its first token was refused as overwriting somebody's file (review round 9).
-  if (already !== undefined && already !== "" && !already.includes("@ramonda/css")) {
+  // An empty `tokens.css` is replaced: an older version wrote one for a config with no tokens, and the
+  // first token was refused (round 9); an empty sheet holds nothing to lose. An empty `index.ts` is
+  // NOT: under `outDir: "src"` it is a package's placeholder entry, and was silently made the token
+  // module (round 15) — the same line `wroteIt` draws for removal.
+  const emptySheet = already === "" && basename(path) === "tokens.css";
+  if (already !== undefined && !emptySheet && !already.includes("@ramonda/css")) {
     throw new ConfigError(
       `${path} was not written by this package, and codegen would overwrite it.\n\n` +
         `        That name belongs to \`ramonda-css codegen\`, which writes it from ` +

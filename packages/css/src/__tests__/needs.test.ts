@@ -179,6 +179,14 @@ describe("an app's token", () => {
     expect(existsSync(join(project, "src", "variables.css"))).toBe(true);
   });
 
+  /** And never written over: an empty `src/index.ts` is a package's entry (review round 15). */
+  test("an empty index.ts at a generated name is refused, as any file codegen did not write", () => {
+    write("ramonda.css.ts", NEEDS.replace("export default {", 'export default {\n  outDir: "src",'));
+    write("src/index.ts", "");
+    expect(() => writeGenerated(project, ts)).toThrow("was not written by this package");
+    expect(readFileSync(join(project, "src", "index.ts"), "utf8")).toBe("");
+  });
+
   /** An older version wrote an empty sheet for a config with no tokens: nothing to import (round 8). */
   test("an empty sheet is not imported", () => {
     write("ramonda.css.ts", `export default { properties: { "<color>": { hardcoded: false } } };\n`);
