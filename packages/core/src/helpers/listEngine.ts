@@ -71,13 +71,14 @@ function keylessRow(owner: string): string {
   return `[RMD067] A row rendered by ${owner} has no key: give the element its row callback returns one, computed from the item — \`key={item.id}\`, or \`key={tag}\` for a string.`;
 }
 
-function objectKeyRow(owner: string, kind: string): string {
-  return `[RMD067] A row rendered by ${owner} has ${kind} for its key, which reads as one key for every row: give it a value computed from the item — \`key={item.id}\`, not \`key={item}\`.`;
+function notAKeyRow(owner: string, kind: string): string {
+  return `[RMD067] A row rendered by ${owner} has ${kind} for its key: a key is a string or a number computed from the item — \`key={item.id}\`, not \`key={item}\`.`;
 }
 
-/** What a key that is no value is, for RMD067. */
+/** What a key that is neither a string nor a number is, for RMD067. */
 function keyKind(key: unknown): string {
-  return typeof key === "symbol" ? "a symbol" : typeof key === "function" ? "a function" : "an object";
+  const type = typeof key;
+  return type === "object" ? "an object" : `a ${type}`;
 }
 
 /** The array a list with no array at all is built from. */
@@ -727,12 +728,13 @@ export class ListEngine<T> {
           if (__DEV__) diagnose("RMD067", host.name, `The row for item ${i} has no key.`);
           throw new Error(keylessRow(host.name));
         }
-        // An object, a function or a symbol is no key: the diff compares keys as strings, and every one reads
-        // the same — "[object Object]", "Symbol()" — one key for all the rows, which no row can be found by.
-        if (typeof written === "object" || typeof written === "function" || typeof written === "symbol") {
+        // A key is a string or a number, as its type says. Anything else is refused: the diff compares keys as
+        // strings, and an object or a symbol reads the same for every row — "[object Object]", "Symbol()" — a
+        // boolean as one of two.
+        if (typeof written !== "string" && typeof written !== "number") {
           const kind = keyKind(written);
-          if (__DEV__) diagnose("RMD067", `${host.name}:object`, `The row for item ${i} has ${kind} for its key.`);
-          throw new Error(objectKeyRow(host.name, kind));
+          if (__DEV__) diagnose("RMD067", `${host.name}:not-a-key`, `The row for item ${i} has ${kind} for its key.`);
+          throw new Error(notAKeyRow(host.name, kind));
         }
         if (__DEV__) {
           // Two items answering the same key. Free to notice — the rows are being walked anyway — and worth

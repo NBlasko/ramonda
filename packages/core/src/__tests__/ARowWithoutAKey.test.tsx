@@ -79,6 +79,37 @@ describe("a list row whose key is an object", () => {
     );
   });
 
+  /**
+   * A key is a string or a number, as its type says. A boolean reads as one of two keys for every row; a date reads
+   * differently per row but is an object all the same — `key={event.at.getTime()}` is its number.
+   */
+  test("a boolean and a date are no key either: a key is a string or a number", () => {
+    class Flags extends Component {
+      rows: Row[] = [{ id: 1 }];
+      row(row: Row) {
+        return <li key={(row.id === 1) as unknown as string}>{row.id}</li>;
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    class Dates extends Component {
+      rows: Row[] = [{ id: 1 }];
+      row(row: Row) {
+        return <li key={new Date(row.id) as unknown as string}>{row.id}</li>;
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    expect(() => bootstrap(<Flags />, container())).toThrow(
+      /^\[RMD067\] A row rendered by Flags has a boolean for its key: a key is a string or a number/,
+    );
+    expect(() => bootstrap(<Dates />, container())).toThrow(
+      /^\[RMD067\] A row rendered by Dates has an object for its key/,
+    );
+  });
+
   test("a function is no key either", () => {
     class Table extends Component {
       rows: Row[] = [{ id: 1 }];

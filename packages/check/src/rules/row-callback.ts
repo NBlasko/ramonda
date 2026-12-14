@@ -64,7 +64,7 @@ export function rowCallbackFor(element: JsxElementLike, resolve: ElementContext[
     // examples write, since an arrow in the markup is a new function every render — or a function declared as
     // `function renderRow(row) { … }` and handed over by its name.
     if (ts.isMethodDeclaration(at) || ts.isFunctionDeclaration(at)) {
-      return at.name !== undefined && ts.isIdentifier(at.name) ? passedToARowCall(at.name, at, resolve) : undefined;
+      return at.name !== undefined && isMemberName(at.name) ? passedToARowCall(at.name, at, resolve) : undefined;
     }
     if (!ts.isArrowFunction(at) && !ts.isFunctionExpression(at)) return undefined;
 
@@ -76,7 +76,7 @@ export function rowCallbackFor(element: JsxElementLike, resolve: ElementContext[
 
     // `const renderRow = (row) => …`, or a field `renderRow = (row) => …` — the same callback, lifted out of the
     // JSX.
-    if ((ts.isVariableDeclaration(parent) || ts.isPropertyDeclaration(parent)) && ts.isIdentifier(parent.name)) {
+    if ((ts.isVariableDeclaration(parent) || ts.isPropertyDeclaration(parent)) && isMemberName(parent.name)) {
       return passedToARowCall(parent.name, callback, resolve);
     }
     return undefined;
@@ -175,9 +175,14 @@ function rowCallsIn(file: ts.SourceFile, resolve: ElementContext["resolve"]): Ma
   return found;
 }
 
+/** A name a callback can be held by: a plain one, or a class's private `#name`, handed over as `this.#name`. */
+function isMemberName(name: ts.Node): name is ts.Identifier | ts.PrivateIdentifier {
+  return ts.isIdentifier(name) || ts.isPrivateIdentifier(name);
+}
+
 /** A row-building call, in this file, that is handed the callback this name holds. */
 function passedToARowCall(
-  name: ts.Identifier,
+  name: ts.Identifier | ts.PrivateIdentifier,
   callback: ts.SignatureDeclaration,
   resolve: ElementContext["resolve"],
 ): RowCallback | undefined {

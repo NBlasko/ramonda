@@ -297,6 +297,45 @@ describe("a key two nodes of different kinds share", () => {
     }
   }
 
+  /**
+   * The same tag under one key, built by two components: the one the caller passed in is never the component's own
+   * (see core/origin.ts), so a search for one kind does not walk the other's node out of reach. Swapped, both keep
+   * their node.
+   */
+  test("finds each child's own node when two builders' spans under one key swap", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    class Panel extends Component<{ given: RamondaNode }> {
+      @state swapped = false;
+      children(): RamondaNode[] {
+        const own = <span key="a">own</span>;
+        return this.swapped ? [this.props.given, own] : [own, this.props.given];
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+    class Caller extends Component {
+      render() {
+        return <Panel given={<span key="a">given</span>} />;
+      }
+    }
+    const app = await getDOM<Caller>(<Caller />);
+    const spans = () => Array.from(app.container.querySelectorAll("span"));
+    const [own, given] = spans();
+    const panel = componentsIn(app.container).find((instance) => instance instanceof Panel) as Panel;
+    panel.swapped = true;
+    await app.settle();
+    expect({
+      texts: spans().map((span) => span.textContent),
+      kept: spans()[0] === given && spans()[1] === own,
+    }).toEqual({
+      texts: ["given", "own"],
+      kept: true,
+    });
+    app.unmount();
+  });
+
   test("finds each child's own node when the two swap", async () => {
     const app = await getDOM<Swapped>(<Swapped />);
     const span = app.container.querySelector("span");
@@ -503,5 +542,227 @@ describe("a key shared by many rows", () => {
     const small = await readsPerRow(300);
     const large = await readsPerRow(3000);
     expect(large).toBeLessThan(small * 1.5);
+  });
+});
+
+/**
+ * Component rows sharing one key, reversed as the same objects: each clean row finds the region it was written from
+ * in one step, however many share the key. Counted as reads of a region's mark (`WRITTEN_FROM`) per row, 200 rows
+ * against 2,000: equal per row when each row looks once, ten times more when each searches the regions waiting.
+ */
+describe("component rows that share one key, reversed", () => {
+  class Cell extends Component<{ n: number }> {
+    render() {
+      return <i>{this.props.n}</i>;
+    }
+  }
+  type Item = { id: number };
+  class Cells extends Component {
+    @state rows: Item[] = [];
+    @state tick = 0;
+    row(row: Item) {
+      return <Cell key="shared" n={row.id} />;
+    }
+    render() {
+      return <div data-tick={this.tick}>{list(this.rows, this.row)}</div>;
+    }
+  }
+  type Entry = { entries?: Entry[]; instance?: unknown; [WRITTEN_FROM]?: unknown };
+
+  const readsPerRow = async (n: number): Promise<number> => {
+    const app = await getDOM<Cells>(<Cells />);
+    app.instance.rows = Array.from({ length: n }, (_, i) => ({ id: i }));
+    await app.settle();
+    // A render that keeps every row: each region is then marked with its row's vnode.
+    app.instance.tick++;
+    await app.settle();
+    const div = app.container.querySelector("div") as unknown as { [CHILD_RECORD]: Entry[] };
+    const regions = div[CHILD_RECORD].flatMap((entry) => entry.entries ?? []).filter((e) => e.instance !== undefined);
+    // Each mark moved off its region onto a counting accessor, so every read of it is seen.
+    const marks = new WeakMap<object, unknown>();
+    for (const region of regions) {
+      marks.set(region, region[WRITTEN_FROM]);
+      delete region[WRITTEN_FROM];
+    }
+    let reads = 0;
+    Object.defineProperty(Object.prototype, WRITTEN_FROM, {
+      configurable: true,
+      get(this: object) {
+        if (marks.has(this)) reads++;
+        return marks.get(this);
+      },
+      set(this: object, value: unknown) {
+        marks.set(this, value);
+      },
+    });
+    try {
+      app.instance.rows = [...app.instance.rows].reverse();
+      await app.settle();
+    } finally {
+      delete (Object.prototype as unknown as Record<symbol, unknown>)[WRITTEN_FROM];
+    }
+    expect(app.container.querySelectorAll("i")).toHaveLength(n);
+    app.unmount();
+    return reads / n;
+  };
+
+  /**
+   * Two new rows in front take the first two regions of the key, in order; the row whose region one of them took
+   * takes the next, as every later child of a shared key does — none is skipped for a fresh one.
+   */
+  test("a clean row whose region a new row took takes the next one, in order", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let made = 0;
+    class Numbered extends Component<{ n: number }> {
+      // A field set as the instance is made: which instance shows which row.
+      readonly made = made++;
+      render() {
+        return <i>{`${this.made}:${this.props.n}`}</i>;
+      }
+    }
+    class Shared extends Component {
+      @state rows: Item[] = [];
+      @state tick = 0;
+      row(row: Item) {
+        return <Numbered key="shared" n={row.id} />;
+      }
+      render() {
+        return <div data-tick={this.tick}>{list(this.rows, this.row)}</div>;
+      }
+    }
+    const app = await getDOM<Shared>(<Shared />);
+    const [a, b, c] = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    app.instance.rows = [a, b, c];
+    await app.settle();
+    app.instance.tick++;
+    await app.settle();
+    app.instance.rows = [{ id: 8 }, { id: 9 }, b, c];
+    await app.settle();
+    expect(Array.from(app.container.querySelectorAll("i"), (i) => i.textContent)).toEqual(["0:8", "1:9", "2:2", "3:3"]);
+    app.unmount();
+  });
+
+  test("costs each row the same whether 200 or 2,000 share the key", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const small = await readsPerRow(200);
+    const large = await readsPerRow(2000);
+    expect({ counted: small > 0, linear: large < small * 1.5 }).toEqual({ counted: true, linear: true });
+  });
+});
+
+/**
+ * Rows of two kinds sharing one key, all new objects, reversed: each row's search for a node or region of its own
+ * kind goes on from where the last one of that kind stopped, so it does not walk past the other kind's again. Counted
+ * per row, 200 rows against 2,000 — as reads of `nodeType` for elements, which the kind test reads first, and of a region's
+ * `definition` for components.
+ */
+describe("rows of two kinds that share one key, reversed as new objects", () => {
+  type Row = { id: number; first: boolean };
+  class A extends Component<{ n: number }> {
+    render() {
+      return <i>{this.props.n}</i>;
+    }
+  }
+  class B extends Component<{ n: number }> {
+    render() {
+      return <u>{this.props.n}</u>;
+    }
+  }
+  class Elements extends Component {
+    @state rows: Row[] = [];
+    row(row: Row) {
+      return row.first ? <i key="shared">{row.id}</i> : <u key="shared">{row.id}</u>;
+    }
+    render() {
+      return <div>{list(this.rows, this.row)}</div>;
+    }
+  }
+  class Components extends Component {
+    @state rows: Row[] = [];
+    row(row: Row) {
+      return row.first ? <A key="shared" n={row.id} /> : <B key="shared" n={row.id} />;
+    }
+    render() {
+      return <div>{list(this.rows, this.row)}</div>;
+    }
+  }
+  const rows = (n: number): Row[] => Array.from({ length: n }, (_, i) => ({ id: i, first: i < n / 2 }));
+  const reversedCopies = (from: Row[]): Row[] => [...from].reverse().map((row) => ({ ...row }));
+
+  const nodeTypeReadsPerRow = async (n: number): Promise<number> => {
+    const app = await getDOM<Elements>(<Elements />);
+    app.instance.rows = rows(n);
+    await app.settle();
+    const real = Object.getOwnPropertyDescriptor(Node.prototype, "nodeType") as PropertyDescriptor;
+    let reads = 0;
+    Object.defineProperty(Node.prototype, "nodeType", {
+      configurable: true,
+      get(this: Node) {
+        reads++;
+        return (real.get as () => number).call(this);
+      },
+    });
+    try {
+      app.instance.rows = reversedCopies(app.instance.rows);
+      await app.settle();
+    } finally {
+      Object.defineProperty(Node.prototype, "nodeType", real);
+    }
+    expect(app.container.querySelectorAll("i, u")).toHaveLength(n);
+    app.unmount();
+    return reads / n;
+  };
+
+  type Entry = { entries?: Entry[]; instance?: unknown; definition?: unknown };
+  const definitionReadsPerRow = async (n: number): Promise<number> => {
+    const app = await getDOM<Components>(<Components />);
+    app.instance.rows = rows(n);
+    await app.settle();
+    const div = app.container.querySelector("div") as unknown as { [CHILD_RECORD]: Entry[] };
+    const regions = div[CHILD_RECORD].flatMap((entry) => entry.entries ?? []).filter((e) => e.instance !== undefined);
+    // Each region's definition moved onto a counting accessor, so every read of it is seen.
+    const definitions = new WeakMap<object, unknown>();
+    for (const region of regions) {
+      definitions.set(region, region.definition);
+      delete region.definition;
+    }
+    let reads = 0;
+    Object.defineProperty(Object.prototype, "definition", {
+      configurable: true,
+      get(this: object) {
+        if (definitions.has(this)) reads++;
+        return definitions.get(this);
+      },
+      set(this: object, value: unknown) {
+        definitions.set(this, value);
+      },
+    });
+    try {
+      app.instance.rows = reversedCopies(app.instance.rows);
+      await app.settle();
+    } finally {
+      delete (Object.prototype as unknown as Record<string, unknown>).definition;
+    }
+    expect(app.container.querySelectorAll("i, u")).toHaveLength(n);
+    app.unmount();
+    return reads / n;
+  };
+
+  test("costs each element row the same whether 200 or 2,000 share the key", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const small = await nodeTypeReadsPerRow(200);
+    const large = await nodeTypeReadsPerRow(2000);
+    expect({ counted: small > 0, linear: large < small * 1.5 }).toEqual({ counted: true, linear: true });
+  });
+
+  test("costs each component row the same whether 200 or 2,000 share the key", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const small = await definitionReadsPerRow(200);
+    const large = await definitionReadsPerRow(2000);
+    expect({ counted: small > 0, linear: large < small * 1.5 }).toEqual({ counted: true, linear: true });
   });
 });

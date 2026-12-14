@@ -915,6 +915,24 @@ type Slots = number | SlotList;
 interface SlotList {
   slots: number[];
   head: number;
+  /**
+   * For a key children of more than one kind share: where the search for each kind goes on from, past the places
+   * taken and the nodes of other kinds — a node is of one kind for the whole pass. By `kindOf`: origin, then
+   * template or tag. Made on the first search by kind.
+   */
+  kinds?: Map<unknown, Map<unknown, number>>;
+}
+
+/** A text child's kind: it is similar to every text node. */
+const TEXT_KIND = Symbol("text");
+
+/**
+ * What decides, for one key, which nodes `vchild` is similar to — everything `areSimilarNodes` compares but the key:
+ * a text child matches text nodes; an element its origin, and its template when it has one, else its tag.
+ */
+function kindOf(vchild: ComponentChild): [unknown, unknown] {
+  if (typeof vchild === "string") return [TEXT_KIND, TEXT_KIND];
+  return [vchild[ORIGIN_SYM], blockOf(vchild)?.template ?? vchild.name];
 }
 
 /**
@@ -1013,11 +1031,18 @@ function firstSimilarSlot(
     const node = cloneChildren[at];
     return node !== DONE && areSimilarNodes(node, vchild) ? at : undefined;
   }
-  for (let k = liveHead(at, cloneChildren); k < at.slots.length; k++) {
+  const [origin, shape] = kindOf(vchild);
+  const kinds = (at.kinds ??= new Map());
+  let byShape = kinds.get(origin);
+  if (byShape === undefined) kinds.set(origin, (byShape = new Map()));
+  let k = Math.max(byShape.get(shape) ?? 0, liveHead(at, cloneChildren));
+  for (; k < at.slots.length; k++) {
     if (!freeAt(at, k, cloneChildren)) continue;
-    if (areSimilarNodes(cloneChildren[at.slots[k]] as EnhancedChildNode, vchild)) return at.slots[k];
+    if (areSimilarNodes(cloneChildren[at.slots[k]] as EnhancedChildNode, vchild)) break;
   }
-  return undefined;
+  // Every place before `k` is taken or of another kind, for every later child of this kind too.
+  byShape.set(shape, k);
+  return k < at.slots.length ? at.slots[k] : undefined;
 }
 
 /**
@@ -1499,9 +1524,14 @@ export function reconcileEntries(
     if (!previousRegions.has(entry.owner)) previousRegions.set(entry.owner, entry);
     else {
       waitingRegions ??= new Map();
-      const waiting = waitingRegions.get(entry.owner);
-      if (waiting === undefined) waitingRegions.set(entry.owner, { list: [entry], head: 0 });
-      else waiting.list.push(entry);
+      let waiting = waitingRegions.get(entry.owner);
+      if (waiting === undefined) {
+        waiting = { list: [], head: 0, written: new Map() };
+        waitingRegions.set(entry.owner, waiting);
+      }
+      const from = (entry as WrittenFrom)[WRITTEN_FROM];
+      if (from !== undefined) waiting.written.set(from, waiting.list.length);
+      waiting.list.push(entry);
     }
   }
 
@@ -1806,6 +1836,10 @@ type Region = ListRegion | ComponentRegion;
 interface Waiting {
   list: (Region | undefined)[];
   head: number;
+  /** The position of each region a vnode was written into: a clean row finds its own in one step. */
+  written: Map<unknown, number>;
+  /** Where the search for each component goes on from, past the regions taken and those of other components. */
+  byDefinition?: Map<unknown, number>;
 }
 
 /** Takes the waiting region at `k`. */
@@ -1855,17 +1889,30 @@ function takeRegion(
     return found;
   }
   if (vnode !== undefined && (found as WrittenFrom)[WRITTEN_FROM] !== vnode) {
-    const k = findWaiting(waiting, (region) => (region as WrittenFrom)[WRITTEN_FROM] === vnode);
-    if (k !== -1) return takeWaiting(waiting, k);
+    const k = waiting.written.get(vnode);
+    if (k !== undefined && waiting.list[k] !== undefined) return takeWaiting(waiting, k);
   }
   if (definition !== undefined && !holds(found, definition)) {
-    const k = findWaiting(waiting, (region) => holds(region, definition));
+    const k = findOfDefinition(waiting, definition);
     if (k !== -1) return takeWaiting(waiting, k);
   }
   const k = findWaiting(waiting, isAny);
   if (k !== -1) regions.set(owner, takeWaiting(waiting, k));
   else regions.delete(owner);
   return found;
+}
+
+/**
+ * The position of the first waiting region holding `definition`, or `-1`. The search for a component goes on from
+ * where the last one for it stopped: a region before that is taken or holds another component, for the whole pass.
+ */
+function findOfDefinition(waiting: Waiting, definition: unknown): number {
+  const heads = (waiting.byDefinition ??= new Map());
+  const list = waiting.list;
+  let k = Math.max(heads.get(definition) ?? 0, waiting.head);
+  while (k < list.length && !(list[k] !== undefined && holds(list[k] as Region, definition))) k++;
+  heads.set(definition, k);
+  return k < list.length ? k : -1;
 }
 
 /** Any waiting region: the next in order. */

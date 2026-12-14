@@ -21,6 +21,7 @@ describe("a row built from data with no key", () => {
       "li/list",
       "li/list",
       "li/list",
+      "li/list",
     ]);
   });
 
@@ -31,7 +32,13 @@ describe("a row built from data with no key", () => {
    */
   test("a row built by a method or a field handed over as `this.name` is asked too", () => {
     const found = run().findings["row-without-a-key"];
-    expect(found.slice(-5).map((issue) => issue.line)).toEqual([135, 142, 151, 161, 170]);
+    expect(found.slice(-6).map((issue) => issue.line)).toEqual([135, 142, 151, 161, 170, 178]);
+  });
+
+  /** `this.#renderRow` — a private method, handed over as a public one is. It throws in every build all the same. */
+  test("a row built by a private method handed over as `this.#name` is asked too", () => {
+    const found = run().findings["row-without-a-key"];
+    expect(found.map((issue) => issue.line)).toContain(178);
   });
 
   /**
@@ -44,7 +51,7 @@ describe("a row built from data with no key", () => {
     const lines = found.map((issue) => issue.line);
     expect(lines).toEqual(expect.arrayContaining([135, 161, 170]));
     // The keyed `return` after each branch is not.
-    expect(lines.filter((line) => line > 161)).toEqual([170]);
+    expect(lines.filter((line) => line > 161 && line < 175)).toEqual([170]);
   });
 
   /**
@@ -75,9 +82,9 @@ describe("a row built from data with no key", () => {
 
   test("an element that is not built from data is left alone", () => {
     const found = run().findings["row-without-a-key"];
-    // The fixture writes a lone `<li>` twice, once from a method nothing hands to a list; eleven reports means
+    // The fixture writes a lone `<li>` twice, once from a method nothing hands to a list; twelve reports means
     // neither was one of them.
-    expect(found).toHaveLength(11);
+    expect(found).toHaveLength(12);
   });
 });
 

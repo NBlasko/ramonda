@@ -173,6 +173,11 @@ class MethodRows extends Component {
     }
   }
 
+  // REPORTED — a private method, handed over as `this.#renderPrivate`.
+  #renderPrivate(row: Line) {
+    return <li>{row.label}</li>;
+  }
+
   render() {
     return (
       <ul>
@@ -182,6 +187,7 @@ class MethodRows extends Component {
         {list(rows, this.renderBranch)}
         {list(rows, this.renderCase)}
         {list(rows, renderDeclared)}
+        {list(rows, this.#renderPrivate)}
         {this.lone()}
       </ul>
     );
