@@ -766,3 +766,51 @@ describe("rows of two kinds that share one key, reversed as new objects", () => 
     expect({ counted: small > 0, linear: large < small * 1.5 }).toEqual({ counted: true, linear: true });
   });
 });
+
+/**
+ * A new component row under a key rows of another component share takes none of their regions: it is built, and
+ * each of theirs stays with a row of its own component — none is destroyed while its component is still shown.
+ */
+describe("a row of another component under a key two rows share", () => {
+  test("is built, and both rows of the other component keep their instance", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const gone: number[] = [];
+    let made = 0;
+    class Kept extends Component {
+      // A field set as the instance is made: which instance shows which row.
+      readonly made = made++;
+      @destroyed
+      leave() {
+        gone.push(this.made);
+      }
+      render() {
+        return <i>{`kept ${this.made}`}</i>;
+      }
+    }
+    class Other extends Component {
+      render() {
+        return <u>other</u>;
+      }
+    }
+    type Row = { id: number; other: boolean };
+    class Rows extends Component {
+      @state rows: Row[] = [
+        { id: 1, other: false },
+        { id: 2, other: false },
+      ];
+      row(row: Row) {
+        return row.other ? <Other key="x" /> : <Kept key="x" />;
+      }
+      render() {
+        return <div>{list(this.rows, this.row)}</div>;
+      }
+    }
+    const app = await getDOM<Rows>(<Rows />);
+    const [first, second] = app.instance.rows;
+    app.instance.rows = [{ id: 3, other: true }, first, second];
+    await app.settle();
+    expect({ shown: app.container.textContent, gone }).toEqual({ shown: "otherkept 0kept 1", gone: [] });
+    app.unmount();
+  });
+});

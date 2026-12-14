@@ -1895,6 +1895,9 @@ function takeRegion(
   if (definition !== undefined && !holds(found, definition)) {
     const k = findOfDefinition(waiting, definition);
     if (k !== -1) return takeWaiting(waiting, k);
+    // None of the owner's regions holds this component: it is built, and theirs stay for the children of their own
+    // components — as a node of a key two share goes only to a child of its kind.
+    return undefined;
   }
   const k = findWaiting(waiting, isAny);
   if (k !== -1) regions.set(owner, takeWaiting(waiting, k));
