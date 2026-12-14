@@ -475,6 +475,38 @@ describe("codegen", () => {
       expect(runIn(root, "--check").status).toBe(0);
     });
 
+    /**
+     * A package that moved to `needs: {}` declares nothing, and its old pair is still committed. The
+     * run said "declares no tokens, so nothing was written" and exited 0 before looking (review round 2).
+     */
+    test("a package's leftover pair is stale even when it needs nothing yet", () => {
+      const root = bare(declaring);
+      runIn(root);
+      writeFileSync(join(root, "ramonda.css.ts"), "export default { needs: {} };\n");
+
+      const { output, status } = runIn(root, "--check");
+
+      expect(status).toBe(1);
+      // Said as a removal, so the reader does not look for a content difference (review round 5).
+      expect(output).toMatch(/tokens\.css — would be removed/);
+      expect(existsSync(join(root, "css-system", "tokens.css"))).toBe(true);
+    });
+
+    /** A plain run removes the leftover, and says it REMOVED it — not as if it had written it. */
+    test("a plain run says it removed a package's leftover", () => {
+      const root = bare(declaring);
+      runIn(root);
+      writeFileSync(join(root, "ramonda.css.ts"), "export default { needs: {} };\n");
+
+      const { output, status } = runIn(root);
+
+      expect(status).toBe(0);
+      expect(output).toMatch(/removed css-system[/\\]tokens\.css/);
+      // A package's count is of needs, not tokens (review round 6).
+      expect(output).toContain("0 needs from");
+      expect(existsSync(join(root, "css-system", "tokens.css"))).toBe(false);
+    });
+
     test("an output edited by hand is stale, and is NOT repaired", () => {
       const root = bare(declaring);
       runIn(root);

@@ -481,8 +481,12 @@ function runCodegen(only: boolean): never {
     process.exit(0);
   }
 
-  if (result.declared === 0) {
-    console.log(`${TAG} ${where(result.config)} declares no tokens, so nothing was written.`);
+  // A package's leftover files are a change even when it declares nothing yet: `--check` must fail on
+  // them, and a plain run must not say nothing was written after removing them.
+  if (result.declared === 0 && !result.files.some((one) => one.changed)) {
+    console.log(
+      `${TAG} ${where(result.config)} ${result.needs === true ? "needs no tokens yet" : "declares no tokens"}, so nothing was written.`,
+    );
     process.exit(0);
   }
 
@@ -508,16 +512,19 @@ function runCodegen(only: boolean): never {
 
     console.error(
       `\n${TAG} ${changed.length} generated file(s) no longer match ${where(result.config)}:\n\n` +
-        `${changed.map((one) => `  - ${where(one.path)}`).join("\n")}\n\n` +
+        `${changed.map((one) => `  - ${where(one.path)}${one.removed === true ? " — would be removed" : ""}`).join("\n")}\n\n` +
         "        Run `ramonda-css codegen` here and commit the result. Nothing was written.\n",
     );
     process.exit(1);
   }
 
-  const said = changed.length === 0 ? "already up to date" : changed.map((one) => where(one.path)).join(", ");
+  const said =
+    changed.length === 0
+      ? "already up to date"
+      : changed.map((one) => (one.removed === true ? `removed ${where(one.path)}` : where(one.path))).join(", ");
 
   console.log(
-    `${TAG} ${result.declared} token${result.declared === 1 ? "" : "s"} from ${where(result.config)} — ${said}`,
+    `${TAG} ${result.declared} ${result.needs === true ? "need" : "token"}${result.declared === 1 ? "" : "s"} from ${where(result.config)} — ${said}`,
   );
   process.exit(0);
 }

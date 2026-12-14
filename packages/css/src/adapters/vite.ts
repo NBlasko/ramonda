@@ -264,7 +264,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   function checkStylesheet(file: string, code: string): void {
     const config = configFor(file);
     if (config === undefined || config.rules?.["token-set-against-its-declaration"] === "off") return;
-    if (variablesSheetFor(file) === resolve(file)) return;
+    if (variablesSheetFor(file, configFor, root) === resolve(file)) return;
     const [first] = settingsAgainst(code, config);
     if (first === undefined) return;
     const { line, column } = positionOf(code, first.at);
@@ -619,7 +619,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
          * have. Both bundlers dedupe an import by path, so the declarations arrive once however many
          * modules ask for them.
          */
-        const declared = variablesSheetFor(file);
+        const declared = variablesSheetFor(file, configFor, root);
         const code2 =
           own === ""
             ? result.code

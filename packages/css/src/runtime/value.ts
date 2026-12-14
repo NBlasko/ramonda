@@ -1,4 +1,4 @@
-import type { CssVar, Fixed, Kind, Token, ValueByKind } from "./token";
+import type { CssVar, Fixed, Kind, SetByTheApp, Token, ValueByKind } from "./token";
 
 /**
  * SETTING a declared variable or a registered property on an element.
@@ -75,10 +75,16 @@ interface this_variable_was_declared_with_one_value_give_it_a_range_to_set_it_at
   readonly declare: 'kind(…, { gutter: { value: "16px", range: "any" } })';
 }
 
-/** Which sentence this refusal gets: the variable never changes, or the value is outside its range. */
-type Refused<R> = [R] extends [Fixed<unknown>]
-  ? this_variable_was_declared_with_one_value_give_it_a_range_to_set_it_at_run_time
-  : this_variable_may_only_be<R>;
+interface this_token_is_set_by_the_app_a_package_reads_it_and_never_sets_it {
+  readonly needs: "the app's ramonda.css.ts declares this token; a package that set it would override the app";
+}
+
+/** Which sentence this refusal gets: the app's token, one that never changes, or outside its range. */
+type Refused<R> = [R] extends [SetByTheApp<unknown>]
+  ? this_token_is_set_by_the_app_a_package_reads_it_and_never_sets_it
+  : [R] extends [Fixed<unknown>]
+    ? this_variable_was_declared_with_one_value_give_it_a_range_to_set_it_at_run_time
+    : this_variable_may_only_be<R>;
 
 /** `var(--name)` — what codegen writes for a variable, and the only shape this has to read. */
 const NAMED = /^var\((--[^),\s]+)\)$/;

@@ -11,7 +11,7 @@
  * Not a test's problem — that is every project's config, in every bundler. This entry is built in
  * both formats, holds nothing but the authoring helpers, and leaves the runtime entry as it was.
  */
-export { kind, type Declared, type Kind, type ValueByKind, type TokenDeclaration } from "./declared";
+export { kind, type Declared, type Kind, type Needed, type ValueByKind, type TokenDeclaration } from "./declared";
 export type { Config } from "./config";
 
 import type { Config } from "./config";
@@ -27,3 +27,5 @@ import type { Config } from "./config";
 export function defineConfig(config: Config): Config {
   return config;
 }
+// `tokens` with `needs` is refused when the config loads, not here: a union at this door (round 8)
+// refused every config built on a shared `const base: Config`, which type-checked before (round 10).

@@ -33,8 +33,13 @@ export interface Named {
   /** The custom property, `--color-primary-main`. */
   readonly name: `--${string}`;
   readonly kind: Kind;
-  /** The initial — what `:root` sets and what `@property` registers. */
-  readonly value: string | number;
+  /**
+   * The initial — what `:root` sets and what `@property` registers. Absent on a package's NEED: the
+   * app that uses the package sets it, and a package's codegen writes no stylesheet.
+   */
+  readonly value?: string | number;
+  /** A package's need: the app sets it, and the package reads it and never sets it. */
+  readonly needed?: true;
   /**
    * Every value it may take, or `"any"`, or nothing when it never changes.
    *
@@ -56,7 +61,15 @@ export type Declarations = { readonly [name: string]: unknown };
  * block's `$color.primary.main`, and the `$color` code imports. It is not part of the custom
  * property — `--color-primary-main` — the way CSS declares `--x` and reads it as `var(--x)`.
  */
-export type Groups = { readonly [group: `$${string}`]: TokenGroup };
+export type Groups<Leaf extends TokenDeclaration = TokenDeclaration> = {
+  readonly [group: `$${string}`]: TokenGroup<Leaf>;
+};
+
+/** An app's token: it has a value, and is never a need. */
+export type AppToken = TokenDeclaration & { readonly needed?: never };
+
+/** A package's need: a name and a kind, set by the app. See `kind` with a list. */
+export type NeededToken = TokenDeclaration & { readonly needed: true };
 
 /**
  * What a group's value must be: what `kind( … )` makes — a token, or a group of them.
@@ -65,7 +78,9 @@ export type Groups = { readonly [group: `$${string}`]: TokenGroup };
  * sheet, and the first `$color.accent` was told the project declares no tokens. The kind is what
  * makes a value a token, so without it there is no token to have.
  */
-export type TokenGroup = TokenDeclaration | { readonly [name: string]: TokenGroup };
+export type TokenGroup<Leaf extends TokenDeclaration = TokenDeclaration> =
+  | Leaf
+  | { readonly [name: string]: TokenGroup<Leaf> };
 
 /**
  * A `ConfigError`, because the fault is in the author's `ramonda.css.ts` and not in this package.
@@ -98,7 +113,8 @@ export function namesIn(declarations: Declarations): readonly Named[] {
           path: here.join("."),
           name: nameFor(here.join(".")),
           kind: one.kind,
-          value: one.value,
+          ...(one.value === undefined ? {} : { value: one.value }),
+          ...("needed" in one && one.needed === true ? { needed: true as const } : {}),
           ...(one.range === undefined ? {} : { range: one.range }),
         });
         continue;
@@ -175,17 +191,20 @@ export function verifyNames(named: readonly Named[], path?: string): void {
      * The second is the one that decides: the rest of a project's variables land outside the rule
      * that was meant to carry them, and the page renders without any of them.
      */
-    const value = String(one.value);
-    const broken = /[;{}]/.exec(value) ?? /[\r\n]/.exec(value);
-    if (broken !== null) {
-      const said = broken[0] === "\n" || broken[0] === "\r" ? "a line break" : `\`${broken[0]}\``;
-      refuse(
-        `\`${one.path}\` has a value holding ${said}, which cannot go in a stylesheet.\n\n` +
-          `        A token is written as \`--name: value;\` inside \`:root\`, so a \`;\`, a brace ` +
-          `or a\n        line break ends the declaration or leaves the rule. The value was ` +
-          `\`${value.replace(/[\r\n]/g, "\u23ce").slice(0, 40)}\`.`,
-        path,
-      );
+    // A need has no value to check; its NAME still takes part in the collision check below.
+    if (one.value !== undefined) {
+      const value = String(one.value);
+      const broken = /[;{}]/.exec(value) ?? /[\r\n]/.exec(value);
+      if (broken !== null) {
+        const said = broken[0] === "\n" || broken[0] === "\r" ? "a line break" : `\`${broken[0]}\``;
+        refuse(
+          `\`${one.path}\` has a value holding ${said}, which cannot go in a stylesheet.\n\n` +
+            `        A token is written as \`--name: value;\` inside \`:root\`, so a \`;\`, a brace ` +
+            `or a\n        line break ends the declaration or leaves the rule. The value was ` +
+            `\`${value.replace(/[\r\n]/g, "\u23ce").slice(0, 40)}\`.`,
+          path,
+        );
+      }
     }
 
     const already = claimed.get(one.name);
@@ -296,6 +315,8 @@ function rangeOf(one: Named): string {
    * `range: ["16px"]` is NOT marked and must not be: a range that holds one value is a range, and
    * setting the variable to that value is a thing the project said it may do.
    */
+  // A need is read and never set: fixed, as any value of its kind — the app decides which.
+  if (one.needed === true) return `SetByTheApp<ValueByKind[${JSON.stringify(one.kind)}]>`;
   if (one.range === undefined) return `Fixed<${JSON.stringify(one.value)}>`;
   if (one.range === "any") return `ValueByKind[${JSON.stringify(one.kind)}]`;
   return one.range.map((each) => JSON.stringify(each)).join(" | ");
@@ -315,16 +336,18 @@ function rangeOf(one: Named): string {
 function docFor(one: Named, indent: string): string {
   const quoted = (value: string | number) => `\`${String(value).replaceAll("*/", "*\\/")}\``;
   const may =
-    one.range === undefined
-      ? "Fixed: declared without a `range`, so nothing may set it."
-      : one.range === "any"
-        ? `May be any \`${one.kind}\`.`
-        : `May be ${one.range.map(quoted).join(", ")}.`;
+    one.needed === true
+      ? "Read here, and never set: it is the app's."
+      : one.range === undefined
+        ? "Fixed: declared without a `range`, so nothing may set it."
+        : one.range === "any"
+          ? `May be any \`${one.kind}\`.`
+          : `May be ${one.range.map(quoted).join(", ")}.`;
   return (
     `${indent}/**\n` +
     `${indent} * \`$${one.path}\` — a \`${one.kind}\`, written to CSS as \`var(${one.name})\`.\n` +
     `${indent} *\n` +
-    `${indent} * Starts as ${quoted(one.value)}. ${may}\n` +
+    `${indent} * ${one.value === undefined ? "Set by the app that uses this package, which declares it." : `Starts as ${quoted(one.value)}.`} ${may}\n` +
     `${indent} */`
   );
 }
@@ -336,13 +359,21 @@ function key(segment: string): string {
 
 /** The emitted module's shape, nested the way the config was written. */
 function moduleTree(named: readonly Named[]): string {
-  const root: Record<string, unknown> = {};
+  // No prototype, so a group or token called `constructor` or `valueOf` is a key like any other: `??=`
+  // on an inherited one assigned nothing, and wrote the token onto `Object` itself (review round 2).
+  const root: Record<string, unknown> = Object.create(null);
+  /**
+   * A token is told from a group by being one of these, never by holding a `name` key: a group may
+   * hold a token CALLED `name` — `font.name` — and was written as a token, `var([object Object])`.
+   */
+  const tokens = new Set<unknown>(named);
+  const isToken = (next: unknown): next is Named => tokens.has(next);
 
   for (const one of named) {
     const segments = one.path.split(".");
     let here = root;
     for (const segment of segments.slice(0, -1)) {
-      here[segment] ??= {};
+      here[segment] ??= Object.create(null);
       here = here[segment] as Record<string, unknown>;
     }
     here[segments[segments.length - 1]] = one;
@@ -350,7 +381,7 @@ function moduleTree(named: readonly Named[]): string {
 
   const write = (node: Record<string, unknown>, indent: string): string => {
     const lines = Object.entries(node).map(([segment, next]) => {
-      if (next !== null && typeof next === "object" && "name" in (next as Named)) {
+      if (isToken(next)) {
         const one = next as Named;
         const token = `Token<${JSON.stringify(one.kind)}, ${rangeOf(one)}>`;
         return `${docFor(one, `${indent}  `)}\n${indent}  ${key(segment)}: ${JSON.stringify(`var(${one.name})`)} as ${token},`;
@@ -378,14 +409,12 @@ function moduleTree(named: readonly Named[]): string {
    */
   return Object.entries(root)
     .map(([group, next]) => {
-      const value =
-        next !== null && typeof next === "object" && "name" in (next as Named)
-          ? `${JSON.stringify(`var(${(next as Named).name})`)} as Token<${JSON.stringify((next as Named).kind)}, ${rangeOf(next as Named)}>`
-          : `Object.freeze({\n${write(next as Record<string, unknown>, "")}\n})`;
-      const doc =
-        next !== null && typeof next === "object" && "name" in (next as Named)
-          ? docFor(next as Named, "")
-          : `/** The \`${group}\` tokens, as a block writes them: \`$${group}.…\`. */`;
+      const value = isToken(next)
+        ? `${JSON.stringify(`var(${(next as Named).name})`)} as Token<${JSON.stringify((next as Named).kind)}, ${rangeOf(next as Named)}>`
+        : `Object.freeze({\n${write(next as Record<string, unknown>, "")}\n})`;
+      const doc = isToken(next)
+        ? docFor(next as Named, "")
+        : `/** The \`${group}\` tokens, as a block writes them: \`$${group}.…\`. */`;
       return `${doc}\nexport const $${group} = ${value};\n`;
     })
     .join("\n");
@@ -702,7 +731,7 @@ interface Mapped {
   readonly closed: readonly string[];
 }
 
-function propertyMap(rules: PropertyRules | undefined): Mapped {
+function propertyMap(rules: PropertyRules | undefined, isPackage = false): Mapped {
   const rows: string[] = [];
   const removed: string[] = [];
   const closed: string[] = [];
@@ -775,7 +804,10 @@ function propertyMap(rules: PropertyRules | undefined): Mapped {
      * values when its own range fits inside the list, which is what `Token<kind, permitted>` says.
      */
     const kinds = kindsFor(property);
-    const token = kinds === undefined ? "" : ` | Token<${kinds}, ${permitted.join(" | ")}>`;
+    // Not in a package, as with `units` below: a need's value is the app's, proved there (round 12).
+    // These are the only two slots that give a token a range — the family is closed.
+    const token =
+      kinds === undefined ? "" : isPackage ? ` | Token<${kinds}>` : ` | Token<${kinds}, ${permitted.join(" | ")}>`;
     if (kinds !== undefined) uses.add("Token");
 
     /**
@@ -886,7 +918,9 @@ function propertyMap(rules: PropertyRules | undefined): Mapped {
      * what the browser will use. That is the honest limit, and it is narrow: a token themed into a
      * different range is a different token.
      */
-    const ranged = ruleFor(rules, property).units === undefined ? "" : `, ${value}`;
+    // Not in a package: a need's value is the app's, which the package cannot narrow and the app
+    // proves (DESIGN.md, step 3) — with the range in the slot no need could go in at all (round 8).
+    const ranged = isPackage || ruleFor(rules, property).units === undefined ? "" : `, ${value}`;
 
     /**
      * What a tokens-only property still takes BESIDE its tokens, per primitive.
@@ -1052,7 +1086,12 @@ const PASSED_THROUGH = [
  */
 const IMPORTED = `import type { CssProperties as Base, ${PASSED_THROUGH.join(", ")} } from "@ramonda/css/properties";`;
 
-export function generate(declarations: Declarations, rules?: PropertyRules, path?: string): Generated {
+export function generate(
+  declarations: Declarations,
+  rules?: PropertyRules,
+  path?: string,
+  isPackage = false,
+): Generated {
   const named = namesIn(declarations);
   verifyNames(named, path);
 
@@ -1073,8 +1112,15 @@ export function generate(declarations: Declarations, rules?: PropertyRules, path
     .filter((one) => one !== "")
     .join("\n\n");
 
+  /**
+   * A package's needs write no stylesheet: the app that uses the package sets every one of them, and
+   * a `:root` here would fight the app's over import order (DESIGN.md, "A block in a package").
+   */
+  // Asked of the config, by the caller — the one answer `writeGenerated` and the checker use too.
   const css =
-    named.length === 0 ? "" : `${HEADER}\n\n:root {\n${root}\n}\n${registrations === "" ? "" : `\n${registrations}\n`}`;
+    named.length === 0 || isPackage
+      ? ""
+      : `${HEADER}\n\n:root {\n${root}\n}\n${registrations === "" ? "" : `\n${registrations}\n`}`;
 
   /**
    * A TYPE-ONLY import, and that is the whole runtime cost of `$`: none.
@@ -1084,11 +1130,13 @@ export function generate(declarations: Declarations, rules?: PropertyRules, path
    * strings. The kind and the fallback ride in the type, where the checking happens, and a reader
    * opening this file still sees both.
    */
-  const { rows, narrowed, removed, uses } = propertyMap(rules);
+  const { rows, narrowed, removed, uses } = propertyMap(rules, isPackage);
   /** `ValueByKind` is named only by a token whose range is `"any"` — see `rangeOf`. */
-  const open = named.some((one) => one.range === "any");
+  const open = named.some((one) => one.range === "any" || one.needed === true);
   /** And `Fixed` only by one declared BARE, which is the mark that it never changes. */
-  const bare = named.some((one) => one.range === undefined);
+  const bare = named.some((one) => one.range === undefined && one.needed !== true);
+  /** And `SetByTheApp` only by a package's need. */
+  const needed = named.some((one) => one.needed === true);
   const fromPackage = [
     "CssColor",
     "CssDimension",
@@ -1097,10 +1145,17 @@ export function generate(declarations: Declarations, rules?: PropertyRules, path
     "CssResolutionUnit",
     "CssTimeUnit",
     "Fixed",
+    "SetByTheApp",
     "Token",
     "ValueByKind",
   ]
-    .filter((one) => uses.has(one) || (one === "ValueByKind" && open) || (one === "Fixed" && bare))
+    .filter(
+      (one) =>
+        uses.has(one) ||
+        (one === "ValueByKind" && open) ||
+        (one === "Fixed" && bare) ||
+        (one === "SetByTheApp" && needed),
+    )
     .join(", ");
 
   const module =

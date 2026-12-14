@@ -359,6 +359,7 @@ only the compiled values; the compiler, the config and the tools are separate en
 | `Kind` | The kinds a variable may be declared as — `color`, `length`, `angle`, and the rest. |
 | `ValueByKind` | The TypeScript type each `Kind` takes, which is how `toStyle` refuses a length for a colour. |
 | `Fixed` | A token declared without a `range`: it never changes, and `toStyle` refuses to set it. |
+| `SetByTheApp` | A token a package lists in `needs`: the app that uses the package sets it, so the package reads it and `toStyle` refuses to set it. |
 | `Setting` | One `[token, value]` pair `toStyle` takes. |
 | `StyleValue` | What a block compiles to, and what `className` accepts. Never written by hand. |
 | `CssDimension` | A number with a unit, such as `CssDimension<"px">`. |

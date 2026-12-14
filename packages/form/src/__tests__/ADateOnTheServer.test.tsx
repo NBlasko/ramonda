@@ -57,7 +57,12 @@ let zone: string | undefined;
 beforeEach(() => {
   codes = [];
   zone = process.env.TZ;
-  globalThis.__RAMONDA_DIAGNOSTICS__ = (record: { code: string }) => codes.push(record.code);
+  // Every package writes to this one global sink, and `@ramonda/devtools` probes a replaced sink with a
+  // `selftest` record (`diagnosticsReachUs`) — which landed here once in a full run. Anything core or
+  // this package says still counts; only the probe is not a diagnostic.
+  globalThis.__RAMONDA_DIAGNOSTICS__ = (record: { code: string; scope?: string }) => {
+    if (record.scope !== "ramonda/devtools") codes.push(record.code);
+  };
 });
 afterEach(() => {
   globalThis.__RAMONDA_DIAGNOSTICS__ = undefined;

@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import type ts from "typescript";
 import { generate, namesIn, verifyNames } from "./codegen";
-import { ConfigError, findConfig, readConfig } from "./config";
+import { type Config, ConfigError, declaredGroups, findConfig, readConfig } from "./config";
 
 /**
  * Codegen, actually run — the step that turns everything else about `$` into something a project
@@ -43,7 +43,9 @@ const OUT_DIR = "css-system";
  *
  * `propertiesFor` and `variablesSheetFor` are asked per file and must not pay for a transpile to
  * learn one string — they run inside an editor, on every keystroke's worth of work. The key is a
- * plain literal in a config people write by hand, so reading it is reading it.
+ * plain literal in a config people write by hand, so reading it is reading it. (`variablesSheetFor`
+ * also asks whether a config is a package; that goes through the caller's reader, which transpiles
+ * only when the config's text changed.)
  *
  * A config that computes it falls back to the default here while `writeGenerated`, which has the
  * real config, writes somewhere else — so the two readings are compared and the disagreement is
@@ -91,6 +93,8 @@ export interface Written {
   readonly path: string;
   /** `false` when the content was already exactly this. See {@link writeGenerated}. */
   readonly changed: boolean;
+  /** A file an earlier run wrote that this one removes — see {@link writeGenerated}. */
+  readonly removed?: true;
 }
 
 export interface CodegenResult {
@@ -98,6 +102,8 @@ export interface CodegenResult {
   readonly config: string | undefined;
   /** How many variables it declares. Zero is a config with other settings and no variables. */
   readonly declared: number;
+  /** Set when they are a package's needs, so a summary does not call them tokens. */
+  readonly needs?: true;
   readonly files: readonly Written[];
 }
 
@@ -128,7 +134,8 @@ function put(path: string, text: string, write: boolean): Written {
    * LOOSELY, on the package's name rather than the whole sentence, so a file written by an older
    * version is still ours and is still replaced.
    */
-  if (already !== undefined && !already.includes("@ramonda/css")) {
+  // An empty file is replaced only where codegen owns the folder — see `emptyIsOurs`.
+  if (already !== undefined && !(already === "" && emptyIsOurs(path)) && !already.includes("@ramonda/css")) {
     throw new ConfigError(
       `${path} was not written by this package, and codegen would overwrite it.\n\n` +
         `        That name belongs to \`ramonda-css codegen\`, which writes it from ` +
@@ -146,8 +153,10 @@ function put(path: string, text: string, write: boolean): Written {
  * `from` is a directory or a file inside the project — the same thing {@link findConfig} takes, so a
  * plugin can hand it the file it is compiling and get that file's own config in a monorepo.
  *
- * Writes nothing at all when there is no config, or when the config declares no variables: two empty
- * files would be noise a reader has to dismiss, and the result says which case it was.
+ * Writes nothing when there is no config, and no stylesheet when there is nothing to set — a package's
+ * needs, or a config with no tokens — nor a module when there is nothing to type. A file an earlier run
+ * wrote and this one would not is REMOVED, and listed with `removed`: `tokens.css`, `index.ts`, and
+ * `variables.css` from before tokens were called tokens.
  */
 export function writeGenerated(
   from: string,
@@ -159,48 +168,96 @@ export function writeGenerated(
   if (path === undefined) return { config: undefined, declared: 0, files: [] };
 
   const config = readConfig(path, typescript);
-  const declarations = config.tokens ?? {};
+  const declarations = declaredGroups(config) ?? {};
   const rules = config.properties;
-  if (config.tokens === undefined && rules === undefined) {
-    return { config: path, declared: 0, files: [] };
-  }
+  const folder = config.outDir ?? OUT_DIR;
+  const out = join(dirname(path), folder);
+
+  const needs = config.needs !== undefined;
 
   /**
-   * Checked before anything is written, so a collision cannot leave half a pair of files behind.
+   * Checked before anything is written or removed, so a collision cannot leave half a pair behind.
    *
    * `generate` verifies too — this is the same call, made early rather than a second rule. See
    * `verifyNames` for why the walk and the verdict are separate to begin with.
    */
   const named = namesIn(declarations);
   verifyNames(named, path);
-  if (named.length === 0 && rules === undefined) {
-    return { config: path, declared: 0, files: [] };
-  }
 
-  const { css, module } = generate(declarations, rules, path);
-  const folder = config.outDir ?? OUT_DIR;
-  agreeOnTheFolder(path, folder);
-  const out = join(dirname(path), folder);
-  if (write) mkdirSync(out, { recursive: true });
-  if (write) removeTheOldSheet(out);
+  /** A package's needs are types only — see `generate` — and a config with nothing in it writes neither. */
+  // The condition `generate` uses: `properties: {}` constrains nothing, and wrote an empty module (round 6).
+  const writesModule = named.length > 0 || Object.keys(rules ?? {}).length > 0;
+  // A sheet only when it has something to set: an empty one was imported beside every block, and — with
+  // no header to say whose it was — never cleaned up (review round 5).
+  const writesSheet = named.length > 0 && !needs;
 
-  return {
-    config: path,
-    declared: named.length,
-    files: [put(join(out, "tokens.css"), css, write), put(join(out, "index.ts"), module, write)],
+  /**
+   * A file an earlier run wrote and this one does not is stale, and goes.
+   *
+   * Left behind, each is still read: `tokens.css` is imported beside every block, so a package that
+   * moved to `needs` — or a config that dropped its `tokens` — kept setting the old `:root`; a module
+   * left with no names in the config typed what the checker calls unknown; and `variables.css` is the
+   * sheet's name from before tokens were called tokens. Each is reported as a change, so `--check`
+   * does not call a committed stale file agreed, and the CLI says it was removed. Removed LAST, once
+   * everything that can still throw has run, so a run that fails removes nothing.
+   */
+  const leftover = [
+    join(out, "variables.css"),
+    ...(writesSheet ? [] : [join(out, "tokens.css")]),
+    ...(writesModule ? [] : [join(out, "index.ts")]),
+  ].filter(wroteIt);
+  if (leftover.length > 0) agreeOnTheFolder(path, folder);
+  const stale: Written[] = leftover.map((file) => ({ path: file, changed: true, removed: true }));
+  const removeStale = () => {
+    // `force`: another run — a dev server beside a CLI codegen — may have removed it first (round 17).
+    if (write) for (const one of stale) rmSync(one.path, { force: true });
+    return stale;
   };
+
+  const said = needs ? ({ needs: true } as const) : {};
+  if (!writesModule) return { config: path, declared: 0, files: removeStale(), ...said };
+
+  const { css, module } = generate(declarations, rules, path, needs);
+  agreeOnTheFolder(path, folder);
+  if (write) mkdirSync(out, { recursive: true });
+  const written = [
+    ...(writesSheet ? [put(join(out, "tokens.css"), css, write)] : []),
+    put(join(out, "index.ts"), module, write),
+  ];
+  return { config: path, declared: named.length, files: [...removeStale(), ...written], ...said };
 }
 
 /**
- * The sheet's name before tokens were called tokens, removed once — and only when this package
- * wrote it, which its first line says. Left behind, it would keep setting every token from a file
- * nothing regenerates, and a project importing it by hand would read stale values in silence.
+ * Whether this package wrote a file, which its FIRST line says — the only kind it removes.
+ *
+ * Stricter than the test `put` makes before overwriting, and on purpose: `put` replaces a file with
+ * what codegen owns at that name, so a file that merely mentions `@ramonda/css` is still asked about
+ * by name; removing one that only mentioned the package deleted a hand-written `src/index.ts` that
+ * re-exported from it, under `outDir: "src"` (review round 4).
  */
-function removeTheOldSheet(out: string): void {
-  const old = join(out, "variables.css");
-  if (!existsSync(old)) return;
-  if (!readFileSync(old, "utf8").startsWith("/* Generated by @ramonda/css")) return;
-  rmSync(old);
+function wroteIt(file: string): boolean {
+  // Read once, without asking first: a file gone between the two calls threw ENOENT (round 17).
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return false;
+  }
+  return text.startsWith("/* Generated by @ramonda/css") || (text === "" && emptyIsOurs(file));
+}
+
+/**
+ * Whether an EMPTY file at a generated name is codegen's — the one question behind six review findings
+ * (rounds 8, 9, 13, 14, 15, 19), each fixed where it surfaced until the answer was asked once, here.
+ *
+ * Older versions wrote an empty `tokens.css` and an empty `index.ts` for a config with nothing in it,
+ * with no header to say whose. In a folder named `css-system` — the default, or `src/css-system` — the
+ * folder is codegen's, so an empty file there is too: it is replaced and removed like any it wrote. In
+ * any other folder — `outDir: "src"` — an empty `index.ts` is a package's placeholder entry, so there
+ * the header is the only proof. Wherever it stays, an empty file is never IMPORTED: see `hasContent`.
+ */
+function emptyIsOurs(file: string): boolean {
+  return basename(dirname(file)) === OUT_DIR;
 }
 
 /** Where a file's own generated module is, once found, so the walk happens per directory. */
@@ -221,12 +278,16 @@ export function propertiesFor(file: string): string | undefined {
   const directory = dirname(file);
   if (!beside.has(directory)) {
     const config = findConfig(directory);
-    const module = config === undefined ? undefined : join(dirname(config), outDirFor(config), "index.ts");
-    beside.set(directory, module !== undefined && existsSync(module) ? module : undefined);
+    beside.set(directory, config === undefined ? undefined : join(dirname(config), outDirFor(config), "index.ts"));
   }
 
+  // Where it would be is cached; whether it is there is asked each time. Codegen REMOVES a module
+  // with nothing left to type, and an editor that cached "it exists" imported it until a restart
+  // (review round 11). One stat per file is what the walk it saves would have cost anyway.
+  // Empty is nothing to import, as for the sheet: an older version wrote one for `properties: {}`, and
+  // it is never removed, since an empty file may be somebody's — see `wroteIt` (rounds 13 and 14).
   const module = beside.get(directory);
-  if (module === undefined) return undefined;
+  if (module === undefined || !hasContent(module)) return undefined;
 
   /** Without the extension, and always explicitly relative — a bare `x` would be a package. */
   const path = relative(directory, module).replace(/\.ts$/, "");
@@ -239,15 +300,77 @@ export function forgetGenerated(): void {
 }
 
 /**
- * The stylesheet codegen wrote for a file's project, or nothing when there is none.
+ * The stylesheet a file's blocks read their tokens from, or nothing when there is none.
  *
  * The same walk `propertiesFor` does, and for the same reason: a monorepo has a config per package
  * and a file belongs to the nearest one.
+ *
+ * A PACKAGE's blocks read the APP's tokens, so theirs is the sheet of the app being built — `app`, the
+ * directory the bundler runs in. Its own is never imported: a package that moved to `needs` without
+ * running codegen there still had its old `tokens.css`, the `:root` fight `needs` exists to end
+ * (review round 5); and with no sheet at all, an app whose every block lives in a package loaded no
+ * tokens anywhere and rendered unthemed (round 6).
+ *
+ * `configOf` is the caller's own reader, so the bundler and the checker give one answer per file.
  */
-export function variablesSheetFor(file: string): string | undefined {
+export function variablesSheetFor(file: string, configOf: (file: string) => Config, app: string): string | undefined {
   const config = findConfig(dirname(file));
   if (config === undefined) return undefined;
+  if (configOf(file).needs === undefined) return sheetBeside(config);
 
+  // Absolute: Vite's `root` may be relative, and a relative sheet is emitted as a bare specifier (round 7).
+  const own = findConfig(resolve(app));
+  if (own === undefined || configOf(own).needs !== undefined) {
+    warnOnce(
+      app,
+      `${resolve(app)} has no app's \`ramonda.css.ts\`, so no tokens are imported beside them. ` +
+        "Run the build from the app's folder — `absWorkingDir` for esbuild, `root` for Vite.",
+    );
+    return undefined;
+  }
+  const sheet = sheetBeside(own);
+  // Found, and nothing to import: an app with only `properties`, or codegen not run there yet (round 18).
+  if (sheet === undefined) {
+    warnOnce(
+      app,
+      `the app's \`${own}\` has no generated \`tokens.css\` to import beside them, so every ` +
+        "need reads a variable nothing sets. Declare the tokens there, and run `ramonda-css codegen`.",
+    );
+  }
+  return sheet;
+}
+
+/**
+ * Said once per folder: a package's blocks read the app's tokens, and a build that finds no app —
+ * esbuild run from the monorepo root — loaded none and rendered unthemed in silence (review rounds 7
+ * and 9). A warning, not a failure: a package built on its own has no app either, and step 4 of
+ * DESIGN.md "A block in a package" is what gives that build its own mode.
+ */
+const warned = new Set<string>();
+function warnOnce(app: string, why: string): void {
+  const where = resolve(app);
+  if (warned.has(where)) return;
+  warned.add(where);
+  console.warn(`[ramonda-css] A package's blocks read the app's tokens, and ${why}`);
+}
+
+function sheetBeside(config: string): string | undefined {
   const sheet = join(dirname(config), outDirFor(config), "tokens.css");
-  return existsSync(sheet) ? sheet : undefined;
+  // Empty is nothing to import: an older version wrote one for a config with no tokens, with no
+  // header to say whose it was, so it is never removed either (review round 8).
+  return hasContent(sheet) ? sheet : undefined;
+}
+
+/**
+ * Whether a file is there and not empty, in ONE call: an `existsSync` then a `statSync` threw when
+ * codegen removed the file between the two, out of the editor's `getScriptSnapshot` (review round 16).
+ */
+function hasContent(file: string): boolean {
+  // Any error is "not there", as `existsSync` had it: `throwIfNoEntry` spares only ENOENT, and an
+  // unreadable folder threw EACCES out of the editor (review round 18).
+  try {
+    return (statSync(file, { throwIfNoEntry: false })?.size ?? 0) > 0;
+  } catch {
+    return false;
+  }
 }
