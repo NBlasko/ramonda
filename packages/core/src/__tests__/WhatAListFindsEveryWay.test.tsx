@@ -702,19 +702,22 @@ describe("a pass that throws part-way", () => {
 });
 
 /**
- * What the position rule is for: in a new array where one row changed, a row that did not move goes into
- * this pass's maps as it is, and last pass's maps are not read to find it. Counted as map reads, writes and
- * deletes made while the engine builds, per row, as the difference between a list of 1,000 rows and one of
- * 10: three for a row that stayed where it was, against seven for a row looked up — every row of a reversed
- * list.
+ * What the position rule and the list's own maps are for: in a new array where one row changed, a row that did
+ * not move is taken by its position, and the maps — which outlive the pass — already hold it, so it costs them
+ * nothing. Counted as map reads, writes and deletes made while the engine builds, per row, as the difference
+ * between a list of 1,000 rows and one of 10: none for a row that stayed where it was, against six for a row
+ * looked up — every row of a reversed list.
  */
 describe("the rows that did not move", () => {
   test("cost the maps less than a row looked up", () => {
     const mapWork = (count: number, edit: (items: Item[]) => Item[]) => {
-      const items = Array.from({ length: count }, (_, i) => make(i, `r${i}`));
+      const first = Array.from({ length: count }, (_, i) => make(i, `r${i}`));
       const engine = new ListEngine<Item>();
       const host = { reBuild() {}, name: "Table" };
       const builder = (item: Item) => <li key={item.id}>{item.title}</li>;
+      engine.build({ each: first, builder }, host, undefined);
+      // One pass that finds its rows in the list's maps before the one counted.
+      const items = [...first];
       engine.build({ each: items, builder }, host, undefined);
       const edited = edit(items);
       const { get, set, has, delete: remove } = Map.prototype;
@@ -751,7 +754,14 @@ describe("the rows that did not move", () => {
       return edited;
     };
     const reversed = (items: Item[]) => [...items].reverse();
+    // Every item a new object: no row is found in the list's maps, and the pass's own maps, which hold every row,
+    // become the list's — four, two lookups that find nothing and the row written once, not written and copied.
+    const replaced = (items: Item[]) => items.map((item) => ({ ...item }));
     const perRow = (edit: (items: Item[]) => Item[]) => (mapWork(1000, edit) - mapWork(10, edit)) / 990;
-    expect({ stayed: perRow(oneEdited), looked: perRow(reversed) }).toEqual({ stayed: 3, looked: 7 });
+    expect({ stayed: perRow(oneEdited), looked: perRow(reversed), replaced: perRow(replaced) }).toEqual({
+      stayed: 0,
+      looked: 6,
+      replaced: 4,
+    });
   });
 });
