@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeEach, vi } from "vitest";
 import { getDOM } from "../test/setup";
-import { state, destroyed } from "../base/decorators";
+import { state, destroyed, created } from "../base/decorators";
 import { Component } from "../base/Component";
 import { componentsIn } from "../core/DiffAndMerge";
 import { list, type RamondaNode } from "../index";
@@ -811,6 +811,160 @@ describe("a row of another component under a key two rows share", () => {
     app.instance.rows = [{ id: 3, other: true }, first, second];
     await app.settle();
     expect({ shown: app.container.textContent, gone }).toEqual({ shown: "otherkept 0kept 1", gone: [] });
+    app.unmount();
+  });
+});
+
+/**
+ * The same holds when the key had one region or one node: a child of another kind put in front of it is built, and
+ * the region or node stays with the child of its own kind.
+ */
+describe("a child of another kind in front of the one region or node of its key", () => {
+  test("is built, and the component behind it keeps its instance", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const gone: string[] = [];
+    let made = 0;
+    class Kept extends Component {
+      readonly made = made++;
+      @destroyed
+      leave() {
+        gone.push(`kept ${this.made}`);
+      }
+      render() {
+        return <i>{`kept ${this.made}`}</i>;
+      }
+    }
+    class Other extends Component {
+      render() {
+        return <u>other</u>;
+      }
+    }
+    type Row = { id: number; other: boolean };
+    class Rows extends Component {
+      @state rows: Row[] = [{ id: 1, other: false }];
+      row(row: Row) {
+        return row.other ? <Other key="x" /> : <Kept key="x" />;
+      }
+      render() {
+        return <div>{list(this.rows, this.row)}</div>;
+      }
+    }
+    const app = await getDOM<Rows>(<Rows />);
+    const [first] = app.instance.rows;
+    app.instance.rows = [{ id: 2, other: true }, first];
+    await app.settle();
+    expect({ shown: app.container.textContent, gone }).toEqual({ shown: "otherkept 0", gone: [] });
+    app.unmount();
+  });
+
+  test("is built, and the element behind it keeps its node", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    class Pair extends Component {
+      @state both = false;
+      children(): RamondaNode[] {
+        const kept = <i key="x">kept</i>;
+        return this.both ? [<u key="x">other</u>, kept] : [kept];
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+    const app = await getDOM<Pair>(<Pair />);
+    const kept = app.container.querySelector("i");
+    app.instance.both = true;
+    await app.settle();
+    expect({ shown: app.container.textContent, same: app.container.querySelector("i") === kept }).toEqual({
+      shown: "otherkept",
+      same: true,
+    });
+    app.unmount();
+  });
+});
+
+/**
+ * A component that changes at its key is replaced in order: the one leaving is destroyed before the one arriving is
+ * created — a page that changes at its key (a route) relies on it, so two of its pages never stand at once.
+ */
+describe("a component that changes at its key", () => {
+  test("is destroyed before the one that takes its place is created", async () => {
+    const order: string[] = [];
+    class Leaving extends Component {
+      @destroyed
+      leave() {
+        order.push("leaving destroyed");
+      }
+      render() {
+        return <i>leaving</i>;
+      }
+    }
+    class Arriving extends Component {
+      @created
+      arrive() {
+        order.push("arriving created");
+      }
+      render() {
+        return <u>arriving</u>;
+      }
+    }
+    class Page extends Component {
+      @state other = false;
+      render() {
+        return <div>{this.other ? <Arriving key="page" /> : <Leaving key="page" />}</div>;
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    app.instance.other = true;
+    await app.settle();
+    expect({ shown: app.container.textContent, order }).toEqual({
+      shown: "arriving",
+      order: ["leaving destroyed", "arriving created"],
+    });
+    app.unmount();
+  });
+
+  /** Only a later child of the leaving one's own component keeps it: one of a third component under the key does not. */
+  test("is replaced in order when the children after it under the key are of another component", async () => {
+    const order: string[] = [];
+    class Leaving extends Component {
+      @destroyed
+      leave() {
+        order.push("leaving destroyed");
+      }
+      render() {
+        return <i>leaving</i>;
+      }
+    }
+    class Arriving extends Component {
+      @created
+      arrive() {
+        order.push("arriving created");
+      }
+      render() {
+        return <u>arriving</u>;
+      }
+    }
+    class Third extends Component {
+      render() {
+        return <b>third</b>;
+      }
+    }
+    class Page extends Component {
+      @state other = false;
+      children(): RamondaNode[] {
+        return this.other ? [<Arriving key="page" />, <Third key="page" />] : [<Leaving key="page" />];
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = await getDOM<Page>(<Page />);
+    app.instance.other = true;
+    await app.settle();
+    expect(order).toEqual(["leaving destroyed", "arriving created"]);
     app.unmount();
   });
 });

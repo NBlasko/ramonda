@@ -602,6 +602,8 @@ export class ListEngine<T> {
       : new Array(room);
     /** The rows last pass held at the positions this pass did not take by position: each may have left. */
     const passedOver: ItemScope<T>[] = [];
+    /** The positions this pass read: a length that is no count — a fraction — still has the rows its reads find. */
+    let read = 0;
 
     /** The errors this pass raised, once it raised one. */
     let errors: PassErrors | undefined;
@@ -619,6 +621,7 @@ export class ListEngine<T> {
         // Not `i >= each.length`: a value that is not an array has no length, and has no rows.
         if (!(i < each.length)) break;
         item = each[i];
+        read = i + 1;
       } catch (error) {
         errors = raised(errors, error);
         cut = true;
@@ -819,8 +822,10 @@ export class ListEngine<T> {
     // that array never reached are still the page's: the list keeps them too, for the next pass to find by their
     // items. A pass that finishes lets go of those it does not find.
     const held = cut && !same;
-    if (!same)
-      this.settle(next, nextScopes, held ? undefined : this.mayHaveLeft(passedOver, byIndex, each.length), pass);
+    if (!same) {
+      this.settle(next, nextScopes, held ? undefined : this.mayHaveLeft(passedOver, byIndex, read), pass);
+      if (!held) this.holdOnlyPlaced(nextByIndex);
+    }
     if (!held) {
       this.byIndex = nextByIndex;
       this.lastEach = each;
@@ -949,6 +954,22 @@ export class ListEngine<T> {
       const final = this.ids.get(item) as Ids;
       if (typeof final !== "string") for (const id of final) (this.scopes.get(id) as ItemScope<T>).alone = false;
     }
+  }
+
+  /**
+   * The maps hold exactly the rows a finished pass placed — one scope under each key: a row the maps hold that no
+   * position holds is let go, whatever left it there. Counted, the check is one walk of the positions; it lets go
+   * of anything only when the counts differ.
+   */
+  private holdOnlyPlaced(placed: readonly (ItemScope<T> | undefined)[]): void {
+    let count = 0;
+    for (const scope of placed) if (scope !== undefined) count++;
+    if (count === this.scopes.size) return;
+    const kept = new Set(placed);
+    const stray: ItemScope<T>[] = [];
+    for (const scope of this.scopes.values()) if (!kept.has(scope)) stray.push(scope);
+    // Taken this pass and placed nowhere — a row whose pass threw before it was placed — leaves as any other does.
+    for (const scope of stray) this.letGo(scope);
   }
 
   /** A row that left: unsubscribed, and out of the maps — its id, and the item's entry once it holds no other. */

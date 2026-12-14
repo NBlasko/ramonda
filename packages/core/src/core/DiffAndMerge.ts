@@ -1007,14 +1007,6 @@ function gatherShared(map: Map<string, Slots>, source: (EnhancedChildNode | DONE
   return written;
 }
 
-/** The first unclaimed place of a key's nodes, if it has one. */
-function firstSlot(map: Map<string, Slots>, key: string, source: (EnhancedChildNode | DONE)[]): number | undefined {
-  const at = map.get(key);
-  if (typeof at !== "object") return at;
-  const k = liveHead(at, source);
-  return k === at.slots.length ? undefined : at.slots[k];
-}
-
 /**
  * The first unclaimed place of a key's nodes holding a node `vchild` could be — of its kind. A node of another kind
  * under a key two share is no earlier claim on this child's node.
@@ -1123,9 +1115,9 @@ function claimOrMount(
   if (matchedIndex === -1 && keyed) {
     const asString = String(key);
     const map = keyIndexOf(keyIndex);
-    const childIndex = keyIndex.shared
-      ? firstSimilarSlot(map, asString, cloneChildren, vchild)
-      : firstSlot(map, asString, cloneChildren);
+    // A node of the key of this child's kind only, however many share it: a node of another kind stays for a child
+    // of its own kind, or is unmounted with the rest, as replacing it would have done.
+    const childIndex = firstSimilarSlot(map, asString, cloneChildren, vchild);
     if (childIndex !== undefined) {
       matchedIndex = childIndex;
       takeSlot(map, asString, childIndex);
@@ -1700,6 +1692,8 @@ export function reconcileEntries(
             owner,
             clean !== undefined && clean[i] === true ? rawVchild : undefined,
             rawVchild.name,
+            children,
+            i,
           );
           const before = found !== undefined && isComponentRegion(found) ? found : undefined;
 
@@ -1880,11 +1874,24 @@ function takeRegion(
   owner: unknown,
   vnode: unknown,
   definition?: unknown,
+  children?: readonly unknown[],
+  index?: number,
 ): Region | undefined {
   const found = regions.get(owner);
   if (found === undefined) return undefined;
   const waiting = waitingRegions?.get(owner);
   if (waiting === undefined) {
+    // The owner's one region, of another component. Replaced by this child — destroyed before it is created, the
+    // order a page that changes at its key relies on — unless a later child of its own component takes it: then
+    // this child is built, and the region stays for that one.
+    if (
+      definition !== undefined &&
+      !holds(found, definition) &&
+      children !== undefined &&
+      takenLater(children, (index as number) + 1, owner, (found as ComponentRegion).definition)
+    ) {
+      return undefined;
+    }
     regions.delete(owner);
     return found;
   }
@@ -1916,6 +1923,22 @@ function findOfDefinition(waiting: Waiting, definition: unknown): number {
   while (k < list.length && !(list[k] !== undefined && holds(list[k] as Region, definition))) k++;
   heads.set(definition, k);
   return k < list.length ? k : -1;
+}
+
+/** Whether a child after `from` is of the component `definition`, under `owner` — the region's own child. */
+function takenLater(children: readonly unknown[], from: number, owner: unknown, definition: unknown): boolean {
+  for (let j = from; j < children.length; j++) {
+    const child = children[j];
+    if (
+      isVNode(child) &&
+      child.type === COMPONENT_TYPE &&
+      child.name === definition &&
+      componentRegionOwner(child as VNodeComponent, j) === owner
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Any waiting region: the next in order. */

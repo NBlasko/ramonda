@@ -2694,3 +2694,45 @@ describe("a pass whose duplicate-key diagnostic throws for a kept row or a moved
     expect((next.vnodes as { attributes: { key: unknown } }[]).map((vnode) => vnode.attributes.key)).toEqual([1, 1]);
   });
 });
+
+describe("the rows a new array leaves behind", () => {
+  /**
+   * A length that is no count — a fraction — still has the rows its reads find: the rows past the last position it
+   * read have left, and are let go, as past the end of any shorter array.
+   */
+  test("past a fractional length are let go", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const builder = (item: Item) => <li key={item.id}>{item.title}</li>;
+    const engine = new ListEngine<Item>();
+    const all = Array.from({ length: 5 }, (_, id) => ({ id, title: `r${id}` }));
+    engine.build({ each: all, builder }, host, undefined);
+    const shorter = { 0: all[0], 1: all[1], 2: all[2], length: 2.5 } as unknown as Item[];
+    engine.build({ each: shorter, builder }, host, undefined);
+    const maps = engine as unknown as { ids: Map<Item, unknown>; scopes: Map<string, unknown> };
+    expect({ rows: maps.scopes.size, left: [maps.ids.has(all[3]), maps.ids.has(all[4])] }).toEqual({
+      rows: 3,
+      left: [false, false],
+    });
+  });
+
+  /**
+   * The maps hold exactly the rows a finished pass placed. A row they hold that no position holds — however it got
+   * there — is let go by the next pass that finishes, even one that finds every other row where it was.
+   */
+  test("a row the maps hold that no position holds is let go", () => {
+    const host = { reBuild() {}, name: "Table" };
+    const builder = (item: Item) => <li key={item.id}>{item.title}</li>;
+    const engine = new ListEngine<Item>();
+    const all = Array.from({ length: 3 }, (_, id) => ({ id, title: `r${id}` }));
+    engine.build({ each: all, builder }, host, undefined);
+    const maps = engine as unknown as { ids: Map<Item, unknown>; scopes: Map<string, { item: Item; key: string }> };
+    // A stray: the row of an item no position shows, left in both maps.
+    const stray = { id: 9, title: "stray" };
+    const [first] = maps.scopes.values();
+    const orphan = Object.assign(Object.create(Object.getPrototypeOf(first)), first, { item: stray, key: "stray" });
+    maps.scopes.set("stray", orphan);
+    maps.ids.set(stray, "stray");
+    engine.build({ each: [...all], builder }, host, undefined);
+    expect({ rows: maps.scopes.size, stray: maps.ids.has(stray) }).toEqual({ rows: 3, stray: false });
+  });
+});

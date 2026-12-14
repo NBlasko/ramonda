@@ -2,4 +2,4 @@
 "@ramonda/core": patch
 ---
 
-A row of one component put under a key that rows of another component share is built new, and each of their instances stays with a row of its own component. It took the first of their instances before, which was destroyed — `@destroyed` ran and its state was lost — while a row of that component was still on the page.
+A child of one kind put under a key that a child of another kind holds is built new, and the region or node of that key stays with a child of its own kind: a row of one component in front of rows of another component under their key no longer takes one of their instances — destroying it, `@destroyed` and all — while a row of that component is still on the page; the same for an element of another tag.
