@@ -30,7 +30,10 @@ const template = join(
 let project: string;
 afterEach(() => rmSync(project, { recursive: true, force: true }));
 
-function arrange(paths: string[], missingAt?: string): void {
+/** The stand-in's `fillDocument` by default: the page's markup, the rest of the document ignored. */
+const MARKUP_ONLY = "({ html }) => html";
+
+function arrange(paths: string[], missingAt?: string, fill = MARKUP_ONLY): void {
   project = mkdtempSync(join(tmpdir(), "ramonda-prerender-"));
   mkdirSync(join(project, "scripts"));
   cpSync(template, join(project, "scripts", "prerender.mjs"));
@@ -42,7 +45,7 @@ function arrange(paths: string[], missingAt?: string): void {
   );
   writeFileSync(
     join(server, "index.js"),
-    "export const installDom = () => {};\nexport const fillDocument = ({ html }) => html;\n",
+    `export const installDom = () => {};\nexport const fillDocument = ${fill};\n`,
   );
   mkdirSync(join(project, "dist", "client"), { recursive: true });
   writeFileSync(join(project, "dist", "client", "index.html"), "<!doctype html>");
@@ -51,7 +54,7 @@ function arrange(paths: string[], missingAt?: string): void {
     join(project, "dist", "server", "entry-server.js"),
     `export const staticPaths = () => ${JSON.stringify(paths)};\n` +
       `export const notFoundPath = () => ${JSON.stringify(missingAt)};\n` +
-      "export const prerender = async (path) => ({ html: `<p>${path}</p>`, title: '', head: '', lang: 'en', dir: 'ltr', portals: '' });\n",
+      "export const prerender = async (path) => ({ html: `<p>${path}</p>`, title: 't', head: '<meta>', lang: 'en', dir: 'ltr', data: { theme: 'dark' }, portals: {} });\n",
   );
 }
 
@@ -71,6 +74,24 @@ describe("the scaffolded prerender script", () => {
     prerender();
     expect(existsSync(join(project, "dist", "static", "index.html"))).toBe(true);
     expect(existsSync(join(project, "dist", "static", "about", "index.html"))).toBe(true);
+  });
+
+  /**
+   * The not-found page is a page like the others: the document around it is filled from every field the route
+   * gives, `data` included — the `<html data-*>` its `Head` sets. Left out, `404.html` lost the theme every other
+   * page carries. The stand-in writes the names of the fields it was handed, so a field left out of either call
+   * shows as a difference.
+   */
+  test("fills the 404 page from the same fields as every other page", () => {
+    arrange(
+      ["/"],
+      "/missing",
+      "(document) => Object.keys(document).filter((name) => document[name] !== undefined).sort().join()",
+    );
+    prerender();
+    const page = readFileSync(join(project, "dist", "static", "index.html"), "utf8");
+    const missing = readFileSync(join(project, "dist", "static", "404.html"), "utf8");
+    expect({ page, missing }).toEqual({ page: "data,dir,head,html,lang,portals,template,title", missing: page });
   });
 
   test("leaves nothing from an earlier build: a route since removed, a file written then", () => {
