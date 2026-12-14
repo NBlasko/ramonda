@@ -11,7 +11,8 @@ import { afterEach, expect, test, vi } from "vitest";
  */
 vi.mock("node:fs", async (original) => ({ ...(await original<typeof import("node:fs")>()), existsSync: () => true }));
 
-const { propertiesFor, variablesSheetFor } = await import("../config/generate");
+const { propertiesFor, variablesSheetFor, writeGenerated } = await import("../config/generate");
+const ts = (await import("typescript")).default;
 
 let project: string;
 afterEach(() => rmSync(project, { recursive: true, force: true }));
@@ -24,4 +25,12 @@ test("a generated file that is gone is nothing to import, and nothing throws", (
 
   expect(propertiesFor(block)).toBeUndefined();
   expect(variablesSheetFor(block, () => ({}), project)).toBeUndefined();
+});
+
+/** The removal side: a leftover gone before it is read is no leftover (review round 17). */
+test("a leftover that is gone before codegen reads it is not one, and nothing throws", () => {
+  project = mkdtempSync(join(tmpdir(), "ramonda-race-"));
+  writeFileSync(join(project, "ramonda.css.ts"), "export default { needs: {} };\n");
+
+  expect(writeGenerated(project, ts).files).toEqual([]);
 });
