@@ -257,12 +257,14 @@ export function propertiesFor(file: string): string | undefined {
   const directory = dirname(file);
   if (!beside.has(directory)) {
     const config = findConfig(directory);
-    const module = config === undefined ? undefined : join(dirname(config), outDirFor(config), "index.ts");
-    beside.set(directory, module !== undefined && existsSync(module) ? module : undefined);
+    beside.set(directory, config === undefined ? undefined : join(dirname(config), outDirFor(config), "index.ts"));
   }
 
+  // Where it would be is cached; whether it is there is asked each time. Codegen REMOVES a module
+  // with nothing left to type, and an editor that cached "it exists" imported it until a restart
+  // (review round 11). One stat per file is what the walk it saves would have cost anyway.
   const module = beside.get(directory);
-  if (module === undefined) return undefined;
+  if (module === undefined || !existsSync(module)) return undefined;
 
   /** Without the extension, and always explicitly relative — a bare `x` would be a package. */
   const path = relative(directory, module).replace(/\.ts$/, "");

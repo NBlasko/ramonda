@@ -18,7 +18,7 @@ import { configReader, readConfig } from "../config/config";
 import { isTokenDeclaration, kind } from "../config/declared";
 import { unknownMessage } from "../compiler/declaredSet";
 import { generate } from "../config/codegen";
-import { variablesSheetFor, writeGenerated } from "../config/generate";
+import { propertiesFor, variablesSheetFor, writeGenerated } from "../config/generate";
 
 /**
  * A package's `ramonda.css.ts` says what it NEEDS: a token's name and kind, and never its value.
@@ -359,6 +359,21 @@ describe("codegen for a package", () => {
     }
     // Built on its own, a package has no app: nothing is imported.
     expect(variablesSheetFor(block, configReader(ts), join(project, "packages", "league"))).toBeUndefined();
+  });
+
+  /** An editor that cached "it exists" imported a removed module until a restart (review round 11). */
+  test("a module codegen removed is no longer imported, with no cache to clear", () => {
+    write(
+      "ramonda.css.ts",
+      `import { kind } from "@ramonda/css/config";\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+    );
+    writeGenerated(project, ts);
+    const block = join(project, "src", "Card.tsx");
+    expect(propertiesFor(block)).toBe("../css-system/index");
+
+    write("ramonda.css.ts", `export default { needs: {} };\n`);
+    writeGenerated(project, ts);
+    expect(propertiesFor(block)).toBeUndefined();
   });
 
   /** `properties: {}` constrains nothing, and wrote an empty module (review round 6). */
