@@ -164,6 +164,19 @@ describe("an app's token", () => {
     expect(readFileSync(join(project, "css-system", "tokens.css"), "utf8")).toContain("--color-surface");
   });
 
+  /** And an empty module, for `properties: {}`: removed and reported, never imported (round 13). */
+  test("an empty module an older version wrote is removed, and not imported meanwhile", () => {
+    write("ramonda.css.ts", `export default { properties: {} };\n`);
+    write("css-system/index.ts", "");
+    expect(propertiesFor(join(project, "src", "Card.tsx"))).toBeUndefined();
+
+    expect(writeGenerated(project, ts, { write: false }).files).toEqual([
+      { path: join(project, "css-system", "index.ts"), changed: true, removed: true },
+    ]);
+    writeGenerated(project, ts);
+    expect(existsSync(join(project, "css-system", "index.ts"))).toBe(false);
+  });
+
   /** An older version wrote an empty sheet for a config with no tokens: nothing to import (round 8). */
   test("an empty sheet is not imported", () => {
     write("ramonda.css.ts", `export default { properties: { "<color>": { hardcoded: false } } };\n`);
