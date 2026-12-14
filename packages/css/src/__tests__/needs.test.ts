@@ -164,17 +164,19 @@ describe("an app's token", () => {
     expect(readFileSync(join(project, "css-system", "tokens.css"), "utf8")).toContain("--color-surface");
   });
 
-  /** And an empty module, for `properties: {}`: removed and reported, never imported (round 13). */
-  test("an empty module an older version wrote is removed, and not imported meanwhile", () => {
-    write("ramonda.css.ts", `export default { properties: {} };\n`);
-    write("css-system/index.ts", "");
+  /**
+   * An empty module an older version wrote for `properties: {}` is never imported (round 13) — and
+   * never removed, since under `outDir: "src"` an empty `index.ts` is a package's entry (round 14).
+   */
+  test("an empty file at a generated name is not imported, and not removed", () => {
+    write("ramonda.css.ts", `export default { outDir: "src", unknownCustomProperties: false };\n`);
+    write("src/index.ts", "");
+    write("src/variables.css", "");
     expect(propertiesFor(join(project, "src", "Card.tsx"))).toBeUndefined();
 
-    expect(writeGenerated(project, ts, { write: false }).files).toEqual([
-      { path: join(project, "css-system", "index.ts"), changed: true, removed: true },
-    ]);
-    writeGenerated(project, ts);
-    expect(existsSync(join(project, "css-system", "index.ts"))).toBe(false);
+    expect(writeGenerated(project, ts).files).toEqual([]);
+    expect(existsSync(join(project, "src", "index.ts"))).toBe(true);
+    expect(existsSync(join(project, "src", "variables.css"))).toBe(true);
   });
 
   /** An older version wrote an empty sheet for a config with no tokens: nothing to import (round 8). */
