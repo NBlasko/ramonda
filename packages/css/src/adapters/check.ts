@@ -193,8 +193,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     const owner = findConfig(dirname(fileName));
     if (owner === undefined || generated.has(owner)) return;
     generated.add(owner);
-    if (options.generate !== undefined) return options.generate(dirname(owner));
-    if (named.has(fileName)) return;
+    // The tsconfig's own files: the caller's codegen, and its fault is the caller's to stop on.
+    if (named.has(fileName)) return options.generate?.(dirname(owner));
     /**
      * Said on the `tsconfig`, not on the package's config: a caller that keeps only the files it asked
      * about — the MCP's `check_code` — keeps the tsconfig's word, and dropped this one (review round 3).
@@ -202,6 +202,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
      */
     let message: string;
     try {
+      // A reached package's codegen, when the caller writes — its refusal a finding here too (round 4).
+      if (options.generate !== undefined) return options.generate(dirname(owner));
       const stale = writeGenerated(dirname(owner), ts, { write: false }).files.some((one) => one.changed);
       if (!stale) return;
       message =
@@ -335,7 +337,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       if (walked.has(file.fileName) || file.isDeclarationFile) continue;
       if (file.fileName.includes("/node_modules/")) {
         walked.add(file.fileName);
-        if (!fileMayHoldABlock(file.fileName) || virtualFile(file.text, { tolerant: true }) === undefined) continue;
+        if (!fileMayHoldABlock(file.fileName) || !holdsABlock(file.text)) continue;
         unparseable.add(file.fileName);
         const message =
           `${file.fileName} holds a style block, and the app's check does not compile a dependency's ` +
@@ -774,6 +776,20 @@ export function overlaying(
   };
 
   return host;
+}
+
+/**
+ * Whether a dependency's file holds a block. A block even the tolerant reader refuses still is one —
+ * asked outside any `try`, its refusal was a crash of the whole check (review round 4).
+ */
+function holdsABlock(text: string): boolean {
+  if (!mayHoldABlock(text)) return false;
+  try {
+    return virtualFile(text, { tolerant: true }) !== undefined;
+  } catch (error) {
+    if (!(error instanceof CssBlockError)) throw error;
+    return true;
+  }
 }
 
 /** The tsconfig, or a report saying why there is nothing to check. */

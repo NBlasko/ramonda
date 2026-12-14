@@ -219,3 +219,27 @@ test("a rewritten module is read again when the block that caused it is refused"
     "0 packages/league/src/Card.tsx",
   ]);
 });
+
+/** A dependency's block that even the tolerant reader refuses is still the one finding, not a crash (round 4). */
+test("a dependency's block the reader refuses is the one finding, not a crash", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  write(
+    "app/node_modules/dep/src/Badge.tsx",
+    "export const Badge = () => <div className={@@( padding: 1px\u0000; )} />;\n",
+  );
+  write("app/src/main.tsx", `import { Badge } from "dep/src/Badge";\nexport const app = <Badge />;\n`);
+  const found = checkProject(tsconfig).findings;
+  expect(found.map((one) => `${one.code} ${one.file.slice(one.file.indexOf("/app/") + 1)}`)).toEqual([
+    "block-in-a-dependency app/node_modules/dep/src/Badge.tsx",
+  ]);
+});
+
+/** Codegen a reached package refuses is a finding with a writing caller too — the CLI's (round 4). */
+test("a reached package codegen refuses is a finding when the check writes, too", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  write("packages/league/css-system/index.ts", "export const mine = 1;\n");
+  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
+  const refused = found.filter((one) => one.code === "generated-module-stale");
+  expect(refused).toHaveLength(1);
+  expect(refused[0]?.message).toContain("was not written by this package");
+});
