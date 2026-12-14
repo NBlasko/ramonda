@@ -162,10 +162,13 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
   const blockSets = new Set<string>();
   const readsRegistered = new Set<string>();
 
-  for (const fileName of fileNames) {
-    if (!fileMayHoldABlock(fileName)) continue;
+  /** Every file asked about, overlaid or not — so a file the program reaches is asked once. */
+  const walked = new Set<string>();
+  const walk = (fileName: string): void => {
+    walked.add(fileName);
+    if (!fileMayHoldABlock(fileName)) return;
     const text = inMemory.get(fileName) ?? ts.sys.readFile(fileName);
-    if (text === undefined || !mayHoldABlock(text)) continue;
+    if (text === undefined || !mayHoldABlock(text)) return;
 
     try {
       /**
@@ -233,6 +236,50 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       if (!(error instanceof CssBlockError)) throw error;
       refusals.push({ file: fileName, line: error.line, column: error.column, code: 0, message: error.message });
     }
+  };
+  for (const fileName of fileNames) walk(fileName);
+
+  /**
+   * **The project's own `ramonda.css.ts` is type-checked, and a `tsconfig` will not have included
+   * it.**
+   *
+   * `defineConfig` exists so that a config is checked as it is written — a property CSS does not
+   * have, an arity CSS does not give, a unit that is not one, each refused on the line. None of
+   * that runs if the file is not in the PROGRAM, and it usually is not: a config sits at the
+   * project root and an ordinary `include` is `["src"]`. Measured on this repository's own
+   * playground, where four deliberately wrong configs were written and every one compiled.
+   *
+   * Added here rather than asked of every project's `tsconfig.json`, because a manual step that
+   * every project needs is a step most projects will not have.
+   */
+  const settings = findConfig(dirname(configPath));
+  const roots = settings === undefined || fileNames.includes(settings) ? fileNames : [...fileNames, settings];
+
+  const host = overlaying(parsed, overlays, inMemory);
+  const compilerOptions = { ...parsed.options, noEmit: true };
+  let program = ts.createProgram(roots, compilerOptions, host);
+
+  /**
+   * **A file the program REACHES is walked too, not only the ones the `tsconfig` names** — DESIGN.md,
+   * "A block in a package", step 2.
+   *
+   * A block lifted into a workspace package is imported by the app, and its file is outside the app's
+   * `include`. Read raw, it was `TS1005` at the `@@(` and six more syntax errors, while the package's
+   * own check passed. Walked here, it is overlaid like any other, with ITS config — `configFor` is
+   * anchored on the file, so the package's `needs` checks the package's blocks.
+   *
+   * Not under `node_modules`: a published package ships compiled output (step 4), and its source is
+   * not this project's to type-check. Repeated until nothing new is overlaid, because an overlaid file
+   * can import one the raw text did not; `oldProgram` keeps every rebuild to the files that changed.
+   */
+  for (;;) {
+    const before = overlays.size;
+    for (const file of program.getSourceFiles()) {
+      if (walked.has(file.fileName) || file.isDeclarationFile || file.fileName.includes("/node_modules/")) continue;
+      walk(file.fileName);
+    }
+    if (overlays.size === before) break;
+    program = ts.createProgram(roots, compilerOptions, host, program);
   }
 
   /**
@@ -280,24 +327,6 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
    * `scripts/css/check-engine-sweep.mjs`.
    */
   const refusedFiles = new Set(refusals.map((one) => one.file));
-
-  /**
-   * **The project's own `ramonda.css.ts` is type-checked, and a `tsconfig` will not have included
-   * it.**
-   *
-   * `defineConfig` exists so that a config is checked as it is written — a property CSS does not
-   * have, an arity CSS does not give, a unit that is not one, each refused on the line. None of
-   * that runs if the file is not in the PROGRAM, and it usually is not: a config sits at the
-   * project root and an ordinary `include` is `["src"]`. Measured on this repository's own
-   * playground, where four deliberately wrong configs were written and every one compiled.
-   *
-   * Added here rather than asked of every project's `tsconfig.json`, because a manual step that
-   * every project needs is a step most projects will not have.
-   */
-  const settings = findConfig(dirname(configPath));
-  const roots = settings === undefined || fileNames.includes(settings) ? fileNames : [...fileNames, settings];
-
-  const program = ts.createProgram(roots, { ...parsed.options, noEmit: true }, overlaying(parsed, overlays, inMemory));
 
   const findings: Finding[] = [];
   /** Setup faults, by message, so a project of any size reports each of them once. */
