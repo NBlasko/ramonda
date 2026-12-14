@@ -45,3 +45,23 @@ test("a generated file is never written in place", () => {
     expect(readFileSync(one.path, "utf8")).toContain("@ramonda/css");
   }
 });
+
+/** Two writers in one process — worker threads share a process id — never share a temporary name. */
+test("each write has its own temporary name", () => {
+  project = mkdtempSync(join(tmpdir(), "ramonda-atomic-"));
+  const config = JSON.stringify(resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "config.js"));
+  const tokens = (value: string) =>
+    `import { kind } from ${config};\nexport default { tokens: { $color: kind("color", { surface: "${value}" }) } };\n`;
+  writeFileSync(join(project, "ramonda.css.ts"), tokens("#fff"));
+  writeGenerated(project, ts);
+  written.length = 0;
+  writeFileSync(join(project, "ramonda.css.ts"), tokens("#000"));
+  writeGenerated(project, ts);
+  const first = written.filter((one) => one.endsWith(".tmp"));
+  written.length = 0;
+  writeFileSync(join(project, "ramonda.css.ts"), tokens("#fff"));
+  writeGenerated(project, ts);
+  const second = written.filter((one) => one.endsWith(".tmp"));
+  expect(first.length).toBeGreaterThan(0);
+  expect(second.filter((one) => first.includes(one))).toEqual([]);
+});

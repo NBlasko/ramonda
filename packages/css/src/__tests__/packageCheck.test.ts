@@ -97,12 +97,26 @@ test("and checked with the package's own config: a need of the wrong kind is rep
 });
 
 /**
- * A file reached through `node_modules` — a workspace package with `preserveSymlinks`, or one that
- * ships source — is compiled too, as the editor and `ramonda-check` compile it (review round 1).
+ * A block in a file under `node_modules` is not compiled with the app's config — a dependency's own
+ * config cannot be found from there — and is said once, by name, in place of seven syntax errors
+ * (review round 3). Both shapes: a workspace package through a symlink with `preserveSymlinks`, and
+ * a published package that ships source.
  */
-test("a package's block reached through node_modules is compiled too, with the PACKAGE's config", () => {
-  // `$space` is a need of the package's and the app has no such token: the app's config refuses it.
-  expect(findings(monorepo("padding: $space.gap;", { through: "node_modules" }))).toEqual([]);
+test("a block in a file under node_modules is one finding, not the app's rules and not seven syntax errors", () => {
+  const linked = checkProject(monorepo("padding: $space.gap;", { through: "node_modules" })).findings;
+  expect(linked.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
+    "block-in-a-dependency app/node_modules/@league/ui/src/Card.tsx",
+  ]);
+
+  write(
+    "app/node_modules/dep/src/Badge.tsx",
+    `export const Badge = () => <div className={@@( padding: $space.gap; )} />;\n`,
+  );
+  write("app/src/main.tsx", `import { Badge } from "dep/src/Badge";\nexport const app = <Badge />;\n`);
+  const published = checkProject(join(root, "app", "tsconfig.json")).findings;
+  expect(published.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
+    "block-in-a-dependency app/node_modules/dep/src/Badge.tsx",
+  ]);
 });
 
 /**
@@ -167,5 +181,41 @@ test("a module codegen rewrites during the check is read again", () => {
 test("a check that writes nothing says when a reached package's module is stale", () => {
   const found = checkProject(monorepo("padding: $space.gap;", { generate: false })).findings;
   const stale = found.filter((one) => one.code === "generated-module-stale");
-  expect(stale.map((one) => one.file)).toEqual([join(root, "packages", "league", "ramonda.css.ts")]);
+  // On the tsconfig, so a caller keeping only the files it asked about still keeps it (review round 3).
+  expect(stale.map((one) => one.file)).toEqual([join(root, "app", "tsconfig.json")]);
+  expect(stale[0]?.message).toContain(join(root, "packages", "league", "ramonda.css.ts"));
+});
+
+/** A config codegen cannot write from is a word about the package, not a crash of the app's check. */
+test("a reached package codegen refuses is a finding, not a throw", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  write("packages/league/css-system/index.ts", "export const mine = 1;\n");
+  const stale = checkProject(tsconfig).findings.filter((one) => one.code === "generated-module-stale");
+  expect(stale).toHaveLength(1);
+  expect(stale[0]?.message).toContain("was not written by this package");
+});
+
+/**
+ * A module codegen rewrites is read again even when the file that made it run is refused and adds no
+ * overlay: the loop stopped on "no new overlay" and checked the rest against the old one (round 3).
+ */
+test("a rewritten module is read again when the block that caused it is refused", () => {
+  const tsconfig = monorepo("padding: ;");
+  const config = join(root, "packages", "league", "ramonda.css.ts");
+  const needs = readFileSync(config, "utf8");
+  writeFileSync(config, needs.replace(', $space: kind("length", ["gap"])', ""));
+  writeGenerated(join(root, "packages", "league"), ts);
+  writeFileSync(config, needs);
+  write(
+    "packages/league/src/gap.ts",
+    `import { $space } from "../css-system";\nexport const gap: string = $space.gap;\n`,
+  );
+  write(
+    "app/src/main.tsx",
+    `import { gap } from "../../packages/league/src/gap";\nimport { Card } from "../../packages/league/src/Card";\nexport const app = <Card />;\nexport { gap };\n`,
+  );
+  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
+  expect(found.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
+    "0 packages/league/src/Card.tsx",
+  ]);
 });

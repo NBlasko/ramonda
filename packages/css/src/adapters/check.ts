@@ -6,7 +6,7 @@ import { Sheet, containerMessageFor, messageFor } from "../compiler/sheet";
 import { type Ignored, ignoredIn, isIgnored } from "../compiler/ignore";
 import { checkedSource } from "../compiler/source";
 import { positionOf } from "../compiler/errors";
-import { knownOutside, configReader, environmentOf } from "../config/config";
+import { ConfigError, knownOutside, configReader, environmentOf } from "../config/config";
 import { findConfig } from "../config/config";
 import { propertiesFor, writeGenerated } from "../config/generate";
 import { readModule } from "./modules";
@@ -195,13 +195,24 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     generated.add(owner);
     if (options.generate !== undefined) return options.generate(dirname(owner));
     if (named.has(fileName)) return;
-    const stale = writeGenerated(dirname(owner), ts, { write: false }).files.some((one) => one.changed);
-    if (!stale) return;
-    const message =
-      `The generated module beside ${owner} is missing or older than the config, so this package's ` +
-      "blocks were checked against types it does not say. Run `ramonda-css codegen` there, or check " +
-      "with `ramonda-css`, which runs it.";
-    setup.set(message, { file: owner, line: 1, column: 1, code: "generated-module-stale", message });
+    /**
+     * Said on the `tsconfig`, not on the package's config: a caller that keeps only the files it asked
+     * about — the MCP's `check_code` — keeps the tsconfig's word, and dropped this one (review round 3).
+     * A config codegen cannot read is the same kind of word, not a crash out of somebody else's check.
+     */
+    let message: string;
+    try {
+      const stale = writeGenerated(dirname(owner), ts, { write: false }).files.some((one) => one.changed);
+      if (!stale) return;
+      message =
+        `The generated module beside ${owner} is missing or older than the config, so this package's ` +
+        "blocks were checked against types it does not say. Run `ramonda-css codegen` there, or check " +
+        "with `ramonda-css`, which runs it.";
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      message = `${owner}: ${error.message}`;
+    }
+    setup.set(message, { file: configPath, line: 1, column: 1, code: "generated-module-stale", message });
   };
   const walk = (fileName: string): void => {
     walked.add(fileName);
@@ -307,20 +318,35 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
    * own check passed. Walked here, it is overlaid like any other, with ITS config — `configFor` is
    * anchored on the file, so the package's `needs` checks the package's blocks.
    *
-   * Under `node_modules` too: the editor and `ramonda-check` overlay every file their host reads, and
-   * one skipped here was the seven syntax errors this exists to remove — a workspace package reached
-   * through a symlink with `preserveSymlinks`, or one that ships source (step 2, review round 1). A
-   * published package's source gets its own message in step 5. Repeated until nothing new is
-   * overlaid, because an overlaid file can import one the raw text did not; the host keeps every
-   * unchanged source file, so a rebuild parses only what was overlaid since.
+   * **Not a file under `node_modules`**, by its path — the same line the typed rules draw below. Its
+   * config cannot be found from there (`findConfig` skips a dependency's directories, and a config
+   * is code that runs), so walking it judged a dependency by the APP's config (review round 3). A
+   * block in one is said once, by name, in place of the seven syntax errors: a published package
+   * ships compiled output (step 5), and a workspace package is reached by its own path unless
+   * `preserveSymlinks` is on.
+   *
+   * Repeated until a pass overlays nothing and runs no codegen — a rewritten module the last program
+   * loaded must be read again even when the file that caused it was refused (review round 3). The
+   * host keeps every unchanged source file, so a rebuild parses only what changed.
    */
   for (;;) {
-    const before = overlays.size;
+    const before = overlays.size + generated.size;
     for (const file of program.getSourceFiles()) {
       if (walked.has(file.fileName) || file.isDeclarationFile) continue;
+      if (file.fileName.includes("/node_modules/")) {
+        walked.add(file.fileName);
+        if (!fileMayHoldABlock(file.fileName) || virtualFile(file.text, { tolerant: true }) === undefined) continue;
+        unparseable.add(file.fileName);
+        const message =
+          `${file.fileName} holds a style block, and the app's check does not compile a dependency's ` +
+          "source. Publish the package compiled, or, in a workspace, turn off `preserveSymlinks` so the " +
+          "check reaches it by its own path.";
+        setup.set(message, { file: file.fileName, line: 1, column: 1, code: "block-in-a-dependency", message });
+        continue;
+      }
       walk(file.fileName);
     }
-    if (overlays.size === before) break;
+    if (overlays.size + generated.size === before) break;
     program = ts.createProgram(roots, compilerOptions, host, program);
   }
 

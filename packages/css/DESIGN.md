@@ -5718,8 +5718,10 @@ the parse error it gives today.
 
 1. `needs` in the config: the type, the refusal of `tokens` + `needs`, types-only codegen.
 2. The app's type check compiles imported workspace files with their own config (row three). BUILT:
-   `checkProject` walks every file the program reaches, until nothing new is overlaid, and the CLI
-   runs codegen for each project a walked file belongs to. The editor and `ramonda-check` already overlaid every file their host reads.
+   `checkProject` walks every file the program reaches outside `node_modules`, until a pass overlays
+   nothing and runs no codegen, and the CLI runs codegen for each project a walked file belongs to. A
+   block in a file under `node_modules` is one finding, `block-in-a-dependency`: its config cannot be
+   found from there. The editor and `ramonda-check` already overlaid every file their host reads.
 3. The proof (rule 2) in `ramonda-css`, the Vite plugin and the esbuild plugin — and a need's `range`
    (the recommendation below): until it is built, a package reads every need and sets none from code.
    Two things step 1 left for it, both measured in its review: a build whose working directory is not

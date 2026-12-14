@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { type AppToken, type Groups, type NeededToken, namesIn } from "./codegen";
 import { isTokenDeclaration, type TokenDeclaration } from "./declared";
 import { KINDS } from "./declared";
@@ -419,7 +419,7 @@ const DECIDED_ELSEWHERE = new Map([
  */
 export function findConfig(from: string): string | undefined {
   const home = homedir();
-  let directory = from.split(sep).includes("node_modules") ? whereItIs(from) : from;
+  let directory = from;
 
   for (;;) {
     if (directory === home) return undefined;
@@ -435,23 +435,6 @@ export function findConfig(from: string): string | undefined {
     const above = dirname(directory);
     if (above === directory) return undefined;
     directory = above;
-  }
-}
-
-/**
- * The real path of a directory under `node_modules`, or the path itself when it has none.
- *
- * A workspace package reached through a symlink — `preserveSymlinks`, or a tool that keeps the name
- * it was asked — is not a dependency's file: its real path has no `node_modules` in it, and its own
- * `ramonda.css.ts` is the config for it. Walked from the link, every directory was skipped and the
- * APP's config checked the package's blocks (step 2, review round 2). A real path still under
- * `node_modules` is a dependency, and is skipped as before.
- */
-function whereItIs(directory: string): string {
-  try {
-    return realpathSync(directory);
-  } catch {
-    return directory;
   }
 }
 

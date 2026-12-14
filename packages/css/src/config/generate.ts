@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type ts from "typescript";
 import { generate, namesIn, verifyNames } from "./codegen";
@@ -121,10 +122,10 @@ export interface CodegenResult {
  * write the same package's files. In place, one truncates while the other reads: half a module is
  * "not written by this package" and stops the run, or an empty one is checked as no module at all
  * (step 2, review round 2). A rename is atomic on one filesystem, and the temporary name is the
- * process's own so two writers never share one.
+ * writer's own — random, because worker threads share a process id (review round 3).
  */
 function whole(path: string, text: string): void {
-  const temporary = `${path}.${process.pid}.tmp`;
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temporary, text);
     renameSync(temporary, path);
