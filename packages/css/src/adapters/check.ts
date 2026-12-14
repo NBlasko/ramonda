@@ -8,7 +8,7 @@ import { checkedSource } from "../compiler/source";
 import { positionOf } from "../compiler/errors";
 import { knownOutside, configReader, environmentOf } from "../config/config";
 import { findConfig } from "../config/config";
-import { propertiesFor } from "../config/generate";
+import { propertiesFor, writeGenerated } from "../config/generate";
 import { readModule } from "./modules";
 import { checkTemplates } from "../compiler/rules";
 import { fileMayHoldABlock, mayHoldABlock } from "../compiler/scan";
@@ -173,19 +173,44 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
 
   /** Every file asked about, overlaid or not — so a file the program reaches is asked once. */
   const walked = new Set<string>();
+  /** Setup faults, by message, so a project of any size reports each of them once. */
+  const setup = new Map<string, Finding>();
+  const settings = findConfig(dirname(configPath));
+  const named = new Set(fileNames);
   const generated = new Set<string>();
+  /**
+   * Codegen for the project a file belongs to, or — for a caller that writes nothing — a word when a
+   * reached package's generated module is not what its config says.
+   *
+   * Checked against a module that is missing or stale, a package's blocks read a need of the wrong
+   * kind as "declare your tokens", or pass on types the config no longer has: the CLI and the MCP
+   * gave different answers about the same file (step 2, review round 2). A module the `tsconfig`'s
+   * own files use is the caller's step, as it always was — one `tsconfig` may name files under
+   * several configs, so "the app's" is the files it names, not the config beside it. Those are walked
+   * first, so a package whose config they share is already counted.
+   */
+  const generateFor = (fileName: string): void => {
+    const owner = findConfig(dirname(fileName));
+    if (owner === undefined || generated.has(owner)) return;
+    generated.add(owner);
+    if (options.generate !== undefined) return options.generate(dirname(owner));
+    if (named.has(fileName)) return;
+    const stale = writeGenerated(dirname(owner), ts, { write: false }).files.some((one) => one.changed);
+    if (!stale) return;
+    const message =
+      `The generated module beside ${owner} is missing or older than the config, so this package's ` +
+      "blocks were checked against types it does not say. Run `ramonda-css codegen` there, or check " +
+      "with `ramonda-css`, which runs it.";
+    setup.set(message, { file: owner, line: 1, column: 1, code: "generated-module-stale", message });
+  };
   const walk = (fileName: string): void => {
     walked.add(fileName);
     if (!fileMayHoldABlock(fileName)) return;
     const text = inMemory.get(fileName) ?? ts.sys.readFile(fileName);
     if (text === undefined || !mayHoldABlock(text)) return;
-    const owner = options.generate === undefined ? undefined : findConfig(dirname(fileName));
-    if (owner !== undefined && !generated.has(owner)) {
-      generated.add(owner);
-      options.generate?.(dirname(owner));
-    }
 
     try {
+      generateFor(fileName);
       /**
        * **The same reader BOTH halves of this command use.**
        *
@@ -267,7 +292,6 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
    * Added here rather than asked of every project's `tsconfig.json`, because a manual step that
    * every project needs is a step most projects will not have.
    */
-  const settings = findConfig(dirname(configPath));
   const roots = settings === undefined || fileNames.includes(settings) ? fileNames : [...fileNames, settings];
 
   const host = overlaying(parsed, overlays, inMemory);
@@ -347,8 +371,6 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
   const refusedFiles = new Set(refusals.map((one) => one.file));
 
   const findings: Finding[] = [];
-  /** Setup faults, by message, so a project of any size reports each of them once. */
-  const setup = new Map<string, Finding>();
 
   const asked = options.only?.map((path) => program.getSourceFile(resolve(path).split(sep).join("/")));
   const diagnostics =
@@ -707,11 +729,14 @@ export function overlaying(
    * One source file per name and text, so a rebuild with `oldProgram` reuses every file that did not
    * change — lib and `.d.ts` files included. Made fresh each call, every file looked changed and a
    * second program parsed all of them again (step 2, review round 1).
+   *
+   * Keyed on the TEXT read from disk, not on "the disk": codegen rewrites a package's module between
+   * two programs, and a module the first one loaded was handed back unchanged (review round 2).
    */
   const made = new Map<string, { from: unknown; file: ts.SourceFile | undefined }>();
   host.getSourceFile = (name, language, onError, shouldCreate) => {
     const overlay = overlays.get(name);
-    const from = overlay ?? "disk";
+    const from = overlay ?? readFromDisk(name);
     const had = made.get(name);
     if (had !== undefined && had.from === from) return had.file;
     const file =

@@ -57,7 +57,7 @@ function monorepo(block: string, how: { generate?: boolean; through?: "path" | "
   }
   write(
     "packages/league/ramonda.css.ts",
-    `import { kind } from ${CONFIG};\nexport default { needs: { $color: kind("color", ["surface"]) } };\n`,
+    `import { kind } from ${CONFIG};\nexport default { needs: { $color: kind("color", ["surface"]), $space: kind("length", ["gap"]) } };\n`,
   );
   write("packages/league/src/Card.tsx", `export const Card = () => <div className={@@( ${block} )} />;\n`);
   write(
@@ -100,8 +100,9 @@ test("and checked with the package's own config: a need of the wrong kind is rep
  * A file reached through `node_modules` — a workspace package with `preserveSymlinks`, or one that
  * ships source — is compiled too, as the editor and `ramonda-check` compile it (review round 1).
  */
-test("a package's block reached through node_modules is compiled too", () => {
-  expect(findings(monorepo("background: $color.surface;", { through: "node_modules" }))).toEqual([]);
+test("a package's block reached through node_modules is compiled too, with the PACKAGE's config", () => {
+  // `$space` is a need of the package's and the app has no such token: the app's config refuses it.
+  expect(findings(monorepo("padding: $space.gap;", { through: "node_modules" }))).toEqual([]);
 });
 
 /**
@@ -135,4 +136,36 @@ test("the host hands back one source file per unchanged file", () => {
   const first = host.getSourceFile(name, ts.ScriptTarget.ES2022);
   expect(first).toBeDefined();
   expect(host.getSourceFile(name, ts.ScriptTarget.ES2022)).toBe(first);
+});
+
+/**
+ * A module the first program loaded, rewritten by codegen before the second, is read again: the host
+ * keyed it on "the disk" and handed the old one back (review round 2).
+ */
+test("a module codegen rewrites during the check is read again", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  // Stale: generated from a config that did not need `$space` yet.
+  const config = join(root, "packages", "league", "ramonda.css.ts");
+  const needs = readFileSync(config, "utf8");
+  writeFileSync(config, needs.replace(', $space: kind("length", ["gap"])', ""));
+  writeGenerated(join(root, "packages", "league"), ts);
+  writeFileSync(config, needs);
+  // A file without a block that loads the module in the FIRST program, before the block is reached.
+  write("packages/league/src/types.ts", `import "../css-system";\nexport {};\n`);
+  write(
+    "app/src/main.tsx",
+    `import "../../packages/league/src/types";\nimport { Card } from "../../packages/league/src/Card";\nexport const app = <Card />;\n`,
+  );
+  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
+  expect(found.map((one) => `${one.code}: ${one.message}`)).toEqual([]);
+});
+
+/**
+ * A caller that writes nothing — the MCP's check — is told when a reached package's generated module
+ * is not what its config says, rather than checking against it in silence (review round 2).
+ */
+test("a check that writes nothing says when a reached package's module is stale", () => {
+  const found = checkProject(monorepo("padding: $space.gap;", { generate: false })).findings;
+  const stale = found.filter((one) => one.code === "generated-module-stale");
+  expect(stale.map((one) => one.file)).toEqual([join(root, "packages", "league", "ramonda.css.ts")]);
 });
