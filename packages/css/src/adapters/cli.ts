@@ -186,7 +186,8 @@ if (!tsconfig.endsWith(".json")) {
   process.exit(1);
 }
 
-const report = said(() => checkProject(tsconfig));
+// Codegen for every project a checked file belongs to — a workspace package the app imports too.
+const report = said(() => checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }));
 
 if (json) {
   const built = jsonOf(report);

@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { checkProject } from "../adapters/check";
+import { checkProject, overlaying } from "../adapters/check";
 import { writeGenerated } from "../config/generate";
 
 /**
@@ -39,13 +39,22 @@ const JSX = `declare namespace JSX {
 `;
 
 /** An app that imports one component from `packages/league`, whose block is `block`. */
-function monorepo(block: string): string {
+function monorepo(block: string, how: { generate?: boolean; through?: "path" | "node_modules" } = {}): string {
   write(
     "app/ramonda.css.ts",
     `import { kind } from ${CONFIG};\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
   );
   write("app/src/jsx.d.ts", JSX);
-  write("app/src/main.tsx", `import { Card } from "../../packages/league/src/Card";\nexport const app = <Card />;\n`);
+  write(
+    "app/src/main.tsx",
+    how.through === "node_modules"
+      ? `import { Card } from "@league/ui/src/Card";\nexport const app = <Card />;\n`
+      : `import { Card } from "../../packages/league/src/Card";\nexport const app = <Card />;\n`,
+  );
+  if (how.through === "node_modules") {
+    mkdirSync(join(root, "app", "node_modules", "@league"), { recursive: true });
+    symlinkSync(join(root, "packages", "league"), join(root, "app", "node_modules", "@league", "ui"));
+  }
   write(
     "packages/league/ramonda.css.ts",
     `import { kind } from ${CONFIG};\nexport default { needs: { $color: kind("color", ["surface"]) } };\n`,
@@ -63,13 +72,14 @@ function monorepo(block: string): string {
         types: [],
         skipLibCheck: true,
         paths: { "@ramonda/css/properties": [join(PACKAGE, "src", "properties.ts")] },
+        ...(how.through === "node_modules" ? { preserveSymlinks: true } : {}),
       },
       include: ["src"],
     }),
   );
   // What a build or `ramonda-css codegen` does first, in each: without it there are no `$` types.
   writeGenerated(join(root, "app"), ts);
-  writeGenerated(join(root, "packages", "league"), ts);
+  if (how.generate !== false) writeGenerated(join(root, "packages", "league"), ts);
   return join(root, "app", "tsconfig.json");
 }
 
@@ -84,4 +94,45 @@ test("and checked with the package's own config: a need of the wrong kind is rep
   const [only, ...rest] = findings(monorepo("padding: $color.surface;"));
   expect(rest).toEqual([]);
   expect(only).toMatch(/^packages\/league\/src\/Card\.tsx 2322: Type 'Token<"color", SetByTheApp<CssColor>>'/);
+});
+
+/**
+ * A file reached through `node_modules` — a workspace package with `preserveSymlinks`, or one that
+ * ships source — is compiled too, as the editor and `ramonda-check` compile it (review round 1).
+ */
+test("a package's block reached through node_modules is compiled too", () => {
+  expect(findings(monorepo("background: $color.surface;", { through: "node_modules" }))).toEqual([]);
+});
+
+/**
+ * The package's generated module is made by the check's own codegen, not assumed: without it a need
+ * of the wrong kind read as "declare your tokens" (review round 1).
+ */
+test("the check runs codegen for the package it reaches", () => {
+  const tsconfig = monorepo("padding: $color.surface;", { generate: false });
+  const [only, ...rest] = checkProject(tsconfig, {
+    generate: (directory) => writeGenerated(directory, ts),
+  }).findings.map((one) => `${one.code}: ${one.message}`);
+  expect(rest).toEqual([]);
+  expect(only).toMatch(/^2322: Type 'Token<"color", SetByTheApp<CssColor>>'/);
+  expect(readFileSync(join(root, "packages", "league", "css-system", "index.ts"), "utf8")).toContain("$color");
+});
+
+/**
+ * A second program — after a reached file is overlaid — parses only what changed: the host hands back
+ * the SAME source file for a name whose text did not change, which is what lets `oldProgram` reuse it.
+ * Made fresh each call, every lib file was parsed again (review round 1).
+ */
+test("the host hands back one source file per unchanged file", () => {
+  const tsconfig = monorepo("background: $color.surface;");
+  const parsed = ts.getParsedCommandLineOfConfigFile(
+    tsconfig,
+    {},
+    { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
+  );
+  const host = overlaying(parsed!, new Map());
+  const name = join(root, "app", "src", "main.tsx");
+  const first = host.getSourceFile(name, ts.ScriptTarget.ES2022);
+  expect(first).toBeDefined();
+  expect(host.getSourceFile(name, ts.ScriptTarget.ES2022)).toBe(first);
 });

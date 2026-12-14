@@ -66,6 +66,15 @@ export interface CheckOptions {
    * docs app, on every question an agent asked.
    */
   readonly only?: readonly string[];
+  /**
+   * Codegen for the project a file belongs to, run once per config before its first file is read.
+   *
+   * The CLI runs it for the app before the check; a block in a workspace package the app imports is
+   * checked against THAT package's generated module, which a missing or stale one would weaken with
+   * nothing said — measured, a need of the wrong kind was reported as "declare your tokens" (step 2,
+   * review round 1). A caller that writes nothing (`check_code`) leaves it out.
+   */
+  readonly generate?: (directory: string) => void;
 }
 
 export interface Finding {
@@ -164,11 +173,17 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
 
   /** Every file asked about, overlaid or not — so a file the program reaches is asked once. */
   const walked = new Set<string>();
+  const generated = new Set<string>();
   const walk = (fileName: string): void => {
     walked.add(fileName);
     if (!fileMayHoldABlock(fileName)) return;
     const text = inMemory.get(fileName) ?? ts.sys.readFile(fileName);
     if (text === undefined || !mayHoldABlock(text)) return;
+    const owner = options.generate === undefined ? undefined : findConfig(dirname(fileName));
+    if (owner !== undefined && !generated.has(owner)) {
+      generated.add(owner);
+      options.generate?.(dirname(owner));
+    }
 
     try {
       /**
@@ -268,14 +283,17 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
    * own check passed. Walked here, it is overlaid like any other, with ITS config — `configFor` is
    * anchored on the file, so the package's `needs` checks the package's blocks.
    *
-   * Not under `node_modules`: a published package ships compiled output (step 4), and its source is
-   * not this project's to type-check. Repeated until nothing new is overlaid, because an overlaid file
-   * can import one the raw text did not; `oldProgram` keeps every rebuild to the files that changed.
+   * Under `node_modules` too: the editor and `ramonda-check` overlay every file their host reads, and
+   * one skipped here was the seven syntax errors this exists to remove — a workspace package reached
+   * through a symlink with `preserveSymlinks`, or one that ships source (step 2, review round 1). A
+   * published package's source gets its own message in step 5. Repeated until nothing new is
+   * overlaid, because an overlaid file can import one the raw text did not; the host keeps every
+   * unchanged source file, so a rebuild parses only what was overlaid since.
    */
   for (;;) {
     const before = overlays.size;
     for (const file of program.getSourceFiles()) {
-      if (walked.has(file.fileName) || file.isDeclarationFile || file.fileName.includes("/node_modules/")) continue;
+      if (walked.has(file.fileName) || file.isDeclarationFile) continue;
       walk(file.fileName);
     }
     if (overlays.size === before) break;
@@ -665,7 +683,7 @@ function place(
  * Both `getSourceFile` and `readFile` are overlaid, and the file NAME is unchanged: an import
  * resolves from where the author's file really is, so nothing about module resolution moves.
  */
-function overlaying(
+export function overlaying(
   parsed: ts.ParsedCommandLine,
   overlays: Map<string, { virtual: VirtualFile; source: string }>,
   inMemory: ReadonlyMap<string, string> = new Map(),
@@ -685,10 +703,23 @@ function overlaying(
   host.fileExists = (name) => inMemory.has(name) || exists(name);
 
   host.readFile = (name) => overlays.get(name)?.virtual.code ?? readFromDisk(name);
+  /**
+   * One source file per name and text, so a rebuild with `oldProgram` reuses every file that did not
+   * change — lib and `.d.ts` files included. Made fresh each call, every file looked changed and a
+   * second program parsed all of them again (step 2, review round 1).
+   */
+  const made = new Map<string, { from: unknown; file: ts.SourceFile | undefined }>();
   host.getSourceFile = (name, language, onError, shouldCreate) => {
     const overlay = overlays.get(name);
-    if (overlay === undefined) return sourceFromDisk(name, language, onError, shouldCreate);
-    return ts.createSourceFile(name, overlay.virtual.code, language, true, ts.ScriptKind.TSX);
+    const from = overlay ?? "disk";
+    const had = made.get(name);
+    if (had !== undefined && had.from === from) return had.file;
+    const file =
+      overlay === undefined
+        ? sourceFromDisk(name, language, onError, shouldCreate)
+        : ts.createSourceFile(name, overlay.virtual.code, language, true, ts.ScriptKind.TSX);
+    made.set(name, { from, file });
+    return file;
   };
 
   return host;
