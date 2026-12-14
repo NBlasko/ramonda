@@ -924,6 +924,140 @@ describe("a component that changes at its key", () => {
     app.unmount();
   });
 
+  /** Two regions under the key, and the child that arrives is of another component: one is replaced, in order. */
+  test("is destroyed before its successor is created when two regions share the key", async () => {
+    const order: string[] = [];
+    class Leaving extends Component {
+      @destroyed
+      leave() {
+        order.push("leaving destroyed");
+      }
+      render() {
+        return <i>leaving</i>;
+      }
+    }
+    class Arriving extends Component {
+      @created
+      arrive() {
+        order.push("arriving created");
+      }
+      render() {
+        return <u>arriving</u>;
+      }
+    }
+    class Page extends Component {
+      @state other = false;
+      children(): RamondaNode[] {
+        return this.other ? [<Arriving key="page" />] : [<Leaving key="page" />, <Leaving key="page" />];
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = await getDOM<Page>(<Page />);
+    app.instance.other = true;
+    await app.settle();
+    expect(order.indexOf("leaving destroyed")).toBeLessThan(order.indexOf("arriving created"));
+    app.unmount();
+  });
+
+  /**
+   * Regions of two components under the key, and a third arrives in front of a child of one of them: the region no
+   * later child wants is replaced, in order, and the wanted one stays with its child. A child already placed is not
+   * a later one.
+   */
+  test("replaces the region no later child wants, in order, and leaves the wanted one", async () => {
+    const order: string[] = [];
+    let made = 0;
+    const named = (name: string) =>
+      class extends Component {
+        readonly made = made++;
+        @created
+        arrive() {
+          order.push(`${name}${this.made} created`);
+        }
+        @destroyed
+        leave() {
+          order.push(`${name}${this.made} destroyed`);
+        }
+        render() {
+          return <i>{`${name}${this.made}`}</i>;
+        }
+      };
+    const [A, B, C] = [named("a"), named("b"), named("c")];
+    class Page extends Component {
+      @state step = 0;
+      children(): RamondaNode[] {
+        if (this.step === 0) return [<A key="page" />, <B key="page" />];
+        if (this.step === 1) return [<C key="page" />, <A key="page" />];
+        return [<A key="page" />, <C key="page" />];
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = await getDOM<Page>(<Page />);
+    order.length = 0;
+    app.instance.step = 1;
+    await app.settle();
+    const swapped = [...order];
+    order.length = 0;
+    app.instance.step = 2;
+    await app.settle();
+    expect({ swapped, again: order, shown: app.container.textContent }).toEqual({
+      // B leaves before C arrives; A keeps its instance.
+      swapped: ["b1 destroyed", "c2 created"],
+      // A stays first and keeps its instance; C is the same instance, moved.
+      again: [],
+      shown: "a0c2",
+    });
+    app.unmount();
+  });
+
+  test("counts no child already placed as a later one", async () => {
+    const order: string[] = [];
+    let made = 0;
+    class A extends Component {
+      readonly made = made++;
+      @destroyed
+      leave() {
+        order.push(`a${this.made} destroyed`);
+      }
+      render() {
+        return <i>{`a${this.made}`}</i>;
+      }
+    }
+    class C extends Component {
+      @created
+      arrive() {
+        order.push("c created");
+      }
+      render() {
+        return <u>c</u>;
+      }
+    }
+    class Page extends Component {
+      @state step = 0;
+      children(): RamondaNode[] {
+        return this.step === 0 ? [<A key="page" />, <A key="page" />] : [<A key="page" />, <C key="page" />];
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = await getDOM<Page>(<Page />);
+    app.instance.step = 1;
+    await app.settle();
+    expect({ order, shown: app.container.textContent }).toEqual({ order: ["a1 destroyed", "c created"], shown: "a0c" });
+    app.unmount();
+  });
+
   /** Only a later child of the leaving one's own component keeps it: one of a third component under the key does not. */
   test("is replaced in order when the children after it under the key are of another component", async () => {
     const order: string[] = [];
@@ -966,5 +1100,70 @@ describe("a component that changes at its key", () => {
     await app.settle();
     expect(order).toEqual(["leaving destroyed", "arriving created"]);
     app.unmount();
+  });
+});
+
+/**
+ * Every row of a list switching to another component at its key — a table put into editing — costs each row the
+ * same however many switch: whether a later row takes the leaving component's region is answered from one table of
+ * the level's owners, made once. Counted as Map operations per row, 200 rows against 2,000.
+ */
+describe("every row of a list switching component at its key", () => {
+  type Row = { id: number };
+  class View extends Component<{ id: number }> {
+    render() {
+      return <i>{this.props.id}</i>;
+    }
+  }
+  class Edit extends Component<{ id: number }> {
+    render() {
+      return <u>{this.props.id}</u>;
+    }
+  }
+  class Table extends Component {
+    @state rows: Row[] = [];
+    @state editing = false;
+    row(row: Row) {
+      return this.editing ? <Edit key={row.id} id={row.id} /> : <View key={row.id} id={row.id} />;
+    }
+    render() {
+      return <div>{list(this.rows, this.row)}</div>;
+    }
+  }
+  const mapWorkPerRow = async (n: number): Promise<number> => {
+    const app = await getDOM<Table>(<Table />);
+    app.instance.rows = Array.from({ length: n }, (_, id) => ({ id }));
+    await app.settle();
+    const { get, set, has } = Map.prototype;
+    let calls = 0;
+    Map.prototype.get = function (this: Map<unknown, unknown>, key: unknown) {
+      calls++;
+      return get.call(this, key);
+    };
+    Map.prototype.set = function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+      calls++;
+      return set.call(this, key, value);
+    };
+    Map.prototype.has = function (this: Map<unknown, unknown>, key: unknown) {
+      calls++;
+      return has.call(this, key);
+    };
+    try {
+      app.instance.editing = true;
+      await app.settle();
+    } finally {
+      Map.prototype.get = get;
+      Map.prototype.set = set;
+      Map.prototype.has = has;
+    }
+    expect(app.container.querySelectorAll("u")).toHaveLength(n);
+    app.unmount();
+    return calls / n;
+  };
+
+  test("costs each row the same whether 200 or 2,000 switch", async () => {
+    const small = await mapWorkPerRow(200);
+    const large = await mapWorkPerRow(2000);
+    expect({ counted: small > 0, linear: large < small * 1.5 }).toEqual({ counted: true, linear: true });
   });
 });
