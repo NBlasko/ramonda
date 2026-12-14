@@ -248,11 +248,10 @@ export interface Row<E> {
 export interface ArrayApi<E, T> extends FieldApi<T> {
   readonly length: number;
   /**
-   * The rows, for `list(rows, RowView)`.
+   * The rows, for `list(rows, this.renderRow)`, each row keyed by its `id`.
    *
-   * One identity per structural change rather than per render: `list()`'s `each` is what
-   * RMD020 compares, and a rebuilt array loses every row's identity — the exact failure
-   * `id` exists to prevent.
+   * One array per structural change rather than per render: `list()`'s `each` is what
+   * RMD020 compares, and a rebuilt array runs every row's callback again.
    */
   readonly rows: readonly Row<E>[];
   append(item: E): void;

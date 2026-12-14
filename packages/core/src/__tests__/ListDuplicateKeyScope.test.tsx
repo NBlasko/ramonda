@@ -2,18 +2,12 @@ import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { getDOM } from "../test/setup";
 import { Component, list, state } from "../index";
 import { State } from "../reactivity/State";
-import { stampIdentity } from "../helpers/itemIdentity";
 
 /**
- * Two items under one identity.
+ * Two items under one key — the data's fault (RMD002).
  *
- * Each row is found by its item's id, and an id travels on the item: a refetch, in this list or another,
- * carries it onto the new object that replaces the item. So two items of one array can answer the same id —
- * two objects a refetch carried one identity onto, or an item and an object carrying its identity from another
- * list. One id is one row in a pass: the second item gets an id of its own, and so a row of its own, which
- * listens to what its callback read and is let go when the item leaves.
- *
- * The collision is forced here by stamping one identity on both items.
+ * A row is the list's for its item, and the key only finds the node it shows: each of the two items has a row of
+ * its own, which listens to what its callback read and is let go when the item leaves.
  *
  * The signal is a raw `State` rather than the component's own `@state` on
  * purpose: a component subscribes its own state at construction, so writing to it
@@ -28,10 +22,12 @@ describe("a list with two items under one key", () => {
     const second = new State(0);
     let ownerRenders = 0;
 
-    type Row = { id: number };
+    type Row = { id: number; n: number };
 
-    const rows: Row[] = [{ id: 1 }, { id: 2 }];
-    for (const row of rows) stampIdentity(row, "f-same");
+    const rows: Row[] = [
+      { id: 1, n: 1 },
+      { id: 1, n: 2 },
+    ];
 
     class L extends Component {
       @state rows: Row[] = rows;
@@ -41,8 +37,8 @@ describe("a list with two items under one key", () => {
         return (
           <ul>
             {list(this.rows, (r: Row) => (
-              <li>
-                {r.id}:{r.id === 1 ? first.get() : second.get()}
+              <li key={r.id}>
+                {r.n}:{r.n === 1 ? first.get() : second.get()}
               </li>
             ))}
           </ul>
@@ -86,7 +82,7 @@ describe("a list with two items under one key", () => {
           <ul>
             {list(this.rows, (r: Row) => {
               if (r.id === 2) watched.get();
-              return <li>{r.id}</li>;
+              return <li key={r.id}>{r.id}</li>;
             })}
           </ul>
         );

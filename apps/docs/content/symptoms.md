@@ -79,10 +79,10 @@ The key comes from the data. See [rendering lists](/lists),
 An open menu closes, an input clears, a scroll position resets — on a refetch, and on nothing the
 user did.
 
-The rows arrive as fresh objects, and nothing in them says which old row each one replaces, so
-every row is destroyed and rebuilt instead of updated. A row identified only by nested data, or
-only by fields all its siblings share, cannot be matched. See
-[`RMD051`](/reference/diagnostics/rmd051) and [list identity](/lists).
+The rows arrive as fresh objects, and each finds its old row by its `key`. A key that is not the
+same for the same row — the array index, a value built fresh on each fetch — hands the row a node
+that is not its own, or none. Key each row with an id from your data. See
+[`RMD002`](/reference/diagnostics/rmd002) and [which row is which](/lists#which-row-is-which).
 
 ### I changed my data and the screen did not follow
 

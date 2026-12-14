@@ -5,27 +5,11 @@ import { created, destroyed } from "../base/decorators";
 import { resetDiagnostics } from "../debug/diagnostics";
 
 /**
- * A list whose rows are not objects.
+ * A list whose rows are not objects — `list(["a", "b", "c"], …)`, the first list anybody writes.
  *
- * `ListIdentityAudit.test.tsx` is thorough about what `list()` promises across a refetch — twenty-six
- * arrangements, filters, sorts, pagination, grids — and every row in it is an OBJECT. The identity
- * machinery in `helpers/itemIdentity.ts` has a branch for the other case at every step it takes
- * (`item === null || typeof item !== "object"` appears four times, and `signature` has a `p` prefix
- * for a primitive), and none of them was exercised. `list(["a", "b", "c"], …)` is not an exotic
- * shape; it is the first list anybody writes.
- *
- * Everything below was measured before it was asserted, and two of the answers are not what I would
- * have written down: a reversed list of strings keeps every component AND the same DOM node, while
- * three copies of one string rebuild all three. Both are right, and the reason is the same — a value
- * is its own identity, so equal strings are indistinguishable and the only honest thing to do with
- * three of them is to stop pairing.
- *
- * **What these tests do and do not hold, planted rather than assumed.** Taking the primitive check
- * out of `reportUnidentifiable` fails two of them, which is the exclusion that matters: a list of
- * strings must not be nagged about keys. Flattening `signature` so every primitive hashes alike
- * fails NOTHING here — the bucket key is explicitly "never enough to say two rows are the same row",
- * `valueEqual` decides that, and these arrangements never put two different primitives in one
- * bucket. Said rather than dressed up; a test that cannot fail is not evidence.
+ * A value is its own identity: each row is keyed by the string it is, so a reorder moves the rows with their
+ * components and nodes, and equal values are one value shown more than once — the same key, and no collision
+ * (RMD002 is for two DIFFERENT items under one key). Every answer below was measured before it was asserted.
  */
 let creates = 0;
 let destroys = 0;
@@ -51,7 +35,7 @@ class Page extends Component {
     return (
       <ul>
         {list(this.items, (item: unknown) => (
-          <Row text={item} />
+          <Row key={String(item)} text={item} />
         ))}
       </ul>
     );
@@ -118,10 +102,8 @@ describe("a list of primitives", () => {
     app.unmount();
   });
 
-  test("items that are equal to each other are NOT paired, and that is the honest answer", async () => {
-    // Three copies of one string cannot be told apart, so there is no "which row is which" to
-    // preserve. Measured: all three are rebuilt. Pairing them by position would be a guess, and a
-    // wrong guess puts one row's state on another — the failure this machinery exists to avoid.
+  test("a list of other values builds its rows anew", async () => {
+    // "a", "b", "c" become "x" three times: other keys, so other rows.
     const app = await mount();
     await app.settle();
     creates = destroys = 0;
@@ -137,8 +119,8 @@ describe("a list of primitives", () => {
   });
 
   /**
-   * An item held once remembers one id; held twice, the second occurrence is a second row and mints its
-   * own. Given the first's id instead, the two rows would share one key and one of them would be lost.
+   * Held twice, the second occurrence is a second row: the first keeps its node — the first of its key — and the
+   * second gets one of its own.
    */
   test("an item held once and then twice keeps its row, and gains exactly one", async () => {
     const app = await mount();
@@ -221,17 +203,21 @@ describe("a list of primitives", () => {
     app.unmount();
   });
 
-  test("no row is ever reported as unidentifiable, because a value identifies itself", async () => {
-    // The diagnostic for a row with nothing to tell it apart is for OBJECTS: a bag of fields that
-    // every sibling shares. A primitive is excluded at the top of `reportUnidentifiable`, and this
-    // is the assertion that keeps that exclusion — a list of strings must not be nagged about keys.
+  test("reports nothing: a value is its own key, and equal values are one value", async () => {
+    // Three "x" share a key, and are no collision: RMD002 is for two different items under one key.
     const app = await mount();
     await app.settle();
     app.instance.items = ["c", "b", "a"];
     await app.settle();
     app.instance.items = ["x", "x", "x"];
     await app.settle();
+    // A second value repeated after the first: each compared with its own, not with nothing.
+    app.instance.items = ["x", "x", "y", "y"];
+    await app.settle();
     app.instance.items = [1, null, "x"];
+    await app.settle();
+    // `NaN` is not `===` itself, and is still one value, as the list's own maps tell items apart.
+    app.instance.items = [Number.NaN, Number.NaN];
     await app.settle();
 
     expect(codes).toEqual([]);

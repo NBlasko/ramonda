@@ -92,7 +92,7 @@ class Page extends Component {
       <form>
         <EmailField of={this.f.fields.email} />
         {list(this.f.fields.rows.$.rows, (item) => (
-          <Line item={item} />
+          <Line key={item.id} item={item} />
         ))}
         <SaveButton />
       </form>

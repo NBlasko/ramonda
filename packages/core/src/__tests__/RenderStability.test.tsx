@@ -222,7 +222,7 @@ describe("RMD020 — values built inside render()", () => {
     expect(reported()).toContain("does not come from state");
   });
 
-  test("a rebuilt list `each` is reported — the row-identity killer", async () => {
+  test("a rebuilt list `each` is reported", async () => {
     const source = [
       { id: 1, label: "a" },
       { id: 2, label: "b" },
@@ -236,7 +236,7 @@ describe("RMD020 — values built inside render()", () => {
             {list(
               source.map((row) => ({ ...row })),
               (row: { label: string }) => (
-                <li>{row.label}</li>
+                <li key={row.label}>{row.label}</li>
               ),
             )}
           </ul>
@@ -247,7 +247,7 @@ describe("RMD020 — values built inside render()", () => {
     await getDOM<Table>(<Table />);
 
     expect(reported()).toContain("RMD020");
-    expect(reported()).toContain("loses its identity");
+    expect(reported()).toContain("every row's callback runs again on every render");
     /**
      * And it says WHICH value in words. The second trial read `div[0].list.each` as the row callback —
      * the thing called for "each" row — and went looking at inline callbacks; it was the items array.
@@ -269,7 +269,7 @@ describe("RMD020 — values built inside render()", () => {
         return (
           <ul>
             {list(source, (row: { label: string }) => (
-              <li>{row.label}</li>
+              <li key={row.label}>{row.label}</li>
             ))}
           </ul>
         );

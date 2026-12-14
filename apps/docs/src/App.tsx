@@ -31,7 +31,7 @@ class Sidebar extends Component<SidebarProps> {
 
   renderPage(page: (typeof pages)[number]): VNode {
     return (
-      <li>
+      <li key={page.path}>
         <Link href={page.path} className={this.selection.is(page.path) ? "link active" : "link"}>
           {page.title}
         </Link>
@@ -63,13 +63,13 @@ class Sidebar extends Component<SidebarProps> {
   renderGroup([section, items]: (typeof grouped)[number]): VNode {
     if (!section) {
       return (
-        <div className="sidebar-group">
+        <div key={section} className="sidebar-group">
           <ul>{list(items, this.renderPage)}</ul>
         </div>
       );
     }
     return (
-      <details className="sidebar-group" open={this.holdsTheReader(items)}>
+      <details key={section} className="sidebar-group" open={this.holdsTheReader(items)}>
         <summary>{section}</summary>
         <ul>{list(items, this.renderPage)}</ul>
       </details>

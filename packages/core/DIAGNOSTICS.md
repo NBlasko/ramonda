@@ -79,7 +79,6 @@ so a component that misuses the same property on every render reports once.
 | `RMD048` | error | Object in state changed in place |
 | `RMD049` | error | Two lazy functions with the same source |
 | `RMD050` | warning | A decorator whose effect this member already has |
-| `RMD051` | warning | A list row cannot be told apart from its siblings |
 | `RMD052` | error | A component among JSX children, where an element was meant |
 | `RMD053` | error | The request was read with no request scope installed |
 | `RMD055` | error | A hook's props passed as a plain object |
@@ -93,6 +92,7 @@ so a component that misuses the same property on every render reports once.
 | `RMD063` | error | A hook used after its owner was constructed |
 | `RMD065` | error | A class extends Active |
 | `RMD066` | error | The renders run from inside a list row |
+| `RMD067` | error | A list row without a key |
 
 ### RMD052 — A component among JSX children, where an element was meant
 
@@ -226,10 +226,11 @@ Fix: `@compute` for derived values, `@watchProp` to sync from props, or write fr
 
 ### RMD002 — Duplicate `key` in a child list
 
-Two children with the same key means only one can be matched; the other is treated
-as new, so state and DOM go to the wrong node. Use a stable id from the data, not
-the array index. A list row callback that hands back one element for two rows — one
-kept outside the callback — gives both the same key too: build the element in the callback.
+Two children with the same key each keep a node of their own: the first takes the first
+node of that key, each later one the next, in order. The key no longer says which row is
+which, though — a row put between them, or one of them gone, can hand a node, with its
+input and its component's state, to the other. Use a stable id from the data, not the
+array index.
 
 Mixing keyed and non-keyed children is **not** reported — `<ul><li>Header</li>{items.map(...)}</ul>`
 is legitimate, and reconciliation handles it.
@@ -350,6 +351,21 @@ row(item: Item) {
 it at once would build the same list again inside its own build. `fireEvent` and a synchronous `act()`
 from `@ramonda/testing-library` run them too, after the event or the callback has run. Run them after the render: in a test, after the call that
 rendered; in an app, from a handler or `@mounted`.
+
+### RMD067 — A list row without a key
+
+```tsx
+row(todo: Todo) {
+  return <li>{todo.title}</li>;               // ✗ throws: no key
+  return <li key={todo.id}>{todo.title}</li>; // ✓
+}
+```
+
+**It THROWS**, in every build. The key is how a row finds its node again when the array is a new one — a
+refetch, a `JSON.parse`, a `.map()` over a response — so its input, focus and component state stay with it.
+Compute it from the item: `key={todo.id}`, and `key={tag}` for a list of strings. Two rows with one key each
+still get a node of their own, and `RMD002` says so. `ramonda-check` reports a row without a key before it
+runs, as `row-without-a-key`.
 
 ### RMD057 — A context consumed above the provider on the same component
 
@@ -1053,16 +1069,16 @@ callback was not going to be called, and, having no `declared` list to hand down
 
 ### RMD031 — A list item that is not an element
 
-`helpers/listEngine.ts`, one line above the assignment it guards. A row's key lives on the vnode
+`helpers/listEngine.ts`, right after the row's callback returns. A row's key lives on the vnode
 and the diff matches rows on it, so an item that is not one element has nowhere to carry its
-identity — whether the key is one you wrote or one the list filled in.
+key.
 
 **What it replaces, measured:** returning a nested `list()` from a `render:` callback threw
 `Cannot set properties of undefined (setting 'key')`. A message about the assignment, from inside
 the framework, naming neither the list nor what to write instead.
 
 **The case it is really about.** A list of pages, each page a list of rows. The inner `list()` is a
-descriptor, not an element, and nesting goes through a **component** — `(page) => <PageView item={page} />` — whose host
+descriptor, not an element, and nesting goes through a **component** — `(page) => <PageView key={page.id} item={page} />` — whose host
 element wraps the inner rows and takes the key. `content/lists/nested.md` teaches that; a docs
 example that did the other thing was a live crash until this check was written.
 
@@ -1072,39 +1088,6 @@ row and keeps rendering, which is recoverable; a throw takes the whole tree down
 `describe()` names the value in the writer's words: "a nested `list()`" rather than "an object",
 because the object literal somebody would then go looking for is not what happened.
 
-### RMD051 — A list row cannot be told apart from its siblings
-
-A list identifies a row by what sets it apart from the others. That is what lets a row
-replaced by fresh objects — a refetch, a `JSON.parse`, anything round-tripped through the
-network — be recognised as the row it replaces and updated, rather than destroyed and built
-again with whatever its component was holding.
-
-This row carries nothing that could do that. Every field it has is either nested (compared,
-but never counted as evidence) or a value its siblings share:
-
-```ts
-// nothing but nested data — no field to tell one from another
-[{ tags: ["a"] }, { tags: ["b"] }]
-
-// every field is a flag they all carry
-[{ done: false, kind: "task" }, { done: false, kind: "task" }]
-```
-
-So the row is rebuilt whenever the array is replaced, and a half-typed input, an open menu
-or a scroll position on it goes with it.
-
-Give the row a field that is its own — an id is the usual answer. Or, when only your app
-knows which row is which, say so where the data arrives rather than on every list that
-renders it:
-
-```ts
-this.rows = merge(this.rows, incoming, (row) => row.id);
-```
-
-**This does not fire for a row that is simply new.** A new row in a paginated table is
-unpaired too, and reporting that would put a warning on correct code. The question asked is
-about the ROW — could anything ever have identified it — not about whether it was matched.
-
 ## Retired codes
 
 Numbers that were used and are now dead. They sit here rather than among the live ones because
@@ -1113,6 +1096,13 @@ makes an old bug report point at the wrong thing.
 
 **A retired number is never reassigned.** A search for it should land here and find what it warned
 about and why the hazard is gone, which is what somebody who met it in an old changeset is asking.
+
+### RMD051 — retired 2026-12-10
+
+It warned that a list row had nothing to tell it apart from its siblings — every field nested or
+shared — so a list could not recognise it in an array of fresh objects and rebuilt it. A list no
+longer recognises rows that way: every row carries a key its callback computes from the item
+(`RMD067` when it does not), and the key finds the row's node in a new array.
 
 ### RMD012 — retired 2026-07-18
 

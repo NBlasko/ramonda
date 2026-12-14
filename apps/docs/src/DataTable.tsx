@@ -11,6 +11,12 @@ interface DataTableProps {
   rows: readonly (readonly Cell[])[];
 }
 
+/** A heading with its column. */
+interface Heading {
+  cell: Cell;
+  column: number;
+}
+
 /** A row, with its column headings alongside — everything one `<tr>` needs, and nothing more. */
 interface Row {
   cells: readonly Cell[];
@@ -52,12 +58,25 @@ export class DataTable extends Component<DataTableProps> {
     return this.props.rows.map((cells) => ({ cells, labels }));
   }
 
+  /**
+   * The headings, each with its column — its key: a heading is often empty, and two empty ones are two columns. A
+   * table from content has a fixed set of columns, so the column's number is which column it is; it is a row's
+   * position that must never be its key, and a row here is keyed by its text.
+   */
+  @compute private get headings(): Heading[] {
+    return this.props.columns.map((cell, column) => ({ cell, column }));
+  }
+
+  private headerCell(heading: Heading): VNode {
+    return __h("th", { key: heading.column }, ...spread(heading.cell));
+  }
+
   render(): RamondaNode {
     return (
       <div className="table-wrap">
         <table>
           <thead>
-            <tr>{list(this.props.columns, headerCell)}</tr>
+            <tr>{list(this.headings, this.headerCell)}</tr>
           </thead>
           <tbody>
             {list(this.items, (item) => (
@@ -72,10 +91,11 @@ export class DataTable extends Component<DataTableProps> {
   }
 }
 
-/** A cell with the heading it carries — `null` for the first, which IS the heading. */
+/** A cell with the heading it carries — `null` for the first, which IS the heading — and its column, its key. */
 interface LabelledCell {
   cell: Cell;
   label: string | null;
+  column: number;
 }
 
 /** One `<tr>`: the first cell names the row, the rest carry their column's heading. */
@@ -84,12 +104,13 @@ class DataTableRow extends Component<{ item: Row }> {
    * The position is resolved HERE, where the data is, rather than in the row
    * mapper — which takes the item and nothing else on purpose. A mapper handed
    * its position has to be re-run whenever a row moves, and the position is the
-   * one thing that must never become a row's identity.
+   * one thing that must never become a row's identity. A cell's column is its key
+   * all the same: the columns of a table from content never move.
    */
   @compute
   private get cells(): LabelledCell[] {
     const { cells, labels } = this.props.item;
-    return cells.map((cell, index) => ({ cell, label: index === 0 ? null : (labels[index] ?? "") }));
+    return cells.map((cell, column) => ({ cell, label: column === 0 ? null : (labels[column] ?? ""), column }));
   }
 
   render(): RamondaNode {
@@ -97,11 +118,13 @@ class DataTableRow extends Component<{ item: Row }> {
   }
 
   private cell(at: LabelledCell): VNode {
-    return __h("td", at.label === null ? null : { "data-label": at.label }, ...spread(at.cell));
+    return __h(
+      "td",
+      at.label === null ? { key: at.column } : { key: at.column, "data-label": at.label },
+      ...spread(at.cell),
+    );
   }
 }
-
-const headerCell = (column: Cell): VNode => __h("th", null, ...spread(column));
 
 /** The visible text of a vnode subtree — a heading is short, and `data-label` takes a string. */
 function textOf(child: Cell): string {

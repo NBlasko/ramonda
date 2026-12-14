@@ -20,7 +20,7 @@ import type { ElementContext, JsxElementLike } from "./rule";
  * one indexed key, all silent.
  *
  * The reverse lookup is bounded on purpose. A callback is only searched for when the walk lands on
- * a `const` holding it, which is rare, and only WITHIN THE FILE — a callback exported and used
+ * a `const`, a field or a method holding it, and only WITHIN THE FILE — a callback exported and used
  * somewhere else stays out of reach, and out of the claim. The identifier is compared by SYMBOL
  * rather than by text, so a shadowed name cannot answer for one it is not.
  */
@@ -54,10 +54,17 @@ export function rowCallbackFor(element: JsxElementLike, resolve: ElementContext[
       at = at.parent;
       continue;
     }
-    // A `return` inside a block body reaches the same place a concise body does.
-    if (ts.isReturnStatement(at) || ts.isBlock(at)) {
+    // A `return` inside a block body reaches the same place a concise body does — from inside an `if`, a
+    // `switch`, a loop or a `try` as well: every `return` of the callback hands back a row.
+    if (ts.isReturnStatement(at) || ts.isBlock(at) || holdsAReturn(at)) {
       at = at.parent;
       continue;
+    }
+    // `renderRow(row) { … }` handed over as `list(rows, this.renderRow)` — the shape this framework's own
+    // examples write, since an arrow in the markup is a new function every render — or a function declared as
+    // `function renderRow(row) { … }` and handed over by its name.
+    if (ts.isMethodDeclaration(at) || ts.isFunctionDeclaration(at)) {
+      return at.name !== undefined && isMemberName(at.name) ? passedToARowCall(at.name, at, resolve) : undefined;
     }
     if (!ts.isArrowFunction(at) && !ts.isFunctionExpression(at)) return undefined;
 
@@ -67,13 +74,29 @@ export function rowCallbackFor(element: JsxElementLike, resolve: ElementContext[
     // `rows.map((row) => …)` — the callback written where the list is.
     if (ts.isCallExpression(parent)) return builtBy(parent, callback);
 
-    // `const renderRow = (row) => …` — the same callback, lifted out of the JSX.
-    if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
+    // `const renderRow = (row) => …`, or a field `renderRow = (row) => …` — the same callback, lifted out of the
+    // JSX.
+    if ((ts.isVariableDeclaration(parent) || ts.isPropertyDeclaration(parent)) && isMemberName(parent.name)) {
       return passedToARowCall(parent.name, callback, resolve);
     }
     return undefined;
   }
   return undefined;
+}
+
+/** A statement a `return` of the callback can sit inside, on its way up to the callback's body. */
+function holdsAReturn(node: ts.Node): boolean {
+  return (
+    ts.isIfStatement(node) ||
+    ts.isSwitchStatement(node) ||
+    ts.isCaseBlock(node) ||
+    ts.isCaseClause(node) ||
+    ts.isDefaultClause(node) ||
+    ts.isIterationStatement(node, false) ||
+    ts.isTryStatement(node) ||
+    ts.isCatchClause(node) ||
+    ts.isLabeledStatement(node)
+  );
 }
 
 /** The name a call names, when it is one that builds rows; `undefined` for every other call. */
@@ -132,8 +155,14 @@ function rowCallsIn(file: ts.SourceFile, resolve: ElementContext["resolve"]): Ma
   (function look(node: ts.Node): void {
     if (ts.isCallExpression(node) && namedCallee(node) !== undefined) {
       for (const argument of node.arguments) {
-        if (!ts.isIdentifier(argument)) continue;
-        const symbol = resolve(argument);
+        // A name, or `this.name` — a method or a field of the class the call is written in.
+        const named = ts.isIdentifier(argument)
+          ? argument
+          : ts.isPropertyAccessExpression(argument) && argument.expression.kind === ts.SyntaxKind.ThisKeyword
+            ? argument.name
+            : undefined;
+        if (named === undefined) continue;
+        const symbol = resolve(named);
         // The FIRST call decides: a callback handed to two lists is one callback either way, and
         // both readings say the elements inside it are rows.
         if (symbol !== undefined && !found.has(symbol)) found.set(symbol, node);
@@ -146,9 +175,14 @@ function rowCallsIn(file: ts.SourceFile, resolve: ElementContext["resolve"]): Ma
   return found;
 }
 
+/** A name a callback can be held by: a plain one, or a class's private `#name`, handed over as `this.#name`. */
+function isMemberName(name: ts.Node): name is ts.Identifier | ts.PrivateIdentifier {
+  return ts.isIdentifier(name) || ts.isPrivateIdentifier(name);
+}
+
 /** A row-building call, in this file, that is handed the callback this name holds. */
 function passedToARowCall(
-  name: ts.Identifier,
+  name: ts.Identifier | ts.PrivateIdentifier,
   callback: ts.SignatureDeclaration,
   resolve: ElementContext["resolve"],
 ): RowCallback | undefined {

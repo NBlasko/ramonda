@@ -44,7 +44,7 @@ export class ComputeDemo extends Component {
 
   renderItem(item: { name: string; price: number }) {
     return (
-      <li>
+      <li key={item.name}>
         {item.name} — {item.price}
       </li>
     );

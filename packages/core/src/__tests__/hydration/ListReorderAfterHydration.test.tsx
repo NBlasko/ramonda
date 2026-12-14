@@ -64,7 +64,7 @@ class Board extends Component {
       <div>
         <ul>
           {list(this.tasks, (item) => (
-            <Row item={item} />
+            <Row key={item.title} item={item} />
           ))}
         </ul>
       </div>

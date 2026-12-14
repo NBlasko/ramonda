@@ -83,7 +83,7 @@ disappears the moment the value is fixed, rather than making someone tab away to
 ```tsx
 // A method, so `list()` is handed the same function on every render.
 private message(text: string): RamondaNode {
-  return <li>{text}</li>;
+  return <li key={text}>{text}</li>;
 }
 
 // …in render()
@@ -92,10 +92,9 @@ private message(text: string): RamondaNode {
 <ul>{list(f.password.$.errors, this.message)}</ul>
 ```
 
-`list()` rather than `.map()`, even for markup this plain. Either works, and a `.map()` here
-would ask for a key ([`RMD023`](/reference/diagnostics/rmd023)) — messages have no id to give it. A
-list identifies each message by itself, so there is nothing to invent. See
-[rendering lists](/lists).
+A message's text is its key; one message listed twice is one value shown twice, which is no collision. `list()` rather than
+`.map()`, even for markup this plain — a row whose message is unchanged is kept as it is, and
+`this.message` is the same function on every render. See [rendering lists](/lists).
 
 An issue whose path is empty belongs to no field. Those arrive as `formErrors`:
 

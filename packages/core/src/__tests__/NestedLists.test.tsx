@@ -30,7 +30,7 @@ class TableRow extends Component<{ item: RowData }> {
       <tr>
         {[
           <td className="rowlabel">{this.props.item.label}</td>,
-          list(this.props.item.cells, (c: Cell) => <td>{c.value}</td>),
+          list(this.props.item.cells, (c: Cell) => <td key={c.value}>{c.value}</td>),
         ]}
       </tr>
     );
@@ -44,7 +44,9 @@ class TwoLists extends Component {
       <div className="twocol">
         <ul className="tasks">
           {list(this.todo, (t: { title: string }) => (
-            <li className="task">{t.title}</li>
+            <li key={t.title} className="task">
+              {t.title}
+            </li>
           ))}
         </ul>
       </div>
@@ -59,7 +61,9 @@ class MatrixGrid extends Component {
       <div className="matrix-wrap">
         <div className="matrix">
           {list(this.cols, (c: { label: string }) => (
-            <div className="mcell head">{c.label}</div>
+            <div key={c.label} className="mcell head">
+              {c.label}
+            </div>
           ))}
         </div>
       </div>
@@ -82,7 +86,7 @@ class TablePage extends Component {
         <table className="grid-table">
           <tbody>
             {list(this.rows, (item) => (
-              <TableRow item={item} />
+              <TableRow key={item.label} item={item} />
             ))}
           </tbody>
         </table>

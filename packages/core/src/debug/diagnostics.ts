@@ -87,7 +87,6 @@ export type DiagnosticCode =
   | "RMD048"
   | "RMD049"
   | "RMD050"
-  | "RMD051"
   | "RMD052"
   | "RMD053"
   | "RMD055"
@@ -100,7 +99,8 @@ export type DiagnosticCode =
   | "RMD062"
   | "RMD063"
   | "RMD065"
-  | "RMD066";
+  | "RMD066"
+  | "RMD067";
 interface DiagnosticSpec {
   /**
    * The rule, and it is about the OUTCOME rather than how bad the code looks:
@@ -158,7 +158,7 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
   RMD002: {
     severity: "error",
     title: "Duplicate key in a child list",
-    fix: "Keys must be unique among siblings. Two children with the same key means only one can be matched — the other is treated as new, so state and DOM silently go to the wrong node. Use a stable id from your data, not the array index. A list row callback that hands back one element for two rows — one kept outside the callback — gives both the same key too: build the element in the callback.",
+    fix: "Keys must be unique among siblings. Two children with one key each keep a node of their own — the first takes the first node of that key, each later one the next, in order — but the key no longer says which row is which: a row put between them, or one of them gone, can hand a node, with its input and its component's state, to the other. Use a stable id from your data, not the array index.",
   },
   RMD003: {
     // An error, not a warning, for one concrete reason: the devtools panel only raises its alert
@@ -255,7 +255,7 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     // Warning, not error: the page renders, and the fault only shows when the rows move.
     severity: "warning",
     title: "Children built from an array need a key",
-    fix: "Give each one a `key` from your data — an id, not the array index, which IS the position and so changes nothing. Without a key these rows are matched by POSITION, so inserting or removing anywhere but the end hands every row below it the previous row's state and DOM: a half-typed input, an open menu, a scroll position, all one row off, while the page still looks right. Rows built this way cannot be confused with the siblings around them — that boundary holds with or without a key — so what is at stake is only which row inside the array is which. `list(items, (item) => …)` is the same thing without the eager build (a 500-row table's render is 0.04% of its commit, because the descriptor is rebuilt and the rows are not), and a key is good practice there too.",
+    fix: "Give each one a `key` from your data — an id, not the array index, which IS the position and so changes nothing. Without a key these rows are matched by POSITION, so inserting or removing anywhere but the end hands every row below it the previous row's state and DOM: a half-typed input, an open menu, a scroll position, all one row off, while the page still looks right. Rows built this way cannot be confused with the siblings around them — that boundary holds with or without a key — so what is at stake is only which row inside the array is which. `list(items, (item) => …)` is the same thing without the eager build (a 500-row table's render is 0.04% of its commit, because the descriptor is rebuilt and the rows are not), and there a key is required (RMD067).",
   },
   RMD030: {
     // error, not warning: the panel then shows values the app did not have, to the reader least
@@ -375,7 +375,7 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     // error, not warning: the item is dropped, so the list on screen is shorter than `each`.
     severity: "error",
     title: "A list item that is not an element",
-    fix: "One item has to become exactly one element, because an element is what carries the row's key and what the diff matches on. A string or a number is not one: wrap it, `list(names, (name) => <li>{name}</li>)`. A nested `list()` is not one either, and it is the common case — a list of pages, each holding a list of rows. Put a COMPONENT between them: `list(pages, (page) => <PageView item={page} />)`, because the component's host element is what wraps the inner rows. The item is skipped rather than rendered, so the page is missing a row wherever this fires.",
+    fix: "One item has to become exactly one element, because an element is what carries the row's key and what the diff matches on. A string or a number is not one: wrap it, `list(names, (name) => <li key={name}>{name}</li>)`. A nested `list()` is not one either, and it is the common case — a list of pages, each holding a list of rows. Put a COMPONENT between them: `list(pages, (page) => <PageView key={page.id} item={page} />)`, because the component's host element is what wraps the inner rows. The item is skipped rather than rendered, so the page is missing a row wherever this fires.",
   },
   RMD047: {
     thrown: true,
@@ -407,11 +407,7 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     title: "A decorator whose effect this member already has",
     fix: "Either the same decorator is on this member twice, or two decorators give it the same thing — `@state` already puts a field in the hydration blob, so `@persist` beside it adds nothing. Delete the one that adds nothing. This is not about two decorators that do different work on one member: `@created` with `@mounted`, `@onWindow` with `@onDocument`, `@watchProp` with `@updated` all run twice on purpose and are silent.",
   },
-  RMD051: {
-    severity: "warning",
-    title: "A list row cannot be told apart from its siblings",
-    fix: "A list identifies a row by what sets it apart from the others, so that a row replaced by fresh objects — a refetch, a `JSON.parse` — is recognised as the row it replaces and updated rather than destroyed and rebuilt. This row carries nothing that could do that: every field it has is either nested (compared, never counted) or a value its siblings share, like a `done: false` on all of them. It will be rebuilt whenever the data is replaced, and any state its component was holding goes with it — a half-typed input, an open menu, a scroll position. Give the row a field that is its own, such as an id; or, when only your app knows which row is which, say so where the data arrives: `this.rows = merge(this.rows, incoming, (row) => row.id)`.",
-  },
+
   RMD052: {
     severity: "error",
     title: "A component among JSX children, where an element was meant",
@@ -473,6 +469,13 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     severity: "error",
     title: "The renders run from inside a list row",
     fix: "A row's callback runs while its list is being built, so the renders it runs at once — `flushSync()`, in a test — would build that list again inside its own build, and hand the rows it holds to the items of the inner one. Run them after the render instead: in the test, after the call that rendered; in the app, from a handler or `@mounted`. A row's callback reads and returns markup, and writes nothing (RMD001).",
+  },
+  RMD067: {
+    thrown: true,
+    // An error, and it THROWS in every build — see `ListEngine.buildPass`.
+    severity: "error",
+    title: "A list row without a key",
+    fix: "Give the element a row callback returns a `key` computed from the item: `list(this.todos, this.row)` with `row(todo: Todo) { return <li key={todo.id}>{todo.title}</li>; }`, and `key={tag}` for a list of strings — a string or a number, never the item itself: any other key throws the same — an object reads as one key for every row, `[object Object]`. The key is how a row finds its node again when the array is a new one — a refetch, a `JSON.parse`, a `.map()` over a response — so its input, focus and component state stay with it. Two rows with one key each still get a node of their own, and RMD002 says so. `ramonda-check` reports a row without a key before it runs, as `row-without-a-key`.",
   },
   RMD060: {
     // error: nothing renders. The component's output is a promise, so the diff is handed an object

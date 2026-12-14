@@ -137,7 +137,7 @@ class ProfileForm extends Component {
    */
   private tagRow(row: Row<string>) {
     return (
-      <div className="row">
+      <div key={row.id} className="row">
         <input
           aria-label={`Tag ${row.index + 1}`}
           name={row.field.$.name}

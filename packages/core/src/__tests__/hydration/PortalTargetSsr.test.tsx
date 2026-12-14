@@ -133,7 +133,7 @@ describe("a portal into a named target", () => {
         children: (
           <ul class="modal">
             {list(this.rows, (r: string) => (
-              <li>{r === "b" ? this.highlight : r}</li>
+              <li key={r}>{r === "b" ? this.highlight : r}</li>
             ))}
           </ul>
         ),

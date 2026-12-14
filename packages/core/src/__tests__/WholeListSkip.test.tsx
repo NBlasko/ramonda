@@ -41,7 +41,7 @@ class App extends Component {
    */
   row(r: Row) {
     mapperCalls++;
-    return <li>{r.t}</li>;
+    return <li key={r.t}>{r.t}</li>;
   }
 
   render() {
@@ -156,10 +156,10 @@ describe("whole-list skip", () => {
       @state open = true;
       @state currency = "RSD";
       rowA(r: string) {
-        return <li>{r}</li>;
+        return <li key={r}>{r}</li>;
       }
       price(p: string) {
-        return <li class="price">{`${p} ${this.currency}`}</li>;
+        return <li key={p} class="price">{`${p} ${this.currency}`}</li>;
       }
       render() {
         return (
@@ -228,8 +228,8 @@ describe("a group of component rows kept whole", () => {
         return (
           <li>
             {this.picked ? "picked" : "open"}{" "}
-            {list([1], () => (
-              <i>{this.props.currency()}</i>
+            {list([1], (n) => (
+              <i key={n}>{this.props.currency()}</i>
             ))}
           </li>
         );

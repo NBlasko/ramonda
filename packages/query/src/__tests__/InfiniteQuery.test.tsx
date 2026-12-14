@@ -66,7 +66,7 @@ function mountFeed(server: ReturnType<typeof makeServer>, options?: { maxPages?:
     }));
 
     renderPage(page: Page) {
-      return <li>{page.items.join(",")}</li>;
+      return <li key={page.items.join()}>{page.items.join(",")}</li>;
     }
 
     render() {

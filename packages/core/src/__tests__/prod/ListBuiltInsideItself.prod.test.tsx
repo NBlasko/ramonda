@@ -29,7 +29,7 @@ test("flushSync from a row's callback throws in production", () => {
     @state rows = [1, 2];
     row(n: number) {
       flushSync();
-      return <li>{n}</li>;
+      return <li key={n}>{n}</li>;
     }
     render() {
       return <ul>{list(this.rows, this.row)}</ul>;
@@ -43,7 +43,7 @@ test("a list built inside its own build throws in production", () => {
   const host = { reBuild() {}, name: "Table" };
   const builder = (n: number) => {
     if (n === 1) engine.build({ each: [3], builder }, host, undefined);
-    return <li>{n}</li>;
+    return <li key={n}>{n}</li>;
   };
   expect(() => engine.build({ each: [1, 2], builder }, host, undefined)).toThrow(/^\[RMD066\] A list was built again/);
 });

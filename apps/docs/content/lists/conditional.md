@@ -19,7 +19,7 @@ slides onto a neighbour, and none inherits the star of a row the filter removed.
 
 (A row filtered out entirely is removed, so its star goes with it — bring it back and
 it returns fresh. That is not a lost update; it is a component that stopped existing
-and started again. `list()` protects the identity of the rows that *stay*.)
+and started again. `list()` keeps the rows that *stay*.)
 
 ## The filtered list is a derived value, not stored state
 
@@ -47,7 +47,7 @@ never fall out of step, because it isn't stored anywhere to go stale.
 ## Bind the list to the derived value
 
 ```tsx
-<ul>{list(this.visible, (item) => <PersonRow item={item} />)}</ul>
+<ul>{list(this.visible, (item) => <PersonRow key={item.id} item={item} />)}</ul>
 ```
 
 `each` is read as the list is built, so it is always the current filter. You don't
@@ -77,9 +77,9 @@ components  [ row 0 ]    [ row 1 ]   ← Bo's component, and Bo's star
 page looks broken, which is what makes it expensive to find. The same happens to a half-typed input,
 an open menu, a scroll position.
 
-`list()` matches by identity instead, so `Ada` and `Cy` keep their own components and the one that
-was Bo's is destroyed. No key is needed, because filtering returns the same objects it selected
-from.
+`list()` finds each row by its object, so `Ada` and `Cy` keep their own components and the one that
+was Bo's is destroyed — filtering returns the same objects it selected from. Their keys say the same
+thing for the moment the objects are new.
 
 ## When the list isn't there at all
 

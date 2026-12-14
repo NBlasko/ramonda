@@ -118,7 +118,7 @@ describe("RMD023", () => {
     class App extends Component {
       @state items = ["a", "b"];
       renderRow(item: string) {
-        return <Row label={item} />;
+        return <Row key={item} label={item} />;
       }
       render() {
         return <ul>{list(this.items, this.renderRow)}</ul>;

@@ -55,15 +55,13 @@ cost every row its identity.
 </ul>
 ```
 
-**No key.** A row object *is* rebuilt whenever its position changes, so the object alone cannot
-say which row is which after an insert or a remove. `row.id` can — it is generated when the row
-appears and stays with it — and [`list()`](/lists) finds it on its own: the incoming rows are
-aligned against the ones on screen by what they still have in common, and the id is the thing
-they have in common. `row.index` restates the position, so it is deliberately ignored.
+**The key is `row.id`.** A row object *is* rebuilt whenever its position changes, so the object
+alone cannot say which row is which after an insert or a remove. `row.id` can — it is generated
+when the row appears and stays with it — so it is the row's key, and [`list()`](/lists) finds
+each row's element by it. Never `row.index`: it restates the position.
 
 The reconciler therefore keeps each surviving row's element, and with it whatever the browser was
-holding: the caret position, the selection, an open datalist. Writing `key={row.id}` is still
-allowed and does no harm; it is simply not needed here.
+holding: the caret position, the selection, an open datalist.
 
 `row.field` is a field node like any other, so everything from [Fields](/forms/fields) applies:
 `$.value`, `$.error`, `$.inputValue`, `$.oninput`, and further property access when the row is an object.

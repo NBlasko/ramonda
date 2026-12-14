@@ -72,7 +72,7 @@ export function agentsFile(mode: Mode, addons: readonly AddOn[]): string {
     "A hook's props callback does not rebuild a value whose contents stay the same. An object or array built there anew on every run is a changed prop each time: keep it in a `@compute`, a field or a module constant. A function there is a method: `fetch: self.load`. (`RMD022`)",
     `Anything \`render()\` shows that can change is \`@state\`, or a \`@compute\` over state. A plain field does not re-render. (${DOCS}/concepts/state)`,
     "Hooks are built in the order their fields are declared. Declare a hook below every field its callback reads — a field below it is not set yet — and a context consumer below the provider on the same component. (`RMD057`, and `field-read-before-it-is-declared` in `ramonda-check`)",
-    `A row of \`list()\` is identified by its object. Data that arrives as new objects, a refetch for one, needs a \`key\` from the data, never the array index. (${DOCS}/lists)`,
+    `Every row of \`list()\` carries a \`key\` computed from its item — an id from the data, never the array index. A row without one throws, in every build. (\`RMD067\`, ${DOCS}/lists)`,
     "Code for development only goes inside `if (import.meta.env.DEV)`, so a production build leaves it out.",
   ];
   if (has("form")) {

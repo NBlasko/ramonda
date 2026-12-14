@@ -175,7 +175,11 @@ describe("a `list()` row, built by the engine", () => {
   test("an inline handler inside a row callback is reported", async () => {
     class Page extends Component {
       row(t: Task) {
-        return <li onclick={() => t.id}>{t.id}</li>;
+        return (
+          <li key={t.id} onclick={() => t.id}>
+            {t.id}
+          </li>
+        );
       }
       render() {
         return <ul>{list(TWO, this.row)}</ul>;
@@ -194,7 +198,9 @@ describe("a `list()` row, built by the engine", () => {
         return (
           <ul>
             {list(TWO, (t) => (
-              <li onclick={() => t.id}>{t.id}</li>
+              <li key={t.id} onclick={() => t.id}>
+                {t.id}
+              </li>
             ))}
           </ul>
         );
@@ -212,7 +218,11 @@ describe("a `list()` row, built by the engine", () => {
         return;
       }
       row(t: Task) {
-        return <li onclick={this.pick}>{t.id}</li>;
+        return (
+          <li key={t.id} onclick={this.pick}>
+            {t.id}
+          </li>
+        );
       }
       render() {
         return <ul>{list(TWO, this.row)}</ul>;
@@ -227,7 +237,11 @@ describe("a `list()` row, built by the engine", () => {
   test("fifty rows is ONE report", async () => {
     class Page extends Component {
       row(t: Task) {
-        return <li onclick={() => t.id}>{t.id}</li>;
+        return (
+          <li key={t.id} onclick={() => t.id}>
+            {t.id}
+          </li>
+        );
       }
       render() {
         return <ul>{list(FIFTY, this.row)}</ul>;
@@ -246,7 +260,7 @@ describe("what the second build costs", () => {
     @state tick = 0;
     row(t: Task) {
       Counted.builds++;
-      return <li>{t.id}</li>;
+      return <li key={t.id}>{t.id}</li>;
     }
     render() {
       return (

@@ -11,7 +11,7 @@ order: 41
 nothing else:
 
 ```tsx
-list(this.tags, (tag) => <span className="chip">{tag.label}</span>);
+list(this.tags, (tag) => <span key={tag.id} className="chip">{tag.label}</span>);
 ```
 
 One item, one element. That element is what carries the row's `key` and what the diff
@@ -23,15 +23,11 @@ is reported ([`RMD031`](/reference/diagnostics/rmd031)) — wrap it in an elemen
 Give the component the item as a prop:
 
 ```tsx
-list(this.tasks, (task) => <TaskRow item={task} />);
-```
-
-If the rows are replaced by fresh objects and you want a key, it goes on the component — not on a
-tag inside it, which the row's own render owns and you cannot reach:
-
-```tsx
 list(this.tasks, (task) => <TaskRow key={task.id} item={task} />);
 ```
+
+The key goes on the component — not on a tag inside it, which the row's own render owns and you
+cannot reach.
 
 ```tsx
 class TaskRow extends Component<{ item: Task }> {

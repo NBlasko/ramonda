@@ -30,7 +30,7 @@ export class Grid extends Component<{ rows: RowData[] }> {
 }
 ```
 
-Each list keeps its own identity, so reordering the outer list moves whole rows with
+Each list keeps its own rows, so reordering the outer list moves whole rows with
 their cells intact, and two lists never get their items confused — even side by side.
 
 ## When a row should be a component
@@ -87,28 +87,25 @@ Two cells from one component, holding the state behind them, with nothing in bet
 which is the case a wrapper element cannot serve at all. An element there is moved out
 of the table by the parser and the row falls apart.
 
-## Identity in two dimensions
+## Rows and cells, in two dimensions
 
-Same rule as a flat list, at both levels: a row is identified by its row object and
-a cell by its cell object. Reorder rows and everything moves with its state.
+Same rule as a flat list, at both levels: a row is found by its row object or its
+key, and a cell by its cell object or its key. Reorder rows and everything moves with
+its state.
 
 Replacing rows with fresh objects — an immutable update, a refetch — works the same
-way it does for a flat list: each level aligns its own array and carries identity
-across. Nothing to declare at either level:
+way it does for a flat list, at each level:
 
 ```tsx
 @state rows: RowData[] = [];
 
-list(this.rows, (row) => <tr>{list(row.cells, cellView)}</tr>);
+list(this.rows, (row) => <tr key={row.id}>{list(row.cells, cellView)}</tr>);
 ```
 
-Editing one row is what makes the two levels visible. The edited row object is
-replaced, so it is aligned against the row it replaced; its cells are then aligned
-inside it. A cell that only moved keeps its node and its state, and only a cell
-that is genuinely new is built.
-
-See [refetched data](/lists#refetched-data-and-objects-that-are-re-created) for
-what the alignment does and does not carry.
+Editing one row is what makes the two levels visible. The edited row object is new,
+so its callback runs and its `<tr>` finds its node by the row's key; its cells are
+then found by theirs, inside it. A cell that only moved keeps its node and its state,
+and only a cell that is genuinely new is built.
 
 ## Next
 

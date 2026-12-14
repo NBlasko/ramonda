@@ -61,8 +61,8 @@ export function anchorId(node: Node): string | undefined {
  *
  * ## What it is for
  *
- * `list()` promises minted identity, per-item reactive scopes and the whole-list
- * skip. Those live in `ListEngine`, and the only thing that reaches them is
+ * `list()` promises rows found by their item and their key, per-item reactive scopes
+ * and the whole-list skip. Those live in `ListEngine`, and the only thing that reaches them is
  * `reconcileEntries` — which needs a record of what was there last time, and a
  * parent to put nodes in. An element's render has both: its record hangs off the
  * element (`CHILD_RECORD`) and describes ALL of its children.

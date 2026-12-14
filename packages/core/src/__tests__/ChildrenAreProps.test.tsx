@@ -207,7 +207,7 @@ describe("markup handed down settles when it says the same", () => {
           <ul>
             <Panel>
               {list(rows, (r: string) => (
-                <i>{`${r}-${word}`}</i>
+                <i key={r}>{`${r}-${word}`}</i>
               ))}
             </Panel>
           </ul>
@@ -307,7 +307,7 @@ describe("markup handed down settles when it says the same", () => {
     class Owner extends Component {
       @state n = 0;
       row(r: string) {
-        return <i>{r}</i>;
+        return <i key={r}>{r}</i>;
       }
       render() {
         return (

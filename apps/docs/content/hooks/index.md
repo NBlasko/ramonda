@@ -226,7 +226,7 @@ class Toolbar extends Hook<{ actions: Action[] }> {
   }
 
   renderAction(action: Action) {
-    return <button disabled={this.busy} onclick={this.runner(action.id)}>{action.label}</button>;
+    return <button key={action.id} disabled={this.busy} onclick={this.runner(action.id)}>{action.label}</button>;
   }
 
   buttons() {

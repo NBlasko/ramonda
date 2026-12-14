@@ -129,7 +129,7 @@ class ProductPageRows extends Component<{
 
   /** A bound method, so the list's `render` is the same function on every pass (RMD020). */
   renderRow(product: Product) {
-    return <ProductRow item={product} onPick={this.props.onPick} />;
+    return <ProductRow key={product.id} item={product} onPick={this.props.onPick} />;
   }
 }
 
@@ -265,7 +265,7 @@ export class ProductsPage extends Component {
   }
 
   renderPage(page: ProductPage) {
-    return <ProductPageRows item={page} onPick={this.select} />;
+    return <ProductPageRows key={page.skip} item={page} onPick={this.select} />;
   }
 
   render() {

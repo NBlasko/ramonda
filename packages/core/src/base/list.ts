@@ -21,8 +21,7 @@ export type Each<T> = readonly T[] | null | undefined;
  * follows the POSITION rather than the row. Nothing here hands one out, so
  * neither mistake is available.
  *
- * Give the vnode a `key` when the rows are replaced by fresh objects — see
- * `list`.
+ * The vnode it returns carries a `key` computed from the item — see `list`.
  */
 export type ItemRender<T> = (item: T) => VNode;
 
@@ -75,21 +74,17 @@ export type ItemRender<T> = (item: T) => VNode;
  *
  * ## Which row is which
  *
- * Three answers, tried in this order, and the first two are exact.
+ * Every row carries a `key` computed from its item, and a row without one throws
+ * in every build (RMD067). Two answers, then, and both are exact.
  *
- * **The object.** While a row is the same object it is the same row. Nothing is
- * declared and nothing can be got wrong. This covers every update that keeps its
- * references — `filter`, a spread that touches one row, a lens write.
+ * **The object.** While a row is the same object it is the same row: its callback
+ * does not run again until something it read moves. This covers every update that
+ * keeps its references — `filter`, a spread that touches one row, a lens write.
  *
- * **Your key.** The moment an object is NEW — a refetch, a `JSON.parse`, a `for`
- * and `push` inside a `@compute` — the object cannot answer, because nothing here
- * has seen it before. A `key` on the vnode is what still can, and it is left
- * exactly as written: this fills one in only when there is none.
- *
- * **A guess.** With no key and a new object, the incoming array is aligned against
- * the one on screen by what the rows still have in common. It is right for the
- * shapes data takes, and it is a guess — which is why a key beats it, and why a
- * row with nothing to tell it apart is reported (RMD051).
+ * **The key.** An object that is NEW — a refetch, a `JSON.parse`, a `for` and
+ * `push` inside a `@compute` — is a new row to the list, and its callback runs;
+ * the key is what finds the node it shows, so its input, focus and component
+ * state stay. Two rows with one key each get a node of their own (RMD002).
  *
  * ## Why a function and not a `<For>` tag
  *
@@ -106,25 +101,17 @@ export type ItemRender<T> = (item: T) => VNode;
  * the diff builds the items when it reconciles the region — which is the only
  * moment the previous region, and therefore the list's state, is in hand.
  *
- * That state (minted ids, per-item reactive scopes, the whole-list skip) lives on
+ * That state (per-item reactive scopes, the whole-list skip) lives on
  * the region's record entry, so it is per parent and per position for free, and
  * it is released when the region goes.
- *
- * ## Identity, and why there is nothing to write
- *
- * An object is identified by itself, a unique primitive by its value, and a
- * repeated primitive by which occurrence it is. Data replaced from OUTSIDE — a
- * refetch, a `JSON.parse` — is aligned against what is on screen and carries each
- * row's identity across, so a row that changed keeps its DOM node and its
- * component's state. See `itemIdentity`.
  *
  * ## What the hook did better, and what it cost
  *
  * Identity here is the ORIGIN plus the POSITION — which component's render built
  * the call, and which child slot it occupies. A hook instance survived being
  * moved among its siblings; this does not, so moving a `list()` call to a
- * different slot loses the per-item scope cache. Correctness is unaffected — item
- * identity is re-derived from the items themselves — so the cost is one full
+ * different slot loses the per-item scope cache. Correctness is unaffected — each
+ * row is found again by its key — so the cost is one full
  * re-render of that list, on a structural change that is rare.
  *
  * The origin half is not optional. With position alone, a component's own list

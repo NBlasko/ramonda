@@ -109,7 +109,7 @@ describe("a query with structural sharing", () => {
         return (
           <ul>
             {list(this.q.data ?? [], (item) => (
-              <RowView item={item} />
+              <RowView key={item.id} item={item} />
             ))}
           </ul>
         );
