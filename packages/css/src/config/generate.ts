@@ -273,7 +273,7 @@ export function propertiesFor(file: string): string | undefined {
   // Empty is nothing to import, as for the sheet: an older version wrote one for `properties: {}`, and
   // it is never removed, since an empty file may be somebody's — see `wroteIt` (rounds 13 and 14).
   const module = beside.get(directory);
-  if (module === undefined || !existsSync(module) || statSync(module).size === 0) return undefined;
+  if (module === undefined || !hasContent(module)) return undefined;
 
   /** Without the extension, and always explicitly relative — a bare `x` would be a package. */
   const path = relative(directory, module).replace(/\.ts$/, "");
@@ -335,5 +335,13 @@ function sheetBeside(config: string): string | undefined {
   const sheet = join(dirname(config), outDirFor(config), "tokens.css");
   // Empty is nothing to import: an older version wrote one for a config with no tokens, with no
   // header to say whose it was, so it is never removed either (review round 8).
-  return existsSync(sheet) && statSync(sheet).size > 0 ? sheet : undefined;
+  return hasContent(sheet) ? sheet : undefined;
+}
+
+/**
+ * Whether a file is there and not empty, in ONE call: an `existsSync` then a `statSync` threw when
+ * codegen removed the file between the two, out of the editor's `getScriptSnapshot` (review round 16).
+ */
+function hasContent(file: string): boolean {
+  return (statSync(file, { throwIfNoEntry: false })?.size ?? 0) > 0;
 }
