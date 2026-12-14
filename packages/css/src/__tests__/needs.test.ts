@@ -54,6 +54,7 @@ export default {
   needs: {
     $color: kind("color", ["surface", "primary.main"]),
     $space: kind("length", ["gutter"]),
+    $layer: kind("integer", ["modal"]),
   },
 };
 `;
@@ -110,7 +111,7 @@ describe("a config with needs", () => {
     const config = readConfig(join(project, "ramonda.css.ts"), ts);
 
     expect(config.tokens).toBeUndefined();
-    expect(Object.keys(config.needs ?? {})).toEqual(["$color", "$space"]);
+    expect(Object.keys(config.needs ?? {})).toEqual(["$color", "$space", "$layer"]);
   });
 
   test.each([
@@ -534,6 +535,11 @@ describe("a block in a package", () => {
     expect(checked("background: $color.surface.x;")).toEqual([
       expect.stringContaining("`$color.surface` is one token in `needs`, and a token holds no names."),
     ]);
+  });
+
+  /** And into a closed list of values — the other slot that gave a token a range (review round 12). */
+  test("a need goes into a property with a closed list of values", () => {
+    expect(checked("z-index: $layer.modal;", 'properties: { "z-index": { values: [1, 10, 100] } },')).toEqual([]);
   });
 
   /** In a package, the advice names the group, and a group that is one token is said as the limit. */

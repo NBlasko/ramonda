@@ -5725,9 +5725,9 @@ the parse error it gives today.
    no sheet and nothing says so; the proof has to find the app and report when it cannot. And a group
    that is ONE token in the app — `$gap: kind("length", "16px")` — has no spelling as a need, since
    a need is a name inside a group; no page teaches that shape, so it waits for a package that reads one.
-   And a package's `units` on a property: a need goes in whatever its value, since only the app has
-   it — so the proof also checks each need a package uses in a narrowed property against the app's
-   value or range.
+   And a package's `units` or `values` on a property: a need goes in whatever its value, since only
+   the app has it — so the proof also checks each need a package uses in a narrowed property against
+   the app's value or range.
 4. Package mode in the build plugins: no `:root`, the CSS import kept, the needs file written.
 5. The app reads a dependency's needs file; source under `node_modules` gets the "build it" message.
 6. A docs page, "A style block in a package", linked from `modules.md` and `routing/modules.md`.

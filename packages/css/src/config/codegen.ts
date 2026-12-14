@@ -804,7 +804,10 @@ function propertyMap(rules: PropertyRules | undefined, isPackage = false): Mappe
      * values when its own range fits inside the list, which is what `Token<kind, permitted>` says.
      */
     const kinds = kindsFor(property);
-    const token = kinds === undefined ? "" : ` | Token<${kinds}, ${permitted.join(" | ")}>`;
+    // Not in a package, as with `units` below: a need's value is the app's, proved there (round 12).
+    // These are the only two slots that give a token a range — the family is closed.
+    const token =
+      kinds === undefined ? "" : isPackage ? ` | Token<${kinds}>` : ` | Token<${kinds}, ${permitted.join(" | ")}>`;
     if (kinds !== undefined) uses.add("Token");
 
     /**
