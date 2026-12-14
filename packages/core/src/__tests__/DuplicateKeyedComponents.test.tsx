@@ -1167,3 +1167,104 @@ describe("every row of a list switching component at its key", () => {
     expect({ counted: small > 0, linear: large < small * 1.5 }).toEqual({ counted: true, linear: true });
   });
 });
+
+/**
+ * The rule for one key, against a model of it, over random changes: children placed in order; each takes the first
+ * free region of its own component; with none, it replaces — the old destroyed before it is created — the first
+ * region, in order, of a component with more regions left than later children want; with none to spare, it is
+ * built; the regions no child took are destroyed at the end. The model's lifecycle order and which instance shows
+ * in which place must be what the page does.
+ */
+describe("the regions of one key, against a model", () => {
+  test("place, replace, build and retire as the model does, over random changes", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const log: string[] = [];
+    let made = 0;
+    const named = (name: string) =>
+      class extends Component {
+        readonly made = made++;
+        @created
+        arrive() {
+          log.push(`+${this.made}`);
+        }
+        @destroyed
+        leave() {
+          log.push(`-${this.made}`);
+        }
+        render() {
+          return <i>{`${name}${this.made}`}</i>;
+        }
+      };
+    const kinds = { a: named("a"), b: named("b"), c: named("c"), d: named("d") };
+    type Kind = keyof typeof kinds;
+    class Page extends Component {
+      @state shown: Kind[] = [];
+      children(): RamondaNode[] {
+        return this.shown.map((kind) => {
+          const C = kinds[kind];
+          return <C key="k" />;
+        });
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+
+    // The model: which instance each child ends with, and the lifecycle in order.
+    const model = (before: { kind: Kind; id: number }[], after: Kind[], next: number) => {
+      const free = before.map((region) => ({ ...region, taken: false }));
+      const events: string[] = [];
+      const placed: string[] = [];
+      after.forEach((kind, i) => {
+        const own = free.find((region) => !region.taken && region.kind === kind);
+        if (own !== undefined) {
+          own.taken = true;
+          placed.push(`${kind}${own.id}`);
+          return;
+        }
+        const left = (k: Kind) => free.filter((region) => !region.taken && region.kind === k).length;
+        const wanted = (k: Kind) => after.slice(i + 1).filter((later) => later === k).length;
+        const spare = free.find((region) => !region.taken && left(region.kind) > wanted(region.kind));
+        const id = next++;
+        if (spare !== undefined) {
+          spare.taken = true;
+          events.push(`-${spare.id}`);
+        }
+        events.push(`+${id}`);
+        placed.push(`${kind}${id}`);
+      });
+      for (const region of free) if (!region.taken) events.push(`-${region.id}`);
+      return { events, placed };
+    };
+
+    let seed = 7;
+    const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const pick = (n: number) =>
+      Array.from({ length: n }, () => (["a", "b", "c", "d"] as Kind[])[Math.floor(random() * 4)]);
+    const wrong: string[] = [];
+    for (let run = 0; run < 400; run++) {
+      const app = await getDOM<Page>(<Page />);
+      const before = pick(Math.floor(random() * 7));
+      const after = pick(Math.floor(random() * 7));
+      app.instance.shown = before;
+      await app.settle();
+      const regions = Array.from(app.container.querySelectorAll("i"), (i) => {
+        const text = i.textContent as string;
+        return { kind: text[0] as Kind, id: Number(text.slice(1)) };
+      });
+      const expected = model(regions, after, made);
+      log.length = 0;
+      app.instance.shown = after;
+      await app.settle();
+      const placed = Array.from(app.container.querySelectorAll("i"), (i) => i.textContent);
+      if (JSON.stringify({ events: log, placed }) !== JSON.stringify(expected)) {
+        wrong.push(
+          `${before.join("")} -> ${after.join("")}: got ${JSON.stringify({ events: log, placed })}, model ${JSON.stringify(expected)}`,
+        );
+      }
+      app.unmount();
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+  });
+});
