@@ -402,7 +402,8 @@ test("a broken package reached only through a declaration file is not a crash", 
   write("packages/league/ramonda.css.ts", "export default { tokens: {}, needs: {} };\n");
   write("packages/league/dist/index.d.ts", "export declare const gap: string;\n");
   write("app/src/main.tsx", `import { gap } from "../../packages/league/dist/index";\nexport const app = gap;\n`);
-  expect(checkProject(tsconfig).findings).toEqual([]);
+  // One word about the package (round 12 gave its declarations codegen), and no crash.
+  expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual(["package-codegen-refused"]);
 });
 
 /**
@@ -451,4 +452,42 @@ test("an up-to-date package reached without a block builds one program", () => {
   } finally {
     asked.mockRestore();
   }
+});
+
+/**
+ * A check that writes nothing says a stale module for EVERY project it checks against — a package
+ * inside a root tsconfig's directory too. Skipped there, the MCP and the CLI gave different verdicts
+ * about the same file (review round 12).
+ */
+test("a stale package under a root tsconfig is said too", () => {
+  monorepo("padding: $space.gap;", { generate: false });
+  const json = JSON.parse(readFileSync(join(root, "app", "tsconfig.json"), "utf8"));
+  write("tsconfig.json", JSON.stringify({ ...json, include: ["app/src", "packages/league/src"] }));
+  const found = checkProject(join(root, "tsconfig.json")).findings.map((one) => one.code);
+  expect(found).toContain("generated-module-stale");
+});
+
+/** A package reached only through its built declarations gets its codegen too (review round 12). */
+test("a package reached only through a declaration file gets its codegen", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  write(
+    "packages/league/dist/index.d.ts",
+    `export type { } from "../css-system";\nexport declare const gap: string;\n`,
+  );
+  write("app/src/main.tsx", `import { gap } from "../../packages/league/dist/index";\nexport const app = gap;\n`);
+  expect(checkProject(tsconfig).findings.map((one) => one.code)).toContain("generated-module-stale");
+  checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) });
+  expect(readFileSync(join(root, "packages", "league", "css-system", "index.ts"), "utf8")).toContain("$space");
+});
+
+/** Every errno the filesystem raises is the filesystem's — a quota, a name too long (review round 12). */
+test("a quota exceeded while writing a package is a finding, not a crash", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  const quota = Object.assign(new Error("EDQUOT: disk quota exceeded, write"), { code: "EDQUOT" });
+  const found = checkProject(tsconfig, {
+    generate: (directory) => {
+      if (directory.endsWith("league")) throw quota;
+    },
+  }).findings.map((one) => one.code);
+  expect(found).toContain("package-codegen-refused");
 });

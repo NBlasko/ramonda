@@ -1,4 +1,4 @@
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import ts from "typescript";
 import { CssBlockError } from "../compiler/errors";
 import { REPLACED_CODES, SPEAKS_OVER_TYPES } from "../compiler/rules";
@@ -219,7 +219,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     if (owner === undefined) return true;
     if (generated.has(owner)) return !broken.has(owner);
     generated.add(owner);
-    if (owner === settings) {
+    // The tsconfig's own project: its codegen, when the caller writes, and its fault stops the check.
+    if (owner === settings && options.generate !== undefined) {
       generateIn(dirname(owner));
       return true;
     }
@@ -236,21 +237,19 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
         return true;
       }
       /**
-       * A project inside the tsconfig's own directory is the caller's — its codegen is the caller's
-       * step, as the app's is. One outside it is a package, and is asked about here whichever file of
-       * it came first: asked only for a REACHED file, a package file handed in by name — an unsaved
-       * one in `files` — went unasked for the whole package (review round 9).
+       * **One rule, no boundary:** a caller that writes nothing is told about a stale module for EVERY
+       * project it checks against, its own included. Each boundary tried — the files the tsconfig
+       * names (round 9), the tsconfig's directory (round 12) — left one place where this check and
+       * `ramonda-css`, which runs codegen first, gave different verdicts about the same file.
        */
-      const where = relative(dirname(configPath), dirname(owner));
-      if (!where.startsWith("..") && !isAbsolute(where)) return true;
       const stale = writeGenerated(dirname(owner), ts, { write: false }).files.some((one) => one.changed);
       if (!stale) return true;
       message =
-        `The generated module beside ${owner} is missing or older than the config, so this package's ` +
+        `The generated module beside ${owner} is missing or older than the config, so this project's ` +
         "blocks were checked against types it does not say. Run `ramonda-css codegen` there, or check " +
         "with `ramonda-css`, which runs it.";
     } catch (error) {
-      if (!(error instanceof ConfigError) && !isFileSystemError(error)) throw error;
+      if (owner === settings || (!(error instanceof ConfigError) && !isFileSystemError(error))) throw error;
       broken.add(owner);
       /**
        * Its own code: a config that cannot be read, or a folder codegen cannot write, is not fixed by
@@ -265,7 +264,11 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
   };
   const walk = (fileName: string): void => {
     walked.add(fileName);
-    if (!fileMayHoldABlock(fileName)) return;
+    if (!fileMayHoldABlock(fileName)) {
+      // A package's built declarations import its generated module too: codegen for it (round 12).
+      if (DECLARATION.test(fileName)) generateFor(fileName);
+      return;
+    }
     const text = inMemory.get(fileName) ?? ts.sys.readFile(fileName);
     if (text === undefined) return;
     /**
@@ -400,7 +403,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     const before = overlays.size;
     rewrote = false;
     for (const file of program.getSourceFiles()) {
-      if (walked.has(file.fileName) || file.isDeclarationFile) continue;
+      if (walked.has(file.fileName)) continue;
       if (file.fileName.includes("/node_modules/")) {
         walked.add(file.fileName);
         if (!fileMayHoldABlock(file.fileName) || !holdsABlock(file.text)) continue;
@@ -856,29 +859,18 @@ export function overlaying(
 }
 
 /**
- * The codes the FILESYSTEM raises. Named one by one: Node gives its own argument errors a `code` too
- * (`ERR_INVALID_ARG_TYPE`), and a bug of ours must crash, not read as a package's fault (round 10).
+ * What the FILESYSTEM raises: an errno, `E` and capitals — `EACCES`, `EDQUOT`, `ENAMETOOLONG`. A list
+ * of them missed some (round 12); Node's own argument errors are `ERR_…`, and a bug of ours must
+ * crash, not read as a package's fault (round 10).
  */
-const FILE_SYSTEM = new Set([
-  "EACCES",
-  "EBUSY",
-  "EEXIST",
-  "EIO",
-  "EISDIR",
-  "EMFILE",
-  "ENFILE",
-  "ENOENT",
-  "ENOSPC",
-  "ENOTDIR",
-  "ENOTEMPTY",
-  "EPERM",
-  "EROFS",
-  "EXDEV",
-]);
+const ERRNO = /^E[A-Z0-9]+$/;
+
+/** Declaration files, which hold no block and may still import a generated module. */
+const DECLARATION = /\.d\.[cm]?ts$/;
 
 /** An error the filesystem raised — `EACCES`, `EROFS`, `EPERM` — rather than a bug of ours. */
 function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && FILE_SYSTEM.has(String((error as NodeJS.ErrnoException).code));
+  return error instanceof Error && ERRNO.test(String((error as NodeJS.ErrnoException).code));
 }
 
 /**
