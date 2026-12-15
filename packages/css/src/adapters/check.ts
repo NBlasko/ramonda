@@ -517,7 +517,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       ...setup.values(),
       ...inOrder(
         css,
-        findings.filter((one) => !unparseable.has(one.file) && !refusedFiles.has(one.file)),
+        // A broken project's files, block or not, are not judged — its one word was said (round 8).
+        findings.filter((one) => !unparseable.has(one.file) && !refusedFiles.has(one.file) && !brokenOwner(one.file)),
         sources,
       ),
     ],

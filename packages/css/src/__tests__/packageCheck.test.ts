@@ -363,3 +363,20 @@ test("a package reached only through a file without a block gets its codegen too
   const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
   expect(found.map((one) => `${one.code}: ${one.message}`)).toEqual([]);
 });
+
+/** A broken package's files WITHOUT a block are not judged either: no compiler word about them (round 8). */
+test("a broken package's file without a block adds no compiler errors", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  write("packages/league/ramonda.css.ts", "export default { tokens: {}, needs: {} };\n");
+  write(
+    "packages/league/src/gap.ts",
+    `import { $space } from "../css-system";\nexport const gap: string = $space.gap;\n`,
+  );
+  write("app/src/main.tsx", `import { gap } from "../../packages/league/src/gap";\nexport const app = gap;\n`);
+  for (const generate of [undefined, (directory: string) => writeGenerated(directory, ts)]) {
+    const found = checkProject(tsconfig, { generate }).findings;
+    expect(found.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
+      "generated-module-stale app/tsconfig.json",
+    ]);
+  }
+});
