@@ -74,7 +74,7 @@ export interface CheckOptions {
    * nothing said — measured, a need of the wrong kind was reported as "declare your tokens" (step 2,
    * review round 1). A caller that writes nothing (`check_code`) leaves it out.
    */
-  readonly generate?: (directory: string) => void;
+  readonly generate?: (directory: string) => { readonly files: readonly { readonly changed: boolean }[] } | void;
 }
 
 export interface Finding {
@@ -177,6 +177,15 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
   const setup = new Map<string, Finding>();
   const settings = findConfig(dirname(configPath));
   const generated = new Set<string>();
+  /** Whether codegen wrote anything this pass — a reason to build the program again (round 11). */
+  let rewrote = false;
+  /** Codegen for a directory; a caller that does not say what it wrote is taken to have written. */
+  const generateIn = (directory: string): void => {
+    const result = options.generate?.(directory);
+    if (options.generate !== undefined && (result === undefined || result.files.some((one) => one.changed))) {
+      rewrote = true;
+    }
+  };
   /**
    * Codegen for the project a file belongs to, or — for a caller that writes nothing — a word when a
    * reached package's generated module is not what its config says.
@@ -211,7 +220,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     if (generated.has(owner)) return !broken.has(owner);
     generated.add(owner);
     if (owner === settings) {
-      options.generate?.(dirname(owner));
+      generateIn(dirname(owner));
       return true;
     }
     /**
@@ -223,7 +232,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       // Read first: a config that cannot be read fails here, not later inside a rule.
       configFor(fileName);
       if (options.generate !== undefined) {
-        options.generate(dirname(owner));
+        generateIn(dirname(owner));
         return true;
       }
       /**
@@ -243,7 +252,13 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     } catch (error) {
       if (!(error instanceof ConfigError) && !isFileSystemError(error)) throw error;
       broken.add(owner);
-      message = `${owner}: ${error.message}`;
+      /**
+       * Its own code: a config that cannot be read, or a folder codegen cannot write, is not fixed by
+       * running codegen again, and told it was stale an agent ran codegen in a loop (round 11).
+       */
+      const refused = `${owner}: ${error.message}`;
+      setup.set(refused, { file: configPath, line: 1, column: 1, code: "package-codegen-refused", message: refused });
+      return false;
     }
     setup.set(message, { file: configPath, line: 1, column: 1, code: "generated-module-stale", message });
     return !broken.has(owner);
@@ -382,7 +397,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
    * the host's cache already saves it.
    */
   for (;;) {
-    const before = overlays.size + generated.size;
+    const before = overlays.size;
+    rewrote = false;
     for (const file of program.getSourceFiles()) {
       if (walked.has(file.fileName) || file.isDeclarationFile) continue;
       if (file.fileName.includes("/node_modules/")) {
@@ -399,7 +415,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       }
       walk(file.fileName);
     }
-    if (overlays.size + generated.size === before) break;
+    // A pass that only ASKED — codegen that changed nothing, a probe that reads — builds nothing (round 11).
+    if (overlays.size === before && !rewrote) break;
     program = ts.createProgram(roots, compilerOptions, host);
   }
 
@@ -519,7 +536,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
   }
 
   return {
-    files: fileNames.length,
+    // The files type-checked: those named, and a reached package's that were overlaid (round 11).
+    files: new Set([...fileNames, ...overlays.keys()]).size,
     styled: overlays.size,
     findings: [
       ...refusals,

@@ -130,8 +130,21 @@ function whole(path: string, text: string): void {
     writeFileSync(temporary, text);
     replace(temporary, path);
   } catch (error) {
-    rmSync(temporary, { force: true });
+    removeIfYouCan(temporary);
     throw error;
+  }
+}
+
+/**
+ * Removes a temporary, and lets a held one stay: what held the rename may hold this too, and a
+ * leftover `.tmp` is no reason to fail a write that already happened, nor to hide the error that
+ * did fail one (review round 11).
+ */
+function removeIfYouCan(temporary: string): void {
+  try {
+    rmSync(temporary, { force: true });
+  } catch {
+    // Held; the next write leaves its own, and this one is harmless.
   }
 }
 
@@ -160,7 +173,7 @@ function replace(temporary: string, path: string): void {
     }
   }
   writeFileSync(path, readFileSync(temporary, "utf8"));
-  rmSync(temporary, { force: true });
+  removeIfYouCan(temporary);
 }
 
 function put(path: string, text: string, write: boolean): Written {

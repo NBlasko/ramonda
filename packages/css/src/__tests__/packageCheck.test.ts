@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { checkProject, overlaying } from "../adapters/check";
 import { writeGenerated } from "../config/generate";
 
@@ -193,7 +193,7 @@ test("a check that writes nothing says when a reached package's module is stale"
 test("a reached package codegen refuses is a finding, not a throw", () => {
   const tsconfig = monorepo("padding: $space.gap;", { generate: false });
   write("packages/league/css-system/index.ts", "export const mine = 1;\n");
-  const stale = checkProject(tsconfig).findings.filter((one) => one.code === "generated-module-stale");
+  const stale = checkProject(tsconfig).findings.filter((one) => one.code === "package-codegen-refused");
   expect(stale).toHaveLength(1);
   expect(stale[0]?.message).toContain("was not written by this package");
 });
@@ -243,7 +243,7 @@ test("a reached package codegen refuses is a finding when the check writes, too"
   const tsconfig = monorepo("padding: $space.gap;", { generate: false });
   write("packages/league/css-system/index.ts", "export const mine = 1;\n");
   const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
-  const refused = found.filter((one) => one.code === "generated-module-stale");
+  const refused = found.filter((one) => one.code === "package-codegen-refused");
   expect(refused).toHaveLength(1);
   expect(refused[0]?.message).toContain("was not written by this package");
 });
@@ -285,7 +285,7 @@ test("a reached package with a broken config is one finding, not a crash", () =>
   for (const generate of [undefined, (directory: string) => writeGenerated(directory, ts)]) {
     const found = checkProject(tsconfig, { generate }).findings;
     expect(found.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
-      "generated-module-stale app/tsconfig.json",
+      "package-codegen-refused app/tsconfig.json",
       "2322 app/src/Own.tsx",
     ]);
   }
@@ -309,7 +309,7 @@ test("a broken package's file a typed rule would report is skipped, not a crash"
   for (const generate of [undefined, (directory: string) => writeGenerated(directory, ts)]) {
     const found = checkProject(tsconfig, { generate }).findings;
     expect(found.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
-      "generated-module-stale app/tsconfig.json",
+      "package-codegen-refused app/tsconfig.json",
     ]);
   }
 });
@@ -322,7 +322,7 @@ test.skipIf(process.getuid?.() === 0)("a reached package codegen cannot write to
   chmodSync(folder, 0o555);
   try {
     const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
-    const refused = found.filter((one) => one.code === "generated-module-stale");
+    const refused = found.filter((one) => one.code === "package-codegen-refused");
     expect(refused).toHaveLength(1);
     expect(refused[0]?.message).toMatch(/EACCES|permission denied/);
   } finally {
@@ -340,7 +340,7 @@ test("a named file under another config: its codegen refusal is a finding", () =
   writeFileSync(tsconfig, JSON.stringify({ ...json, include: ["src", "../packages/league/src"] }));
   write("packages/league/css-system/index.ts", "export const mine = 1;\n");
   const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
-  const refused = found.filter((one) => one.code === "generated-module-stale");
+  const refused = found.filter((one) => one.code === "package-codegen-refused");
   expect(refused).toHaveLength(1);
   expect(refused[0]?.message).toContain("was not written by this package");
 });
@@ -376,7 +376,7 @@ test("a broken package's file without a block adds no compiler errors", () => {
   for (const generate of [undefined, (directory: string) => writeGenerated(directory, ts)]) {
     const found = checkProject(tsconfig, { generate }).findings;
     expect(found.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
-      "generated-module-stale app/tsconfig.json",
+      "package-codegen-refused app/tsconfig.json",
     ]);
   }
 });
@@ -421,4 +421,34 @@ test("an error of ours with a code is not dressed up as the package's", () => {
       },
     }),
   ).toThrow(ours);
+});
+
+/** The report's two counts measure one set: a reached package's overlaid file is a checked file (round 11). */
+test("the files counted include a reached package's, so styled never exceeds them", () => {
+  const report = checkProject(monorepo("padding: $space.gap;"));
+  expect({ files: report.files, styled: report.styled }).toEqual({ files: 3, styled: 1 });
+});
+
+/**
+ * A pass that only ASKED about a package — codegen that changed nothing, or a stale probe that only
+ * reads — builds no second program: every import was resolved again for nothing (round 11).
+ */
+test("an up-to-date package reached without a block builds one program", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  write(
+    "packages/league/src/gap.ts",
+    `import { $space } from "../css-system";\nexport const gap: string = $space.gap;\n`,
+  );
+  write("app/src/main.tsx", `import { gap } from "../../packages/league/src/gap";\nexport const app = gap;\n`);
+  const module = join(root, "packages", "league", "css-system", "index.ts");
+  const asked = vi.spyOn(ts.sys, "fileExists");
+  try {
+    for (const generate of [undefined, (directory: string) => writeGenerated(directory, ts)]) {
+      asked.mockClear();
+      expect(checkProject(tsconfig, { generate }).findings).toEqual([]);
+      expect(asked.mock.calls.filter(([name]) => name === module)).toHaveLength(1);
+    }
+  } finally {
+    asked.mockRestore();
+  }
 });

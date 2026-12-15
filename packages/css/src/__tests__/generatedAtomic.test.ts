@@ -13,7 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
  */
 const written = vi.hoisted(() => [] as string[]);
 /** How many renames fail as Windows fails one over a file somebody holds open. */
-const held = vi.hoisted(() => ({ renames: 0 }));
+const held = vi.hoisted(() => ({ renames: 0, removes: 0 }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
   return {
@@ -21,6 +21,13 @@ vi.mock("node:fs", async (original) => {
     writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
       written.push(String(args[0]));
       return fs.writeFileSync(...args);
+    },
+    rmSync: (...args: Parameters<typeof fs.rmSync>) => {
+      if (held.removes > 0 && String(args[0]).endsWith(".tmp")) {
+        held.removes -= 1;
+        throw Object.assign(new Error("EBUSY: resource busy or locked, unlink"), { code: "EBUSY" });
+      }
+      return fs.rmSync(...args);
     },
     renameSync: (...args: Parameters<typeof fs.renameSync>) => {
       if (held.renames > 0) {
@@ -103,5 +110,27 @@ test("a rename refused because the file is held is retried, then written in plac
     expect(readFileSync(join(project, "css-system", "index.ts"), "utf8")).toContain("#000");
   } finally {
     held.renames = 0;
+  }
+});
+
+/**
+ * The temporary a scanner holds cannot be removed either. Once the file itself is written, that is
+ * no reason to fail the build: the leftover is removed when it can be (review round 11).
+ */
+test("a held temporary that cannot be removed does not fail a write that succeeded", () => {
+  project = mkdtempSync(join(tmpdir(), "ramonda-atomic-"));
+  const config = JSON.stringify(resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "config.js"));
+  writeFileSync(
+    join(project, "ramonda.css.ts"),
+    `import { kind } from ${config};\nexport default { tokens: { $color: kind("color", { surface: "#123456" }) } };\n`,
+  );
+  held.renames = Number.POSITIVE_INFINITY;
+  held.removes = Number.POSITIVE_INFINITY;
+  try {
+    writeGenerated(project, ts);
+    expect(readFileSync(join(project, "css-system", "index.ts"), "utf8")).toContain("#123456");
+  } finally {
+    held.renames = 0;
+    held.removes = 0;
   }
 });
