@@ -104,9 +104,11 @@ test("and checked with the package's own config: a need of the wrong kind is rep
  */
 test("a block in a file under node_modules is one finding, not the app's rules and not seven syntax errors", () => {
   const linked = checkProject(monorepo("padding: $space.gap;", { through: "node_modules" })).findings;
+  // Said on the tsconfig (round 5), naming the file.
   expect(linked.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
-    "block-in-a-dependency app/node_modules/@league/ui/src/Card.tsx",
+    "block-in-a-dependency app/tsconfig.json",
   ]);
+  expect(linked[0]?.message).toContain("app/node_modules/@league/ui/src/Card.tsx");
 
   write(
     "app/node_modules/dep/src/Badge.tsx",
@@ -115,8 +117,9 @@ test("a block in a file under node_modules is one finding, not the app's rules a
   write("app/src/main.tsx", `import { Badge } from "dep/src/Badge";\nexport const app = <Badge />;\n`);
   const published = checkProject(join(root, "app", "tsconfig.json")).findings;
   expect(published.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
-    "block-in-a-dependency app/node_modules/dep/src/Badge.tsx",
+    "block-in-a-dependency app/tsconfig.json",
   ]);
+  expect(published[0]?.message).toContain("app/node_modules/dep/src/Badge.tsx");
 });
 
 /**
@@ -229,9 +232,10 @@ test("a dependency's block the reader refuses is the one finding, not a crash", 
   );
   write("app/src/main.tsx", `import { Badge } from "dep/src/Badge";\nexport const app = <Badge />;\n`);
   const found = checkProject(tsconfig).findings;
-  expect(found.map((one) => `${one.code} ${one.file.slice(one.file.indexOf("/app/") + 1)}`)).toEqual([
-    "block-in-a-dependency app/node_modules/dep/src/Badge.tsx",
+  expect(found.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
+    "block-in-a-dependency app/tsconfig.json",
   ]);
+  expect(found[0]?.message).toContain("app/node_modules/dep/src/Badge.tsx");
 });
 
 /** Codegen a reached package refuses is a finding with a writing caller too — the CLI's (round 4). */
@@ -242,4 +246,47 @@ test("a reached package codegen refuses is a finding when the check writes, too"
   const refused = found.filter((one) => one.code === "generated-module-stale");
   expect(refused).toHaveLength(1);
   expect(refused[0]?.message).toContain("was not written by this package");
+});
+
+/**
+ * A module the check's own codegen CREATES resolves in the next program, for a file without a block
+ * too. Review round 5 expected `oldProgram` to keep the unchanged file's failed lookup and say TS2307;
+ * measured, it passed before any change — TypeScript looks a failed import up again. Kept as the pin.
+ */
+test("a module codegen creates during the check resolves for a file without a block", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  write(
+    "packages/league/src/gap.ts",
+    `import { $space } from "../css-system";\nexport const gap: string = $space.gap;\n`,
+  );
+  write(
+    "app/src/main.tsx",
+    `import { gap } from "../../packages/league/src/gap";\nimport { Card } from "../../packages/league/src/Card";\nexport const app = <Card />;\nexport { gap };\n`,
+  );
+  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
+  expect(found.map((one) => `${one.code}: ${one.message}`)).toEqual([]);
+});
+
+/** Said on the tsconfig, so a caller that keeps only the files it asked about keeps it (round 5). */
+test("a dependency's block is said on the tsconfig", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  write("app/node_modules/dep/src/Badge.tsx", "export const Badge = () => <div className={@@( padding: 1px; )} />;\n");
+  write("app/src/main.tsx", `import { Badge } from "dep/src/Badge";\nexport const app = <Badge />;\n`);
+  const found = checkProject(tsconfig).findings.filter((one) => one.code === "block-in-a-dependency");
+  expect(found.map((one) => one.file)).toEqual([tsconfig]);
+  expect(found[0]?.message).toContain("Badge.tsx");
+});
+
+/** A reached package whose config cannot be read is one finding; the app's own findings still come (round 5). */
+test("a reached package with a broken config is one finding, not a crash", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  write("packages/league/ramonda.css.ts", "export default { tokens: {}, needs: {} };\n");
+  write("app/src/Own.tsx", "export const own: number = 'not a number';\n");
+  for (const generate of [undefined, (directory: string) => writeGenerated(directory, ts)]) {
+    const found = checkProject(tsconfig, { generate }).findings;
+    expect(found.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
+      "generated-module-stale app/tsconfig.json",
+      "2322 app/src/Own.tsx",
+    ]);
+  }
 });

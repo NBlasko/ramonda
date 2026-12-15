@@ -189,12 +189,24 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
    * several configs, so "the app's" is the files it names, not the config beside it. Those are walked
    * first, so a package whose config they share is already counted.
    */
-  const generateFor = (fileName: string): void => {
+  /** A reached package whose config cannot be read: said once, and its files are not walked. */
+  const broken = new Set<string>();
+  const brokenOwner = (fileName: string): boolean => {
+    if (broken.size === 0) return false;
     const owner = findConfig(dirname(fileName));
-    if (owner === undefined || generated.has(owner)) return;
+    return owner !== undefined && broken.has(owner);
+  };
+  /** `false` when the file belongs to a reached package whose config cannot be read. */
+  const generateFor = (fileName: string): boolean => {
+    const owner = findConfig(dirname(fileName));
+    if (owner === undefined) return true;
+    if (generated.has(owner)) return !broken.has(owner);
     generated.add(owner);
     // The tsconfig's own files: the caller's codegen, and its fault is the caller's to stop on.
-    if (named.has(fileName)) return options.generate?.(dirname(owner));
+    if (named.has(fileName)) {
+      options.generate?.(dirname(owner));
+      return true;
+    }
     /**
      * Said on the `tsconfig`, not on the package's config: a caller that keeps only the files it asked
      * about — the MCP's `check_code` — keeps the tsconfig's word, and dropped this one (review round 3).
@@ -203,18 +215,25 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     let message: string;
     try {
       // A reached package's codegen, when the caller writes — its refusal a finding here too (round 4).
-      if (options.generate !== undefined) return options.generate(dirname(owner));
+      if (options.generate !== undefined) {
+        options.generate(dirname(owner));
+        return true;
+      }
       const stale = writeGenerated(dirname(owner), ts, { write: false }).files.some((one) => one.changed);
-      if (!stale) return;
+      if (!stale) return true;
       message =
         `The generated module beside ${owner} is missing or older than the config, so this package's ` +
         "blocks were checked against types it does not say. Run `ramonda-css codegen` there, or check " +
         "with `ramonda-css`, which runs it.";
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
+      // Its config cannot be read, so neither can its blocks: walked on, `configFor` threw the same
+      // error again and stopped the app's whole check (review round 5).
+      broken.add(owner);
       message = `${owner}: ${error.message}`;
     }
     setup.set(message, { file: configPath, line: 1, column: 1, code: "generated-module-stale", message });
+    return !broken.has(owner);
   };
   const walk = (fileName: string): void => {
     walked.add(fileName);
@@ -223,7 +242,11 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     if (text === undefined || !mayHoldABlock(text)) return;
 
     try {
-      generateFor(fileName);
+      if (!generateFor(fileName)) {
+        // The one word is said; the seven syntax errors about the unread block would be noise.
+        unparseable.add(fileName);
+        return;
+      }
       /**
        * **The same reader BOTH halves of this command use.**
        *
@@ -343,7 +366,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
           `${file.fileName} holds a style block, and the app's check does not compile a dependency's ` +
           "source. Publish the package compiled, or, in a workspace, turn off `preserveSymlinks` so the " +
           "check reaches it by its own path.";
-        setup.set(message, { file: file.fileName, line: 1, column: 1, code: "block-in-a-dependency", message });
+        // On the tsconfig, as the stale word is — a caller keeping only its own files keeps it (round 5).
+        setup.set(message, { file: configPath, line: 1, column: 1, code: "block-in-a-dependency", message });
         continue;
       }
       walk(file.fileName);
@@ -427,7 +451,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
 
   for (const found of [
     ...typedFindings(program, overlays, (fileName) =>
-      fileName.includes("node_modules") ? undefined : configFor(fileName),
+      // Nor a reached package whose config cannot be read — every file of it, block or not (round 5).
+      fileName.includes("node_modules") || brokenOwner(fileName) ? undefined : configFor(fileName),
     ),
     ...registeredNeverSet(program, overlays, candidates),
   ]) {
