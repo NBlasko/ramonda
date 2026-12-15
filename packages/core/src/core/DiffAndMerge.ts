@@ -1007,14 +1007,6 @@ function gatherShared(map: Map<string, Slots>, source: (EnhancedChildNode | DONE
   return written;
 }
 
-/** The first unclaimed place of a key's nodes, if it has one. */
-function firstSlot(map: Map<string, Slots>, key: string, source: (EnhancedChildNode | DONE)[]): number | undefined {
-  const at = map.get(key);
-  if (typeof at !== "object") return at;
-  const k = liveHead(at, source);
-  return k === at.slots.length ? undefined : at.slots[k];
-}
-
 /**
  * The first unclaimed place of a key's nodes holding a node `vchild` could be — of its kind. A node of another kind
  * under a key two share is no earlier claim on this child's node.
@@ -1123,9 +1115,9 @@ function claimOrMount(
   if (matchedIndex === -1 && keyed) {
     const asString = String(key);
     const map = keyIndexOf(keyIndex);
-    const childIndex = keyIndex.shared
-      ? firstSimilarSlot(map, asString, cloneChildren, vchild)
-      : firstSlot(map, asString, cloneChildren);
+    // A node of the key of this child's kind only, however many share it: a node of another kind stays for a child
+    // of its own kind, or is unmounted with the rest, as replacing it would have done.
+    const childIndex = firstSimilarSlot(map, asString, cloneChildren, vchild);
     if (childIndex !== undefined) {
       matchedIndex = childIndex;
       takeSlot(map, asString, childIndex);
@@ -1700,6 +1692,9 @@ export function reconcileEntries(
             owner,
             clean !== undefined && clean[i] === true ? rawVchild : undefined,
             rawVchild.name,
+            children,
+            i,
+            clean,
           );
           const before = found !== undefined && isComponentRegion(found) ? found : undefined;
 
@@ -1840,6 +1835,8 @@ interface Waiting {
   written: Map<unknown, number>;
   /** Where the search for each component goes on from, past the regions taken and those of other components. */
   byDefinition?: Map<unknown, number>;
+  /** The same for a spare region: past those taken, those of other components, and those a later unchanged child owns. */
+  spareHeads?: Map<unknown, number>;
 }
 
 /** Takes the waiting region at `k`. */
@@ -1880,26 +1877,45 @@ function takeRegion(
   owner: unknown,
   vnode: unknown,
   definition?: unknown,
+  children?: readonly unknown[],
+  index?: number,
+  clean?: readonly boolean[],
 ): Region | undefined {
   const found = regions.get(owner);
   if (found === undefined) return undefined;
   const waiting = waitingRegions?.get(owner);
-  if (waiting === undefined) {
-    regions.delete(owner);
-    return found;
-  }
-  if (vnode !== undefined && (found as WrittenFrom)[WRITTEN_FROM] !== vnode) {
+  // What is left of this owner's regions and children, once a component changed at its key: this child is placed.
+  let plan = definition === undefined ? undefined : (regions as RegionsWithPlans)[PLANS]?.get(owner);
+  if (plan !== undefined) less(plan.later, definition);
+  let taken: Region | undefined;
+  if (waiting !== undefined && vnode !== undefined && (found as WrittenFrom)[WRITTEN_FROM] !== vnode) {
     const k = waiting.written.get(vnode);
-    if (k !== undefined && waiting.list[k] !== undefined) return takeWaiting(waiting, k);
+    if (k !== undefined && waiting.list[k] !== undefined) taken = takeWaiting(waiting, k);
   }
-  if (definition !== undefined && !holds(found, definition)) {
-    const k = findOfDefinition(waiting, definition);
-    if (k !== -1) return takeWaiting(waiting, k);
+  if (taken === undefined && definition !== undefined && !holds(found, definition)) {
+    const k = waiting === undefined ? -1 : findOfDefinition(waiting, definition);
+    if (k !== -1) taken = takeWaiting(waiting as Waiting, k);
+    else {
+      // None of the owner's regions holds this component. A region more than the later children of its own
+      // component want is replaced by this child — destroyed before it is created, the order a page that changes at
+      // its key relies on — the first such, in order. With none to spare, this child is built.
+      plan ??= newPlan(regions, owner, found, waiting, children, (index as number) + 1, clean);
+      const pick = spare(plan, found, waiting);
+      if (pick === undefined) return undefined;
+      if (pick !== -1) taken = takeWaiting(waiting as Waiting, pick);
+    }
   }
-  const k = findWaiting(waiting, isAny);
-  if (k !== -1) regions.set(owner, takeWaiting(waiting, k));
-  else regions.delete(owner);
-  return found;
+  if (taken === undefined) {
+    taken = found;
+    if (waiting === undefined) regions.delete(owner);
+    else {
+      const k = findWaiting(waiting, isAny);
+      if (k !== -1) regions.set(owner, takeWaiting(waiting, k));
+      else regions.delete(owner);
+    }
+  }
+  if (plan !== undefined) less(plan.regions, definitionOf(taken));
+  return taken;
 }
 
 /**
@@ -1913,6 +1929,121 @@ function findOfDefinition(waiting: Waiting, definition: unknown): number {
   while (k < list.length && !(list[k] !== undefined && holds(list[k] as Region, definition))) k++;
   heads.set(definition, k);
   return k < list.length ? k : -1;
+}
+
+/** A region's component, or none for a list's region. */
+function definitionOf(region: Region): unknown {
+  return isComponentRegion(region) ? region.definition : undefined;
+}
+
+/**
+ * For each keyed owner of a level's children, each component child under it and its position: made once per
+ * children array, the first time a component changes at its key there — a level where none does never makes it.
+ */
+const childOwners = new WeakMap<readonly unknown[], Map<unknown, { definition: unknown; at: number }[]>>();
+
+/**
+ * What is left, for one owner, of its regions and of its children not yet placed — by component. Made the first
+ * time a component changes at the owner's key in a pass, kept up as each later child is placed and each region
+ * taken, so every step after is a count, not a search.
+ */
+interface Plan {
+  regions: Map<unknown, number>;
+  later: Map<unknown, number>;
+  /** The vnodes of the later children that did not change: the region each was written from is its own, never spare. */
+  kept: Set<unknown>;
+}
+
+/**
+ * The plans of one pass, by owner, kept on that pass's map of regions — read for every component child, and almost
+ * never there: a property a map does not have costs what reading nothing does, a WeakMap lookup about 7 ns a child
+ * (measured, node 24: 37 us against 1.5 us for 5,000 children).
+ */
+const PLANS = Symbol("plans");
+type RegionsWithPlans = Map<unknown, Region> & { [PLANS]?: Map<unknown, Plan> };
+
+function less(counts: Map<unknown, number>, definition: unknown): void {
+  const count = counts.get(definition);
+  if (count !== undefined) counts.set(definition, count - 1);
+}
+
+function newPlan(
+  regions: Map<unknown, Region>,
+  owner: unknown,
+  found: Region,
+  waiting: Waiting | undefined,
+  children: readonly unknown[] | undefined,
+  from: number,
+  clean: readonly boolean[] | undefined,
+): Plan {
+  const plan: Plan = { regions: new Map(), later: new Map(), kept: new Set() };
+  const more = (counts: Map<unknown, number>, definition: unknown) =>
+    counts.set(definition, (counts.get(definition) ?? 0) + 1);
+  more(plan.regions, definitionOf(found));
+  if (waiting !== undefined) {
+    for (let k = waiting.head; k < waiting.list.length; k++) {
+      const region = waiting.list[k];
+      if (region !== undefined) more(plan.regions, definitionOf(region));
+    }
+  }
+  for (const entry of children === undefined ? [] : ownedChildren(children, owner)) {
+    if (entry.at < from) continue;
+    more(plan.later, entry.definition);
+    if (clean?.[entry.at] === true) plan.kept.add((children as readonly unknown[])[entry.at]);
+  }
+  ((regions as RegionsWithPlans)[PLANS] ??= new Map()).set(owner, plan);
+  return plan;
+}
+
+/**
+ * The region a child of no region's component replaces: the first, in order, of a component with more regions left
+ * than later children want — `-1` for `found`, else its place among the waiting; `undefined` when none is spare.
+ */
+function spare(plan: Plan, found: Region, waiting: Waiting | undefined): number | undefined {
+  let pick: number | undefined;
+  for (const [definition, count] of plan.regions) {
+    if (count <= (plan.later.get(definition) ?? 0)) continue;
+    if (definitionOf(found) === definition && !plan.kept.has((found as WrittenFrom)[WRITTEN_FROM])) return -1;
+    if (waiting === undefined) continue;
+    const k = findSpareOfDefinition(waiting, definition, plan.kept);
+    if (k !== -1 && (pick === undefined || k < pick)) pick = k;
+  }
+  return pick;
+}
+
+/**
+ * The first waiting region of `definition` no later unchanged child was written into. A region passed over stays
+ * so for the pass — taken, or another child's own — so the search for a component goes on from where it stopped.
+ */
+function findSpareOfDefinition(waiting: Waiting, definition: unknown, kept: Set<unknown>): number {
+  const heads = (waiting.spareHeads ??= new Map());
+  const list = waiting.list;
+  let k = Math.max(heads.get(definition) ?? 0, waiting.head);
+  for (; k < list.length; k++) {
+    const region = list[k];
+    if (region !== undefined && holds(region, definition) && !kept.has((region as WrittenFrom)[WRITTEN_FROM])) break;
+  }
+  heads.set(definition, k);
+  return k < list.length ? k : -1;
+}
+
+/** The component children under `owner`, with their positions — keyed children only: an unkeyed child's owner is its slot. */
+function ownedChildren(children: readonly unknown[], owner: unknown): readonly { definition: unknown; at: number }[] {
+  let owners = childOwners.get(children);
+  if (owners === undefined) {
+    owners = new Map();
+    for (let j = 0; j < children.length; j++) {
+      const child = children[j];
+      if (!isVNode(child) || child.type !== COMPONENT_TYPE || child.attributes?.key == null) continue;
+      const at = componentRegionOwner(child as VNodeComponent, j);
+      const list = owners.get(at);
+      const entry = { definition: child.name, at: j };
+      if (list === undefined) owners.set(at, [entry]);
+      else list.push(entry);
+    }
+    childOwners.set(children, owners);
+  }
+  return owners.get(owner) ?? [];
 }
 
 /** Any waiting region: the next in order. */

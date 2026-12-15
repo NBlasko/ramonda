@@ -74,18 +74,9 @@ if (missingAt === undefined) {
     blocked++;
   } else {
     await mkdir(OUT, { recursive: true });
-    await writePage(
-      join(OUT, "404.html"),
-      fillDocument({
-        template,
-        html: missing.html,
-        title: missing.title,
-        head: missing.head,
-        lang: missing.lang,
-        dir: missing.dir,
-        portals: missing.portals,
-      }),
-    );
+    // Filled as every page is, from the same fields: `data` is the `<html data-*>` the route's `Head` sets.
+    const { html, title, head, lang, dir, data, portals } = missing;
+    await writePage(join(OUT, "404.html"), fillDocument({ template, html, title, head, lang, dir, data, portals }));
     console.log("  ✓ 404.html");
   }
 }

@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeEach, vi } from "vitest";
 import { getDOM } from "../test/setup";
-import { state, destroyed } from "../base/decorators";
+import { state, destroyed, created } from "../base/decorators";
 import { Component } from "../base/Component";
 import { componentsIn } from "../core/DiffAndMerge";
 import { list, type RamondaNode } from "../index";
@@ -764,5 +764,617 @@ describe("rows of two kinds that share one key, reversed as new objects", () => 
     const small = await definitionReadsPerRow(200);
     const large = await definitionReadsPerRow(2000);
     expect({ counted: small > 0, linear: large < small * 1.5 }).toEqual({ counted: true, linear: true });
+  });
+});
+
+/**
+ * A new component row under a key rows of another component share takes none of their regions: it is built, and
+ * each of theirs stays with a row of its own component — none is destroyed while its component is still shown.
+ */
+describe("a row of another component under a key two rows share", () => {
+  test("is built, and both rows of the other component keep their instance", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const gone: number[] = [];
+    let made = 0;
+    class Kept extends Component {
+      // A field set as the instance is made: which instance shows which row.
+      readonly made = made++;
+      @destroyed
+      leave() {
+        gone.push(this.made);
+      }
+      render() {
+        return <i>{`kept ${this.made}`}</i>;
+      }
+    }
+    class Other extends Component {
+      render() {
+        return <u>other</u>;
+      }
+    }
+    type Row = { id: number; other: boolean };
+    class Rows extends Component {
+      @state rows: Row[] = [
+        { id: 1, other: false },
+        { id: 2, other: false },
+      ];
+      row(row: Row) {
+        return row.other ? <Other key="x" /> : <Kept key="x" />;
+      }
+      render() {
+        return <div>{list(this.rows, this.row)}</div>;
+      }
+    }
+    const app = await getDOM<Rows>(<Rows />);
+    const [first, second] = app.instance.rows;
+    app.instance.rows = [{ id: 3, other: true }, first, second];
+    await app.settle();
+    expect({ shown: app.container.textContent, gone }).toEqual({ shown: "otherkept 0kept 1", gone: [] });
+    app.unmount();
+  });
+});
+
+/**
+ * The same holds when the key had one region or one node: a child of another kind put in front of it is built, and
+ * the region or node stays with the child of its own kind.
+ */
+describe("a child of another kind in front of the one region or node of its key", () => {
+  test("is built, and the component behind it keeps its instance", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const gone: string[] = [];
+    let made = 0;
+    class Kept extends Component {
+      readonly made = made++;
+      @destroyed
+      leave() {
+        gone.push(`kept ${this.made}`);
+      }
+      render() {
+        return <i>{`kept ${this.made}`}</i>;
+      }
+    }
+    class Other extends Component {
+      render() {
+        return <u>other</u>;
+      }
+    }
+    type Row = { id: number; other: boolean };
+    class Rows extends Component {
+      @state rows: Row[] = [{ id: 1, other: false }];
+      row(row: Row) {
+        return row.other ? <Other key="x" /> : <Kept key="x" />;
+      }
+      render() {
+        return <div>{list(this.rows, this.row)}</div>;
+      }
+    }
+    const app = await getDOM<Rows>(<Rows />);
+    const [first] = app.instance.rows;
+    app.instance.rows = [{ id: 2, other: true }, first];
+    await app.settle();
+    expect({ shown: app.container.textContent, gone }).toEqual({ shown: "otherkept 0", gone: [] });
+    app.unmount();
+  });
+
+  test("is built, and the element behind it keeps its node", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    class Pair extends Component {
+      @state both = false;
+      children(): RamondaNode[] {
+        const kept = <i key="x">kept</i>;
+        return this.both ? [<u key="x">other</u>, kept] : [kept];
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+    const app = await getDOM<Pair>(<Pair />);
+    const kept = app.container.querySelector("i");
+    app.instance.both = true;
+    await app.settle();
+    expect({ shown: app.container.textContent, same: app.container.querySelector("i") === kept }).toEqual({
+      shown: "otherkept",
+      same: true,
+    });
+    app.unmount();
+  });
+});
+
+/**
+ * A component that changes at its key is replaced in order: the one leaving is destroyed before the one arriving is
+ * created — a page that changes at its key (a route) relies on it, so two of its pages never stand at once.
+ */
+describe("a component that changes at its key", () => {
+  test("is destroyed before the one that takes its place is created", async () => {
+    const order: string[] = [];
+    class Leaving extends Component {
+      @destroyed
+      leave() {
+        order.push("leaving destroyed");
+      }
+      render() {
+        return <i>leaving</i>;
+      }
+    }
+    class Arriving extends Component {
+      @created
+      arrive() {
+        order.push("arriving created");
+      }
+      render() {
+        return <u>arriving</u>;
+      }
+    }
+    class Page extends Component {
+      @state other = false;
+      render() {
+        return <div>{this.other ? <Arriving key="page" /> : <Leaving key="page" />}</div>;
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    app.instance.other = true;
+    await app.settle();
+    expect({ shown: app.container.textContent, order }).toEqual({
+      shown: "arriving",
+      order: ["leaving destroyed", "arriving created"],
+    });
+    app.unmount();
+  });
+
+  /** Two regions under the key, and the child that arrives is of another component: one is replaced, in order. */
+  test("is destroyed before its successor is created when two regions share the key", async () => {
+    const order: string[] = [];
+    class Leaving extends Component {
+      @destroyed
+      leave() {
+        order.push("leaving destroyed");
+      }
+      render() {
+        return <i>leaving</i>;
+      }
+    }
+    class Arriving extends Component {
+      @created
+      arrive() {
+        order.push("arriving created");
+      }
+      render() {
+        return <u>arriving</u>;
+      }
+    }
+    class Page extends Component {
+      @state other = false;
+      children(): RamondaNode[] {
+        return this.other ? [<Arriving key="page" />] : [<Leaving key="page" />, <Leaving key="page" />];
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = await getDOM<Page>(<Page />);
+    app.instance.other = true;
+    await app.settle();
+    expect(order.indexOf("leaving destroyed")).toBeLessThan(order.indexOf("arriving created"));
+    app.unmount();
+  });
+
+  /**
+   * Regions of two components under the key, and a third arrives in front of a child of one of them: the region no
+   * later child wants is replaced, in order, and the wanted one stays with its child. A child already placed is not
+   * a later one.
+   */
+  test("replaces the region no later child wants, in order, and leaves the wanted one", async () => {
+    const order: string[] = [];
+    let made = 0;
+    const named = (name: string) =>
+      class extends Component {
+        readonly made = made++;
+        @created
+        arrive() {
+          order.push(`${name}${this.made} created`);
+        }
+        @destroyed
+        leave() {
+          order.push(`${name}${this.made} destroyed`);
+        }
+        render() {
+          return <i>{`${name}${this.made}`}</i>;
+        }
+      };
+    const [A, B, C] = [named("a"), named("b"), named("c")];
+    class Page extends Component {
+      @state step = 0;
+      children(): RamondaNode[] {
+        if (this.step === 0) return [<A key="page" />, <B key="page" />];
+        if (this.step === 1) return [<C key="page" />, <A key="page" />];
+        return [<A key="page" />, <C key="page" />];
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = await getDOM<Page>(<Page />);
+    order.length = 0;
+    app.instance.step = 1;
+    await app.settle();
+    const swapped = [...order];
+    order.length = 0;
+    app.instance.step = 2;
+    await app.settle();
+    expect({ swapped, again: order, shown: app.container.textContent }).toEqual({
+      // B leaves before C arrives; A keeps its instance.
+      swapped: ["b1 destroyed", "c2 created"],
+      // A stays first and keeps its instance; C is the same instance, moved.
+      again: [],
+      shown: "a0c2",
+    });
+    app.unmount();
+  });
+
+  test("counts no child already placed as a later one", async () => {
+    const order: string[] = [];
+    let made = 0;
+    class A extends Component {
+      readonly made = made++;
+      @destroyed
+      leave() {
+        order.push(`a${this.made} destroyed`);
+      }
+      render() {
+        return <i>{`a${this.made}`}</i>;
+      }
+    }
+    class C extends Component {
+      @created
+      arrive() {
+        order.push("c created");
+      }
+      render() {
+        return <u>c</u>;
+      }
+    }
+    class Page extends Component {
+      @state step = 0;
+      children(): RamondaNode[] {
+        return this.step === 0 ? [<A key="page" />, <A key="page" />] : [<A key="page" />, <C key="page" />];
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = await getDOM<Page>(<Page />);
+    app.instance.step = 1;
+    await app.settle();
+    expect({ order, shown: app.container.textContent }).toEqual({ order: ["a1 destroyed", "c created"], shown: "a0c" });
+    app.unmount();
+  });
+
+  /** Only a later child of the leaving one's own component keeps it: one of a third component under the key does not. */
+  test("is replaced in order when the children after it under the key are of another component", async () => {
+    const order: string[] = [];
+    class Leaving extends Component {
+      @destroyed
+      leave() {
+        order.push("leaving destroyed");
+      }
+      render() {
+        return <i>leaving</i>;
+      }
+    }
+    class Arriving extends Component {
+      @created
+      arrive() {
+        order.push("arriving created");
+      }
+      render() {
+        return <u>arriving</u>;
+      }
+    }
+    class Third extends Component {
+      render() {
+        return <b>third</b>;
+      }
+    }
+    class Page extends Component {
+      @state other = false;
+      children(): RamondaNode[] {
+        return this.other ? [<Arriving key="page" />, <Third key="page" />] : [<Leaving key="page" />];
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = await getDOM<Page>(<Page />);
+    app.instance.other = true;
+    await app.settle();
+    expect(order).toEqual(["leaving destroyed", "arriving created"]);
+    app.unmount();
+  });
+});
+
+/**
+ * Every row of a list switching to another component at its key — a table put into editing — costs each row the
+ * same however many switch: whether a later row takes the leaving component's region is answered from one table of
+ * the level's owners, made once. Counted as Map operations per row, 200 rows against 2,000.
+ */
+describe("every row of a list switching component at its key", () => {
+  type Row = { id: number };
+  class View extends Component<{ id: number }> {
+    render() {
+      return <i>{this.props.id}</i>;
+    }
+  }
+  class Edit extends Component<{ id: number }> {
+    render() {
+      return <u>{this.props.id}</u>;
+    }
+  }
+  class Table extends Component {
+    @state rows: Row[] = [];
+    @state editing = false;
+    row(row: Row) {
+      return this.editing ? <Edit key={row.id} id={row.id} /> : <View key={row.id} id={row.id} />;
+    }
+    render() {
+      return <div>{list(this.rows, this.row)}</div>;
+    }
+  }
+  const mapWorkPerRow = async (n: number): Promise<number> => {
+    const app = await getDOM<Table>(<Table />);
+    app.instance.rows = Array.from({ length: n }, (_, id) => ({ id }));
+    await app.settle();
+    const { get, set, has } = Map.prototype;
+    let calls = 0;
+    Map.prototype.get = function (this: Map<unknown, unknown>, key: unknown) {
+      calls++;
+      return get.call(this, key);
+    };
+    Map.prototype.set = function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+      calls++;
+      return set.call(this, key, value);
+    };
+    Map.prototype.has = function (this: Map<unknown, unknown>, key: unknown) {
+      calls++;
+      return has.call(this, key);
+    };
+    try {
+      app.instance.editing = true;
+      await app.settle();
+    } finally {
+      Map.prototype.get = get;
+      Map.prototype.set = set;
+      Map.prototype.has = has;
+    }
+    expect(app.container.querySelectorAll("u")).toHaveLength(n);
+    app.unmount();
+    return calls / n;
+  };
+
+  test("costs each row the same whether 200 or 2,000 switch", async () => {
+    const small = await mapWorkPerRow(200);
+    const large = await mapWorkPerRow(2000);
+    expect({ counted: small > 0, linear: large < small * 1.5 }).toEqual({ counted: true, linear: true });
+  });
+});
+
+/**
+ * The rule for one key, against a model of it, over random changes: children placed in order; each takes the first
+ * free region of its own component; with none, it replaces — the old destroyed before it is created — the first
+ * region, in order, of a component with more regions left than later children want; with none to spare, it is
+ * built; the regions no child took are destroyed at the end. The model's lifecycle order and which instance shows
+ * in which place must be what the page does.
+ */
+describe("the regions of one key, against a model", () => {
+  test("place, replace, build and retire as the model does, over random changes", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const log: string[] = [];
+    let made = 0;
+    const named = (name: string) =>
+      class extends Component {
+        readonly made = made++;
+        @created
+        arrive() {
+          log.push(`+${this.made}`);
+        }
+        @destroyed
+        leave() {
+          log.push(`-${this.made}`);
+        }
+        render() {
+          return <i>{`${name}${this.made}`}</i>;
+        }
+      };
+    const kinds = { a: named("a"), b: named("b"), c: named("c"), d: named("d") };
+    type Kind = keyof typeof kinds;
+    class Page extends Component {
+      @state shown: Kind[] = [];
+      children(): RamondaNode[] {
+        return this.shown.map((kind) => {
+          const C = kinds[kind];
+          return <C key="k" />;
+        });
+      }
+      render() {
+        return <div>{this.children()}</div>;
+      }
+    }
+
+    // The model: which instance each child ends with, and the lifecycle in order.
+    const model = (before: { kind: Kind; id: number }[], after: Kind[], next: number) => {
+      const free = before.map((region) => ({ ...region, taken: false }));
+      const events: string[] = [];
+      const placed: string[] = [];
+      after.forEach((kind, i) => {
+        const own = free.find((region) => !region.taken && region.kind === kind);
+        if (own !== undefined) {
+          own.taken = true;
+          placed.push(`${kind}${own.id}`);
+          return;
+        }
+        const left = (k: Kind) => free.filter((region) => !region.taken && region.kind === k).length;
+        const wanted = (k: Kind) => after.slice(i + 1).filter((later) => later === k).length;
+        const spare = free.find((region) => !region.taken && left(region.kind) > wanted(region.kind));
+        const id = next++;
+        if (spare !== undefined) {
+          spare.taken = true;
+          events.push(`-${spare.id}`);
+        }
+        events.push(`+${id}`);
+        placed.push(`${kind}${id}`);
+      });
+      for (const region of free) if (!region.taken) events.push(`-${region.id}`);
+      return { events, placed };
+    };
+
+    let seed = 7;
+    const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const pick = (n: number) =>
+      Array.from({ length: n }, () => (["a", "b", "c", "d"] as Kind[])[Math.floor(random() * 4)]);
+    const wrong: string[] = [];
+    for (let run = 0; run < 400; run++) {
+      const app = await getDOM<Page>(<Page />);
+      const before = pick(Math.floor(random() * 7));
+      const after = pick(Math.floor(random() * 7));
+      app.instance.shown = before;
+      await app.settle();
+      const regions = Array.from(app.container.querySelectorAll("i"), (i) => {
+        const text = i.textContent as string;
+        return { kind: text[0] as Kind, id: Number(text.slice(1)) };
+      });
+      const expected = model(regions, after, made);
+      log.length = 0;
+      app.instance.shown = after;
+      await app.settle();
+      const placed = Array.from(app.container.querySelectorAll("i"), (i) => i.textContent);
+      if (JSON.stringify({ events: log, placed }) !== JSON.stringify(expected)) {
+        wrong.push(
+          `${before.join("")} -> ${after.join("")}: got ${JSON.stringify({ events: log, placed })}, model ${JSON.stringify(expected)}`,
+        );
+      }
+      app.unmount();
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+  });
+});
+
+/**
+ * The same rule with rows that did not change: a list's row whose item is the same object keeps the region it was
+ * written from while that region is free, and no region a later unchanged row was written from is ever spare.
+ */
+describe("the regions of one key with unchanged rows, against a model", () => {
+  test("place, replace, build and retire as the model does, over random changes", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const log: string[] = [];
+    let made = 0;
+    const named = (name: string) =>
+      class extends Component {
+        readonly made = made++;
+        @created
+        arrive() {
+          log.push(`+${this.made}`);
+        }
+        @destroyed
+        leave() {
+          log.push(`-${this.made}`);
+        }
+        render() {
+          return <i>{`${name}${this.made}`}</i>;
+        }
+      };
+    const kinds = { a: named("a"), b: named("b"), c: named("c") };
+    type Kind = keyof typeof kinds;
+    type Item = { kind: Kind };
+    class Page extends Component {
+      @state items: Item[] = [];
+      row(item: Item) {
+        const C = kinds[item.kind];
+        return <C key="k" />;
+      }
+      render() {
+        return <div>{list(this.items, this.row)}</div>;
+      }
+    }
+
+    const model = (before: { kind: Kind; id: number; item: Item }[], after: Item[], next: number) => {
+      const free = before.map((region) => ({ ...region, taken: false }));
+      const events: string[] = [];
+      const placed: string[] = [];
+      after.forEach((item, i) => {
+        const own = free.find((region) => !region.taken && region.item === item);
+        const first = free.find((region) => !region.taken && region.kind === item.kind);
+        const take = own ?? first;
+        if (take !== undefined) {
+          take.taken = true;
+          placed.push(`${take.kind}${take.id}`);
+          return;
+        }
+        const rest = after.slice(i + 1);
+        const left = (k: Kind) => free.filter((region) => !region.taken && region.kind === k).length;
+        const wanted = (k: Kind) => rest.filter((later) => later.kind === k).length;
+        const spare = free.find(
+          (region) => !region.taken && left(region.kind) > wanted(region.kind) && !rest.includes(region.item),
+        );
+        const id = next++;
+        if (spare !== undefined) {
+          spare.taken = true;
+          events.push(`-${spare.id}`);
+        }
+        events.push(`+${id}`);
+        placed.push(`${item.kind}${id}`);
+      });
+      for (const region of free) if (!region.taken) events.push(`-${region.id}`);
+      return { events, placed };
+    };
+
+    let seed = 11;
+    const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const kindAt = () => (["a", "b", "c"] as Kind[])[Math.floor(random() * 3)];
+    const wrong: string[] = [];
+    for (let run = 0; run < 400; run++) {
+      const app = await getDOM<Page>(<Page />);
+      const before: Item[] = Array.from({ length: Math.floor(random() * 6) }, () => ({ kind: kindAt() }));
+      app.instance.items = before;
+      await app.settle();
+      // A render that keeps every row: each region is then marked with the row it was written from.
+      app.instance.items = [...before];
+      await app.settle();
+      const regions = Array.from(app.container.querySelectorAll("i"), (i, k) => {
+        const text = i.textContent as string;
+        return { kind: text[0] as Kind, id: Number(text.slice(1)), item: before[k] };
+      });
+      // Some rows kept, in any order; some new.
+      const after: Item[] = [];
+      const length = Math.floor(random() * 6);
+      for (let k = 0; k < length; k++) {
+        const keep = before.filter((item) => !after.includes(item));
+        after.push(keep.length > 0 && random() < 0.5 ? keep[Math.floor(random() * keep.length)] : { kind: kindAt() });
+      }
+      const expected = model(regions, after, made);
+      log.length = 0;
+      app.instance.items = after;
+      await app.settle();
+      const placed = Array.from(app.container.querySelectorAll("i"), (i) => i.textContent);
+      if (JSON.stringify({ events: log, placed }) !== JSON.stringify(expected)) {
+        const show = (items: Item[]) => items.map((item) => `${item.kind}${before.indexOf(item)}`).join(" ");
+        wrong.push(
+          `${show(before)} -> ${show(after)}: got ${JSON.stringify({ events: log, placed })}, model ${JSON.stringify(expected)}`,
+        );
+      }
+      app.unmount();
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
   });
 });
