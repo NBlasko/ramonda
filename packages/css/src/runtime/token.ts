@@ -112,6 +112,15 @@ declare const FIXED: unique symbol;
  */
 export type Fixed<V> = V & { readonly [FIXED]: true };
 
+declare const SET_BY_THE_APP: unique symbol;
+
+/**
+ * A package's NEED: fixed as far as the package is concerned, and any value of its kind, because the
+ * app that uses the package sets it. Its own brand so a refusal can say so — `Fixed`'s advice, "give
+ * it a range", is refused under `needs`.
+ */
+export type SetByTheApp<V> = Fixed<V> & { readonly [SET_BY_THE_APP]: true };
+
 /**
  * What each kind accepts as a FALLBACK.
  *

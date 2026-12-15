@@ -242,6 +242,18 @@ const prose = @@(
 );
 ```
 
+### `needs` — a package that reads the app's tokens
+
+```ts
+needs: { $color: kind("color", ["surface", "primary.main"]) },
+```
+
+For a package whose blocks are used inside an app. It names the tokens it reads, each with its kind,
+and gives no values: the app that uses the package declares them and sets them. Every read in the
+package is checked against the kind, and a block there never sets one — that is the app's job.
+Codegen writes the package its types and no stylesheet; the app's build loads the app's own
+`tokens.css` beside the package's blocks. A config has `tokens` or `needs`, never both.
+
 ### `outDir` — where `css-system/` goes
 
 ```ts

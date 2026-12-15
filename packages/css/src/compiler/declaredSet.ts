@@ -1,5 +1,5 @@
 import { type Named, namesIn } from "../config/codegen";
-import type { Config } from "../config/config";
+import { type Config, declaredGroups } from "../config/config";
 
 /**
  * Whether a declared variable may be SET to a value — the one answer three places ask.
@@ -19,7 +19,8 @@ const byConfig = new WeakMap<Config, ReadonlyMap<string, Named>>();
 export function declaredByName(config: Config): ReadonlyMap<string, Named> {
   const already = byConfig.get(config);
   if (already !== undefined) return already;
-  const found = new Map(config.tokens === undefined ? [] : namesIn(config.tokens).map((one) => [one.name, one]));
+  const groups = declaredGroups(config);
+  const found = new Map(groups === undefined ? [] : namesIn(groups).map((one) => [one.name, one]));
   byConfig.set(config, found);
   return found;
 }
@@ -33,6 +34,12 @@ export function declaredByName(config: Config): ReadonlyMap<string, Named> {
  */
 export function againstDeclaration(one: Named, outcomes: readonly (string | undefined)[]): string | undefined {
   const variable = `\`$${one.path}\``;
+  if (one.needed === true) {
+    return (
+      `${variable} is a token this package needs, and the app it is used in sets it. A package reads an ` +
+      "app's token and never sets one: a value of its own would override the app's everywhere the package renders."
+    );
+  }
   if (one.range === undefined) {
     return (
       `${variable} is declared without a \`range\`, so it never changes and nothing may set it. ` +
@@ -75,9 +82,15 @@ export function localNames(sets: Iterable<string>, reads: Iterable<string>): Rea
 
 /** What `unknown-custom-property` says, the same in a block and in a `style` attribute. */
 export function unknownMessage(name: string, config?: Config, how: "set" | "read" = "read"): string {
+  // A package never sets a need, so a name it SETS is not sent there (review round 6).
+  const rest =
+    "a value from code in `@@property( … )`, or a name an outside stylesheet sets in `externalCustomProperties`.";
   const elsewhere =
-    "Put a design value in `tokens`, a value from code in `@@property( … )`, or a name an outside " +
-    "stylesheet sets in `externalCustomProperties`.";
+    config?.needs === undefined
+      ? `Put a design value in \`tokens\`, ${rest}`
+      : how === "read"
+        ? `Name the app's token in \`needs\`, as \`kind("…", ["name"])\`. Or put ${rest}`
+        : `Put ${rest}`;
   if (config?.unknownCustomProperties === "same-block") {
     return how === "read"
       ? `\`${name}\` is read here and not set in this block, and \`unknownCustomProperties: "same-block"\` keeps a ` +

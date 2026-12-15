@@ -39,7 +39,7 @@ export type { CssColor, CssColorKeyword } from "./values.generated";
  * takes *any angle property this app registered* says so with `CssVar<"angle">`, and `toStyle`
  * refuses a length against it.
  */
-export type { CssVar, Fixed, Kind, Token, ValueByKind } from "./runtime/token";
+export type { CssVar, Fixed, Kind, SetByTheApp, Token, ValueByKind } from "./runtime/token";
 export type { StyleValue } from "./runtime/types";
 /**
  * What a project does with a declared variable OUTSIDE a block.

@@ -466,7 +466,7 @@ export function checkBlock(written: AnyBlock, options: CheckOptions = {}): Findi
     // things about one line. So `hardcoded` stands aside on it, whichever of its paths reported.
     const before = findings.length;
     const tokens = config === undefined ? undefined : declaredByName(config);
-    literalNotAllowed(block, config?.properties, findings, tokens);
+    literalNotAllowed(block, config?.properties, findings, tokens, config?.needs !== undefined);
     if (tokens !== undefined && tokens.size > 0 && findings.length > before) {
       const spans: [number, number][] = [];
       const collect = (items: readonly BlockItem[]): void => {

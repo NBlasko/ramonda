@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { findBlocks } from "../../compiler/scan";
 import { kind } from "../../config/declared";
 import { readBlock } from "../../compiler/read";
-import { rulesWith } from "./helpers";
+import { messagesWith, rulesWith } from "./helpers";
 
 /**
  * A colour written out where the project takes colours only from its own variables.
@@ -35,6 +35,27 @@ describe("a colour written out, where the project said variables only", () => {
     const declared: Config = { ...ONLY, tokens: { $color: kind("color", { accent: { main: "#10b981" } }) } };
 
     expect(rulesWith("  border-left: 4px solid $color.accent.main;", declared)).toEqual([]);
+  });
+
+  /** A package declares no values, so "declare it" would be refused there (review round 2). */
+  test("in a package, the way out is to list the app's token", () => {
+    const needing: Config = { ...ONLY, needs: { $color: kind("color", ["accent"]) } };
+    const [only, ...rest] = messagesWith("  border-left: 4px solid red;", needing);
+    expect(rest).toEqual([]);
+    expect(only).toContain("List the app's token in `needs`");
+    expect(only).not.toContain("undefined");
+  });
+
+  /** A package with nothing listed yet is a package: asked of the config, not of its tokens (round 4). */
+  test("in a package that needs nothing yet, the same", () => {
+    const [only] = messagesWith("  border-left: 4px solid red;", { ...ONLY, needs: {} });
+    expect(only).toContain("List the app's token in `needs`");
+    // A custom property set in a package is told the same (review round 8).
+    const [custom] = messagesWith("  --accent: red;", { ...ONLY, needs: {} });
+    expect(custom).toContain("List the app's token in `needs`");
+    expect(custom).not.toContain("Declare it");
+    // Not "its own tokens": a package has none (review round 5).
+    expect(only).toContain("takes colours only from its app's tokens");
   });
 
   test("`currentcolor` and `var()` go in, because neither is a colour somebody wrote out", () => {

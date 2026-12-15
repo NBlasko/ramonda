@@ -1,6 +1,6 @@
 /** Rules about tokens and custom properties: unknown, set against their declaration, read by hand, made up. */
 
-import { type Config } from "../../config/config";
+import { type Config, declaredGroups } from "../../config/config";
 import { namesIn } from "../../config/codegen";
 import { type ValuePart, textOnly, textPartsOf } from "../ast";
 import {
@@ -29,7 +29,8 @@ function pathsDeclaredBy(config: Config): ReadonlySet<string> {
   const already = declaredPaths.get(config);
   if (already !== undefined) return already;
 
-  const paths = new Set(config.tokens === undefined ? [] : namesIn(config.tokens).map((one) => one.path));
+  const groups = declaredGroups(config);
+  const paths = new Set(groups === undefined ? [] : namesIn(groups).map((one) => one.path));
   declaredPaths.set(config, paths);
   return paths;
 }
@@ -206,13 +207,30 @@ export function unknownVariable(block: Block, config: Config, findings: Finding[
       const written = `$${part.path}`;
       const meant = nearest(part.path, among);
 
+      // A package's way out is its own list: the app declares the token, the package names it (round 7).
+      const [group, ...rest] = part.path.split(".");
+      // A need already listed on the way down: it is one token, so no name goes under it (round 10).
+      const under = rest.map((_, at) => [group, ...rest.slice(0, at + 1)].join(".")).find((path) => declared.has(path));
+      const listIt =
+        config.needs === undefined
+          ? ""
+          : rest.length === 0
+            ? ` A need is a name inside a group, so a package cannot read a group that is one token yet.`
+            : under !== undefined
+              ? ` \`$${under}\` is one token in \`needs\`, and a token holds no names.`
+              : tops.has(group)
+                ? ` If the app declares it, add "${rest.join(".")}" to the \`$${group}\` list in \`needs\`.`
+                : ` If the app declares it, list it in \`needs\`: $${group}: kind("…", ["${rest.join(".")}"]).`;
       const message =
         part.path === ""
           ? "a `$` on its own names nothing — write `$group.name` for a token, or `$( … )` for code."
           : declared.size === 0
             ? `\`${written}\` names a token, and this project declares no tokens.\n\n` +
-              `        Declare them in \`ramonda.css.ts\`, with a kind and a fallback each:\n` +
-              `        tokens: { $color: kind("color", { primary: { main: "#3b82f6" } }) }`
+              (config.needs === undefined
+                ? `        Declare them in \`ramonda.css.ts\`, with a kind and a fallback each:\n` +
+                  `        tokens: { $color: kind("color", { primary: { main: "#3b82f6" } }) }`
+                : `        A package lists the ones it reads in \`needs\`, by name and kind:\n` +
+                  `        needs: { $color: kind("color", ["primary.main"]) }`)
             : groups.has(part.path)
               ? `\`${written}\` names a group of tokens rather than one of them. Write a token.`
               : !groups.has(part.path.split(".")[0])
@@ -223,9 +241,11 @@ export function unknownVariable(block: Block, config: Config, findings: Finding[
                   `\`${written}\` names no group of tokens this project has — its groups are ` +
                   `${[...tops].map((one) => `\`$${one}\``).join(", ")}.` +
                   (meant === undefined ? "" : ` Did you mean \`$${meant}\`?`) +
-                  " A value from code is written `$( … )`."
+                  " A value from code is written `$( … )`." +
+                  listIt
                 : `\`${written}\` is not a token this project declares.` +
-                  (meant === undefined ? "" : ` Did you mean \`$${meant}\`?`);
+                  (meant === undefined ? "" : ` Did you mean \`$${meant}\`?`) +
+                  listIt;
 
       findings.push({ rule: "unknown-token", at: part.at, length: part.length ?? written.length, message });
     }
