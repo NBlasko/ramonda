@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -289,4 +289,58 @@ test("a reached package with a broken config is one finding, not a crash", () =>
       "2322 app/src/Own.tsx",
     ]);
   }
+});
+
+/**
+ * A broken package's files are skipped by the TYPED rules too: a finding one of them made reached
+ * `configFor` and threw the package's error again (review round 6).
+ */
+test("a broken package's file a typed rule would report is skipped, not a crash", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  write("packages/league/ramonda.css.ts", "export default { tokens: {}, needs: {} };\n");
+  write(
+    "packages/league/src/cast.ts",
+    `import type { CssBlock } from "@ramonda/css/properties";\nexport const cast = "r-g-16px" as CssBlock<{ gap?: "8px" }>;\n`,
+  );
+  write(
+    "app/src/main.tsx",
+    `import { cast } from "../../packages/league/src/cast";\nimport { Card } from "../../packages/league/src/Card";\nexport const app = <Card />;\nexport { cast };\n`,
+  );
+  for (const generate of [undefined, (directory: string) => writeGenerated(directory, ts)]) {
+    const found = checkProject(tsconfig, { generate }).findings;
+    expect(found.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
+      "generated-module-stale app/tsconfig.json",
+    ]);
+  }
+});
+
+/** A package codegen cannot WRITE to — a read-only mount — is a finding, not a stack trace (round 6). */
+test.skipIf(process.getuid?.() === 0)("a reached package codegen cannot write to is a finding", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  const folder = join(root, "packages", "league", "css-system");
+  mkdirSync(folder, { recursive: true });
+  chmodSync(folder, 0o555);
+  try {
+    const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
+    const refused = found.filter((one) => one.code === "generated-module-stale");
+    expect(refused).toHaveLength(1);
+    expect(refused[0]?.message).toMatch(/EACCES|permission denied/);
+  } finally {
+    chmodSync(folder, 0o755);
+  }
+});
+
+/**
+ * A file the tsconfig NAMES under another project's config is that project's, like a reached one:
+ * its codegen refusal is a finding. Only the config beside the tsconfig stops the check (round 6).
+ */
+test("a named file under another config: its codegen refusal is a finding", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  const json = JSON.parse(readFileSync(tsconfig, "utf8"));
+  writeFileSync(tsconfig, JSON.stringify({ ...json, include: ["src", "../packages/league/src"] }));
+  write("packages/league/css-system/index.ts", "export const mine = 1;\n");
+  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
+  const refused = found.filter((one) => one.code === "generated-module-stale");
+  expect(refused).toHaveLength(1);
+  expect(refused[0]?.message).toContain("was not written by this package");
 });

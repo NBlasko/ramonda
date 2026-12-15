@@ -196,29 +196,39 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     const owner = findConfig(dirname(fileName));
     return owner !== undefined && broken.has(owner);
   };
-  /** `false` when the file belongs to a reached package whose config cannot be read. */
+  /**
+   * `false` when the file belongs to a project whose config or codegen failed — said once, and its
+   * files are not walked and not judged by the typed rules.
+   *
+   * **One rule, for every project but the tsconfig's own.** Its config is the caller's, and a fault
+   * in it stops the check as it always did. Any other — a package the app reaches, or one whose files
+   * a monorepo tsconfig names — is somebody else's: its `ConfigError`, or a write the filesystem
+   * refuses (a read-only mount, a file held open), is one finding and the app's own findings still
+   * come. Found piecemeal over review rounds 4–6, each round a new route to the same crash.
+   */
   const generateFor = (fileName: string): boolean => {
     const owner = findConfig(dirname(fileName));
     if (owner === undefined) return true;
     if (generated.has(owner)) return !broken.has(owner);
     generated.add(owner);
-    // The tsconfig's own files: the caller's codegen, and its fault is the caller's to stop on.
-    if (named.has(fileName)) {
+    if (owner === settings) {
       options.generate?.(dirname(owner));
       return true;
     }
     /**
      * Said on the `tsconfig`, not on the package's config: a caller that keeps only the files it asked
      * about — the MCP's `check_code` — keeps the tsconfig's word, and dropped this one (review round 3).
-     * A config codegen cannot read is the same kind of word, not a crash out of somebody else's check.
      */
     let message: string;
     try {
-      // A reached package's codegen, when the caller writes — its refusal a finding here too (round 4).
+      // Read first: a config that cannot be read fails here, not later inside a rule.
+      configFor(fileName);
       if (options.generate !== undefined) {
         options.generate(dirname(owner));
         return true;
       }
+      // A module the tsconfig's own files use is the caller's step; a reached one is checked here.
+      if (named.has(fileName)) return true;
       const stale = writeGenerated(dirname(owner), ts, { write: false }).files.some((one) => one.changed);
       if (!stale) return true;
       message =
@@ -226,9 +236,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
         "blocks were checked against types it does not say. Run `ramonda-css codegen` there, or check " +
         "with `ramonda-css`, which runs it.";
     } catch (error) {
-      if (!(error instanceof ConfigError)) throw error;
-      // Its config cannot be read, so neither can its blocks: walked on, `configFor` threw the same
-      // error again and stopped the app's whole check (review round 5).
+      if (!(error instanceof ConfigError) && !isFileSystemError(error)) throw error;
       broken.add(owner);
       message = `${owner}: ${error.message}`;
     }
@@ -466,6 +474,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
      * here. The directive is read from the file it was written in, which is why the walk above
      * keeps them.
      */
+    // A broken project's file is not judged — its word was said, and its config cannot be read (round 6).
+    if (brokenOwner(found.file)) continue;
     if (configFor(found.file).rules?.[found.rule] === "off") continue;
 
     /**
@@ -801,6 +811,11 @@ export function overlaying(
   };
 
   return host;
+}
+
+/** An error the filesystem raised — `EACCES`, `EROFS`, `EPERM` — rather than a bug of ours. */
+function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && typeof (error as NodeJS.ErrnoException).code === "string";
 }
 
 /**
