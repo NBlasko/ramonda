@@ -65,3 +65,32 @@ describe("a subclass the build did not write, of a base it did", () => {
     expect([...names].sort()).toEqual(["count", "open"]);
   });
 });
+
+/**
+ * A field written before its initializer ran — by a base class's constructor — is a plain value until then, and the
+ * initializer's value replaces it, as with no build: nothing throws, and the field is state from then on.
+ */
+describe("a @state field written before its initializer ran", () => {
+  test("does not throw, and is state once initialized", async () => {
+    class Base extends Component {
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        this.reset();
+      }
+      reset() {
+        (this as unknown as { count: number }).count = 5;
+      }
+      render() {
+        return <b>{`${(this as unknown as { count: number }).count}`}</b>;
+      }
+    }
+    class Derived extends Base {
+      @state count = 0;
+    }
+    const app = await getDOM<Derived>(<Derived />);
+    expect(app.container.textContent).toBe("0");
+    app.instance.count = 3;
+    await app.settle();
+    expect(app.container.textContent).toBe("3");
+  });
+});

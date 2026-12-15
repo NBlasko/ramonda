@@ -12,6 +12,7 @@ import { diagnose } from "../debug/diagnostics";
 import { markCachedRender } from "../debug/cachedRender";
 import { reportFault } from "../debug/fault";
 import { claimMember } from "../debug/claimMember";
+import { rememberInitial } from "../hydration/initialState";
 import { computePhase } from "../debug/renderPhase";
 import { memoPhase } from "../debug/purityGuard";
 import { recordCompute } from "../debug/computeChurn";
@@ -270,6 +271,7 @@ export function state(_value: unknown, context: EnhancedClassFieldDecoratorConte
     // The cast names the ONE property being written rather than opening the whole instance:
     // `this` is a decorator's `this`, which has no declaration for the framework's own symbol.
     namesOfClass(this, STATE_KEYS).add(contextName);
+    rememberInitial(this, contextName, initialValue);
 
     // Two capabilities, because `@state` gives a field both: a signal, and a place in the hydration
     // blob. Claiming the second is what lets `@persist` beside it be recognised as adding nothing.
@@ -1253,6 +1255,7 @@ export function persist(_value: unknown, context: EnhancedClassFieldDecoratorCon
   const contextName = ensureStringContextName(context.name, "persist");
   context.addInitializer(function (this) {
     namesOfClass(this, PERSIST_KEYS).add(contextName);
+    rememberInitial(this, contextName, (this as unknown as Record<string, unknown>)[contextName]);
 
     // The same capability `@state` claims, which is the whole point: on a field that is already
     // `@state`, this adds nothing.

@@ -6,6 +6,7 @@ import { reportNonSerializableState } from "../debug/serializableState";
 import { labelState } from "../debug/stateLabels";
 import { claimMember } from "../debug/claimMember";
 import { assertNotRender } from "../debug/validateDecorator";
+import { rememberInitial } from "../hydration/initialState";
 
 /**
  * What `@ramonda/build` writes for `@state name = initial`, in place of the decorator: the field's signal, made
@@ -14,6 +15,10 @@ import { assertNotRender } from "../debug/validateDecorator";
  * instance, which was most of what a `@state` field cost to construct. See `compiledWrite`, `compiledStateNames`.
  */
 export function compiledState(instance: object, name: string, initial: unknown): State<unknown> {
+  // Written before this field was initialized — by a base class's constructor, say — the value went on the instance
+  // as a plain property, as it does with no build; the initializer's value replaces it now, as it does there too.
+  if (Object.prototype.hasOwnProperty.call(instance, name)) delete (instance as Record<string, unknown>)[name];
+  rememberInitial(instance, name, initial);
   const runtime = (instance as { [GLOBAL_RUNTIME]: Runtime })[GLOBAL_RUNTIME];
   const state = State.heardBy(initial, runtime.id, runtime);
   if (__DEV__) {
@@ -27,8 +32,14 @@ export function compiledState(instance: object, name: string, initial: unknown):
 }
 
 /** The setter the build writes for a `@state` field: `@state`'s own. */
-export function compiledWrite(instance: object, name: string, state: State<unknown>, value: unknown): void {
+export function compiledWrite(instance: object, name: string, state: State<unknown> | undefined, value: unknown): void {
   if (__DEV__) reportNonSerializableState(value, name, displayName(instance));
+  // Before the field is initialized there is no signal yet: the value is held as a plain property — see
+  // `compiledState`.
+  if (state === undefined) {
+    Object.defineProperty(instance, name, { value, writable: true, enumerable: true, configurable: true });
+    return;
+  }
   state.set(value);
 }
 

@@ -64,7 +64,7 @@ import {
   type RowScope,
 } from "../helpers/listEngine";
 import { snapshotOwnProps, lintUnpersistedState } from "../hydration/lint";
-import { rememberInitialState } from "../hydration/initialState";
+import { constructingOnServer } from "../hydration/initialState";
 import { lintChildKeys } from "../debug/lintChildren";
 import { timerOwner } from "../debug/timerGuard";
 import type { Runtime } from "./runtime";
@@ -2872,7 +2872,18 @@ export function buildComponentRegion(
   // The parent's own object, shared until this component publishes on it — see `contextToWrite`.
   const currentContext = placeholderComponent?.[GLOBAL_RUNTIME].context ?? (Object.create(null) as Context);
 
-  const component = componentFactory(vnode.name, vnode.attributes, currentContext);
+  // Inherit the side we're rendering on from the parent. The module-level env is
+  // only consulted for a root mount (no parent), which always happens inside a
+  // synchronous section — see renderEnv.ts for why that matters.
+  const env = placeholderComponentRuntime ? placeholderComponentRuntime.env : getRenderEnv();
+  // Its serialized fields remember their initializers' values for the hydration blob, on the server alone.
+  const wasOnServer = constructingOnServer(env === "server");
+  let component: BaseComponent;
+  try {
+    component = componentFactory(vnode.name, vnode.attributes, currentContext);
+  } finally {
+    constructingOnServer(wasOnServer);
+  }
   const componentRuntime = component[COMPONENT_RUNTIME];
   const runtime = component[GLOBAL_RUNTIME];
   componentRuntime.isInitialized = true;
@@ -2882,13 +2893,7 @@ export function buildComponentRegion(
     componentRuntime.parent = placeholderComponent;
   }
 
-  // Inherit the side we're rendering on from the parent. The module-level env is
-  // only consulted for a root mount (no parent), which always happens inside a
-  // synchronous section — see renderEnv.ts for why that matters.
-  const env = placeholderComponentRuntime ? placeholderComponentRuntime.env : getRenderEnv();
   componentRuntime.env = env;
-  // The serialized fields' values as constructed, for the hydration blob — read only by the server's serializer.
-  if (env === "server") rememberInitialState(component as unknown as Parameters<typeof rememberInitialState>[0]);
 
   // Same inheritance rule as `env`, and for the same reason — a component created
   // during the server's drain loop, long after the module-level flag is clear,
