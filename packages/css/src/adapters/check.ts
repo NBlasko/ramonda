@@ -1,4 +1,4 @@
-import { dirname, resolve, sep } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 import { CssBlockError } from "../compiler/errors";
 import { REPLACED_CODES, SPEAKS_OVER_TYPES } from "../compiler/rules";
@@ -176,7 +176,6 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
   /** Setup faults, by message, so a project of any size reports each of them once. */
   const setup = new Map<string, Finding>();
   const settings = findConfig(dirname(configPath));
-  const named = new Set(fileNames);
   const generated = new Set<string>();
   /**
    * Codegen for the project a file belongs to, or — for a caller that writes nothing — a word when a
@@ -227,8 +226,14 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
         options.generate(dirname(owner));
         return true;
       }
-      // A module the tsconfig's own files use is the caller's step; a reached one is checked here.
-      if (named.has(fileName)) return true;
+      /**
+       * A project inside the tsconfig's own directory is the caller's — its codegen is the caller's
+       * step, as the app's is. One outside it is a package, and is asked about here whichever file of
+       * it came first: asked only for a REACHED file, a package file handed in by name — an unsaved
+       * one in `files` — went unasked for the whole package (review round 9).
+       */
+      const where = relative(dirname(configPath), dirname(owner));
+      if (!where.startsWith("..") && !isAbsolute(where)) return true;
       const stale = writeGenerated(dirname(owner), ts, { write: false }).files.some((one) => one.changed);
       if (!stale) return true;
       message =

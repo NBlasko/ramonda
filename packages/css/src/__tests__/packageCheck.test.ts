@@ -380,3 +380,15 @@ test("a broken package's file without a block adds no compiler errors", () => {
     ]);
   }
 });
+
+/**
+ * A package file handed in by NAME — unsaved, through `files`, as the MCP's `check_code` does — is
+ * asked about like a reached one: a stale module is said whichever file of the package came first
+ * (review round 9).
+ */
+test("a package file handed in by name still gets the stale word", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  const card = join(root, "packages", "league", "src", "Card.tsx");
+  const found = checkProject(tsconfig, { files: { [card]: readFileSync(card, "utf8") } }).findings;
+  expect(found.filter((one) => one.code === "generated-module-stale").map((one) => one.file)).toEqual([tsconfig]);
+});
