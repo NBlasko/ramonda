@@ -1268,3 +1268,113 @@ describe("the regions of one key, against a model", () => {
     expect(wrong.slice(0, 3)).toEqual([]);
   });
 });
+
+/**
+ * The same rule with rows that did not change: a list's row whose item is the same object keeps the region it was
+ * written from while that region is free, and no region a later unchanged row was written from is ever spare.
+ */
+describe("the regions of one key with unchanged rows, against a model", () => {
+  test("place, replace, build and retire as the model does, over random changes", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const log: string[] = [];
+    let made = 0;
+    const named = (name: string) =>
+      class extends Component {
+        readonly made = made++;
+        @created
+        arrive() {
+          log.push(`+${this.made}`);
+        }
+        @destroyed
+        leave() {
+          log.push(`-${this.made}`);
+        }
+        render() {
+          return <i>{`${name}${this.made}`}</i>;
+        }
+      };
+    const kinds = { a: named("a"), b: named("b"), c: named("c") };
+    type Kind = keyof typeof kinds;
+    type Item = { kind: Kind };
+    class Page extends Component {
+      @state items: Item[] = [];
+      row(item: Item) {
+        const C = kinds[item.kind];
+        return <C key="k" />;
+      }
+      render() {
+        return <div>{list(this.items, this.row)}</div>;
+      }
+    }
+
+    const model = (before: { kind: Kind; id: number; item: Item }[], after: Item[], next: number) => {
+      const free = before.map((region) => ({ ...region, taken: false }));
+      const events: string[] = [];
+      const placed: string[] = [];
+      after.forEach((item, i) => {
+        const own = free.find((region) => !region.taken && region.item === item);
+        const first = free.find((region) => !region.taken && region.kind === item.kind);
+        const take = own ?? first;
+        if (take !== undefined) {
+          take.taken = true;
+          placed.push(`${take.kind}${take.id}`);
+          return;
+        }
+        const rest = after.slice(i + 1);
+        const left = (k: Kind) => free.filter((region) => !region.taken && region.kind === k).length;
+        const wanted = (k: Kind) => rest.filter((later) => later.kind === k).length;
+        const spare = free.find(
+          (region) => !region.taken && left(region.kind) > wanted(region.kind) && !rest.includes(region.item),
+        );
+        const id = next++;
+        if (spare !== undefined) {
+          spare.taken = true;
+          events.push(`-${spare.id}`);
+        }
+        events.push(`+${id}`);
+        placed.push(`${item.kind}${id}`);
+      });
+      for (const region of free) if (!region.taken) events.push(`-${region.id}`);
+      return { events, placed };
+    };
+
+    let seed = 11;
+    const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const kindAt = () => (["a", "b", "c"] as Kind[])[Math.floor(random() * 3)];
+    const wrong: string[] = [];
+    for (let run = 0; run < 400; run++) {
+      const app = await getDOM<Page>(<Page />);
+      const before: Item[] = Array.from({ length: Math.floor(random() * 6) }, () => ({ kind: kindAt() }));
+      app.instance.items = before;
+      await app.settle();
+      // A render that keeps every row: each region is then marked with the row it was written from.
+      app.instance.items = [...before];
+      await app.settle();
+      const regions = Array.from(app.container.querySelectorAll("i"), (i, k) => {
+        const text = i.textContent as string;
+        return { kind: text[0] as Kind, id: Number(text.slice(1)), item: before[k] };
+      });
+      // Some rows kept, in any order; some new.
+      const after: Item[] = [];
+      const length = Math.floor(random() * 6);
+      for (let k = 0; k < length; k++) {
+        const keep = before.filter((item) => !after.includes(item));
+        after.push(keep.length > 0 && random() < 0.5 ? keep[Math.floor(random() * keep.length)] : { kind: kindAt() });
+      }
+      const expected = model(regions, after, made);
+      log.length = 0;
+      app.instance.items = after;
+      await app.settle();
+      const placed = Array.from(app.container.querySelectorAll("i"), (i) => i.textContent);
+      if (JSON.stringify({ events: log, placed }) !== JSON.stringify(expected)) {
+        const show = (items: Item[]) => items.map((item) => `${item.kind}${before.indexOf(item)}`).join(" ");
+        wrong.push(
+          `${show(before)} -> ${show(after)}: got ${JSON.stringify({ events: log, placed })}, model ${JSON.stringify(expected)}`,
+        );
+      }
+      app.unmount();
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+  });
+});

@@ -1694,6 +1694,7 @@ export function reconcileEntries(
             rawVchild.name,
             children,
             i,
+            clean,
           );
           const before = found !== undefined && isComponentRegion(found) ? found : undefined;
 
@@ -1834,6 +1835,8 @@ interface Waiting {
   written: Map<unknown, number>;
   /** Where the search for each component goes on from, past the regions taken and those of other components. */
   byDefinition?: Map<unknown, number>;
+  /** The same for a spare region: past those taken, those of other components, and those a later unchanged child owns. */
+  spareHeads?: Map<unknown, number>;
 }
 
 /** Takes the waiting region at `k`. */
@@ -1876,6 +1879,7 @@ function takeRegion(
   definition?: unknown,
   children?: readonly unknown[],
   index?: number,
+  clean?: readonly boolean[],
 ): Region | undefined {
   const found = regions.get(owner);
   if (found === undefined) return undefined;
@@ -1895,7 +1899,7 @@ function takeRegion(
       // None of the owner's regions holds this component. A region more than the later children of its own
       // component want is replaced by this child — destroyed before it is created, the order a page that changes at
       // its key relies on — the first such, in order. With none to spare, this child is built.
-      plan ??= newPlan(regions, owner, found, waiting, children, (index as number) + 1);
+      plan ??= newPlan(regions, owner, found, waiting, children, (index as number) + 1, clean);
       const pick = spare(plan, found, waiting);
       if (pick === undefined) return undefined;
       if (pick !== -1) taken = takeWaiting(waiting as Waiting, pick);
@@ -1946,6 +1950,8 @@ const childOwners = new WeakMap<readonly unknown[], Map<unknown, { definition: u
 interface Plan {
   regions: Map<unknown, number>;
   later: Map<unknown, number>;
+  /** The vnodes of the later children that did not change: the region each was written from is its own, never spare. */
+  kept: Set<unknown>;
 }
 
 /** The plans of one pass, by owner: keyed by that pass's map of regions. */
@@ -1963,8 +1969,9 @@ function newPlan(
   waiting: Waiting | undefined,
   children: readonly unknown[] | undefined,
   from: number,
+  clean: readonly boolean[] | undefined,
 ): Plan {
-  const plan: Plan = { regions: new Map(), later: new Map() };
+  const plan: Plan = { regions: new Map(), later: new Map(), kept: new Set() };
   const more = (counts: Map<unknown, number>, definition: unknown) =>
     counts.set(definition, (counts.get(definition) ?? 0) + 1);
   more(plan.regions, definitionOf(found));
@@ -1975,7 +1982,9 @@ function newPlan(
     }
   }
   for (const entry of children === undefined ? [] : ownedChildren(children, owner)) {
-    if (entry.at >= from) more(plan.later, entry.definition);
+    if (entry.at < from) continue;
+    more(plan.later, entry.definition);
+    if (clean?.[entry.at] === true) plan.kept.add((children as readonly unknown[])[entry.at]);
   }
   let forPass = plans.get(regions);
   if (forPass === undefined) plans.set(regions, (forPass = new Map()));
@@ -1991,12 +2000,28 @@ function spare(plan: Plan, found: Region, waiting: Waiting | undefined): number 
   let pick: number | undefined;
   for (const [definition, count] of plan.regions) {
     if (count <= (plan.later.get(definition) ?? 0)) continue;
-    if (definitionOf(found) === definition) return -1;
+    if (definitionOf(found) === definition && !plan.kept.has((found as WrittenFrom)[WRITTEN_FROM])) return -1;
     if (waiting === undefined) continue;
-    const k = findOfDefinition(waiting, definition);
+    const k = findSpareOfDefinition(waiting, definition, plan.kept);
     if (k !== -1 && (pick === undefined || k < pick)) pick = k;
   }
   return pick;
+}
+
+/**
+ * The first waiting region of `definition` no later unchanged child was written into. A region passed over stays
+ * so for the pass — taken, or another child's own — so the search for a component goes on from where it stopped.
+ */
+function findSpareOfDefinition(waiting: Waiting, definition: unknown, kept: Set<unknown>): number {
+  const heads = (waiting.spareHeads ??= new Map());
+  const list = waiting.list;
+  let k = Math.max(heads.get(definition) ?? 0, waiting.head);
+  for (; k < list.length; k++) {
+    const region = list[k];
+    if (region !== undefined && holds(region, definition) && !kept.has((region as WrittenFrom)[WRITTEN_FROM])) break;
+  }
+  heads.set(definition, k);
+  return k < list.length ? k : -1;
 }
 
 /** The component children under `owner`, with their positions — keyed children only: an unkeyed child's owner is its slot. */
