@@ -10,7 +10,7 @@ import type MagicString from "magic-string";
  * ```tsx
  * @state count = 0;
  * // becomes
- * [__ramondaS0] = __ramondaState(this, "count", 0);
+ * ;[__ramondaS0 ??= Symbol("count")] = __ramondaState(this, "count", 0);
  * get count() { return this[__ramondaS0]?.get(); }
  * set count(v) { __ramondaWrite(this, "count", this[__ramondaS0], v); }
  * // and, once, after the class
@@ -110,7 +110,10 @@ export function writeStateFields(
       if (!isWritable(member, names)) continue;
       const name = (member.key as Node).name as string;
       const slot = `__ramondaS${symbols.length}`;
-      symbols.push(`const ${slot} = Symbol(${JSON.stringify(name)});`);
+      symbols.push(slot);
+      // Made where the class is first evaluated, and held in a `var`: a class a hoisted function declares can be
+      // evaluated before the module's body runs — in a circular import — when a `const` would not exist yet.
+      const key = `${slot} ??= Symbol(${JSON.stringify(name)})`;
       fields.push(name);
       const quoted = JSON.stringify(name);
       const value = member.value as Node | null;
@@ -118,10 +121,11 @@ export function writeStateFields(
         ` get ${name}() { return this[${slot}]?.get(); }` +
         ` set ${name}(value) { __ramondaWrite(this, ${quoted}, this[${slot}], value); }`;
       if (value === null) {
-        out.overwrite(member.start, member.end, `[${slot}] = __ramondaState(this, ${quoted}, undefined);${accessors}`);
+        out.overwrite(member.start, member.end, `;[${key}] = __ramondaState(this, ${quoted}, undefined);${accessors}`);
       } else {
         // The initializer stays as it was written, with its place in the source map.
-        out.overwrite(member.start, value.start, `[${slot}] = __ramondaState(this, ${quoted}, `);
+        // The leading `;` ends a field above written without one: a line starting with `[` would continue it.
+        out.overwrite(member.start, value.start, `;[${key}] = __ramondaState(this, ${quoted}, `);
         // A field written without its `;` ends where its initializer does: nothing there to write over.
         if (value.end < member.end) out.overwrite(value.end, member.end, `);${accessors}`);
         else out.appendLeft(value.end, `);${accessors}`);
@@ -131,5 +135,5 @@ export function writeStateFields(
       out.appendLeft(definition.end, `\n__ramondaStateNames(${named}, ${JSON.stringify(fields)});`);
   }
   if (symbols.length === 0) return undefined;
-  return { declarations: `${symbols.join("\n")}\n`, written: true };
+  return { declarations: `var ${symbols.join(", ")};\n`, written: true };
 }

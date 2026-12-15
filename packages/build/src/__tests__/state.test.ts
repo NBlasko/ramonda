@@ -15,10 +15,10 @@ describe("the compile writes a @state field", () => {
     const code = written(
       `export class Counter extends Component {\n  @state count = 0;\n  render() { return null; }\n}`,
     );
-    expect(code).toContain(`[__ramondaS0] = __ramondaState(this, "count", 0);`);
+    expect(code).toContain(`;[__ramondaS0 ??= Symbol("count")] = __ramondaState(this, "count", 0);`);
     expect(code).toContain(`get count() { return this[__ramondaS0]?.get(); }`);
     expect(code).toContain(`set count(value) { __ramondaWrite(this, "count", this[__ramondaS0], value); }`);
-    expect(code).toContain(`const __ramondaS0 = Symbol("count");`);
+    expect(code).toContain(`var __ramondaS0;`);
     expect(code).toMatch(/\}\n__ramondaStateNames\(Counter, \["count"\]\);/);
     expect(code).toContain(`__stateNames as __ramondaStateNames } from "@ramonda/core/jsx-runtime"`);
     expect(code).not.toContain("@state");
@@ -77,5 +77,36 @@ describe("what the compile writes", () => {
     ) as string;
     const lowered = transformSync(code, { loader: "tsx", target: "es2022", jsx: "automatic" }).code;
     expect(lowered).not.toMatch(/class _Widget/);
+  });
+});
+
+describe("what the compile writes stays one member, and needs nothing the module has not run yet", () => {
+  /**
+   * Written without semicolons, a field above ends its line with its value, and a line starting with `[` continues
+   * it: the written member starts with `;` — an empty class element — so it stands alone.
+   */
+  test("after a field written without a semicolon, as a member of its own", () => {
+    const code = written(
+      `class Card extends Component {\n  label = "x"\n  @state count = 0\n  render() { return null; }\n}`,
+    ) as string;
+    const lowered = transformSync(code, { loader: "tsx", target: "es2022", jsx: "automatic" }).code;
+    expect(lowered).toMatch(/label = "x";/);
+    expect(lowered).toMatch(
+      /\[__ramondaS0 \?\?= (\/\* @__PURE__ \*\/ )?Symbol\("count"\)\] = __ramondaState\(this, "count", 0\)/,
+    );
+  });
+
+  /**
+   * A class a hoisted function declares may be evaluated before the module's body runs — in a circular import — so
+   * its slot is a `var`, made by the class the first time it is evaluated, not a `const` that does not exist yet.
+   */
+  test("its slot, made where the class is first evaluated, in a hoisted var", () => {
+    const code = written(
+      `export const made = make();\nfunction make() {\n  class Store extends Hook {\n    @state n = 1;\n  }\n  return Store;\n}`,
+      "/app/store.ts",
+    ) as string;
+    expect(code).not.toMatch(/const __ramondaS0/);
+    expect(code).toContain(`var __ramondaS0;`);
+    expect(code).toContain(`[__ramondaS0 ??= Symbol("n")]`);
   });
 });
