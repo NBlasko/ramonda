@@ -128,11 +128,39 @@ function whole(path: string, text: string): void {
   const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temporary, text);
-    renameSync(temporary, path);
+    replace(temporary, path);
   } catch (error) {
     rmSync(temporary, { force: true });
     throw error;
   }
+}
+
+/** What Windows says about a rename over a file another process holds open. */
+const HELD = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+/**
+ * Renames over `path`, waiting for a file somebody holds.
+ *
+ * Windows refuses a rename over a file another process has open — an antivirus scan of the file just
+ * written, the indexer, a watcher — and writing in place, which this replaced, had worked (review
+ * round 7). So a refusal is retried for about a second, the way `graceful-fs` does, and a file held
+ * for longer is written in place: half a file is a risk only while two checks race, and a build that
+ * fails on every machine with a scanner is a certainty.
+ */
+function replace(temporary: string, path: string): void {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(temporary, path);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === undefined || !HELD.has(code)) throw error;
+      if (attempt === 10) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+  writeFileSync(path, readFileSync(temporary, "utf8"));
+  rmSync(temporary, { force: true });
 }
 
 function put(path: string, text: string, write: boolean): Written {

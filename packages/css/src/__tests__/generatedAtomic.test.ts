@@ -12,6 +12,8 @@ import { afterEach, expect, test, vi } from "vitest";
  * path `writeFileSync` is handed is recorded, and none of them may be a generated file's own name.
  */
 const written = vi.hoisted(() => [] as string[]);
+/** How many renames fail as Windows fails one over a file somebody holds open. */
+const held = vi.hoisted(() => ({ renames: 0 }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
   return {
@@ -19,6 +21,13 @@ vi.mock("node:fs", async (original) => {
     writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
       written.push(String(args[0]));
       return fs.writeFileSync(...args);
+    },
+    renameSync: (...args: Parameters<typeof fs.renameSync>) => {
+      if (held.renames > 0) {
+        held.renames -= 1;
+        throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+      }
+      return fs.renameSync(...args);
     },
   };
 });
@@ -64,4 +73,35 @@ test("each write has its own temporary name", () => {
   const second = written.filter((one) => one.endsWith(".tmp"));
   expect(first.length).toBeGreaterThan(0);
   expect(second.filter((one) => first.includes(one))).toEqual([]);
+});
+
+/**
+ * Windows refuses a rename over a file another process holds open — an antivirus scan, the indexer,
+ * a watcher — where writing in place had worked. A held file is waited for, and one held for good is
+ * written in place rather than failing the build (review round 7).
+ */
+test("a rename refused because the file is held is retried, then written in place", () => {
+  project = mkdtempSync(join(tmpdir(), "ramonda-atomic-"));
+  const config = JSON.stringify(resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "config.js"));
+  writeFileSync(
+    join(project, "ramonda.css.ts"),
+    `import { kind } from ${config};\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+  );
+  held.renames = 2;
+  const briefly = writeGenerated(project, ts).files.filter((one) => one.changed);
+  expect(briefly.length).toBeGreaterThan(0);
+  for (const one of briefly) expect(readFileSync(one.path, "utf8")).toContain("@ramonda/css");
+
+  writeFileSync(
+    join(project, "ramonda.css.ts"),
+    `import { kind } from ${config};\nexport default { tokens: { $color: kind("color", { surface: "#000" }) } };\n`,
+  );
+  held.renames = Number.POSITIVE_INFINITY;
+  try {
+    const forGood = writeGenerated(project, ts).files.filter((one) => one.changed && one.removed !== true);
+    for (const one of forGood) expect(readFileSync(one.path, "utf8")).toContain("@ramonda/css");
+    expect(readFileSync(join(project, "css-system", "index.ts"), "utf8")).toContain("#000");
+  } finally {
+    held.renames = 0;
+  }
 });

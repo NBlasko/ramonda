@@ -247,7 +247,16 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     walked.add(fileName);
     if (!fileMayHoldABlock(fileName)) return;
     const text = inMemory.get(fileName) ?? ts.sys.readFile(fileName);
-    if (text === undefined || !mayHoldABlock(text)) return;
+    if (text === undefined) return;
+    /**
+     * Codegen for the file's project BEFORE asking whether it holds a block: a package the app reaches
+     * only through a file that imports its generated module — `$space` read in plain `.ts` — needs it
+     * as much as one with a block, and asked after, it got no codegen and no stale word (round 7).
+     */
+    if (!mayHoldABlock(text)) {
+      generateFor(fileName);
+      return;
+    }
 
     try {
       if (!generateFor(fileName)) {
@@ -361,6 +370,11 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
    * Repeated until a pass overlays nothing and runs no codegen — a rewritten module the last program
    * loaded must be read again even when the file that caused it was refused (review round 3). The
    * host keeps every unchanged source file, so a rebuild parses only what changed.
+   *
+   * Built WITHOUT `oldProgram`: it keeps an unchanged file's module lookups, and a lookup that failed
+   * because codegen had not yet written the module stayed failed — `TS2307` on a file importing
+   * `../css-system` after codegen had created it (review rounds 5 and 7). The parsing is the cost, and
+   * the host's cache already saves it.
    */
   for (;;) {
     const before = overlays.size + generated.size;
@@ -381,7 +395,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       walk(file.fileName);
     }
     if (overlays.size + generated.size === before) break;
-    program = ts.createProgram(roots, compilerOptions, host, program);
+    program = ts.createProgram(roots, compilerOptions, host);
   }
 
   /**

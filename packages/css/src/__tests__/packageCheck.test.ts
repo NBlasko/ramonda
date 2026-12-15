@@ -250,8 +250,8 @@ test("a reached package codegen refuses is a finding when the check writes, too"
 
 /**
  * A module the check's own codegen CREATES resolves in the next program, for a file without a block
- * too. Review round 5 expected `oldProgram` to keep the unchanged file's failed lookup and say TS2307;
- * measured, it passed before any change — TypeScript looks a failed import up again. Kept as the pin.
+ * too. Here an overlaid file changing hid it; the next test is the shape where `oldProgram` kept the
+ * unchanged file's failed lookup and said TS2307 (rounds 5 and 7).
  */
 test("a module codegen creates during the check resolves for a file without a block", () => {
   const tsconfig = monorepo("padding: $space.gap;", { generate: false });
@@ -343,4 +343,23 @@ test("a named file under another config: its codegen refusal is a finding", () =
   const refused = found.filter((one) => one.code === "generated-module-stale");
   expect(refused).toHaveLength(1);
   expect(refused[0]?.message).toContain("was not written by this package");
+});
+
+/**
+ * A package the app reaches only through a file WITHOUT a block still gets its codegen — and, with a
+ * caller that writes nothing, the stale word. Asked only on a file with a block, it got neither (round 7).
+ */
+test("a package reached only through a file without a block gets its codegen too", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  write(
+    "packages/league/src/gap.ts",
+    `import { $space } from "../css-system";\nexport const gap: string = $space.gap;\n`,
+  );
+  write("app/src/main.tsx", `import { gap } from "../../packages/league/src/gap";\nexport const app = gap;\n`);
+
+  const stale = checkProject(tsconfig).findings.map((one) => one.code);
+  expect(stale).toContain("generated-module-stale");
+
+  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
+  expect(found.map((one) => `${one.code}: ${one.message}`)).toEqual([]);
 });
