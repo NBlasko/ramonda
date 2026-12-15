@@ -392,3 +392,33 @@ test("a package file handed in by name still gets the stale word", () => {
   const found = checkProject(tsconfig, { files: { [card]: readFileSync(card, "utf8") } }).findings;
   expect(found.filter((one) => one.code === "generated-module-stale").map((one) => one.file)).toEqual([tsconfig]);
 });
+
+/**
+ * A broken package the app reaches only through its BUILT declarations is not a crash: the typed rules
+ * asked `configFor` about the `.d.ts`, whose config the walk had never seen (review round 10).
+ */
+test("a broken package reached only through a declaration file is not a crash", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  write("packages/league/ramonda.css.ts", "export default { tokens: {}, needs: {} };\n");
+  write("packages/league/dist/index.d.ts", "export declare const gap: string;\n");
+  write("app/src/main.tsx", `import { gap } from "../../packages/league/dist/index";\nexport const app = gap;\n`);
+  expect(checkProject(tsconfig).findings).toEqual([]);
+});
+
+/**
+ * Only an error the FILESYSTEM raised is a package's fault. Anything else carrying a `code` — Node's
+ * `ERR_INVALID_ARG_TYPE` is ours — is a bug and must not be dressed up as one of theirs (round 10).
+ */
+test("an error of ours with a code is not dressed up as the package's", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  const ours = Object.assign(new TypeError('The "path" argument must be of type string'), {
+    code: "ERR_INVALID_ARG_TYPE",
+  });
+  expect(() =>
+    checkProject(tsconfig, {
+      generate: (directory) => {
+        if (directory.endsWith("league")) throw ours;
+      },
+    }),
+  ).toThrow(ours);
+});

@@ -479,7 +479,11 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
   for (const found of [
     ...typedFindings(program, overlays, (fileName) =>
       // Nor a reached package whose config cannot be read — every file of it, block or not (round 5).
-      fileName.includes("node_modules") || brokenOwner(fileName) ? undefined : configFor(fileName),
+      // Nor a file that cannot hold a block — a package's built `.d.ts` — whose config the walk never
+      // read: asked here, a broken one threw out of the whole check (review round 10).
+      fileName.includes("node_modules") || brokenOwner(fileName) || !fileMayHoldABlock(fileName)
+        ? undefined
+        : configFor(fileName),
     ),
     ...registeredNeverSet(program, overlays, candidates),
   ]) {
@@ -833,9 +837,30 @@ export function overlaying(
   return host;
 }
 
+/**
+ * The codes the FILESYSTEM raises. Named one by one: Node gives its own argument errors a `code` too
+ * (`ERR_INVALID_ARG_TYPE`), and a bug of ours must crash, not read as a package's fault (round 10).
+ */
+const FILE_SYSTEM = new Set([
+  "EACCES",
+  "EBUSY",
+  "EEXIST",
+  "EIO",
+  "EISDIR",
+  "EMFILE",
+  "ENFILE",
+  "ENOENT",
+  "ENOSPC",
+  "ENOTDIR",
+  "ENOTEMPTY",
+  "EPERM",
+  "EROFS",
+  "EXDEV",
+]);
+
 /** An error the filesystem raised — `EACCES`, `EROFS`, `EPERM` — rather than a bug of ours. */
 function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && typeof (error as NodeJS.ErrnoException).code === "string";
+  return error instanceof Error && FILE_SYSTEM.has(String((error as NodeJS.ErrnoException).code));
 }
 
 /**
