@@ -1,6 +1,6 @@
 import { describe, test, expect } from "vitest";
 import { Component, state, persist } from "../../index";
-import { getDOM } from "../../test/setup";
+import { getDOMOnServer } from "../../test/setup";
 import { serializeComponentTree } from "../../hydration/serialize";
 
 /**
@@ -33,7 +33,7 @@ describe("production: what the hydration blob leaves out", () => {
       }
     }
 
-    const app = await getDOM<Widget>(<Widget />);
+    const app = await getDOMOnServer<Widget>(<Widget />);
     app.instance.touched = 1;
     await app.settle();
 
@@ -54,7 +54,7 @@ describe("production: what the hydration blob leaves out", () => {
       }
     }
 
-    const app = await getDOM<Widget>(<Widget />);
+    const app = await getDOMOnServer<Widget>(<Widget />);
     // No RMD005 here — the guard that reports this is development-only. The push simply happens.
     app.instance.rows.push("a", "b");
     await app.settle();
@@ -75,7 +75,7 @@ describe("production: what the hydration blob leaves out", () => {
       }
     }
 
-    const app = await getDOM<Widget>(<Widget />);
+    const app = await getDOMOnServer<Widget>(<Widget />);
     app.instance.name = undefined;
     await app.settle();
 

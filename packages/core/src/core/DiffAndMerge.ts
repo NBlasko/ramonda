@@ -64,6 +64,7 @@ import {
   type RowScope,
 } from "../helpers/listEngine";
 import { snapshotOwnProps, lintUnpersistedState } from "../hydration/lint";
+import { rememberInitialState } from "../hydration/initialState";
 import { lintChildKeys } from "../debug/lintChildren";
 import { timerOwner } from "../debug/timerGuard";
 import type { Runtime } from "./runtime";
@@ -2886,6 +2887,8 @@ export function buildComponentRegion(
   // synchronous section — see renderEnv.ts for why that matters.
   const env = placeholderComponentRuntime ? placeholderComponentRuntime.env : getRenderEnv();
   componentRuntime.env = env;
+  // The serialized fields' values as constructed, for the hydration blob — read only by the server's serializer.
+  if (env === "server") rememberInitialState(component as unknown as Parameters<typeof rememberInitialState>[0]);
 
   // Same inheritance rule as `env`, and for the same reason — a component created
   // during the server's drain loop, long after the module-level flag is clear,
