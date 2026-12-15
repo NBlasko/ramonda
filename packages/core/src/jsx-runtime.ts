@@ -111,3 +111,9 @@ export {
   writeRuled as __reruled,
 } from "./core/block";
 export { writeAttribute as __attr, writeListener as __on } from "./core/Attribute";
+// What the build writes for a `@state` field in place of the decorator — see `compiledState`.
+export {
+  compiledState as __state,
+  compiledWrite as __write,
+  compiledStateNames as __stateNames,
+} from "./base/compiledState";

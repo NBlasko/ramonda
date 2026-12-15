@@ -28,10 +28,13 @@ import * as runtime from "../jsx-runtime";
  */
 const WRITER = ["__attr", "__children", "__on", "__rechildren", "__reruled", "__retext", "__ruled", "__text"];
 
-const RUNTIME = ["Fragment", "__block", "__template", ...WRITER, "jsx", "jsxs"];
+/** And what the build writes for a `@state` field in place of the decorator (see `compiledState`). */
+const STATE = ["__state", "__stateNames", "__write"];
+
+const RUNTIME = ["Fragment", "__block", "__template", ...WRITER, ...STATE, "jsx", "jsxs"];
 
 /** `jsxDEV` takes the source location the production one has no argument for. */
-const DEV = ["Fragment", "__block", "__template", ...WRITER, "jsxDEV"];
+const DEV = ["Fragment", "__block", "__template", ...WRITER, ...STATE, "jsxDEV"];
 
 describe("the JSX runtime entries", () => {
   test("`jsx-runtime` exports exactly what the transform imports", () => {

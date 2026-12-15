@@ -147,7 +147,10 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
  */
 const COMPILE_HANDOFF = Symbol.for("@ramonda/build:compile-jsx");
 
-type CompileStep = (code: string, path: string) => Promise<{ contents: string; loader: "tsx" | "jsx" } | undefined>;
+type CompileStep = (
+  code: string,
+  path: string,
+) => Promise<{ contents: string; loader: "tsx" | "jsx" | "ts" | "js" } | undefined>;
 
 /** The build plugin's compile step, when one of the build's plugins offers it. */
 function compileStepIn(plugins: readonly unknown[] | undefined): CompileStep | undefined {

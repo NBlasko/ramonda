@@ -1236,7 +1236,8 @@ export function memoized<T extends (...args: any[]) => any>(
 function namesOfClass(instance: object, key: typeof STATE_KEYS | typeof PERSIST_KEYS): Set<string> {
   const prototype = Object.getPrototypeOf(instance) as Record<symbol, Set<string> | undefined>;
   if (Object.prototype.hasOwnProperty.call(prototype, key)) return prototype[key] as Set<string>;
-  const names = new Set<string>();
+  // Seeded with what a base class already holds — a base the build wrote its names for at its definition.
+  const names = new Set<string>(prototype[key]);
   Object.defineProperty(prototype, key, { value: names, configurable: true });
   return names;
 }

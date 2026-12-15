@@ -34,6 +34,7 @@ export type {
   FormFieldWithoutWhatTheFormNeedsIssue,
   ResetTheModelDoesNotHearIssue,
   ComputeTakesNoArgumentsIssue,
+  StateFieldTheBuildCannotWriteIssue,
   MarkupHelperInRenderIssue,
   FreshArrayToListIssue,
   ContextIssue,

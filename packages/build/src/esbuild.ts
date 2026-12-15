@@ -17,7 +17,7 @@ interface EsbuildOptionsLike {
 
 interface OnLoadResultLike {
   contents: string;
-  loader: "tsx" | "jsx";
+  loader: "tsx" | "jsx" | "ts" | "js";
 }
 
 interface EsbuildPluginLike {
@@ -46,16 +46,27 @@ interface EsbuildPluginLike {
 const COMPILE_HANDOFF = Symbol.for("@ramonda/build:compile-jsx");
 
 /** Compiles one file's JSX for esbuild, with its map inline. `undefined` when there is nothing to compile. */
-async function compiledForEsbuild(code: string, path: string): Promise<OnLoadResultLike | undefined> {
+async function compiledForEsbuild(
+  code: string,
+  path: string,
+  stateModules?: readonly string[],
+): Promise<OnLoadResultLike | undefined> {
   // Here, on the first file it reads: a build with `compile: false` never loads the parser.
   const { compileJsx } = await import("./compile");
-  const compiled = compileJsx(code, path);
+  const compiled = compileJsx(code, path, { stateModules });
   if (compiled === undefined) return undefined;
   const map = Buffer.from(JSON.stringify(compiled.map)).toString("base64");
   return {
     contents: `${compiled.code}\n//# sourceMappingURL=data:application/json;base64,${map}\n`,
-    loader: path.endsWith(".tsx") ? "tsx" : "jsx",
+    loader: loaderOf(path),
   };
+}
+
+/** The loader esbuild reads a compiled module with: what its name says it is. */
+function loaderOf(path: string): "tsx" | "jsx" | "ts" | "js" {
+  if (path.endsWith(".tsx")) return "tsx";
+  if (path.endsWith(".jsx")) return "jsx";
+  return /\.[cm]?ts$/.test(path) ? "ts" : "js";
 }
 
 /**
@@ -146,9 +157,10 @@ export function ramonda(settings: RamondaOptions = {}): EsbuildPluginLike {
       // The JSX compiler reads each module as the app wrote it; esbuild then compiles what is left.
       if (settings.compile !== false) {
         // Files only — a module another plugin made up has no path to read — and never a package's.
-        build.onLoad({ filter: /\.[jt]sx$/, namespace: "file" }, async (args) => {
+        // JSX to turn into templates, and `@state` fields to write — those are in `.ts` too.
+        build.onLoad({ filter: /\.(?:[jt]sx|[cm]?[jt]s)$/, namespace: "file" }, async (args) => {
           if (/[\\/]node_modules[\\/]/.test(args.path)) return undefined;
-          return compiledForEsbuild(await readFile(args.path, "utf8"), args.path);
+          return compiledForEsbuild(await readFile(args.path, "utf8"), args.path, settings.stateModules);
         });
       }
     },

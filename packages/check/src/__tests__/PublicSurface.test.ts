@@ -73,6 +73,7 @@ const EXPECTED_TYPES = [
   "FormFieldWithoutWhatTheFormNeedsIssue",
   "ResetTheModelDoesNotHearIssue",
   "ComputeTakesNoArgumentsIssue",
+  "StateFieldTheBuildCannotWriteIssue",
   "MarkupHelperInRenderIssue",
   "FreshArrayToListIssue",
   "ContextIssue",

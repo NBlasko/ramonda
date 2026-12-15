@@ -1,0 +1,67 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { getDOM } from "../test/setup";
+import { Component, state } from "../index";
+import { STATE_KEYS } from "../helpers/constants";
+
+/**
+ * What `@state` costs an instance to construct, counted rather than timed: through the decorator, one
+ * `Object.defineProperty` on the instance for each field — most of what a field cost (measured, five fields:
+ * 7.1–7.5 µs against 0.47) — and none at all when the build writes the field as a signal in a slot with a getter
+ * and setter on the class. The compiled run of this suite goes through the build; the plain run through the
+ * decorator. Both behave the same: every other test of `@state` runs in both.
+ */
+const compiled = process.env.RAMONDA_COMPILED === "1";
+
+describe("a @state field as the instance is constructed", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  test("defines nothing on the instance when the build wrote it; one property a field through the decorator", async () => {
+    class Card extends Component {
+      @state title = "a";
+      @state open = false;
+      @state count = 0;
+      render() {
+        return <b>{`${this.title}${this.open}${this.count}`}</b>;
+      }
+    }
+    const defined: [object, PropertyKey][] = [];
+    const real = Object.defineProperty;
+    vi.spyOn(Object, "defineProperty").mockImplementation((target, key, descriptor) => {
+      defined.push([target as object, key]);
+      return real(target, key, descriptor);
+    });
+    const app = await getDOM<Card>(<Card />);
+    vi.restoreAllMocks();
+    // The fields' own names, on the instance: the framework defines other things there, the same in both runs.
+    const fields = new Set<PropertyKey>(["title", "open", "count"]);
+    const onTheInstance = defined.filter(([target, key]) => target === app.instance && fields.has(key)).length;
+    expect({ onTheInstance, shown: app.container.textContent }).toEqual({
+      onTheInstance: compiled ? 0 : 3,
+      shown: "afalse0",
+    });
+    app.instance.count = 2;
+    await app.settle();
+    expect(app.container.textContent).toBe("afalse2");
+  });
+});
+
+/**
+ * A class the build wrote, extended by one it did not — a class expression keeps the decorator: the subclass's
+ * names hold the base's too, so its whole state reaches the hydration blob and the inspector.
+ */
+describe("a subclass the build did not write, of a base it did", () => {
+  test("holds the base's state names and its own", async () => {
+    class Base extends Component {
+      @state count = 1;
+      render() {
+        return <b>{`${this.count}`}</b>;
+      }
+    }
+    const Derived = class extends Base {
+      @state open = true;
+    };
+    const app = await getDOM<InstanceType<typeof Derived>>(<Derived />);
+    const names = (app.instance as unknown as Record<symbol, Set<string>>)[STATE_KEYS];
+    expect([...names].sort()).toEqual(["count", "open"]);
+  });
+});
