@@ -482,3 +482,40 @@ test("a broken package's block still exports its type to the app", () => {
     "package-codegen-refused app/tsconfig.json",
   ]);
 });
+
+/**
+ * A broken package nothing was said about keeps the COMPILER's word on its files: dropped with the
+ * word unsaid, a real type error passed with no finding at all (review round 19).
+ */
+test("a broken package said nothing about still has its type errors reported", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  write("packages/league/ramonda.css.ts", "export default { tokens: {}, needs: {} };\n");
+  write("packages/league/src/format.ts", `export const format = (n: number): string => n.toFixed("x");\n`);
+  write(
+    "app/src/main.tsx",
+    `import { format } from "../../packages/league/src/format";\nexport const app = format(1);\n`,
+  );
+  expect(checkProject(tsconfig).findings.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
+    "2345 packages/league/src/format.ts",
+  ]);
+});
+
+/**
+ * The tsconfig's own codegen runs BEFORE the first program, whatever file reaches its project first:
+ * run when a reached file met it, the program had already read the old module (review round 19).
+ */
+test("the tsconfig's own codegen runs before the first program is built", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  const config = join(root, "app", "ramonda.css.ts");
+  const tokens = readFileSync(config, "utf8");
+  writeFileSync(config, tokens.replace(`{ surface: "#fff" }`, `{ surface: "#fff", brand: "#f00" }`));
+  write(
+    "packages/league/src/uses.ts",
+    `import { $color } from "../../../app/css-system";\nexport const brand: string = $color.brand;\n`,
+  );
+  write("packages/league/src/jsx.d.ts", JSX);
+  const json = JSON.parse(readFileSync(tsconfig, "utf8"));
+  writeFileSync(tsconfig, JSON.stringify({ ...json, include: ["../packages/league/src"] }));
+  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
+  expect(found.map((one) => `${one.code}: ${one.message}`)).toEqual([]);
+});

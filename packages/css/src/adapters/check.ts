@@ -194,6 +194,12 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     const owner = findConfig(dirname(fileName));
     return owner !== undefined && broken.has(owner);
   };
+  /** A broken owner whose `package-codegen-refused` was said — see `unsaid`. */
+  const saidBroken = (fileName: string): boolean => {
+    if (broken.size === 0) return false;
+    const owner = findConfig(dirname(fileName));
+    return owner !== undefined && broken.has(owner) && !unsaid.has(owner);
+  };
   /**
    * `false` when the file belongs to a project whose config or codegen failed — said once, and its
    * files are not walked and not judged by the typed rules.
@@ -392,6 +398,16 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       refusals.push({ file: fileName, line: error.line, column: error.column, code: 0, message: error.message });
     }
   };
+  /**
+   * The tsconfig's own codegen first, before any file and so before the first program: run when the
+   * first file of its project was met, that could be a REACHED file — after the program had read the
+   * old module, with nothing to make it read the new one (review round 19).
+   */
+  if (settings !== undefined && options.generate !== undefined) {
+    generated.add(settings);
+    probed.add(settings);
+    options.generate(dirname(settings));
+  }
   for (const fileName of fileNames) walk(fileName);
 
   /**
@@ -581,7 +597,9 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       ...inOrder(
         css,
         // A broken project's files, block or not, are not judged — its one word was said (round 8).
-        findings.filter((one) => !unparseable.has(one.file) && !refusedFiles.has(one.file) && !brokenOwner(one.file)),
+        // A broken package's compiler word goes only once ITS word was said: dropped with nothing said,
+        // a real type error passed with no finding at all (review round 19).
+        findings.filter((one) => !unparseable.has(one.file) && !refusedFiles.has(one.file) && !saidBroken(one.file)),
         sources,
       ),
     ],
