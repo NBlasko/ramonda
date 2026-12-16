@@ -10,7 +10,7 @@ import { positionOf } from "../compiler/errors";
 import { ConfigError, knownOutside, configReader, environmentOf } from "../config/config";
 import { findConfig } from "../config/config";
 import { propertiesFor, writeGenerated } from "../config/generate";
-import { unmetNeeds } from "../config/proof";
+import { readsGenerated, unmetNeeds } from "../config/proof";
 import { readModule } from "./modules";
 import { checkTemplates } from "../compiler/rules";
 import { fileMayHoldABlock, mayHoldABlock } from "../compiler/scan";
@@ -326,7 +326,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       // A package's built declarations import its generated module too: codegen for it (round 12).
       if (DECLARATION.test(fileName)) {
         const text = ts.sys.readFile(fileName);
-        generateFor(fileName, text !== undefined && READS_GENERATED.test(text));
+        generateFor(fileName, text !== undefined && readsGenerated(text));
       }
       return;
     }
@@ -338,7 +338,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
      * as much as one with a block, and asked after, it got no codegen and no stale word (round 7).
      */
     if (!mayHoldABlock(text)) {
-      generateFor(fileName, READS_GENERATED.test(text));
+      generateFor(fileName, readsGenerated(text));
       return;
     }
 
@@ -933,14 +933,6 @@ export function overlaying(
  * crash, not read as a package's fault (round 10).
  */
 const ERRNO = /^E[A-Z0-9]+$/;
-
-/**
- * A file that imports a generated module — `../css-system`, `./css-system/index` — by its folder's
- * name. A project whose `outDir` names another folder, read from plain `.ts`, is not matched: a missing
- * module there is still the compiler's `TS2307`, without this check's advice (review round 18, a
- * boundary rather than a fault).
- */
-const READS_GENERATED = /["'][^"']*css-system[^"']*["']/;
 
 /** Declaration files, which hold no block and may still import a generated module. */
 const DECLARATION = /\.d\.[cm]?ts$/;

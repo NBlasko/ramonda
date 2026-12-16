@@ -129,3 +129,16 @@ export function proveNeeds(pkg: Config, pkgConfig: string, app: Config, appConfi
   set.add(pkg);
   proved.set(app, set);
 }
+
+/**
+ * A file that imports a generated module — `../css-system`, `./css-system/index` — by its folder's
+ * name. A project whose `outDir` names another folder, read from plain `.ts`, is not matched: a missing
+ * module there is still the compiler's `TS2307`, without this check's advice (review round 18, a
+ * boundary rather than a fault).
+ */
+const READS_GENERATED = /["'][^"']*css-system[^"']*["']/;
+
+/** Whether a file reads a generated module — its project's tokens — so its package is proved. Asked by the check and both builds alike. */
+export function readsGenerated(text: string): boolean {
+  return READS_GENERATED.test(text);
+}

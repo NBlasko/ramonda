@@ -208,3 +208,41 @@ describe("the Vite plugin", () => {
     expect(transform(monorepo(UNMET))).toThrow("league needs $space.gap (a length)");
   });
 });
+
+/**
+ * A package file with no block that reads its generated module is proved by the builds as by the
+ * check: proved only beside a block, a `toStyle` reading `$color.surface` shipped a `var()` nothing
+ * set while `ramonda-css` reported it (review round 1).
+ */
+describe("a package file that only imports its generated module", () => {
+  const USES = `import { $space } from "./css-system";\nexport const gap: string = $space.gap;\n`;
+
+  test("stops the esbuild build", async () => {
+    const root = monorepo(UNMET);
+    writeFileSync(join(root, "packages", "league", "uses.ts"), USES);
+    writeFileSync(join(root, "index.tsx"), `import { gap } from "./packages/league/uses";\nexport default gap;\n`);
+    await expect(
+      esbuild.build({
+        entryPoints: [join(root, "index.tsx")],
+        absWorkingDir: root,
+        bundle: true,
+        write: false,
+        outdir: join(root, "dist"),
+        plugins: [esbuildPlugin()],
+        external: ["@ramonda/css"],
+      }),
+    ).rejects.toMatchObject({
+      errors: [expect.objectContaining({ text: expect.stringContaining("league needs $space.gap (a length)") })],
+    });
+  });
+
+  test("stops the Vite transform", () => {
+    const root = monorepo(UNMET);
+    const plugin = vitePlugin();
+    plugin.config.call({}, { root }, { command: "build" });
+    const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
+    expect(() => handler.call({}, USES, join(root, "packages", "league", "uses.ts"))).toThrow(
+      "league needs $space.gap",
+    );
+  });
+});
