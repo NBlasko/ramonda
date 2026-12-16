@@ -170,8 +170,7 @@ export function compileJsx(code: string, id: string, options: CompileOptions = {
 }
 
 /** The language `oxc-parser` reads a module in, from its file name; `undefined` for one this does not compile. */
-function languageOf(id: string): "tsx" | "jsx" | "ts" | "js" | undefined {
-  const path = id.replace(/[?#].*$/, "");
+function languageOf(path: string): "tsx" | "jsx" | "ts" | "js" | undefined {
   if (path.endsWith(".tsx")) return "tsx";
   if (path.endsWith(".jsx")) return "jsx";
   if (/\.[cm]?ts$/.test(path)) return "ts";

@@ -38,6 +38,12 @@ describe("the compile writes a @state field", () => {
     expect(code).toContain(`__ramondaStateNames(Open, ["open"]);`);
   });
 
+  test("in a folder whose name holds `#` or `?`: the path is a file's, read as it is given", () => {
+    const field = `class A extends Component {\n  @state n = 1;\n  render() { return <b />; }\n}`;
+    expect(written(field, "/home/u/C#/shop/src/A.tsx")).toContain(`__ramondaState(this, "n", 1)`);
+    expect(written(field, "/home/u/what?/A.tsx")).toContain(`__ramondaState(this, "n", 1)`);
+  });
+
   test("under the name `state` is imported as", () => {
     const code = compileJsx(
       `import { state as reactive } from "@ramonda/core";\nclass A {\n  @reactive n = 1;\n}`,
