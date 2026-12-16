@@ -504,3 +504,25 @@ test("the app's own codegen refusal is a finding when the check writes nothing",
   expect(found).toContain("package-codegen-refused app/tsconfig.json");
   expect(found).toContain("2322 app/src/Own.tsx");
 });
+
+/**
+ * A package whose config READS and only codegen refuses is still checked, as the app is: marked
+ * broken, a real fault in its blocks went unsaid (review round 14).
+ */
+test("a reached package only codegen refuses is still checked", () => {
+  const tsconfig = monorepo("padding: 8px; padding: 9px;");
+  write("packages/league/css-system/index.ts", "export const mine = 1;\n");
+  const found = checkProject(tsconfig).findings.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`);
+  expect(found).toContain("package-codegen-refused app/tsconfig.json");
+  expect(found.some((one) => one.endsWith("packages/league/src/Card.tsx"))).toBe(true);
+});
+
+/** A module checked out with CRLF — Windows, `core.autocrlf` — is not stale (review round 14). */
+test("a generated module that differs only in line endings is not stale", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  for (const folder of ["app", "packages/league"]) {
+    const module = join(root, folder, "css-system", "index.ts");
+    writeFileSync(module, readFileSync(module, "utf8").replace(/\n/g, "\r\n"));
+  }
+  expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual([]);
+});

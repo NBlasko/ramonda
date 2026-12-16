@@ -184,7 +184,11 @@ function put(path: string, text: string, write: boolean): Written {
     already = undefined;
   }
 
-  if (already === text) return { path, changed: false };
+  /**
+   * Line endings aside: a module checked out with CRLF — Windows, `core.autocrlf` — is the same
+   * module, and a check that writes nothing called it stale on every call (review round 14).
+   */
+  if (already === text || already?.replace(/\r\n/g, "\n") === text) return { path, changed: false };
 
   /**
    * A file at this name that is NOT ours is kept, and the run stops.

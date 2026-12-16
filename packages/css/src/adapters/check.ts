@@ -257,7 +257,9 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       // only codegen makes — its probe, when nothing is written — is a word, and its files are still
       // checked: thrown, it took the MCP's whole answer with it (review round 13).
       if (owner === settings && !read) throw error;
-      if (owner !== settings) broken.add(owner);
+      // Broken only when its config cannot be READ: a refusal codegen alone makes is said, and the
+      // package's files are checked, as the app's are (review round 14).
+      if (!read) broken.add(owner);
       /**
        * Its own code: a config that cannot be read, or a folder codegen cannot write, is not fixed by
        * running codegen again, and told it was stale an agent ran codegen in a loop (round 11).
