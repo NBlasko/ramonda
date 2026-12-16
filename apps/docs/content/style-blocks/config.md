@@ -255,6 +255,17 @@ Codegen writes the package its types and no stylesheet; the app's build loads th
 `tokens.css` beside the package's blocks, and the app's `ramonda-css check` compiles the package's
 blocks it imports with the package's own config. A config has `tokens` or `needs`, never both.
 
+The app proves every need. Its build, and its `ramonda-css check`, stop at a need the app's
+`tokens` do not declare, or declare as another kind, and name the line to add:
+
+```text
+league needs $color.brand (a color), and ramonda.css.ts declares no $color.brand.
+  Add it: $color: kind("color", { …, brand: "…" })
+```
+
+A narrower kind meets a wider need: a `length` token where the package needs a
+`length-percentage`, an `integer` where it needs a `number`.
+
 ### `outDir` — where `css-system/` goes
 
 ```ts

@@ -1,0 +1,131 @@
+import { readFileSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
+import { type Named, namesIn } from "./codegen";
+import { type Config, ConfigError, declaredGroups } from "./config";
+import type { Kind } from "./declared";
+
+/**
+ * The kinds whose every value another kind also accepts, so an app's token of the narrower one meets
+ * a need of the wider. A package that reads `$space.gap` where a `<length-percentage>` goes is right
+ * with an app's `<length>` there, and refusing it left no way to say so but to widen the app's.
+ */
+const ACCEPTS: Partial<Record<Kind, readonly Kind[]>> = {
+  "length-percentage": ["length", "percentage"],
+  number: ["integer"],
+  "transform-list": ["transform-function"],
+};
+
+function meets(needed: Kind, declared: Kind): boolean {
+  return needed === declared || needed === "any" || (ACCEPTS[needed]?.includes(declared) ?? false);
+}
+
+/** `an angle`, `a color`: the kind as the message says it. */
+function article(kind: Kind): string {
+  return `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}`;
+}
+
+/** The group and the rest of a path: `color.primary.main` → `$color`, `primary.main`. */
+function split(path: string): { group: string; rest: readonly string[] } {
+  const [group = "", ...rest] = path.split(".");
+  return { group: `$${group}`, rest };
+}
+
+/** The line an app adds: `$color: kind("color", { …, primary: { main: "…" } })`. */
+function lineToAdd(one: Named): string {
+  const { group, rest } = split(one.path);
+  const leaf = rest.reduceRight<string>(
+    (inner, name) => `{ …, ${/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)}: ${inner} }`,
+    '"…"',
+  );
+  return `${group}: kind(${JSON.stringify(one.kind)}, ${leaf})`;
+}
+
+/**
+ * What a package is called in a message: its `package.json` name, or its folder's when it has none.
+ *
+ * Read once per config: the proof runs per file in a build, and a folder's `package.json` does not
+ * move while one runs.
+ */
+const names = new Map<string, string>();
+export function packageNameFor(config: string): string {
+  const known = names.get(config);
+  if (known !== undefined) return known;
+  let name = basename(dirname(config));
+  try {
+    const read = JSON.parse(readFileSync(join(dirname(config), "package.json"), "utf8")) as { name?: unknown };
+    if (typeof read.name === "string" && read.name !== "") name = read.name;
+  } catch {
+    // No `package.json`, or one that does not parse: the folder's name says which package it is.
+  }
+  names.set(config, name);
+  return name;
+}
+
+/**
+ * Every need a package's config states that the app's config does not meet — one sentence each.
+ *
+ * Rule 2 of DESIGN.md "A block in a package": a package says which tokens it reads and of what kind,
+ * and only the app knows their values. A need the app does not declare compiles to a `var()` nothing
+ * sets, and the page renders unstyled with nothing said. So every need is proved where the app is
+ * checked — `ramonda-css` and both build plugins — and each of them asks HERE, so they cannot give
+ * two answers about one package.
+ *
+ * Every need, not only the ones a block reads: a need is the package's promise about what it reads,
+ * and a need nothing reads yet is one a later change starts reading without the app being asked again.
+ */
+export function unmetNeeds(pkg: Config, pkgConfig: string, app: Config, appConfig: string): readonly string[] {
+  const needed = pkg.needs === undefined ? [] : namesIn(pkg.needs);
+  if (needed.length === 0) return [];
+  const groups = app.needs === undefined ? declaredGroups(app) : undefined;
+  const declared = new Map((groups === undefined ? [] : namesIn(groups)).map((one) => [one.path, one]));
+  const who = packageNameFor(pkgConfig);
+  const where = relative(process.cwd(), appConfig) || appConfig;
+  const unmet: string[] = [];
+  for (const one of needed) {
+    const token = `$${one.path}`;
+    const found = declared.get(one.path);
+    if (found !== undefined) {
+      if (!meets(one.kind, found.kind)) {
+        unmet.push(
+          `${who} needs ${token} as ${article(one.kind)}, and ${where} declares it as ${article(found.kind)}. ` +
+            `Declare it as ${article(one.kind)} there, or change the need in ${pkgConfig}.`,
+        );
+      }
+      continue;
+    }
+    // A group where a token is needed, or the other way round: adding the line would not be enough.
+    const under = [...declared.keys()].some((path) => path.startsWith(`${one.path}.`));
+    const above = one.path
+      .split(".")
+      .slice(0, -1)
+      .map((_, index, parts) => parts.slice(0, index + 1).join("."))
+      .find((path) => declared.has(path));
+    if (under || above !== undefined) {
+      unmet.push(
+        `${who} needs ${token} (${article(one.kind)}), and ${where} declares ` +
+          (under ? `${token} as a group of tokens` : `$${above} as one token`) +
+          `, so the name reads no token. Declare ${token} as ${article(one.kind)} there, or change the need in ${pkgConfig}.`,
+      );
+      continue;
+    }
+    unmet.push(
+      `${who} needs ${token} (${article(one.kind)}), and ${where} declares no ${token}.\n  Add it: ${lineToAdd(one)}`,
+    );
+  }
+  return unmet;
+}
+
+/**
+ * The same, for a build: an unmet need stops it, since every rule is an error and a page with a token
+ * nothing sets passed every other gate. Proved once per pair of configs — a build asks per file, and
+ * a config object is new whenever it is read again, so a changed config is proved again.
+ */
+const proved = new WeakMap<Config, WeakSet<Config>>();
+export function proveNeeds(pkg: Config, pkgConfig: string, app: Config, appConfig: string): void {
+  if (proved.get(app)?.has(pkg) === true) return;
+  const unmet = unmetNeeds(pkg, pkgConfig, app, appConfig);
+  if (unmet.length > 0) throw new ConfigError(unmet.join("\n\n"));
+  const set = proved.get(app) ?? new WeakSet<Config>();
+  set.add(pkg);
+  proved.set(app, set);
+}

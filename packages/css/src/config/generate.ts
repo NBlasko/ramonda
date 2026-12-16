@@ -4,6 +4,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import type ts from "typescript";
 import { generate, namesIn, verifyNames } from "./codegen";
 import { type Config, ConfigError, declaredGroups, findConfig, readConfig } from "./config";
+import { proveNeeds } from "./proof";
 
 /**
  * Codegen, actually run — the step that turns everything else about `$` into something a project
@@ -405,6 +406,26 @@ export function variablesSheetFor(file: string, configOf: (file: string) => Conf
     );
   }
   return sheet;
+}
+
+/**
+ * The proof for a build: a file whose config states `needs` has each of them met by the app's config —
+ * the one {@link variablesSheetFor} finds, in the directory the bundler runs in. Throws a
+ * `ConfigError` naming every unmet need, so the build stops at the first file of the package.
+ *
+ * No app found is said by {@link variablesSheetFor}, as a warning: a package built on its own has no
+ * app either, and step 4 of DESIGN.md "A block in a package" gives that build its own mode.
+ */
+export function proveNeedsFor(file: string, configOf: (file: string) => Config, app: string): void {
+  const config = findConfig(dirname(file));
+  if (config === undefined) return;
+  const pkg = configOf(file);
+  if (pkg.needs === undefined) return;
+  const own = findConfig(resolve(app));
+  if (own === undefined) return;
+  const appConfig = configOf(own);
+  if (appConfig.needs !== undefined) return;
+  proveNeeds(pkg, config, appConfig, own);
 }
 
 /**

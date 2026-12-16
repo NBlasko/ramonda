@@ -1,0 +1,210 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as esbuild from "esbuild";
+import ts from "typescript";
+import { afterEach, describe, expect, test } from "vitest";
+import { ramondaCss as esbuildPlugin } from "../adapters/esbuild";
+import { ramondaCss as vitePlugin } from "../adapters/vite";
+import { ConfigError } from "../config/config";
+import { kind } from "../config/declared";
+import { writeGenerated } from "../config/generate";
+import { packageNameFor, proveNeeds, unmetNeeds } from "../config/proof";
+
+/**
+ * Rule 2 of DESIGN.md "A block in a package": the app proves every need of a package it takes styles
+ * from. A need the app does not declare compiles to a `var()` nothing sets, and the page rendered
+ * unstyled with every gate green.
+ */
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const one of roots.splice(0)) rmSync(one, { recursive: true, force: true });
+});
+
+const app = (tokens: Record<string, unknown>) => ({ tokens }) as never;
+const pkg = (needs: Record<string, unknown>) => ({ needs }) as never;
+
+describe("unmetNeeds", () => {
+  test("every need declared, with its kind: nothing to say", () => {
+    expect(
+      unmetNeeds(
+        pkg({ $color: kind("color", ["surface", "primary.main"]) }),
+        "/repo/packages/league/ramonda.css.ts",
+        app({ $color: kind("color", { surface: "#fff", primary: { main: "#00f" } }) }),
+        "/repo/ramonda.css.ts",
+      ),
+    ).toEqual([]);
+  });
+
+  test("a missing need names the package, the token and the line to add", () => {
+    const [said, ...rest] = unmetNeeds(
+      pkg({ $color: kind("color", ["surface", "primary.main"]) }),
+      "/nowhere/league/ramonda.css.ts",
+      app({ $color: kind("color", { surface: "#fff" }) }),
+      "/repo/ramonda.css.ts",
+    );
+    expect(rest).toEqual([]);
+    expect(said).toContain("league needs $color.primary.main (a color)");
+    expect(said).toContain("declares no $color.primary.main");
+    expect(said).toContain('Add it: $color: kind("color", { …, primary: { …, main: "…" } })');
+  });
+
+  test("a need of another kind is said, with both kinds", () => {
+    const [said] = unmetNeeds(
+      pkg({ $space: kind("length", ["gap"]) }),
+      "/nowhere/league/ramonda.css.ts",
+      app({ $space: kind("color", { gap: "#fff" }) }),
+      "/repo/ramonda.css.ts",
+    );
+    expect(said).toContain("needs $space.gap as a length");
+    expect(said).toContain("declares it as a color");
+  });
+
+  test("a narrower kind meets a wider need, and not the other way round", () => {
+    const meets = (needed: string, declared: string, value: string | number) =>
+      unmetNeeds(
+        pkg({ $x: kind(needed as never, ["y"]) }),
+        "/nowhere/p/ramonda.css.ts",
+        app({ $x: kind(declared as never, { y: value } as never) }),
+        "/repo/ramonda.css.ts",
+      ).length === 0;
+    expect(meets("length-percentage", "length", "8px")).toBe(true);
+    expect(meets("length-percentage", "percentage", "50%")).toBe(true);
+    expect(meets("number", "integer", 2)).toBe(true);
+    expect(meets("any", "color", "#fff")).toBe(true);
+    expect(meets("length", "length-percentage", "8px")).toBe(false);
+    expect(meets("integer", "number", 2)).toBe(false);
+  });
+
+  test("a group where a token is needed, or one token where a group is, is said as that", () => {
+    const [group] = unmetNeeds(
+      pkg({ $color: kind("color", ["primary"]) }),
+      "/nowhere/p/ramonda.css.ts",
+      app({ $color: kind("color", { primary: { main: "#00f" } }) }),
+      "/repo/ramonda.css.ts",
+    );
+    expect(group).toContain("declares $color.primary as a group of tokens");
+    const [token] = unmetNeeds(
+      pkg({ $color: kind("color", ["primary.main"]) }),
+      "/nowhere/p/ramonda.css.ts",
+      app({ $color: kind("color", { primary: "#00f" }) }),
+      "/repo/ramonda.css.ts",
+    );
+    expect(token).toContain("declares $color.primary as one token");
+  });
+
+  test("an app with no tokens has none of the needs", () => {
+    expect(
+      unmetNeeds(
+        pkg({ $color: kind("color", ["surface"]) }),
+        "/nowhere/p/ramonda.css.ts",
+        {} as never,
+        "/r/ramonda.css.ts",
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("the package is called by its package.json name, or its folder's", () => {
+    const root = mkdtempSync(join(tmpdir(), "ramonda-proof-name-"));
+    roots.push(root);
+    mkdirSync(join(root, "named"));
+    writeFileSync(join(root, "named", "package.json"), JSON.stringify({ name: "@acme/league" }));
+    expect(packageNameFor(join(root, "named", "ramonda.css.ts"))).toBe("@acme/league");
+    mkdirSync(join(root, "bare"));
+    expect(packageNameFor(join(root, "bare", "ramonda.css.ts"))).toBe("bare");
+  });
+
+  test("proveNeeds throws a ConfigError with every unmet need, and proves a met pair once", () => {
+    const needs = pkg({ $color: kind("color", ["surface", "accent"]) });
+    expect(() => proveNeeds(needs, "/nowhere/p/ramonda.css.ts", app({}), "/r/ramonda.css.ts")).toThrow(ConfigError);
+    try {
+      proveNeeds(needs, "/nowhere/p/ramonda.css.ts", app({}), "/r/ramonda.css.ts");
+    } catch (error) {
+      expect(String((error as Error).message).match(/needs \$color/g)).toHaveLength(2);
+    }
+    const met = app({ $color: kind("color", { surface: "#fff", accent: "#0f0" }) });
+    expect(() => proveNeeds(needs, "/nowhere/p/ramonda.css.ts", met, "/r/ramonda.css.ts")).not.toThrow();
+  });
+});
+
+/** An app at the root, a package under `packages/league` reading `$color.surface` and `$space.gap`. */
+function monorepo(appTokens: string): string {
+  const root = mkdtempSync(join(tmpdir(), "ramonda-proof-"));
+  roots.push(root);
+  symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"));
+  const write = (name: string, text: string) => {
+    mkdirSync(dirname(join(root, name)), { recursive: true });
+    writeFileSync(join(root, name), text);
+  };
+  write(
+    "ramonda.css.ts",
+    `import { kind } from "@ramonda/css/config";\nexport default { tokens: { ${appTokens} } };\n`,
+  );
+  write(
+    "packages/league/ramonda.css.ts",
+    `import { kind } from "@ramonda/css/config";\nexport default { needs: { $color: kind("color", ["surface"]), $space: kind("length", ["gap"]) } };\n`,
+  );
+  write("packages/league/package.json", JSON.stringify({ name: "league" }));
+  write(
+    "packages/league/Card.tsx",
+    "export const Card = () => <div className={@@( background: $color.surface; padding: $space.gap; )}>x</div>;\n",
+  );
+  write("index.tsx", `import { Card } from "./packages/league/Card";\nexport default Card;\n`);
+  writeGenerated(root, ts);
+  writeGenerated(join(root, "packages", "league"), ts);
+  return root;
+}
+
+const MET = `$color: kind("color", { surface: "#fff" }), $space: kind("length", { gap: "8px" })`;
+const UNMET = `$color: kind("color", { surface: "#fff" })`;
+
+describe("the esbuild plugin", () => {
+  const build = (root: string) =>
+    esbuild.build({
+      entryPoints: [join(root, "index.tsx")],
+      absWorkingDir: root,
+      bundle: true,
+      write: false,
+      outdir: join(root, "dist"),
+      jsx: "preserve",
+      plugins: [esbuildPlugin()],
+      external: ["@ramonda/css"],
+    });
+
+  test("builds a package whose needs the app meets", async () => {
+    await expect(build(monorepo(MET))).resolves.toBeDefined();
+  });
+
+  test("stops at a need the app does not meet, naming it", async () => {
+    await expect(build(monorepo(UNMET))).rejects.toMatchObject({
+      errors: [expect.objectContaining({ text: expect.stringContaining("league needs $space.gap (a length)") })],
+    });
+  });
+});
+
+describe("the Vite plugin", () => {
+  const transform = (root: string) => {
+    const plugin = vitePlugin();
+    plugin.config.call({}, { root }, { command: "build" });
+    const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
+    const file = join(root, "packages", "league", "Card.tsx");
+    return () =>
+      handler.call(
+        {},
+        "export const Card = () => <div className={@@( background: $color.surface; padding: $space.gap; )}>x</div>;\n",
+        file,
+      );
+  };
+
+  test("transforms a package whose needs the app meets", () => {
+    expect(transform(monorepo(MET))()).not.toBeNull();
+  });
+
+  test("stops at a need the app does not meet, naming it", () => {
+    expect(transform(monorepo(UNMET))).toThrow("league needs $space.gap (a length)");
+  });
+});

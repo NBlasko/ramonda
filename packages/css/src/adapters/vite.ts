@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { requireItsApi } from "./typescriptApi";
 import { knownOutside, type Config, configReader, environmentOf } from "../config/config";
-import { forgetGenerated, variablesSheetFor, writeGenerated } from "../config/generate";
+import { forgetGenerated, proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
 import { settingsAgainst } from "../compiler/declaredSet";
 import { warnIfStale } from "./stale";
 import { readModule } from "./modules";
@@ -600,6 +600,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
 
         const result = compile(file, code);
         if (result === undefined) return null;
+        // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
+        proveNeedsFor(file, configFor, root);
 
         /**
          * The import that carries this file's rules, appended rather than prepended: the CSS is applied

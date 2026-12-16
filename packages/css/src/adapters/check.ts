@@ -10,6 +10,7 @@ import { positionOf } from "../compiler/errors";
 import { ConfigError, knownOutside, configReader, environmentOf } from "../config/config";
 import { findConfig } from "../config/config";
 import { propertiesFor, writeGenerated } from "../config/generate";
+import { unmetNeeds } from "../config/proof";
 import { readModule } from "./modules";
 import { checkTemplates } from "../compiler/rules";
 import { fileMayHoldABlock, mayHoldABlock } from "../compiler/scan";
@@ -258,6 +259,21 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     // The tsconfig's own module is asked about whatever file came first; a package's only when it matters.
     if ((!styled && owner !== settings) || probed.has(owner)) return true;
     probed.add(owner);
+    /**
+     * The proof, rule 2 of DESIGN.md "A block in a package": every need of a package the app takes
+     * styles from is declared in the app's config, with a kind that meets it. Asked of the shared
+     * `unmetNeeds`, so this check and both build plugins give one answer. Only when the tsconfig's
+     * own config is an app's: a package's own check has no app to prove against.
+     */
+    if (settings !== undefined && owner !== settings) {
+      const pkg = configFor(fileName);
+      const app = pkg.needs === undefined ? undefined : configFor(settings);
+      if (app !== undefined && app.needs === undefined) {
+        for (const message of unmetNeeds(pkg, owner, app, settings)) {
+          setup.set(message, { file: configPath, line: 1, column: 1, code: "unmet-need", message });
+        }
+      }
+    }
     /**
      * **Only the tsconfig's own project is written.** Any other is somebody else's, and is only asked
      * about: writing into it needed a line around "ours", and every line drawn missed a real layout
