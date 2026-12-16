@@ -29,15 +29,16 @@ describe("a @state field the build cannot write", () => {
 
 /**
  * A subclass member named as an inherited `@state` field takes the name over: a plain field holds the value and no
- * write renders again; a getter answers in place of the state, and differently with the build and without. Each is
- * reported; a `@state` re-declaration is not.
+ * write renders again; a getter answers in place of the state, and differently with the build and without; a second
+ * `@state` is what development reports as RMD050. Each is reported; a member in types only is not.
  */
 describe("a member that hides an inherited @state field", () => {
-  test("is reported for a plain field, a getter and a method, not for a @state re-declaration or other names", () => {
+  test("is reported for a plain field, a getter, a method and a second @state, not for types only or other names", () => {
     const found = run().findings["state-hidden-by-a-subclass"];
     expect(found.map((issue) => `${issue.component}.${issue.member}<${issue.base}`)).toEqual([
       "HidesIt.open<Panel",
       "HidesIt.count<Panel",
+      "StatesItAgain.open<Panel",
       "MethodHides.open<Panel",
     ]);
   });

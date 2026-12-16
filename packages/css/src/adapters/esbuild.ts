@@ -80,6 +80,7 @@ export interface EsbuildLike {
     options: { filter: RegExp; namespace?: string },
     callback: (args: { path: string }) => Loaded | undefined | Promise<Loaded | undefined>,
   ): void;
+  onStart(callback: () => void): void;
   onEnd(callback: (result: BuildOutput) => void): void;
 }
 
@@ -206,8 +207,13 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
   let production: boolean | undefined;
   const configFor = configReader(ts, () => environmentOf(production));
 
-  /** Files that currently contribute rules, so a file losing its last block is noticed. */
-  const styled = new Set<string>();
+  /**
+   * Files that currently contribute rules, with the text each had when this plugin read it, so a file losing its
+   * last block is noticed — see `onStart`.
+   */
+  const styled = new Map<string, string>();
+  /** Styled files whose text changed since this plugin read them, until this plugin reads them again. */
+  const changed = new Set<string>();
 
   return {
     name: "ramonda-css",
@@ -278,6 +284,7 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         // The regex above is esbuild's own coarse filter; this is the question every consumer asks.
         if (!fileMayHoldABlock(args.path) || args.path.includes("node_modules")) return undefined;
 
+        changed.delete(args.path);
         const code = readFileSync(args.path, "utf8");
         // Asked once per file: every call walks up the tree and reads the config to see if it changed.
         const config = configFor(args.path);
@@ -318,7 +325,7 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
           return undefined;
         }
 
-        styled.add(args.path);
+        styled.set(args.path, code);
         sheet.add(args.path, result.blocks, { ...result.variables, ...knownOutside(config) });
         const own = sheet.cssFor(args.path);
         /**
@@ -346,7 +353,31 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
        * name is in the emitted JavaScript, so a rule that was renamed or dropped ships a page
        * pointing at nothing.
        */
+      /**
+       * A styled file whose text changed may never reach this plugin's `onLoad`: esbuild gives a file to ONE
+       * `onLoad`, and with `@ramonda/build`'s plugin listed first, a file that lost its last block is that plugin's
+       * — it compiles a file that has none. Noted here, before anything loads; a file this plugin loads again is
+       * answered there, and the rest are taken off the sheet in `onEnd`, before it is verified.
+       */
+      build.onStart(() => {
+        for (const [file, read] of styled) {
+          let now: string | undefined;
+          try {
+            now = readFileSync(file, "utf8");
+          } catch {
+            now = undefined;
+          }
+          if (now !== read) changed.add(file);
+        }
+      });
+
       build.onEnd((result) => {
+        for (const file of changed) {
+          styled.delete(file);
+          sheet.add(file, []);
+        }
+        changed.clear();
+
         /**
          * A parse error in a file holding a block that `filter` kept from this plugin — esbuild then
          * says *Expected identifier but found "@"*, which names nothing to fix. A note under the error

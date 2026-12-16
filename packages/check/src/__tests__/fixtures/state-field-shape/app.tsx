@@ -39,9 +39,13 @@ export class HidesIt extends Panel {
   toggle() {}
 }
 
-/** Not reported: re-declared as state, and members with names of their own. */
-export class KeepsIt extends Panel {
+/** Reported: a second `@state` on the name — the instance has it as state already. */
+export class StatesItAgain extends Panel {
   @state override open = true;
+}
+
+/** Not reported: members with names of their own, a static, and a write in the constructor. */
+export class KeepsIt extends Panel {
   label = "x";
   static count = 2;
   constructor(...args: ConstructorParameters<typeof Panel>) {

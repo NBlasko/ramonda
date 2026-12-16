@@ -5,7 +5,7 @@ import { classChain } from "./formTable";
 import type { Rule } from "./rule";
 
 /**
- * A member of a subclass named as a `@state` field it inherits — a plain field, a getter, a method.
+ * A member of a subclass named as a `@state` field it inherits — a plain field, a getter, a method, a second `@state`.
  *
  * The member takes the name over. A plain field (`count = 5` over `@state count`) holds the value, and no write of it
  * renders again, through the decorator and written by the build alike. A getter or a method hides it as well — and
@@ -13,8 +13,9 @@ import type { Rule } from "./rule";
  * are on the base class, where the subclass's member hides them. Either way the field is no longer what `@state`
  * promises, and nothing says so.
  *
- * Re-declaring it as `@state` is not reported: the subclass's field is state, on both paths. Nor is a member that
- * exists in types only — `declare open: true`, an `abstract` member, an overload's signature.
+ * A second `@state` on the name is reported too: the instance already has the field as state, and development says
+ * so as `RMD050`, through the decorator and written by the build alike. A member that exists in types only is not
+ * reported — `declare open: true`, an `abstract` member, an overload's signature.
  */
 export interface StateHiddenByASubclassIssue {
   /** The subclass. */
@@ -36,7 +37,8 @@ export const stateHiddenByASubclass = {
   report: {
     /** An ERROR: the field stops rendering on write, or answers differently with the build and without it. */
     severity: "error",
-    reportedWhen: "a subclass declares a member — a field, a getter, a method — named as a `@state` field it inherits",
+    reportedWhen:
+      "a subclass declares a member — a field, a getter, a method, a second `@state` — named as a `@state` field it inherits",
     heading: (found) => `${found.length} member(s) that hide a \`@state\` field they inherit:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
@@ -47,7 +49,7 @@ export const stateHiddenByASubclass = {
       "Leave the name to the state. To start a subclass at another value, set it where the base can see it — a\n" +
       "prop the base reads in its initializer, or a write in the subclass's constructor after `super()`:\n\n" +
       "    constructor(...args) { super(...args); this.count = 5; }\n\n" +
-      "To keep a value of its own, give it another name. Re-declaring it as `@state` is fine: it is state still.",
+      "To keep a value of its own, give it another name.",
   },
 
   read(cls, { self, resolve }) {
@@ -72,7 +74,6 @@ export const stateHiddenByASubclass = {
       if (ts.isFunctionLike(member) && !("body" in member && member.body)) continue;
       const name = memberName(member);
       if (name === undefined || !inherited.has(name)) continue;
-      if (ts.isPropertyDeclaration(member) && hasDecorator(member, "state", resolve)) continue;
       found.push({
         component: self.name,
         member: name,
