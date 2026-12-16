@@ -9,8 +9,8 @@ import { checkedSource } from "../compiler/source";
 import { positionOf } from "../compiler/errors";
 import { ConfigError, knownOutside, configReader, environmentOf } from "../config/config";
 import { findConfig } from "../config/config";
-import { propertiesFor, writeGenerated } from "../config/generate";
-import { readsGenerated, unmetNeeds } from "../config/proof";
+import { propertiesFor, readsItsTokens, writeGenerated } from "../config/generate";
+import { unmetNeeds } from "../config/proof";
 import { readModule } from "./modules";
 import { checkTemplates } from "../compiler/rules";
 import { fileMayHoldABlock, mayHoldABlock } from "../compiler/scan";
@@ -326,7 +326,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       // A package's built declarations import its generated module too: codegen for it (round 12).
       if (DECLARATION.test(fileName)) {
         const text = ts.sys.readFile(fileName);
-        generateFor(fileName, text !== undefined && readsGenerated(text));
+        generateFor(fileName, text !== undefined && readsItsTokens(text, findConfig(dirname(fileName))));
       }
       return;
     }
@@ -338,7 +338,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
      * as much as one with a block, and asked after, it got no codegen and no stale word (round 7).
      */
     if (!mayHoldABlock(text)) {
-      generateFor(fileName, readsGenerated(text));
+      generateFor(fileName, readsItsTokens(text, findConfig(dirname(fileName))));
       return;
     }
 

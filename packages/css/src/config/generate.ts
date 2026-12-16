@@ -4,7 +4,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import type ts from "typescript";
 import { generate, namesIn, verifyNames } from "./codegen";
 import { type Config, ConfigError, declaredGroups, findConfig, readConfig } from "./config";
-import { proveNeeds } from "./proof";
+import { proveNeeds, readsGenerated } from "./proof";
 
 /**
  * Codegen, actually run — the step that turns everything else about `$` into something a project
@@ -53,7 +53,7 @@ const OUT_DIR = "css-system";
  * real config, writes somewhere else — so the two readings are compared and the disagreement is
  * REFUSED. See {@link agreeOnTheFolder}.
  */
-function outDirFor(config: string): string {
+export function outDirFor(config: string): string {
   try {
     const said = /\boutDir\s*:\s*["'`]([^"'`]+)["'`]/.exec(readFileSync(config, "utf8"));
     return said?.[1] ?? OUT_DIR;
@@ -409,22 +409,41 @@ export function variablesSheetFor(file: string, configOf: (file: string) => Conf
  * the one {@link variablesSheetFor} finds, in the directory the bundler runs in. Throws a
  * `ConfigError` naming every unmet need, so the build stops at the first file of the package.
  *
- * No app found is said by {@link variablesSheetFor}, as a warning: a package built on its own has no
+ * No app found is a warning, as {@link variablesSheetFor} gives it: a package built on its own has no
  * app either, and step 4 of DESIGN.md "A block in a package" gives that build its own mode.
+ *
+ * `true` when the file was one to prove — the Vite plugin keeps those, to drop them when a config is
+ * saved, as it drops the files with blocks (review round 3).
  */
-export function proveNeedsFor(file: string, configOf: (file: string) => Config, app: string): void {
+export function proveNeedsFor(
+  file: string,
+  pkg: Config,
+  code: string,
+  hasBlock: boolean,
+  configOf: (file: string) => Config,
+  app: string,
+): boolean {
+  // The file's config is the caller's, already read: nothing more is asked of a file without needs,
+  // which is every file of an app (review round 3).
+  if (pkg.needs === undefined) return false;
   const config = findConfig(dirname(file));
-  if (config === undefined) return;
-  const pkg = configOf(file);
-  if (pkg.needs === undefined) return;
+  if (config === undefined) return false;
+  // A file with a block, or one that reads its tokens — as the check proves it (review round 1).
+  if (!hasBlock && !readsItsTokens(code, config)) return false;
   const own = findConfig(resolve(app));
   const appConfig = own === undefined ? undefined : configOf(own);
   if (own === undefined || appConfig === undefined || appConfig.needs !== undefined) {
     // Said here too: a file with no block that reads its tokens asks no sheet, and was silent (round 2).
     warnOnce(app, noApp(app));
-    return;
+    return true;
   }
   proveNeeds(pkg, config, appConfig, own);
+  return true;
+}
+
+/** Whether a file reads the generated module of the project `config` is — by that project's `outDir`. */
+export function readsItsTokens(code: string, config: string | undefined): boolean {
+  return readsGenerated(code, config === undefined ? undefined : outDirFor(config));
 }
 
 const noApp = (app: string): string =>

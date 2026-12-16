@@ -4,7 +4,6 @@ import ts from "typescript";
 import { requireItsApi } from "./typescriptApi";
 import { ConfigError, knownOutside, configReader, environmentOf } from "../config/config";
 import { proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
-import { readsGenerated } from "../config/proof";
 import { readModule } from "./modules";
 import { CssBlockError, positionOf } from "../compiler/errors";
 import { settingsAgainst } from "../compiler/declaredSet";
@@ -305,23 +304,21 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
           };
         }
 
+        // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
+        try {
+          const app = build.initialOptions?.absWorkingDir ?? process.cwd();
+          proveNeedsFor(args.path, config, code, result !== undefined, configFor, app);
+        } catch (error) {
+          if (!(error instanceof ConfigError)) throw error;
+          return { errors: [{ text: error.message, location: { file: args.path, line: 1, column: 0 } }] };
+        }
+
         /**
          * Nothing here to compile, so esbuild reads the file with its own loader — and if the file had
          * blocks before, the sheet is told. On a rebuild after the last block is deleted, the sheet
          * would otherwise still promise its rule, and `verify` would blame post-processing for a class
          * nothing names any more.
          */
-        // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
-        // Also for a file with no block that reads its tokens, as the check proves it (review round 1).
-        if (result !== undefined || readsGenerated(code)) {
-          try {
-            proveNeedsFor(args.path, configFor, build.initialOptions?.absWorkingDir ?? process.cwd());
-          } catch (error) {
-            if (!(error instanceof ConfigError)) throw error;
-            return { errors: [{ text: error.message, location: { file: args.path, line: 1, column: 0 } }] };
-          }
-        }
-
         if (result === undefined) {
           if (styled.delete(args.path)) sheet.add(args.path, []);
           return undefined;

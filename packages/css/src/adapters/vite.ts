@@ -6,7 +6,6 @@ import ts from "typescript";
 import { requireItsApi } from "./typescriptApi";
 import { knownOutside, type Config, configReader, environmentOf } from "../config/config";
 import { forgetGenerated, proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
-import { readsGenerated } from "../config/proof";
 import { settingsAgainst } from "../compiler/declaredSet";
 import { warnIfStale } from "./stale";
 import { readModule } from "./modules";
@@ -225,6 +224,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   const sheet = new Sheet();
   /** Files that currently contribute rules, so a file losing its last block is noticed. */
   const styled = new Set<string>();
+  /** Files with no block proved for their package's needs — dropped on a config save, as `styled` is. */
+  const proved = new Set<string>();
 
   /**
    * The last compile of a file that had blocks: what it was compiled FROM, and what came out.
@@ -415,7 +416,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
 
     const graph = context.server?.moduleGraph;
     if (graph === undefined) return;
-    for (const each of styled) {
+    for (const each of new Set([...styled, ...proved])) {
       const found = graph.getModuleById(each);
       if (found !== undefined && found !== null) graph.invalidateModule(found as never);
     }
@@ -601,8 +602,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
 
         const result = compile(file, code);
         // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
-        // Also for a file with no block that reads its tokens, as the check proves it (review round 1).
-        if (result !== undefined || readsGenerated(code)) proveNeedsFor(file, configFor, root);
+        // Kept, so a saved config drops it as it drops a file with a block (review round 3).
+        if (proveNeedsFor(file, configFor(file), code, result !== undefined, configFor, root)) proved.add(file);
         if (result === undefined) return null;
 
         /**

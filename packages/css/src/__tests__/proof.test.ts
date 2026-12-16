@@ -283,3 +283,67 @@ test("a url's kind is said with its article", () => {
   );
   expect(said).toContain("needs $bg.hero as a url");
 });
+
+/**
+ * The line to add goes INTO the group the app has: a second `$space` key replaces the first, and a
+ * token of another kind is its own `kind( … )` inside it (review round 3).
+ */
+test("the advice adds to the app's group, never a second one", () => {
+  const add = (needs: Record<string, unknown>, tokens: Record<string, unknown>) =>
+    unmetNeeds(pkg(needs), "/nowhere/p/ramonda.css.ts", app(tokens), "/r/ramonda.css.ts")[0];
+  expect(add({ $space: kind("number", ["ratio"]) }, { $space: kind("length", { gap: "8px" }) })).toContain(
+    'Add it: $space: kind("length", { …, ratio: kind("number", "…") })',
+  );
+  expect(add({ $space: kind("length", ["inset"]) }, { $space: kind("length", { gap: "8px" }) })).toContain(
+    'Add it: $space: kind("length", { …, inset: "…" })',
+  );
+  expect(add({ $space: kind("number", ["gap"]) }, { $space: kind("length", { gap: "8px" }) })).toContain(
+    'Declare it as a number there — $space: kind("length", { …, gap: kind("number", "…") })',
+  );
+});
+
+/** A package that renamed its generated folder is still proved by the builds (review round 3). */
+test("a package with its own outDir is proved for a file that reads it", () => {
+  const root = monorepo(UNMET);
+  const league = join(root, "packages", "league");
+  writeFileSync(
+    join(league, "ramonda.css.ts"),
+    `import { kind } from "@ramonda/css/config";\nexport default { outDir: "tokens", needs: { $color: kind("color", ["surface"]), $space: kind("length", ["gap"]) } };\n`,
+  );
+  writeGenerated(league, ts);
+  const uses = `import { $space } from "./tokens";\nexport const gap: string = $space.gap;\n`;
+  const plugin = vitePlugin();
+  plugin.config.call({}, { root }, { command: "build" });
+  const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
+  expect(() => handler.call({}, uses, join(league, "uses.ts"))).toThrow("league needs $space.gap");
+});
+
+/**
+ * On the dev server, a saved config drops a file proved without a block as it drops one with a block:
+ * kept only in `styled`, it was never transformed again, and a need removed from the app went unsaid
+ * until a restart (review round 3).
+ */
+test("a saved config drops a file proved without a block", async () => {
+  const root = monorepo(MET);
+  const uses = join(root, "packages", "league", "uses.ts");
+  const plugin = vitePlugin();
+  plugin.config.call({}, { root }, { command: "serve" });
+  const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
+  handler.call({}, `import { $space } from "./css-system";\nexport const gap: string = $space.gap;\n`, uses);
+  const dropped: string[] = [];
+  const hot = plugin.hotUpdate as unknown as (this: unknown, context: unknown) => Promise<unknown>;
+  await hot.call(
+    {},
+    {
+      file: join(root, "ramonda.css.ts"),
+      read: async () => "",
+      server: {
+        moduleGraph: {
+          getModuleById: (id: string) => ({ id }),
+          invalidateModule: (one: { id: string }) => dropped.push(one.id),
+        },
+      },
+    },
+  );
+  expect(dropped).toContain(uses);
+});

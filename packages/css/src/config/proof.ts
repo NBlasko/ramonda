@@ -33,14 +33,21 @@ function split(path: string): { group: string; rest: readonly string[] } {
   return { group: `$${group}`, rest };
 }
 
-/** The line an app adds: `$color: kind("color", { …, primary: { main: "…" } })`. */
-function lineToAdd(one: Named): string {
+/**
+ * The line an app adds: `$color: kind("color", { …, primary: { main: "…" } })`.
+ *
+ * Into the group the app already has, when it has one: a second `$space` key REPLACES the first, so
+ * advice to write one lost every token the app had there. A token of another kind goes in as its own
+ * `kind( … )` inside the group, which a group allows (review round 3).
+ */
+function lineToAdd(one: Named, groupKind: Kind | undefined): string {
   const { group, rest } = split(one.path);
-  const leaf = rest.reduceRight<string>(
-    (inner, name) => `{ …, ${/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)}: ${inner} }`,
-    '"…"',
-  );
-  return `${group}: kind(${JSON.stringify(one.kind)}, ${leaf})`;
+  const outer = groupKind ?? one.kind;
+  const own = groupKind !== undefined && groupKind !== one.kind;
+  const name = (part: string) => (/^[A-Za-z_$][\w$]*$/.test(part) ? part : JSON.stringify(part));
+  const leaf = own ? `kind(${JSON.stringify(one.kind)}, "…")` : '"…"';
+  const nested = rest.reduceRight<string>((inner, part) => `{ …, ${name(part)}: ${inner} }`, leaf);
+  return `${group}: kind(${JSON.stringify(outer)}, ${nested})`;
 }
 
 /**
@@ -88,6 +95,12 @@ export function unmetNeeds(pkg: Config, pkgConfig: string, app: Config, appConfi
   const groups = app.needs === undefined ? declaredGroups(app) : undefined;
   const declared = new Map((groups === undefined ? [] : namesIn(groups)).map((one) => [one.path, one]));
   const who = packageNameFor(pkgConfig);
+  /** The kind the app's group is declared with — its first token's — or nothing when it has none. */
+  const groupKindOf = (one: Named): Kind | undefined => {
+    const group = split(one.path).group;
+    for (const [path, declaredOne] of declared) if (split(path).group === group) return declaredOne.kind;
+    return undefined;
+  };
   const where = relative(process.cwd(), appConfig) || appConfig;
   const unmet: string[] = [];
   for (const one of needed) {
@@ -97,7 +110,7 @@ export function unmetNeeds(pkg: Config, pkgConfig: string, app: Config, appConfi
       if (!meets(one.kind, found.kind)) {
         unmet.push(
           `${who} needs ${token} as ${article(one.kind)}, and ${where} declares it as ${article(found.kind)}. ` +
-            `Declare it as ${article(one.kind)} there, or change the need in ${pkgConfig}.`,
+            `Declare it as ${article(one.kind)} there — ${lineToAdd(one, groupKindOf(one))} — or change the need in ${pkgConfig}.`,
         );
       }
       continue;
@@ -118,7 +131,7 @@ export function unmetNeeds(pkg: Config, pkgConfig: string, app: Config, appConfi
       continue;
     }
     unmet.push(
-      `${who} needs ${token} (${article(one.kind)}), and ${where} declares no ${token}.\n  Add it: ${lineToAdd(one)}`,
+      `${who} needs ${token} (${article(one.kind)}), and ${where} declares no ${token}.\n  Add it: ${lineToAdd(one, groupKindOf(one))}`,
     );
   }
   return unmet;
@@ -145,9 +158,25 @@ export function proveNeeds(pkg: Config, pkgConfig: string, app: Config, appConfi
  * module there is still the compiler's `TS2307`, without this check's advice (review round 18, a
  * boundary rather than a fault).
  */
-const READS_GENERATED = /["'][^"']*css-system[^"']*["']/;
+/** One pattern per folder name, built once. */
+const patterns = new Map<string, RegExp>();
 
-/** Whether a file reads a generated module — its project's tokens — so its package is proved. Asked by the check and both builds alike. */
-export function readsGenerated(text: string): boolean {
-  return READS_GENERATED.test(text);
+/**
+ * Whether a file reads a generated module — its project's tokens — so its package is proved. Asked by
+ * the check and both builds alike. `outDir` is the config's: matched by its last folder, as a file
+ * imports it, so a package that renamed `css-system` is not missed — the builds decide whether to
+ * prove on this, and a miss shipped an unset `var()` (review round 3).
+ */
+export function readsGenerated(text: string, outDir = "css-system"): boolean {
+  const last =
+    outDir
+      .split(/[\\/]/)
+      .filter((part) => part !== "" && part !== ".")
+      .pop() ?? "css-system";
+  let pattern = patterns.get(last);
+  if (pattern === undefined) {
+    pattern = new RegExp(`["'][^"']*${last.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^"']*["']`);
+    patterns.set(last, pattern);
+  }
+  return pattern.test(text);
 }
