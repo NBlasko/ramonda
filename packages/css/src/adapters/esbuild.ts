@@ -305,17 +305,19 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         }
 
         // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
+        // Both configs are watched for a proved file, failing or not: in `--watch`, a fixed config clears
+        // the error (round 8), and a token removed from the app's is said (round 9).
+        const app = build.initialOptions?.absWorkingDir ?? process.cwd();
+        const configs = () =>
+          [findConfig(dirname(args.path)), findConfig(resolve(app))].filter((one): one is string => one !== undefined);
+        let watchFiles: string[] | undefined;
         try {
-          const app = build.initialOptions?.absWorkingDir ?? process.cwd();
-          proveNeedsFor(args.path, config, code, result !== undefined, configFor, app);
+          if (proveNeedsFor(args.path, config, code, result !== undefined, configFor, app)) watchFiles = configs();
         } catch (error) {
           if (!(error instanceof ConfigError)) throw error;
-          // Both configs watched: in `--watch`, a fixed one rebuilds and the error clears (review round 8).
-          const app = findConfig(resolve(build.initialOptions?.absWorkingDir ?? process.cwd()));
-          const own = findConfig(dirname(args.path));
           return {
             errors: [{ text: error.message, location: { file: args.path, line: 1, column: 0 } }],
-            watchFiles: [own, app].filter((one): one is string => one !== undefined),
+            watchFiles: configs(),
           };
         }
 
@@ -327,7 +329,11 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
          */
         if (result === undefined) {
           if (styled.delete(args.path)) sheet.add(args.path, []);
-          return undefined;
+          if (watchFiles === undefined) return undefined;
+          // A proved file with no block is loaded here, only to say what to watch: as esbuild would, and
+          // with the JSX compile it would have had — see `COMPILE_HANDOFF`.
+          const compiledPlain = await compileStep?.(code, args.path);
+          return { ...(compiledPlain ?? { contents: code, loader: loaderFor(args.path) }), watchFiles };
         }
 
         styled.add(args.path);
@@ -349,7 +355,10 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         // The JSX compile `@ramonda/build` would have run, had it been able to read the file — see
         // `COMPILE_HANDOFF`. `undefined` when it has nothing to compile; the code stands as it is.
         const compiled = await compileStep?.(contents, args.path);
-        return compiled ?? { contents, loader: loaderFor(args.path) };
+        return {
+          ...(compiled ?? { contents, loader: loaderFor(args.path) }),
+          ...(watchFiles === undefined ? {} : { watchFiles }),
+        };
       });
 
       /**

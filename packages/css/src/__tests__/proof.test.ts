@@ -458,3 +458,89 @@ test("an unmet need in esbuild clears in watch mode when the app's config is fix
     await context.dispose();
   }
 }, 30_000);
+
+/** A file with no block whose proof FAILED is dropped by a saved config too (review round 9). */
+test("a saved config drops a file whose proof failed", async () => {
+  const root = monorepo(UNMET);
+  const uses = join(root, "packages", "league", "uses.ts");
+  const plugin = vitePlugin();
+  plugin.config.call({}, { root }, { command: "serve" });
+  const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
+  expect(() =>
+    handler.call({}, `import { $space } from "./css-system";\nexport const gap: string = $space.gap;\n`, uses),
+  ).toThrow("league needs $space.gap");
+  const dropped: string[] = [];
+  const hot = plugin.hotUpdate as unknown as (this: unknown, context: unknown) => Promise<unknown>;
+  await hot.call(
+    {},
+    {
+      file: join(root, "ramonda.css.ts"),
+      read: async () => "",
+      server: {
+        moduleGraph: {
+          getModuleById: (id: string) => ({ id }),
+          invalidateModule: (one: { id: string }) => dropped.push(one.id),
+        },
+      },
+    },
+  );
+  expect(dropped).toContain(uses);
+});
+
+/** In `--watch`, a passing build watches the configs too: a token removed from the app is said (round 9). */
+test.each([
+  ["a file with a block", "./packages/league/Card"],
+  ["a file with no block", "./packages/league/uses"],
+])(
+  "in esbuild watch mode, a token removed from the app's config stops %s",
+  async (_, entry) => {
+    const root = monorepo(MET);
+    writeFileSync(
+      join(root, "packages", "league", "uses.ts"),
+      `import { $space } from "./css-system";\nexport const gap: string = $space.gap;\n`,
+    );
+    writeFileSync(join(root, "index.tsx"), `export * from "${entry}";\n`);
+    const ends: number[] = [];
+    let settle: () => void = () => {};
+    const failed = new Promise<void>((done) => {
+      settle = done;
+    });
+    const spy: esbuild.Plugin = {
+      name: "spy",
+      setup(build) {
+        build.onEnd((result) => {
+          ends.push(result.errors.length);
+          if (ends.length > 1 && result.errors.length > 0) settle();
+        });
+      },
+    };
+    const context = await esbuild.context({
+      entryPoints: [join(root, "index.tsx")],
+      absWorkingDir: root,
+      bundle: true,
+      write: false,
+      outdir: join(root, "dist"),
+      jsx: "preserve",
+      plugins: [esbuildPlugin(), spy],
+      external: ["@ramonda/css"],
+      logLevel: "silent",
+    });
+    try {
+      await context.watch();
+      await expect.poll(() => ends.length, { timeout: 10_000 }).toBeGreaterThan(0);
+      expect(ends[0]).toBe(0);
+      writeFileSync(
+        join(root, "ramonda.css.ts"),
+        `import { kind } from "@ramonda/css/config";\nexport default { tokens: { ${UNMET} } };\n`,
+      );
+      writeGenerated(root, ts);
+      await Promise.race([
+        failed,
+        new Promise((_, fail) => setTimeout(() => fail(new Error(`no failing rebuild: ${ends}`)), 10_000)),
+      ]);
+    } finally {
+      await context.dispose();
+    }
+  },
+  30_000,
+);

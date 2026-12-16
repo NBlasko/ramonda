@@ -603,7 +603,9 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
         const result = compile(file, code);
         // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
         // Kept, so a saved config drops it as it drops a file with a block (review round 3).
-        if (proveNeedsFor(file, configFor(file), code, result !== undefined, configFor, root)) proved.add(file);
+        // Kept before it can throw: a file that FAILED is the one a fixed config must drop (review round 9).
+        proved.add(file);
+        if (!proveNeedsFor(file, configFor(file), code, result !== undefined, configFor, root)) proved.delete(file);
         if (result === undefined) return null;
 
         /**

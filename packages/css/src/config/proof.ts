@@ -189,7 +189,10 @@ const SPECIFIER = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']([^"'\n]+)["']/g;
  * 3–7). A bare specifier is never the generated module: codegen writes it beside the config, read by
  * a relative path — the only spelling the docs and the templates teach. An alias, `#css-system` or a
  * tsconfig `paths` entry, is not followed: resolving it is the program's resolver, which a build does
- * not have per file, so a package read that way is not proved by it (review round 8, a boundary).
+ * not have per file, so a package read that way is not proved by it (review round 8, a boundary). And
+ * a package reached through its BUILT output imports its compiled copy (`dist/css-system`), which is
+ * not the folder codegen writes: a built package is step 5's, which reads its needs from a file the
+ * build writes (review round 9, a boundary).
  */
 export function readsGenerated(text: string, file: string, folder: string): boolean {
   const from = dirname(file);
