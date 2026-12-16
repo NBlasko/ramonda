@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -488,10 +488,9 @@ test("a saved config drops a file whose proof failed", async () => {
 });
 
 /** In `--watch`, a passing build watches the configs too: a token removed from the app is said (round 9). */
-test.each([
-  ["a file with a block", "./packages/league/Card"],
-  ["a file with no block", "./packages/league/uses"],
-])(
+// A passing file with NO block is handed on to esbuild and watches nothing: loading it here took it
+// from every later plugin (round 10). The config-watch gap is a TODO beside this step.
+test.each([["a file with a block", "./packages/league/Card"]])(
   "in esbuild watch mode, a token removed from the app's config stops %s",
   async (_, entry) => {
     const root = monorepo(MET);
@@ -544,3 +543,35 @@ test.each([
   },
   30_000,
 );
+
+/** A passing file with no block is handed on: a later plugin's `onLoad` still sees it (review round 10). */
+test("esbuild hands a proved file with no block on to the next plugin", async () => {
+  const root = monorepo(MET);
+  writeFileSync(
+    join(root, "packages", "league", "uses.ts"),
+    `import { $space } from "./css-system";\nexport const gap: string = $space.gap;\n`,
+  );
+  writeFileSync(join(root, "index.tsx"), `export * from "./packages/league/uses";\n`);
+  const seen: string[] = [];
+  const after: esbuild.Plugin = {
+    name: "after",
+    setup(build) {
+      build.onLoad({ filter: /uses\.ts$/ }, (args) => {
+        seen.push(args.path);
+        return undefined;
+      });
+    },
+  };
+  await esbuild.build({
+    entryPoints: [join(root, "index.tsx")],
+    absWorkingDir: root,
+    bundle: true,
+    write: false,
+    outdir: join(root, "dist"),
+    plugins: [esbuildPlugin(), after],
+    external: ["@ramonda/css"],
+    logLevel: "silent",
+  });
+  // The real path: macOS's temp folder is `/private/var`, which esbuild resolves to.
+  expect(seen).toEqual([realpathSync(join(root, "packages", "league", "uses.ts"))]);
+});

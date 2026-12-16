@@ -305,8 +305,8 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         }
 
         // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
-        // Both configs are watched for a proved file, failing or not: in `--watch`, a fixed config clears
-        // the error (round 8), and a token removed from the app's is said (round 9).
+        // Both configs are watched for a proved file that fails, or that holds a block: in `--watch`, a
+        // fixed config clears the error (round 8), and a token removed from the app's is said (round 9).
         const app = build.initialOptions?.absWorkingDir ?? process.cwd();
         const configs = () =>
           [findConfig(dirname(args.path)), findConfig(resolve(app))].filter((one): one is string => one !== undefined);
@@ -329,11 +329,10 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
          */
         if (result === undefined) {
           if (styled.delete(args.path)) sheet.add(args.path, []);
-          if (watchFiles === undefined) return undefined;
-          // A proved file with no block is loaded here, only to say what to watch: as esbuild would, and
-          // with the JSX compile it would have had — see `COMPILE_HANDOFF`.
-          const compiledPlain = await compileStep?.(code, args.path);
-          return { ...(compiledPlain ?? { contents: code, loader: loaderFor(args.path) }), watchFiles };
+          // Handed on, never loaded here only to say what to watch: loading it took it from every plugin
+          // after this one (review round 10). So a passing file with no block watches no config — the
+          // gap every config edit in `--watch` has, a TODO beside this step.
+          return undefined;
         }
 
         styled.add(args.path);
