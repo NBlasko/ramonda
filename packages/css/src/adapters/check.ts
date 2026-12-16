@@ -1,4 +1,5 @@
-import { dirname, resolve, sep } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 import { CssBlockError } from "../compiler/errors";
 import { REPLACED_CODES, SPEAKS_OVER_TYPES } from "../compiler/rules";
@@ -177,6 +178,17 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
   const setup = new Map<string, Finding>();
   const settings = findConfig(dirname(configPath));
   const generated = new Set<string>();
+  /**
+   * The repository the tsconfig is in — the folder holding `.git` above it — or the tsconfig's own
+   * folder when there is none. Codegen WRITES only inside it: a package linked in from elsewhere
+   * (`npm link`, a `link:` dependency) is somebody else's tree, and a command that reads as a check
+   * left uncommitted files in it (review round 15). Outside, a stale module is said instead.
+   */
+  const repository = repositoryOf(dirname(configPath));
+  const ours = (owner: string): boolean => {
+    const where = relative(repository, dirname(owner));
+    return !where.startsWith("..") && !isAbsolute(where);
+  };
   /** Whether codegen wrote anything this pass — a reason to build the program again (round 11). */
   let rewrote = false;
   /** Codegen for a directory; a caller that does not say what it wrote is taken to have written. */
@@ -235,7 +247,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       // Read first: a config that cannot be read fails here, not later inside a rule.
       configFor(fileName);
       read = true;
-      if (options.generate !== undefined) {
+      if (options.generate !== undefined && ours(owner)) {
         generateIn(dirname(owner));
         return true;
       }
@@ -880,6 +892,16 @@ const DECLARATION = /\.d\.[cm]?ts$/;
 /** An error the filesystem raised — `EACCES`, `EROFS`, `EPERM` — rather than a bug of ours. */
 function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && ERRNO.test(String((error as NodeJS.ErrnoException).code));
+}
+
+/** The nearest folder at or above `from` that holds `.git`, or `from` itself when none does. */
+function repositoryOf(from: string): string {
+  for (let directory = from; ; ) {
+    if (existsSync(join(directory, ".git"))) return directory;
+    const above = dirname(directory);
+    if (above === directory) return from;
+    directory = above;
+  }
 }
 
 /**

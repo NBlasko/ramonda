@@ -1,4 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,6 +49,8 @@ const JSX = `declare namespace JSX {
 
 /** An app that imports one component from `packages/league`, whose block is `block`. */
 function monorepo(block: string, how: { generate?: boolean; through?: "path" | "node_modules" } = {}): string {
+  // A repository, as a real monorepo is: codegen writes only inside the one the tsconfig is in.
+  mkdirSync(join(root, ".git"), { recursive: true });
   write(
     "app/ramonda.css.ts",
     `import { kind } from ${CONFIG};\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
@@ -525,4 +536,17 @@ test("a generated module that differs only in line endings is not stale", () => 
     writeFileSync(module, readFileSync(module, "utf8").replace(/\n/g, "\r\n"));
   }
   expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual([]);
+});
+
+/**
+ * A package OUTSIDE the app's repository — `npm link`, a `link:` dependency — is somebody else's
+ * tree: the check does not write into it, and says its module is stale instead (review round 15).
+ */
+test("codegen does not write into a package outside the app's repository", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  rmSync(join(root, ".git"), { recursive: true });
+  mkdirSync(join(root, "app", ".git"));
+  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
+  expect(found.map((one) => one.code)).toContain("generated-module-stale");
+  expect(existsSync(join(root, "packages", "league", "css-system", "index.ts"))).toBe(false);
 });
