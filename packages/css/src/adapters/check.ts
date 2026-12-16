@@ -268,8 +268,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     if (settings !== undefined && owner !== settings) {
       const pkg = configFor(fileName);
       const app = pkg.needs === undefined ? undefined : configFor(settings);
-      // An app is a config with `tokens`: one with only rules is shared, not an app (review round 4).
-      if (app !== undefined && app.needs === undefined && app.tokens !== undefined) {
+      if (app !== undefined && app.needs === undefined) {
         for (const message of unmetNeeds(pkg, owner, app, settings)) {
           setup.set(message, { file: configPath, line: 1, column: 1, code: "unmet-need", message });
         }

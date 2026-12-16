@@ -126,7 +126,7 @@ describe("unmetNeeds", () => {
     try {
       proveNeeds(needs, "/nowhere/p/ramonda.css.ts", app({}), "/r/ramonda.css.ts");
     } catch (error) {
-      expect(String((error as Error).message).match(/needs \$color/g)).toHaveLength(2);
+      expect(String((error as Error).message)).toContain("needs 2: $color.surface, $color.accent");
     }
     const met = app({ $color: kind("color", { surface: "#fff", accent: "#0f0" }) });
     expect(() => proveNeeds(needs, "/nowhere/p/ramonda.css.ts", met, "/r/ramonda.css.ts")).not.toThrow();
@@ -371,23 +371,33 @@ test("the advice does not restate a mixed group's kind", () => {
   expect(said).toContain('pad: kind("length", "…")');
 });
 
-/** A config with no `tokens` is not an app: nothing is proved against it (round 4). */
-test("a config with no tokens is not an app to prove against", () => {
+/**
+ * The nearest config IS the app, as the sheet lookup has it: one with no `tokens` proves every need
+ * unmet, in one sentence that says what to do if it is not the app's. Round 4 skipped it as "shared",
+ * and a page shipped with every need unset behind a warning (round 5).
+ */
+test("an app's config with no tokens meets no need, said once", () => {
   const root = monorepo(MET);
   writeFileSync(join(root, "ramonda.css.ts"), `export default { properties: { "<color>": { hardcoded: false } } };\n`);
   const plugin = vitePlugin();
   plugin.config.call({}, { root }, { command: "build" });
   const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    expect(() =>
-      handler.call(
-        {},
-        "export const Card = () => <div className={@@( background: $color.surface; padding: $space.gap; )}>x</div>;\n",
-        join(root, "packages", "league", "Card.tsx"),
-      ),
-    ).not.toThrow();
-  } finally {
-    warn.mockRestore();
-  }
+  const run = () =>
+    handler.call(
+      {},
+      "export const Card = () => <div className={@@( background: $color.surface; padding: $space.gap; )}>x</div>;\n",
+      join(root, "packages", "league", "Card.tsx"),
+    );
+  expect(run).toThrow("declares no tokens, and league needs 2: $color.surface, $space.gap");
+  expect(run).toThrow("If it is not the app's config, run from the app's folder");
+});
+
+/** Only an import names the generated folder: a plain string equal to it is not one (round 5). */
+test("a plain string equal to the folder is not an import of it", async () => {
+  const { readsGenerated } = await import("../config/proof");
+  expect(readsGenerated(`localStorage.getItem("theme");`, "src/theme")).toBe(false);
+  expect(readsGenerated(`export { $a } from "./theme";`, "src/theme")).toBe(true);
+  expect(readsGenerated(`const m = await import("./theme");`, "src/theme")).toBe(true);
+  expect(readsGenerated(`import "./theme";`, "src/theme")).toBe(true);
+  expect(readsGenerated(`const m = require("../theme/index");`, "src/theme")).toBe(true);
 });

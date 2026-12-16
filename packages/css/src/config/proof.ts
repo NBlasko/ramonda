@@ -104,6 +104,17 @@ export function unmetNeeds(pkg: Config, pkgConfig: string, app: Config, appConfi
     return kinds.size === 0 ? undefined : kinds.size === 1 ? [...kinds][0] : "mixed";
   };
   const where = relative(process.cwd(), appConfig) || appConfig;
+  /**
+   * The nearest config IS the app, as the sheet lookup has it. One with no tokens at all meets no need,
+   * and may be a config shared above the apps rather than an app's: one sentence, saying both. Skipped
+   * as "shared", a page shipped with every need unset behind a warning (review rounds 4 and 5).
+   */
+  if (declared.size === 0) {
+    return [
+      `${where} declares no tokens, and ${who} needs ${needed.length}: ${needed.map((one) => `$${one.path}`).join(", ")}. ` +
+        "Declare them there. If it is not the app's config, run from the app's folder.",
+    ];
+  }
   const unmet: string[] = [];
   for (const one of needed) {
     const token = `$${one.path}`;
@@ -179,7 +190,10 @@ export function readsGenerated(text: string, outDir = "css-system"): boolean {
   if (pattern === undefined) {
     // A whole segment of a specifier: `./theme-utils` is not the `theme` folder (review round 4).
     const escaped = last.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    pattern = new RegExp(`["'](?:[^"'\\n]*/)?${escaped}(?:/[^"'\\n]*)?["']`);
+    // And only as an import — `from`, `import`, `import(`, `require(` — not any string equal to it (round 5).
+    pattern = new RegExp(
+      `(?:\\bfrom|\\bimport|\\brequire)\\s*\\(?\\s*["'](?:[^"'\\n]*/)?${escaped}(?:/[^"'\\n]*)?["']`,
+    );
     patterns.set(last, pattern);
   }
   return pattern.test(text);

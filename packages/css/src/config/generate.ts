@@ -432,8 +432,7 @@ export function proveNeedsFor(
   if (!hasBlock && !readsItsTokens(code, config)) return false;
   const own = findConfig(resolve(app));
   const appConfig = own === undefined ? undefined : configOf(own);
-  // An app is a config with `tokens`: one with only rules is shared, not an app (review round 4).
-  if (own === undefined || appConfig === undefined || appConfig.needs !== undefined || appConfig.tokens === undefined) {
+  if (own === undefined || appConfig === undefined || appConfig.needs !== undefined) {
     // Said here too: a file with no block that reads its tokens asks no sheet, and was silent (round 2).
     warnOnce(app, noApp(app));
     return true;
