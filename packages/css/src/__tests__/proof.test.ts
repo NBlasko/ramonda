@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import ts from "typescript";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { ramondaCss as esbuildPlugin } from "../adapters/esbuild";
 import { ramondaCss as vitePlugin } from "../adapters/vite";
 import { ConfigError } from "../config/config";
@@ -76,6 +76,8 @@ describe("unmetNeeds", () => {
     expect(meets("length-percentage", "percentage", "50%")).toBe(true);
     expect(meets("number", "integer", 2)).toBe(true);
     expect(meets("any", "color", "#fff")).toBe(true);
+    // CSS's `<image>` takes a `<url>` (review round 2), and the message says "a url".
+    expect(meets("image", "url", "url(a.png)")).toBe(true);
     expect(meets("length", "length-percentage", "8px")).toBe(false);
     expect(meets("integer", "number", 2)).toBe(false);
   });
@@ -245,4 +247,39 @@ describe("a package file that only imports its generated module", () => {
       "league needs $space.gap",
     );
   });
+});
+
+/** A build that finds no app says so for a file with no block too: silent, it shipped an unset `var()` (round 2). */
+test("a file with no block, built with no app found, is warned about", async () => {
+  const root = monorepo(MET);
+  writeFileSync(
+    join(root, "packages", "league", "uses.ts"),
+    `import { $space } from "./css-system";\nexport const gap: string = $space.gap;\n`,
+  );
+  const nowhere = mkdtempSync(join(tmpdir(), "ramonda-proof-nowhere-"));
+  roots.push(nowhere);
+  const plugin = vitePlugin();
+  plugin.config.call({}, { root: nowhere }, { command: "build" });
+  const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    handler.call(
+      {},
+      `import { $space } from "./css-system";\nexport const gap: string = $space.gap;\n`,
+      join(root, "packages", "league", "uses.ts"),
+    );
+    expect(warn.mock.calls.map((one) => String(one[0])).join("\n")).toContain("no app's `ramonda.css.ts`");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("a url's kind is said with its article", () => {
+  const [said] = unmetNeeds(
+    pkg({ $bg: kind("url", ["hero"]) }),
+    "/nowhere/p/ramonda.css.ts",
+    app({ $bg: kind("color", { hero: "#fff" }) }),
+    "/r/ramonda.css.ts",
+  );
+  expect(said).toContain("needs $bg.hero as a url");
 });

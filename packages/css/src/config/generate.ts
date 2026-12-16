@@ -389,11 +389,7 @@ export function variablesSheetFor(file: string, configOf: (file: string) => Conf
   // Absolute: Vite's `root` may be relative, and a relative sheet is emitted as a bare specifier (round 7).
   const own = findConfig(resolve(app));
   if (own === undefined || configOf(own).needs !== undefined) {
-    warnOnce(
-      app,
-      `${resolve(app)} has no app's \`ramonda.css.ts\`, so no tokens are imported beside them. ` +
-        "Run the build from the app's folder — `absWorkingDir` for esbuild, `root` for Vite.",
-    );
+    warnOnce(app, noApp(app));
     return undefined;
   }
   const sheet = sheetBeside(own);
@@ -422,11 +418,18 @@ export function proveNeedsFor(file: string, configOf: (file: string) => Config, 
   const pkg = configOf(file);
   if (pkg.needs === undefined) return;
   const own = findConfig(resolve(app));
-  if (own === undefined) return;
-  const appConfig = configOf(own);
-  if (appConfig.needs !== undefined) return;
+  const appConfig = own === undefined ? undefined : configOf(own);
+  if (own === undefined || appConfig === undefined || appConfig.needs !== undefined) {
+    // Said here too: a file with no block that reads its tokens asks no sheet, and was silent (round 2).
+    warnOnce(app, noApp(app));
+    return;
+  }
   proveNeeds(pkg, config, appConfig, own);
 }
+
+const noApp = (app: string): string =>
+  `${resolve(app)} has no app's \`ramonda.css.ts\`, so no tokens are imported beside them. ` +
+  "Run the build from the app's folder — `absWorkingDir` for esbuild, `root` for Vite.";
 
 /**
  * Said once per folder: a package's blocks read the app's tokens, and a build that finds no app —

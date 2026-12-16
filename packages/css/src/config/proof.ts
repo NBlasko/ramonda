@@ -13,6 +13,8 @@ const ACCEPTS: Partial<Record<Kind, readonly Kind[]>> = {
   "length-percentage": ["length", "percentage"],
   number: ["integer"],
   "transform-list": ["transform-function"],
+  // CSS's `<image>` grammar starts with `<url>` (review round 2).
+  image: ["url"],
 };
 
 function meets(needed: Kind, declared: Kind): boolean {
@@ -21,7 +23,8 @@ function meets(needed: Kind, declared: Kind): boolean {
 
 /** `an angle`, `a color`: the kind as the message says it. */
 function article(kind: Kind): string {
-  return `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}`;
+  // "a url": the sound, not the letter.
+  return `${/^[aeio]/.test(kind) ? "an" : "a"} ${kind}`;
 }
 
 /** The group and the rest of a path: `color.primary.main` → `$color`, `primary.main`. */
@@ -69,6 +72,12 @@ export function packageNameFor(config: string): string {
  * sets, and the page renders unstyled with nothing said. So every need is proved where the app is
  * checked — `ramonda-css` and both build plugins — and each of them asks HERE, so they cannot give
  * two answers about one package.
+ *
+ * **Whose app.** A build proves against the config where the bundler runs. The check proves against
+ * the tsconfig's own config, when it is an app's, and every package its program takes styles from —
+ * one the tsconfig names directly included, since naming it makes it this project's. A tsconfig with
+ * no config above it has no app, and proves nothing: a solution-style root, whose apps are checked by
+ * their own tsconfigs. Each build still proves, so neither gap lets a page ship (review round 2).
  *
  * Every need, not only the ones a block reads: a need is the package's promise about what it reads,
  * and a need nothing reads yet is one a later change starts reading without the app being asked again.
