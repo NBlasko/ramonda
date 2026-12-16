@@ -491,3 +491,16 @@ test("a quota exceeded while writing a package is a finding, not a crash", () =>
   }).findings.map((one) => one.code);
   expect(found).toContain("package-codegen-refused");
 });
+
+/**
+ * A check that writes nothing over an app whose codegen would refuse — a hand-written file at the
+ * generated name — reports it and goes on; only a config that cannot be READ stops it (round 13).
+ */
+test("the app's own codegen refusal is a finding when the check writes nothing", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  write("app/css-system/index.ts", "export const mine = 1;\n");
+  write("app/src/Own.tsx", "export const own: number = 'not a number';\n");
+  const found = checkProject(tsconfig).findings.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`);
+  expect(found).toContain("package-codegen-refused app/tsconfig.json");
+  expect(found).toContain("2322 app/src/Own.tsx");
+});

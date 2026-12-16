@@ -229,9 +229,12 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
      * about — the MCP's `check_code` — keeps the tsconfig's word, and dropped this one (review round 3).
      */
     let message: string;
+    /** Whether the config was READ — a refusal after it is codegen's alone (round 13). */
+    let read = false;
     try {
       // Read first: a config that cannot be read fails here, not later inside a rule.
       configFor(fileName);
+      read = true;
       if (options.generate !== undefined) {
         generateIn(dirname(owner));
         return true;
@@ -249,15 +252,19 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
         "blocks were checked against types it does not say. Run `ramonda-css codegen` there, or check " +
         "with `ramonda-css`, which runs it.";
     } catch (error) {
-      if (owner === settings || (!(error instanceof ConfigError) && !isFileSystemError(error))) throw error;
-      broken.add(owner);
+      if (!(error instanceof ConfigError) && !isFileSystemError(error)) throw error;
+      // The tsconfig's own config that cannot be READ stops the check, as it always did. A refusal
+      // only codegen makes — its probe, when nothing is written — is a word, and its files are still
+      // checked: thrown, it took the MCP's whole answer with it (review round 13).
+      if (owner === settings && !read) throw error;
+      if (owner !== settings) broken.add(owner);
       /**
        * Its own code: a config that cannot be read, or a folder codegen cannot write, is not fixed by
        * running codegen again, and told it was stale an agent ran codegen in a loop (round 11).
        */
       const refused = `${owner}: ${error.message}`;
       setup.set(refused, { file: configPath, line: 1, column: 1, code: "package-codegen-refused", message: refused });
-      return false;
+      return !broken.has(owner);
     }
     setup.set(message, { file: configPath, line: 1, column: 1, code: "generated-module-stale", message });
     return !broken.has(owner);
