@@ -519,3 +519,15 @@ test("the tsconfig's own codegen runs before the first program is built", () => 
   const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
   expect(found.map((one) => `${one.code}: ${one.message}`)).toEqual([]);
 });
+
+/** The same for a TYPED rule's finding: kept while the broken package's word is unsaid (round 20). */
+test("a broken package said nothing about still has its typed findings reported", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  write("packages/league/ramonda.css.ts", "export default { tokens: {}, needs: {} };\n");
+  write(
+    "packages/league/src/cast.ts",
+    `import type { CssBlock } from "@ramonda/css/properties";\nexport const cast = "r-g-16px" as CssBlock<{ gap?: "8px" }>;\n`,
+  );
+  write("app/src/main.tsx", `import { cast } from "../../packages/league/src/cast";\nexport const app = cast;\n`);
+  expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual(["cast-to-a-block"]);
+});

@@ -566,9 +566,11 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
      * here. The directive is read from the file it was written in, which is why the walk above
      * keeps them.
      */
-    // A broken project's file is not judged — its word was said, and its config cannot be read (round 6).
-    if (brokenOwner(found.file)) continue;
-    if (configFor(found.file).rules?.[found.rule] === "off") continue;
+    // A broken project's file is not judged once its word was said (round 6). With the word unsaid,
+    // the finding stands — dropped, the check passed with nothing said (round 20) — and its config,
+    // which cannot be read, is not asked whether the rule is off.
+    if (saidBroken(found.file)) continue;
+    if (!brokenOwner(found.file) && configFor(found.file).rules?.[found.rule] === "off") continue;
 
     /**
      * **A file with no block has no entry above**, and a component that only hands its prop on is
