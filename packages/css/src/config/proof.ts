@@ -88,6 +88,11 @@ export function packageNameFor(config: string): string {
  * no config above it has no app, and proves nothing: a solution-style root, whose apps are checked by
  * their own tsconfigs. Each build still proves, so neither gap lets a page ship (review round 2).
  *
+ * A root tsconfig covering SEVERAL apps, beside a root config that is no one app's, proves every
+ * package against that root config — there is no one app to prove against, and the two shapes cannot
+ * be told apart from the files (review rounds 4–6). Loud, not silent, and the message says to run from
+ * the app's folder; the per-app tsconfig and the app's build prove it right.
+ *
  * Every need, not only the ones a block reads: a need is the package's promise about what it reads,
  * and a need nothing reads yet is one a later change starts reading without the app being asked again.
  */

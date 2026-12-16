@@ -5729,7 +5729,8 @@ the parse error it gives today.
    add. A narrower kind meets a wider need (`length` for `length-percentage`, `integer` for `number`).
    The check proves against the tsconfig's own config when it is an app's — every package its program
    takes styles from, one the tsconfig names directly included; a tsconfig with no config above it has
-   no app and proves nothing, and each build still proves. A
+   no app and proves nothing, and each build still proves. A root tsconfig covering several apps
+   proves against the root config, which is no one app's: loud, and each app's own check is right. A
    build that finds no app — esbuild run from the monorepo root — still only warns: a package built on
    its own has no app either, and step 4 gives that build its mode. Left out, each until a package
    needs it: a need's `range`, so a package may set one from code (refused today, with a type that
