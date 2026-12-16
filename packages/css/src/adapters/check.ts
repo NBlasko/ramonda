@@ -204,6 +204,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
    * refuses (a read-only mount, a file held open), is one finding and the app's own findings still
    * come. Found piecemeal over review rounds 4–6, each round a new route to the same crash.
    */
+  /** A broken owner's error, kept until a styled file of it makes it worth saying. */
+  const unsaid = new Map<string, Error>();
   /** Owners whose generated module was asked about — once each, and only when it matters. */
   const probed = new Set<string>();
   /**
@@ -231,11 +233,22 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
         // The tsconfig's own config that cannot be READ stops the check, as it always did.
         if (owner === settings) throw error;
         broken.add(owner);
-        refuse(owner, error);
-        return false;
+        unsaid.set(owner, error);
       }
     }
-    if (broken.has(owner)) return false;
+    if (broken.has(owner)) {
+      /**
+       * Said only once the app uses its styles: a package the app takes an unstyled helper from is
+       * skipped without a word, its config none of this check's business (review round 18). It is
+       * still READ first, because the typed rules would read it themselves and throw.
+       */
+      const error = unsaid.get(owner);
+      if (error !== undefined && (styled || owner === settings)) {
+        unsaid.delete(owner);
+        refuse(owner, error);
+      }
+      return false;
+    }
     // The tsconfig's own module is asked about whatever file came first; a package's only when it matters.
     if ((!styled && owner !== settings) || probed.has(owner)) return true;
     probed.add(owner);
@@ -885,7 +898,12 @@ export function overlaying(
  */
 const ERRNO = /^E[A-Z0-9]+$/;
 
-/** A file that imports a generated module — `../css-system`, `./css-system/index` — by its folder's name. */
+/**
+ * A file that imports a generated module — `../css-system`, `./css-system/index` — by its folder's
+ * name. A project whose `outDir` names another folder, read from plain `.ts`, is not matched: a missing
+ * module there is still the compiler's `TS2307`, without this check's advice (review round 18, a
+ * boundary rather than a fault).
+ */
 const READS_GENERATED = /["'][^"']*css-system[^"']*["']/;
 
 /** Declaration files, which hold no block and may still import a generated module. */

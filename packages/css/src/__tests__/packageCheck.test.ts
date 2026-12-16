@@ -289,8 +289,8 @@ test("a broken package reached only through a declaration file is not a crash", 
   write("packages/league/ramonda.css.ts", "export default { tokens: {}, needs: {} };\n");
   write("packages/league/dist/index.d.ts", "export declare const gap: string;\n");
   write("app/src/main.tsx", `import { gap } from "../../packages/league/dist/index";\nexport const app = gap;\n`);
-  // One word about the package (round 12 gave its declarations codegen), and no crash.
-  expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual(["package-codegen-refused"]);
+  // No crash, and no word: these declarations import no generated module (round 18).
+  expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual([]);
 });
 
 /** The report's two counts measure one set: a reached package's overlaid file is a checked file (round 11). */
@@ -451,4 +451,34 @@ test("a package reached only for an unstyled helper is not asked about", () => {
     `import { format } from "../../packages/league/src/format";\nexport const app = format(1);\n`,
   );
   expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual([]);
+});
+
+/** A broken package the app takes only an unstyled helper from is skipped without a word (round 18). */
+test("a broken package reached only for an unstyled helper says nothing", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  write("packages/league/ramonda.css.ts", "export default { tokens: {}, needs: {} };\n");
+  write("packages/league/src/format.ts", "export const format = (n: number): string => n.toFixed(2);\n");
+  write(
+    "app/src/main.tsx",
+    `import { format } from "../../packages/league/src/format";\nexport const app = format(1);\n`,
+  );
+  expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual([]);
+});
+
+/**
+ * A broken package's block file, read raw, does not leak errors to the APP's import site. Review
+ * round 18 expected `@@(` to break the export; measured, TypeScript's recovery keeps the types and this
+ * passed before any change. Kept as the pin.
+ */
+test("a broken package's block still exports its type to the app", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  write("packages/league/ramonda.css.ts", "export default { tokens: {}, needs: {} };\n");
+  write("packages/league/src/look.ts", "export const look = @@( padding: 8px; );\nexport const size: number = 1;\n");
+  write(
+    "app/src/main.tsx",
+    `import { look, size } from "../../packages/league/src/look";\nexport const app: number = size;\nexport { look };\n`,
+  );
+  expect(checkProject(tsconfig).findings.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
+    "package-codegen-refused app/tsconfig.json",
+  ]);
 });
