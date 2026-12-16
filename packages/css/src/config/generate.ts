@@ -443,7 +443,13 @@ export function proveNeedsFor(
 
 /** Whether `file` reads the generated module of the project `config` is — that project's `outDir`, resolved. */
 export function readsItsTokens(code: string, file: string, config: string | undefined): boolean {
-  return readsGenerated(code, file, join(dirname(config ?? file), config === undefined ? OUT_DIR : outDirFor(config)));
+  // `resolve`, as the import's own target is: `join` kept `outDir: "theme/"`'s slash, and no import
+  // ever equalled it (review round 8).
+  return readsGenerated(
+    code,
+    file,
+    resolve(dirname(config ?? file), config === undefined ? OUT_DIR : outDirFor(config)),
+  );
 }
 
 const noApp = (app: string): string =>

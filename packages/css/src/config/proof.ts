@@ -187,7 +187,9 @@ const SPECIFIER = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']([^"'\n]+)["']/g;
  * resolver would: matching the folder's NAME in the text was patched three rounds running and still
  * took `./theme` beside a `src/theme` outDir for it, and missed `outDir: "."` entirely (review rounds
  * 3–7). A bare specifier is never the generated module: codegen writes it beside the config, read by
- * a relative path.
+ * a relative path — the only spelling the docs and the templates teach. An alias, `#css-system` or a
+ * tsconfig `paths` entry, is not followed: resolving it is the program's resolver, which a build does
+ * not have per file, so a package read that way is not proved by it (review round 8, a boundary).
  */
 export function readsGenerated(text: string, file: string, folder: string): boolean {
   const from = dirname(file);

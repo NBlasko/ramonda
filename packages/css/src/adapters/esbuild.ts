@@ -2,7 +2,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import ts from "typescript";
 import { requireItsApi } from "./typescriptApi";
-import { ConfigError, knownOutside, configReader, environmentOf } from "../config/config";
+import { ConfigError, findConfig, knownOutside, configReader, environmentOf } from "../config/config";
 import { proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
 import { readModule } from "./modules";
 import { CssBlockError, positionOf } from "../compiler/errors";
@@ -310,7 +310,13 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
           proveNeedsFor(args.path, config, code, result !== undefined, configFor, app);
         } catch (error) {
           if (!(error instanceof ConfigError)) throw error;
-          return { errors: [{ text: error.message, location: { file: args.path, line: 1, column: 0 } }] };
+          // Both configs watched: in `--watch`, a fixed one rebuilds and the error clears (review round 8).
+          const app = findConfig(resolve(build.initialOptions?.absWorkingDir ?? process.cwd()));
+          const own = findConfig(dirname(args.path));
+          return {
+            errors: [{ text: error.message, location: { file: args.path, line: 1, column: 0 } }],
+            watchFiles: [own, app].filter((one): one is string => one !== undefined),
+          };
         }
 
         /**

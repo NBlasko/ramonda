@@ -9,7 +9,7 @@ import { ramondaCss as esbuildPlugin } from "../adapters/esbuild";
 import { ramondaCss as vitePlugin } from "../adapters/vite";
 import { ConfigError } from "../config/config";
 import { kind } from "../config/declared";
-import { writeGenerated } from "../config/generate";
+import { readsItsTokens, writeGenerated } from "../config/generate";
 import { packageNameFor, proveNeeds, readsGenerated, unmetNeeds } from "../config/proof";
 
 /**
@@ -402,3 +402,59 @@ test("an app's config with no tokens meets no need, said once", () => {
   expect(run).toThrow("declares no tokens, and league needs 2: $color.surface, $space.gap");
   expect(run).toThrow("If it is not the app's config, run from the app's folder");
 });
+
+/** An `outDir` with a trailing slash is the same folder (review round 8). */
+test("a trailing slash in outDir still finds the generated module", () => {
+  const root = mkdtempSync(join(tmpdir(), "ramonda-proof-slash-"));
+  roots.push(root);
+  writeFileSync(join(root, "ramonda.css.ts"), `export default { outDir: "theme/", needs: {} };\n`);
+  expect(
+    readsItsTokens(`import { $a } from "../theme";`, join(root, "src", "x.ts"), join(root, "ramonda.css.ts")),
+  ).toBe(true);
+});
+
+/** In `--watch`, an unmet need's error watches both configs, so fixing the app's rebuilds (round 8). */
+test("an unmet need in esbuild clears in watch mode when the app's config is fixed", async () => {
+  const root = monorepo(UNMET);
+  const ends: number[] = [];
+  let settle: () => void = () => {};
+  const passed = new Promise<void>((done) => {
+    settle = done;
+  });
+  const spy: esbuild.Plugin = {
+    name: "spy",
+    setup(build) {
+      build.onEnd((result) => {
+        ends.push(result.errors.length);
+        if (ends.length > 1 && result.errors.length === 0) settle();
+      });
+    },
+  };
+  const context = await esbuild.context({
+    entryPoints: [join(root, "index.tsx")],
+    absWorkingDir: root,
+    bundle: true,
+    write: false,
+    outdir: join(root, "dist"),
+    jsx: "preserve",
+    plugins: [esbuildPlugin(), spy],
+    external: ["@ramonda/css"],
+    logLevel: "silent",
+  });
+  try {
+    await context.watch();
+    await expect.poll(() => ends.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(ends[0]).toBeGreaterThan(0);
+    writeFileSync(
+      join(root, "ramonda.css.ts"),
+      `import { kind } from "@ramonda/css/config";\nexport default { tokens: { ${MET} } };\n`,
+    );
+    writeGenerated(root, ts);
+    await Promise.race([
+      passed,
+      new Promise((_, fail) => setTimeout(() => fail(new Error(`no clean rebuild: ${ends}`)), 10_000)),
+    ]);
+  } finally {
+    await context.dispose();
+  }
+}, 30_000);
