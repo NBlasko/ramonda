@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type ts from "typescript";
 import { generate, namesIn, verifyNames } from "./codegen";
@@ -114,6 +115,68 @@ export interface CodegenResult {
  * change is a rebuild; the rebuild runs the plugin. Comparing first is what ends that loop, and it
  * is the only thing that does — a timestamp would still change on an identical write.
  */
+/**
+ * Writes beside the file and renames over it, so a reader sees the old text or the new — never half.
+ *
+ * An app's check runs codegen for every workspace package it imports, so two checks run side by side
+ * write the same package's files. In place, one truncates while the other reads: half a module is
+ * "not written by this package" and stops the run, or an empty one is checked as no module at all
+ * (step 2, review round 2). A rename is atomic on one filesystem, and the temporary name is the
+ * writer's own — random, because worker threads share a process id (review round 3).
+ */
+function whole(path: string, text: string): void {
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, text);
+    replace(temporary, path);
+  } catch (error) {
+    removeIfYouCan(temporary);
+    throw error;
+  }
+}
+
+/**
+ * Removes a temporary, and lets a held one stay: what held the rename may hold this too, and a
+ * leftover `.tmp` is no reason to fail a write that already happened, nor to hide the error that
+ * did fail one (review round 11).
+ */
+function removeIfYouCan(temporary: string): void {
+  try {
+    rmSync(temporary, { force: true });
+  } catch {
+    // Held; the next write leaves its own, and this one is harmless.
+  }
+}
+
+/** What Windows says about a rename over a file another process holds open. */
+const HELD = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+/**
+ * Renames over `path`, waiting for a file somebody holds.
+ *
+ * Windows refuses a rename over a file another process has open — an antivirus scan of the file just
+ * written, the indexer, a watcher — and writing in place, which this replaced, had worked (review
+ * round 7). So a refusal is retried for about a second, the way `graceful-fs` does, and a file held
+ * for longer is written in place: half a file is a risk only while two checks race, and a build that
+ * fails on every machine with a scanner is a certainty.
+ */
+function replace(temporary: string, path: string): void {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(temporary, path);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      // Only Windows refuses a rename over a held file; elsewhere these codes are the answer (round 16).
+      if (process.platform !== "win32" || code === undefined || !HELD.has(code)) throw error;
+      if (attempt === 10) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+  writeFileSync(path, readFileSync(temporary, "utf8"));
+  removeIfYouCan(temporary);
+}
+
 function put(path: string, text: string, write: boolean): Written {
   let already: string | undefined;
   try {
@@ -122,7 +185,11 @@ function put(path: string, text: string, write: boolean): Written {
     already = undefined;
   }
 
-  if (already === text) return { path, changed: false };
+  /**
+   * Line endings aside: a module checked out with CRLF — Windows, `core.autocrlf` — is the same
+   * module, and a check that writes nothing called it stale on every call (review round 14).
+   */
+  if (already === text || already?.replace(/\r\n/g, "\n") === text) return { path, changed: false };
 
   /**
    * A file at this name that is NOT ours is kept, and the run stops.
@@ -143,7 +210,7 @@ function put(path: string, text: string, write: boolean): Written {
     );
   }
 
-  if (write) writeFileSync(path, text);
+  if (write) whole(path, text);
   return { path, changed: true };
 }
 
