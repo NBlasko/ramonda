@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { type Named, namesIn } from "./codegen";
 import { type Config, ConfigError, declaredGroups } from "./config";
 import type { Kind } from "./declared";
@@ -176,30 +176,25 @@ export function proveNeeds(pkg: Config, pkgConfig: string, app: Config, appConfi
  * module there is still the compiler's `TS2307`, without this check's advice (review round 18, a
  * boundary rather than a fault).
  */
-/** One pattern per folder name, built once. */
-const patterns = new Map<string, RegExp>();
+/** Every module specifier a file names — `from`, `import`, `import(`, `require(` — and nothing else. */
+const SPECIFIER = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']([^"'\n]+)["']/g;
 
 /**
- * Whether a file reads a generated module — its project's tokens — so its package is proved. Asked by
- * the check and both builds alike. `outDir` is the config's: matched by its last folder, as a file
- * imports it, so a package that renamed `css-system` is not missed — the builds decide whether to
- * prove on this, and a miss shipped an unset `var()` (review round 3).
+ * Whether a file imports the generated module in `folder` — an absolute path — so its package is
+ * proved. Asked by the check and both builds alike.
+ *
+ * Each RELATIVE specifier is resolved from the file and compared with the folder, as the module
+ * resolver would: matching the folder's NAME in the text was patched three rounds running and still
+ * took `./theme` beside a `src/theme` outDir for it, and missed `outDir: "."` entirely (review rounds
+ * 3–7). A bare specifier is never the generated module: codegen writes it beside the config, read by
+ * a relative path.
  */
-export function readsGenerated(text: string, outDir = "css-system"): boolean {
-  const last =
-    outDir
-      .split(/[\\/]/)
-      .filter((part) => part !== "" && part !== ".")
-      .pop() ?? "css-system";
-  let pattern = patterns.get(last);
-  if (pattern === undefined) {
-    // A whole segment of a specifier: `./theme-utils` is not the `theme` folder (review round 4).
-    const escaped = last.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    // And only as an import — `from`, `import`, `import(`, `require(` — not any string equal to it (round 5).
-    pattern = new RegExp(
-      `(?:\\bfrom|\\bimport|\\brequire)\\s*\\(?\\s*["'](?:[^"'\\n]*/)?${escaped}(?:/[^"'\\n]*)?["']`,
-    );
-    patterns.set(last, pattern);
+export function readsGenerated(text: string, file: string, folder: string): boolean {
+  const from = dirname(file);
+  for (const [, specifier] of text.matchAll(SPECIFIER)) {
+    if (specifier === undefined || !specifier.startsWith(".")) continue;
+    const target = resolve(from, specifier);
+    if (target === folder || target.replace(/[\\/]index(?:\.[cm]?[jt]sx?)?$/, "") === folder) return true;
   }
-  return pattern.test(text);
+  return false;
 }

@@ -429,7 +429,7 @@ export function proveNeedsFor(
   const config = findConfig(dirname(file));
   if (config === undefined) return false;
   // A file with a block, or one that reads its tokens — as the check proves it (review round 1).
-  if (!hasBlock && !readsItsTokens(code, config)) return false;
+  if (!hasBlock && !readsItsTokens(code, file, config)) return false;
   const own = findConfig(resolve(app));
   const appConfig = own === undefined ? undefined : configOf(own);
   if (own === undefined || appConfig === undefined || appConfig.needs !== undefined) {
@@ -441,9 +441,9 @@ export function proveNeedsFor(
   return true;
 }
 
-/** Whether a file reads the generated module of the project `config` is — by that project's `outDir`. */
-export function readsItsTokens(code: string, config: string | undefined): boolean {
-  return readsGenerated(code, config === undefined ? undefined : outDirFor(config));
+/** Whether `file` reads the generated module of the project `config` is — that project's `outDir`, resolved. */
+export function readsItsTokens(code: string, file: string, config: string | undefined): boolean {
+  return readsGenerated(code, file, join(dirname(config ?? file), config === undefined ? OUT_DIR : outDirFor(config)));
 }
 
 const noApp = (app: string): string =>

@@ -10,7 +10,7 @@ import { ramondaCss as vitePlugin } from "../adapters/vite";
 import { ConfigError } from "../config/config";
 import { kind } from "../config/declared";
 import { writeGenerated } from "../config/generate";
-import { packageNameFor, proveNeeds, unmetNeeds } from "../config/proof";
+import { packageNameFor, proveNeeds, readsGenerated, unmetNeeds } from "../config/proof";
 
 /**
  * Rule 2 of DESIGN.md "A block in a package": the app proves every need of a package it takes styles
@@ -348,15 +348,26 @@ test("a saved config drops a file proved without a block", async () => {
   expect(dropped).toContain(uses);
 });
 
-/** The folder is a whole segment of a specifier: `./theme-utils` is not `outDir: "src/theme"` (round 4). */
-test("a generated folder is matched as a whole path segment", async () => {
-  const { readsGenerated } = await import("../config/proof");
-  expect(readsGenerated(`import x from "./theme-utils";`, "src/theme")).toBe(false);
-  expect(readsGenerated(`import "./styles.css";`, "styles")).toBe(false);
-  expect(readsGenerated(`import { $a } from "./theme";`, "src/theme")).toBe(true);
-  expect(readsGenerated(`import { $a } from "../theme/index";`, "src/theme")).toBe(true);
-  expect(readsGenerated(`import { $a } from '../css-system';`)).toBe(true);
-  expect(readsGenerated(`import { $a } from "my-css-system-kit";`)).toBe(false);
+/**
+ * The generated module is found by RESOLVING a relative import against the real folder: its name in
+ * the text took a hand-written `./theme` for it and missed `outDir: "."` (review rounds 3–7).
+ */
+test("a file reads the generated module only by an import that resolves to its folder", () => {
+  const theme = "/p/src/theme";
+  expect(readsGenerated(`import x from "./theme-utils";`, "/p/src/x.ts", theme)).toBe(false);
+  expect(readsGenerated(`import { $a } from "./theme";`, "/p/src/x.ts", theme)).toBe(true);
+  expect(readsGenerated(`import { $a } from "../theme/index";`, "/p/src/lib/x.ts", theme)).toBe(true);
+  expect(readsGenerated(`import { $a } from "../theme/index.js";`, "/p/src/lib/x.ts", theme)).toBe(true);
+  // A theme of its own beside the file is not the generated one (round 7).
+  expect(readsGenerated(`import { x } from "./theme";`, "/p/src/lib/x.ts", theme)).toBe(false);
+  expect(readsGenerated(`import { x } from "@acme/ui/theme";`, "/p/src/x.ts", theme)).toBe(false);
+  expect(readsGenerated(`localStorage.getItem("theme");`, "/p/src/x.ts", theme)).toBe(false);
+  expect(readsGenerated(`export { $a } from "./theme";`, "/p/src/x.ts", theme)).toBe(true);
+  expect(readsGenerated(`const m = await import("./theme");`, "/p/src/x.ts", theme)).toBe(true);
+  expect(readsGenerated(`const m = require("./theme");`, "/p/src/x.ts", theme)).toBe(true);
+  // `outDir: "."`: the module is the config's own folder (round 7).
+  for (const spec of [".", "./", "./index"])
+    expect(readsGenerated(`import { $a } from "${spec}";`, "/p/uses.ts", "/p")).toBe(true);
 });
 
 /** A group of mixed kinds is not given an outer kind its plain tokens do not have (round 4). */
@@ -390,14 +401,4 @@ test("an app's config with no tokens meets no need, said once", () => {
     );
   expect(run).toThrow("declares no tokens, and league needs 2: $color.surface, $space.gap");
   expect(run).toThrow("If it is not the app's config, run from the app's folder");
-});
-
-/** Only an import names the generated folder: a plain string equal to it is not one (round 5). */
-test("a plain string equal to the folder is not an import of it", async () => {
-  const { readsGenerated } = await import("../config/proof");
-  expect(readsGenerated(`localStorage.getItem("theme");`, "src/theme")).toBe(false);
-  expect(readsGenerated(`export { $a } from "./theme";`, "src/theme")).toBe(true);
-  expect(readsGenerated(`const m = await import("./theme");`, "src/theme")).toBe(true);
-  expect(readsGenerated(`import "./theme";`, "src/theme")).toBe(true);
-  expect(readsGenerated(`const m = require("../theme/index");`, "src/theme")).toBe(true);
 });

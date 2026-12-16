@@ -326,7 +326,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       // A package's built declarations import its generated module too: codegen for it (round 12).
       if (DECLARATION.test(fileName)) {
         const text = ts.sys.readFile(fileName);
-        generateFor(fileName, text !== undefined && readsItsTokens(text, findConfig(dirname(fileName))));
+        generateFor(fileName, text !== undefined && readsItsTokens(text, fileName, findConfig(dirname(fileName))));
       }
       return;
     }
@@ -338,7 +338,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
      * as much as one with a block, and asked after, it got no codegen and no stale word (round 7).
      */
     if (!mayHoldABlock(text)) {
-      generateFor(fileName, readsItsTokens(text, findConfig(dirname(fileName))));
+      generateFor(fileName, readsItsTokens(text, fileName, findConfig(dirname(fileName))));
       return;
     }
 
