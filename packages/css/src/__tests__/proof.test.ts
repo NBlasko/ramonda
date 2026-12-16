@@ -347,3 +347,47 @@ test("a saved config drops a file proved without a block", async () => {
   );
   expect(dropped).toContain(uses);
 });
+
+/** The folder is a whole segment of a specifier: `./theme-utils` is not `outDir: "src/theme"` (round 4). */
+test("a generated folder is matched as a whole path segment", async () => {
+  const { readsGenerated } = await import("../config/proof");
+  expect(readsGenerated(`import x from "./theme-utils";`, "src/theme")).toBe(false);
+  expect(readsGenerated(`import "./styles.css";`, "styles")).toBe(false);
+  expect(readsGenerated(`import { $a } from "./theme";`, "src/theme")).toBe(true);
+  expect(readsGenerated(`import { $a } from "../theme/index";`, "src/theme")).toBe(true);
+  expect(readsGenerated(`import { $a } from '../css-system';`)).toBe(true);
+  expect(readsGenerated(`import { $a } from "my-css-system-kit";`)).toBe(false);
+});
+
+/** A group of mixed kinds is not given an outer kind its plain tokens do not have (round 4). */
+test("the advice does not restate a mixed group's kind", () => {
+  const [said] = unmetNeeds(
+    pkg({ $space: kind("length", ["pad"]) }),
+    "/nowhere/p/ramonda.css.ts",
+    app({ $space: kind("length", { ratio: kind("percentage", { x: "10%" }), gap: "8px" } as never) }),
+    "/r/ramonda.css.ts",
+  );
+  expect(said).not.toContain('kind("percentage", {');
+  expect(said).toContain('pad: kind("length", "…")');
+});
+
+/** A config with no `tokens` is not an app: nothing is proved against it (round 4). */
+test("a config with no tokens is not an app to prove against", () => {
+  const root = monorepo(MET);
+  writeFileSync(join(root, "ramonda.css.ts"), `export default { properties: { "<color>": { hardcoded: false } } };\n`);
+  const plugin = vitePlugin();
+  plugin.config.call({}, { root }, { command: "build" });
+  const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(() =>
+      handler.call(
+        {},
+        "export const Card = () => <div className={@@( background: $color.surface; padding: $space.gap; )}>x</div>;\n",
+        join(root, "packages", "league", "Card.tsx"),
+      ),
+    ).not.toThrow();
+  } finally {
+    warn.mockRestore();
+  }
+});

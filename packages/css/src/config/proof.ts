@@ -40,14 +40,16 @@ function split(path: string): { group: string; rest: readonly string[] } {
  * advice to write one lost every token the app had there. A token of another kind goes in as its own
  * `kind( … )` inside the group, which a group allows (review round 3).
  */
-function lineToAdd(one: Named, groupKind: Kind | undefined): string {
+function lineToAdd(one: Named, groupKind: Kind | "mixed" | undefined): string {
   const { group, rest } = split(one.path);
-  const outer = groupKind ?? one.kind;
   const own = groupKind !== undefined && groupKind !== one.kind;
   const name = (part: string) => (/^[A-Za-z_$][\w$]*$/.test(part) ? part : JSON.stringify(part));
   const leaf = own ? `kind(${JSON.stringify(one.kind)}, "…")` : '"…"';
   const nested = rest.reduceRight<string>((inner, part) => `{ …, ${name(part)}: ${inner} }`, leaf);
-  return `${group}: kind(${JSON.stringify(outer)}, ${nested})`;
+  // A group of mixed kinds: its own `kind( … )` is not restated, since the first token's kind may be a
+  // nested one, and rewriting the group with it re-kinded every plain token (review round 4).
+  if (groupKind === "mixed") return `inside ${group}'s kind( … ): ${nested}`;
+  return `${group}: kind(${JSON.stringify(groupKind ?? one.kind)}, ${nested})`;
 }
 
 /**
@@ -95,11 +97,11 @@ export function unmetNeeds(pkg: Config, pkgConfig: string, app: Config, appConfi
   const groups = app.needs === undefined ? declaredGroups(app) : undefined;
   const declared = new Map((groups === undefined ? [] : namesIn(groups)).map((one) => [one.path, one]));
   const who = packageNameFor(pkgConfig);
-  /** The kind the app's group is declared with — its first token's — or nothing when it has none. */
-  const groupKindOf = (one: Named): Kind | undefined => {
+  /** The one kind every token of the app's group has, `"mixed"`, or nothing when it has no such group. */
+  const groupKindOf = (one: Named): Kind | "mixed" | undefined => {
     const group = split(one.path).group;
-    for (const [path, declaredOne] of declared) if (split(path).group === group) return declaredOne.kind;
-    return undefined;
+    const kinds = new Set([...declared].filter(([path]) => split(path).group === group).map(([, each]) => each.kind));
+    return kinds.size === 0 ? undefined : kinds.size === 1 ? [...kinds][0] : "mixed";
   };
   const where = relative(process.cwd(), appConfig) || appConfig;
   const unmet: string[] = [];
@@ -175,7 +177,9 @@ export function readsGenerated(text: string, outDir = "css-system"): boolean {
       .pop() ?? "css-system";
   let pattern = patterns.get(last);
   if (pattern === undefined) {
-    pattern = new RegExp(`["'][^"']*${last.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^"']*["']`);
+    // A whole segment of a specifier: `./theme-utils` is not the `theme` folder (review round 4).
+    const escaped = last.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    pattern = new RegExp(`["'](?:[^"'\\n]*/)?${escaped}(?:/[^"'\\n]*)?["']`);
     patterns.set(last, pattern);
   }
   return pattern.test(text);
