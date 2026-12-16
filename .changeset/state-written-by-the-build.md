@@ -1,6 +1,6 @@
 ---
 "@ramonda/build": minor
-"@ramonda/core": patch
+"@ramonda/core": minor
 "@ramonda/css": patch
 ---
 

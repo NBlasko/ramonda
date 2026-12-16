@@ -35,6 +35,7 @@ export type {
   ResetTheModelDoesNotHearIssue,
   ComputeTakesNoArgumentsIssue,
   StateFieldTheBuildCannotWriteIssue,
+  StateHiddenByASubclassIssue,
   MarkupHelperInRenderIssue,
   FreshArrayToListIssue,
   ContextIssue,

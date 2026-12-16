@@ -74,6 +74,7 @@ const EXPECTED_TYPES = [
   "ResetTheModelDoesNotHearIssue",
   "ComputeTakesNoArgumentsIssue",
   "StateFieldTheBuildCannotWriteIssue",
+  "StateHiddenByASubclassIssue",
   "MarkupHelperInRenderIssue",
   "FreshArrayToListIssue",
   "ContextIssue",

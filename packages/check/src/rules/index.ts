@@ -88,6 +88,7 @@ import { unkeyableMemoizedArgument } from "./unkeyable-memoized-argument";
 import { asyncRender } from "./async-render";
 import { computeTakesNoArguments } from "./compute-takes-no-arguments";
 import { stateFieldTheBuildCannotWrite } from "./state-field-the-build-cannot-write";
+import { stateHiddenByASubclass } from "./state-hidden-by-a-subclass";
 import { markupHelperInRender } from "./markup-helper-in-render";
 import { freshArrayToList } from "./fresh-array-to-list";
 import { cachedReadOfAPlainField } from "./cached-read-of-a-plain-field";
@@ -298,6 +299,7 @@ export {
   stateFieldTheBuildCannotWrite,
   type StateFieldTheBuildCannotWriteIssue,
 } from "./state-field-the-build-cannot-write";
+export { stateHiddenByASubclass, type StateHiddenByASubclassIssue } from "./state-hidden-by-a-subclass";
 export { markupHelperInRender, type MarkupHelperInRenderIssue } from "./markup-helper-in-render";
 export { freshArrayToList, type FreshArrayToListIssue } from "./fresh-array-to-list";
 export { rowReadsAPlainField, type RowReadsAPlainFieldIssue } from "./row-reads-a-plain-field";
@@ -328,6 +330,7 @@ export const CLASS_RULES = [
   propsWrittenByTheReceiver,
   computeTakesNoArguments,
   stateFieldTheBuildCannotWrite,
+  stateHiddenByASubclass,
   markupHelperInRender,
   asyncRender,
   stateWrittenWhileRendering,

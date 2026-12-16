@@ -20,3 +20,37 @@ export class Private extends Component {
     return <div />;
   }
 }
+
+/** A base with state, for the subclasses below. */
+export class Panel extends Component {
+  @state open = false;
+  @state count = 0;
+  render() {
+    return <div />;
+  }
+}
+
+/** Reported, twice: a plain field and a getter named as the base's state — not `toggle`, a name of its own. */
+export class HidesIt extends Panel {
+  open = true;
+  get count() {
+    return 1;
+  }
+  toggle() {}
+}
+
+/** Not reported: re-declared as state, and members with names of their own. */
+export class KeepsIt extends Panel {
+  @state override open = true;
+  label = "x";
+  static count = 2;
+  constructor(...args: ConstructorParameters<typeof Panel>) {
+    super(...args);
+    this.count = 5;
+  }
+}
+
+/** Reported: a method named as the base's state. */
+export class MethodHides extends Panel {
+  open() {}
+}
