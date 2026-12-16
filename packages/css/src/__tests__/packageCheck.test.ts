@@ -394,7 +394,9 @@ test("the app's check does not write a package's module; it says it is stale", (
   const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
   const stale = found.filter((one) => one.code === "generated-module-stale");
   expect(stale).toHaveLength(1);
-  expect(stale[0]?.message).toContain(`Run \`ramonda-css codegen\` in ${join(root, "packages", "league")}.`);
+  expect(stale[0]?.message).toContain(
+    `Run \`ramonda-css codegen\` in ${join(root, "packages", "league")} before the app's check.`,
+  );
   expect(existsSync(join(root, "packages", "league", "css-system", "index.ts"))).toBe(false);
 });
 
@@ -423,4 +425,30 @@ test("only an errno is the filesystem's", () => {
   for (const code of ["ERR_INVALID_ARG_TYPE", "ERR_MODULE_NOT_FOUND"])
     expect(isFileSystemError(coded(code))).toBe(false);
   expect(isFileSystemError(new Error("no code"))).toBe(false);
+});
+
+/**
+ * A package whose module is THERE is not called stale for differing from the app's codegen: a
+ * package on another `@ramonda/css` writes another text, and running codegen there writes it again —
+ * a loop. Only a MISSING module is said, which no version changes (review round 17).
+ */
+test("a package's module written by another version is not stale", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  const module = join(root, "packages", "league", "css-system", "index.ts");
+  writeFileSync(module, `${readFileSync(module, "utf8")}// written by another release\n`);
+  expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual([]);
+});
+
+/**
+ * A package the app reaches only for something unstyled — a helper, no block, no generated module
+ * imported — is not asked about: its module is none of this check's business (review round 17).
+ */
+test("a package reached only for an unstyled helper is not asked about", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  write("packages/league/src/format.ts", "export const format = (n: number): string => n.toFixed(2);\n");
+  write(
+    "app/src/main.tsx",
+    `import { format } from "../../packages/league/src/format";\nexport const app = format(1);\n`,
+  );
+  expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual([]);
 });

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import ts from "typescript";
 import { CssBlockError } from "../compiler/errors";
@@ -203,71 +204,95 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
    * refuses (a read-only mount, a file held open), is one finding and the app's own findings still
    * come. Found piecemeal over review rounds 4–6, each round a new route to the same crash.
    */
-  const generateFor = (fileName: string): boolean => {
+  /** Owners whose generated module was asked about — once each, and only when it matters. */
+  const probed = new Set<string>();
+  /**
+   * `styled`: the file holds a block or imports a generated module, so the module it reads matters.
+   * A package reached only for an unstyled helper is not asked about: its module is none of this
+   * check's business, and asking failed a fresh clone over a package the app uses no style from
+   * (review round 17).
+   */
+  const generateFor = (fileName: string, styled = true): boolean => {
     const owner = findConfig(dirname(fileName));
     if (owner === undefined) return true;
-    if (generated.has(owner)) return !broken.has(owner);
-    generated.add(owner);
-    // The tsconfig's own project: its codegen, when the caller writes, and its fault stops the check.
-    if (owner === settings && options.generate !== undefined) {
-      options.generate(dirname(owner));
+    if (!generated.has(owner)) {
+      generated.add(owner);
+      // The tsconfig's own project: its codegen, when the caller writes, and its fault stops the check.
+      if (owner === settings && options.generate !== undefined) {
+        options.generate(dirname(owner));
+        probed.add(owner);
+        return true;
+      }
+      try {
+        // Read first: a config that cannot be read fails here, not later inside a rule.
+        configFor(fileName);
+      } catch (error) {
+        if (!(error instanceof ConfigError) && !isFileSystemError(error)) throw error;
+        // The tsconfig's own config that cannot be READ stops the check, as it always did.
+        if (owner === settings) throw error;
+        broken.add(owner);
+        refuse(owner, error);
+        return false;
+      }
+    }
+    if (broken.has(owner)) return false;
+    // The tsconfig's own module is asked about whatever file came first; a package's only when it matters.
+    if ((!styled && owner !== settings) || probed.has(owner)) return true;
+    probed.add(owner);
+    /**
+     * **Only the tsconfig's own project is written.** Any other is somebody else's, and is only asked
+     * about: writing into it needed a line around "ours", and every line drawn missed a real layout
+     * (review rounds 15–16).
+     *
+     * And what is asked differs. The tsconfig's own module is built by this same `@ramonda/css`, so
+     * any difference from what codegen would write is staleness. A package may be on another release
+     * that writes another text, and running codegen there writes it again — a finding that never
+     * clears (round 17). So a package's module is said only when it is MISSING, which no version
+     * changes; a present one is the package's own check's to keep fresh.
+     */
+    try {
+      const would = writeGenerated(dirname(owner), ts, { write: false }).files;
+      const missing =
+        owner === settings
+          ? would.some((one) => one.changed)
+          : would.some((one) => one.changed && one.removed !== true && !existsSync(one.path));
+      if (!missing) return true;
+    } catch (error) {
+      if (!(error instanceof ConfigError) && !isFileSystemError(error)) throw error;
+      // A refusal only codegen makes is a word, and the project's files are still checked: thrown,
+      // it took the MCP's whole answer with it (review rounds 13–14).
+      refuse(owner, error);
       return true;
     }
     /**
      * Said on the `tsconfig`, not on the package's config: a caller that keeps only the files it asked
      * about — the MCP's `check_code` — keeps the tsconfig's word, and dropped this one (review round 3).
      */
-    let message: string;
-    /** Whether the config was READ — a refusal after it is codegen's alone (round 13). */
-    let read = false;
-    try {
-      // Read first: a config that cannot be read fails here, not later inside a rule.
-      configFor(fileName);
-      read = true;
-      /**
-       * **Only the tsconfig's own project is written.** Any other is somebody else's, and is only
-       * asked about: writing into it needed a line around "ours" — the repository, the workspace —
-       * and every line drawn missed a real layout (a Docker build without `.git`, a home directory
-       * under git, a submodule, a linked package; review rounds 15–16). In a monorepo the package's
-       * own check runs its codegen first, so a stale module there is a real fault, said here.
-       */
-      /**
-       * **One rule, no boundary:** a caller that writes nothing is told about a stale module for EVERY
-       * project it checks against, its own included. Each boundary tried — the files the tsconfig
-       * names (round 9), the tsconfig's directory (round 12) — left one place where this check and
-       * `ramonda-css`, which runs codegen first, gave different verdicts about the same file.
-       */
-      const stale = writeGenerated(dirname(owner), ts, { write: false }).files.some((one) => one.changed);
-      if (!stale) return true;
-      message =
-        `The generated module beside ${owner} is missing or older than the config, so this project's ` +
-        "blocks were checked against types it does not say. Run `ramonda-css codegen` in " +
-        `${dirname(owner)}.`;
-    } catch (error) {
-      if (!(error instanceof ConfigError) && !isFileSystemError(error)) throw error;
-      // The tsconfig's own config that cannot be READ stops the check, as it always did. A refusal
-      // only codegen makes — its probe, when nothing is written — is a word, and its files are still
-      // checked: thrown, it took the MCP's whole answer with it (review round 13).
-      if (owner === settings && !read) throw error;
-      // Broken only when its config cannot be READ: a refusal codegen alone makes is said, and the
-      // package's files are checked, as the app's are (review round 14).
-      if (!read) broken.add(owner);
-      /**
-       * Its own code: a config that cannot be read, or a folder codegen cannot write, is not fixed by
-       * running codegen again, and told it was stale an agent ran codegen in a loop (round 11).
-       */
-      const refused = `${owner}: ${error.message}`;
-      setup.set(refused, { file: configPath, line: 1, column: 1, code: "package-codegen-refused", message: refused });
-      return !broken.has(owner);
-    }
+    const message =
+      owner === settings
+        ? `The generated module beside ${owner} is missing or older than the config, so this project's ` +
+          `blocks were checked against types it does not say. Run \`ramonda-css codegen\` in ${dirname(owner)}.`
+        : `The generated module beside ${owner} is missing, so this package's blocks cannot be checked. ` +
+          `Run \`ramonda-css codegen\` in ${dirname(owner)} before the app's check.`;
     setup.set(message, { file: configPath, line: 1, column: 1, code: "generated-module-stale", message });
-    return !broken.has(owner);
+    return true;
+  };
+  /**
+   * Its own code: a config that cannot be read, or a module codegen refuses to write, is not fixed by
+   * running codegen again, and told it was stale an agent ran codegen in a loop (round 11).
+   */
+  const refuse = (owner: string, error: Error): void => {
+    const refused = `${owner}: ${error.message}`;
+    setup.set(refused, { file: configPath, line: 1, column: 1, code: "package-codegen-refused", message: refused });
   };
   const walk = (fileName: string): void => {
     walked.add(fileName);
     if (!fileMayHoldABlock(fileName)) {
       // A package's built declarations import its generated module too: codegen for it (round 12).
-      if (DECLARATION.test(fileName)) generateFor(fileName);
+      if (DECLARATION.test(fileName)) {
+        const text = ts.sys.readFile(fileName);
+        generateFor(fileName, text !== undefined && READS_GENERATED.test(text));
+      }
       return;
     }
     const text = inMemory.get(fileName) ?? ts.sys.readFile(fileName);
@@ -278,7 +303,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
      * as much as one with a block, and asked after, it got no codegen and no stale word (round 7).
      */
     if (!mayHoldABlock(text)) {
-      generateFor(fileName);
+      generateFor(fileName, READS_GENERATED.test(text));
       return;
     }
 
@@ -859,6 +884,9 @@ export function overlaying(
  * crash, not read as a package's fault (round 10).
  */
 const ERRNO = /^E[A-Z0-9]+$/;
+
+/** A file that imports a generated module — `../css-system`, `./css-system/index` — by its folder's name. */
+const READS_GENERATED = /["'][^"']*css-system[^"']*["']/;
 
 /** Declaration files, which hold no block and may still import a generated module. */
 const DECLARATION = /\.d\.[cm]?ts$/;
