@@ -64,3 +64,13 @@ export class MethodHides extends Panel {
 export class OnlyNarrows extends Panel {
   declare open: true;
 }
+
+/** Reported: a parameter property is a field of the subclass, written in the constructor's parameters. */
+export class ParamHides extends Panel {
+  constructor(
+    public open: boolean,
+    ...args: ConstructorParameters<typeof Panel>
+  ) {
+    super(...args);
+  }
+}

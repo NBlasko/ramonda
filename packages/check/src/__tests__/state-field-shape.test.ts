@@ -33,13 +33,14 @@ describe("a @state field the build cannot write", () => {
  * `@state` is what development reports as RMD050. Each is reported; a member in types only is not.
  */
 describe("a member that hides an inherited @state field", () => {
-  test("is reported for a plain field, a getter, a method and a second @state, not for types only or other names", () => {
+  test("is reported for a plain field, a parameter property, a getter, a method and a second @state, not for types only or other names", () => {
     const found = run().findings["state-hidden-by-a-subclass"];
     expect(found.map((issue) => `${issue.component}.${issue.member}<${issue.base}`)).toEqual([
       "HidesIt.open<Panel",
       "HidesIt.count<Panel",
       "StatesItAgain.open<Panel",
       "MethodHides.open<Panel",
+      "ParamHides.open<Panel",
     ]);
   });
 });

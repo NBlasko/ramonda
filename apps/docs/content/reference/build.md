@@ -119,7 +119,9 @@ which does the same thing, slower. `@state` on a `#private` field, a computed na
 error of [`ramonda-check`](/reference/check) — `state-field-the-build-cannot-write` — because none of them works
 as state; a TypeScript `private` field is the one to write.
 
-The compiler finds `@state` by the name it is imported under from `@ramonda/core`. `ramonda({ stateModules })`
+The compiler finds `@state` by the name it is imported under from `@ramonda/core`. A module that binds that
+name again — a parameter, a variable, a function called `state` — keeps the decorator on its fields, since only
+scope tells which `state` a decorator names. `ramonda({ stateModules })`
 names other modules whose `state` export is `@state`; an app has no reason to set it.
 
 ## Vite

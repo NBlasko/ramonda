@@ -57,6 +57,76 @@ function stateNames(program: Node, modules: readonly string[]): Set<string> {
   return names;
 }
 
+/**
+ * The names a pattern binds — `a`, `{ a, b: c }`, `[a, ...d]`, `a = 1`, a parameter property's — collected into
+ * `into`.
+ */
+function bindingsOf(pattern: Node | null | undefined, into: Set<string>): void {
+  if (!pattern) return;
+  switch (pattern.type) {
+    case "Identifier":
+      into.add(pattern.name as string);
+      return;
+    case "ObjectPattern":
+      for (const property of pattern.properties as Node[])
+        bindingsOf(property.type === "RestElement" ? property : (property.value as Node), into);
+      return;
+    case "ArrayPattern":
+      for (const element of pattern.elements as (Node | null)[]) bindingsOf(element, into);
+      return;
+    case "AssignmentPattern":
+      bindingsOf(pattern.left as Node, into);
+      return;
+    case "RestElement":
+      bindingsOf(pattern.argument as Node, into);
+      return;
+    case "TSParameterProperty":
+      bindingsOf(pattern.parameter as Node, into);
+      return;
+  }
+}
+
+/**
+ * Every name the module binds outside its imports, at any depth: a variable, a function and its parameters, a
+ * class, a `catch` parameter, an enum, a namespace. A `state` bound there may be what a decorator names in its
+ * scope, and only scope tells — so a name in this set is left to the decorator, which is right in every scope.
+ */
+function boundOutsideImports(node: unknown, into: Set<string>): Set<string> {
+  if (node === null || typeof node !== "object") return into;
+  if (Array.isArray(node)) {
+    for (const child of node) boundOutsideImports(child, into);
+    return into;
+  }
+  const typed = node as Node;
+  switch (typed.type) {
+    case "ImportDeclaration":
+      return into;
+    case "VariableDeclarator":
+      bindingsOf(typed.id as Node, into);
+      break;
+    case "FunctionDeclaration":
+    case "FunctionExpression":
+    case "ArrowFunctionExpression":
+      bindingsOf(typed.id as Node | null, into);
+      for (const param of (typed.params as Node[]) ?? []) bindingsOf(param, into);
+      break;
+    case "ClassDeclaration":
+    case "ClassExpression":
+    case "TSEnumDeclaration":
+    case "TSModuleDeclaration":
+      if ((typed.id as Node | null)?.type === "Identifier") bindingsOf(typed.id as Node, into);
+      break;
+    case "CatchClause":
+      bindingsOf(typed.param as Node | null, into);
+      break;
+  }
+  for (const key in typed) {
+    if (key === "type" || key === "start" || key === "end") continue;
+    boundOutsideImports(typed[key], into);
+  }
+  return into;
+}
+
 /** Every class in the module, at any depth. */
 function* classesIn(node: unknown): Generator<Node> {
   if (node === null || typeof node !== "object") return;
@@ -94,6 +164,8 @@ export function writeStateFields(
   modules: readonly string[] = STATE_MODULES,
 ): StateWritten | undefined {
   const names = stateNames(program, modules);
+  if (names.size === 0) return undefined;
+  for (const name of boundOutsideImports(program.body, new Set())) names.delete(name);
   if (names.size === 0) return undefined;
 
   const symbols: string[] = [];

@@ -5,7 +5,8 @@ import { classChain } from "./formTable";
 import type { Rule } from "./rule";
 
 /**
- * A member of a subclass named as a `@state` field it inherits — a plain field, a getter, a method, a second `@state`.
+ * A member of a subclass named as a `@state` field it inherits — a plain field, a parameter property, a getter, a method,
+ * a second `@state`.
  *
  * The member takes the name over. A plain field (`count = 5` over `@state count`) holds the value, and no write of it
  * renders again, through the decorator and written by the build alike. A getter or a method hides it as well — and
@@ -38,7 +39,7 @@ export const stateHiddenByASubclass = {
     /** An ERROR: the field stops rendering on write, or answers differently with the build and without it. */
     severity: "error",
     reportedWhen:
-      "a subclass declares a member — a field, a getter, a method, a second `@state` — named as a `@state` field it inherits",
+      "a subclass declares a member — a field, a parameter property, a getter, a method, a second `@state` — named as a `@state` field it inherits",
     heading: (found) => `${found.length} member(s) that hide a \`@state\` field they inherit:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
@@ -64,8 +65,18 @@ export const stateHiddenByASubclass = {
     if (inherited.size === 0) return [];
 
     const found: StateHiddenByASubclassIssue[] = [];
+    const report = (name: string, at: ts.Node) =>
+      found.push({ component: self.name, member: name, base: inherited.get(name) as string, ...positionOf(at) });
     for (const member of cls.members) {
-      if (ts.isConstructorDeclaration(member)) continue;
+      // A parameter property — `constructor(public open: boolean)` — is a field of the subclass, written in the
+      // constructor's parameters.
+      if (ts.isConstructorDeclaration(member)) {
+        for (const parameter of member.parameters) {
+          if (!ts.isParameterPropertyDeclaration(parameter, member) || !ts.isIdentifier(parameter.name)) continue;
+          if (inherited.has(parameter.name.text)) report(parameter.name.text, parameter.name);
+        }
+        continue;
+      }
       const modifiers = ts.canHaveModifiers(member) ? ts.getModifiers(member) : undefined;
       if (modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword)) continue;
       // Types only, nothing at run time: `declare open: true` narrows the field, `abstract` and an overload's
@@ -74,12 +85,7 @@ export const stateHiddenByASubclass = {
       if (ts.isFunctionLike(member) && !("body" in member && member.body)) continue;
       const name = memberName(member);
       if (name === undefined || !inherited.has(name)) continue;
-      found.push({
-        component: self.name,
-        member: name,
-        base: inherited.get(name) as string,
-        ...positionOf(member.name as ts.Node),
-      });
+      report(name, member.name as ts.Node);
     }
     return found;
   },

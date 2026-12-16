@@ -230,7 +230,7 @@ so a rule cannot be added without appearing here.
 | [`props-written-by-the-receiver`](/rules/props-written-by-the-receiver) | a component or hook assigns to its own `props` — the write throws in every build, and the value belonged to whoever rendered the element — also [`RMD004`](/reference/diagnostics/rmd004), [`RMD015`](/reference/diagnostics/rmd015) |
 | [`compute-takes-no-arguments`](/rules/compute-takes-no-arguments) | a `@compute` declares a parameter, and its cache is keyed by nothing so the argument is ignored |
 | [`state-field-the-build-cannot-write`](/rules/state-field-the-build-cannot-write) | `@state` decorates a `#private` field, a field with a computed name, or a `static` field |
-| [`state-hidden-by-a-subclass`](/rules/state-hidden-by-a-subclass) | a subclass declares a member — a field, a getter, a method, a second `@state` — named as a `@state` field it inherits |
+| [`state-hidden-by-a-subclass`](/rules/state-hidden-by-a-subclass) | a subclass declares a member — a field, a parameter property, a getter, a method, a second `@state` — named as a `@state` field it inherits |
 | [`markup-helper-in-render`](/rules/markup-helper-in-render) | a function that returns markup is built inside `render()` and only called there, where a method would be |
 | [`async-render`](/rules/async-render) | `render()` is `async`, so it returns a promise where the diff expects markup — also [`RMD060`](/reference/diagnostics/rmd060) |
 | [`state-written-while-rendering`](/rules/state-written-while-rendering) | a state write is reached from `render()` or a `@compute` — directly, through a helper it calls, or three files away — also [`RMD001`](/reference/diagnostics/rmd001), [`RMD018`](/reference/diagnostics/rmd018) |

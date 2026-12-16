@@ -66,6 +66,24 @@ describe("the compile leaves the decorator on", () => {
   test("a field with another decorator beside it", () => untouched(`class A {\n  @state @compute n = 1;\n}`));
   test("a class expression, which has no name to write its names by", () =>
     untouched(`const A = class {\n  @state n = 1;\n};`));
+  test.each([
+    ["a parameter", `function make(state: any) {\n  class A {\n    @state n = 1;\n  }\n  return A;\n}`],
+    [
+      "a destructured parameter",
+      `const make = ({ state }: any) => {\n  class A {\n    @state n = 1;\n  }\n  return A;\n};`,
+    ],
+    ["a variable", `{\n  const state = (_: unknown, __: unknown) => {};\n  class A {\n    @state n = 1;\n  }\n}`],
+    ["a catch parameter", `try {} catch (state) {\n  class A {\n    @state n = 1;\n  }\n}`],
+    ["a function", `function outer() {\n  function state() {}\n  class A {\n    @state n = 1;\n  }\n}`],
+  ])("a `state` the module binds again, in %s: only scope tells which one a decorator names", (_where, source) =>
+    untouched(source),
+  );
+  test("a name of its own beside it, `stated`, leaves the import's fields written", () => {
+    const code = written(
+      `const stated = 1;\nclass A extends Component {\n  @state n = stated;\n  render() { return null; }\n}`,
+    );
+    expect(code).toContain(`__ramondaState(this, "n", stated)`);
+  });
   test("a `state` from somewhere else", () => {
     const code = compileJsx(`import { state } from "./mine";\nclass A {\n  @state n = 1;\n}`, "/app/a.ts")?.code;
     expect(code ?? "").not.toContain("__ramondaState");
