@@ -186,7 +186,8 @@ if (!tsconfig.endsWith(".json")) {
   process.exit(1);
 }
 
-const report = said(() => checkProject(tsconfig));
+// Codegen for the tsconfig's own project; a workspace package's stale module is said, not rewritten.
+const report = said(() => checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }));
 
 if (json) {
   const built = jsonOf(report);
