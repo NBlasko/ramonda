@@ -186,7 +186,7 @@ if (!tsconfig.endsWith(".json")) {
   process.exit(1);
 }
 
-// Codegen for every project a checked file belongs to — a workspace package the app imports too.
+// Codegen for the tsconfig's own project; a workspace package's stale module is said, not rewritten.
 const report = said(() => checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }));
 
 if (json) {

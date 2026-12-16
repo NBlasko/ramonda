@@ -87,50 +87,85 @@ test("each write has its own temporary name", () => {
  * a watcher — where writing in place had worked. A held file is waited for, and one held for good is
  * written in place rather than failing the build (review round 7).
  */
-test("a rename refused because the file is held is retried, then written in place", () => {
-  project = mkdtempSync(join(tmpdir(), "ramonda-atomic-"));
-  const config = JSON.stringify(resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "config.js"));
-  writeFileSync(
-    join(project, "ramonda.css.ts"),
-    `import { kind } from ${config};\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
-  );
-  held.renames = 2;
-  const briefly = writeGenerated(project, ts).files.filter((one) => one.changed);
-  expect(briefly.length).toBeGreaterThan(0);
-  for (const one of briefly) expect(readFileSync(one.path, "utf8")).toContain("@ramonda/css");
-
-  writeFileSync(
-    join(project, "ramonda.css.ts"),
-    `import { kind } from ${config};\nexport default { tokens: { $color: kind("color", { surface: "#000" }) } };\n`,
-  );
-  held.renames = Number.POSITIVE_INFINITY;
+/** Runs `body` as if on `platform`, which is where a held file is a Windows answer. */
+function on(platform: NodeJS.Platform, body: () => void): void {
+  const real = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+  Object.defineProperty(process, "platform", { value: platform });
   try {
-    const forGood = writeGenerated(project, ts).files.filter((one) => one.changed && one.removed !== true);
-    for (const one of forGood) expect(readFileSync(one.path, "utf8")).toContain("@ramonda/css");
-    expect(readFileSync(join(project, "css-system", "index.ts"), "utf8")).toContain("#000");
+    body();
   } finally {
-    held.renames = 0;
+    Object.defineProperty(process, "platform", real);
   }
-});
+}
+
+test("a rename refused because the file is held is retried, then written in place", () =>
+  on("win32", () => {
+    project = mkdtempSync(join(tmpdir(), "ramonda-atomic-"));
+    const config = JSON.stringify(resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "config.js"));
+    writeFileSync(
+      join(project, "ramonda.css.ts"),
+      `import { kind } from ${config};\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+    );
+    held.renames = 2;
+    const briefly = writeGenerated(project, ts).files.filter((one) => one.changed);
+    expect(briefly.length).toBeGreaterThan(0);
+    for (const one of briefly) expect(readFileSync(one.path, "utf8")).toContain("@ramonda/css");
+
+    writeFileSync(
+      join(project, "ramonda.css.ts"),
+      `import { kind } from ${config};\nexport default { tokens: { $color: kind("color", { surface: "#000" }) } };\n`,
+    );
+    held.renames = Number.POSITIVE_INFINITY;
+    try {
+      const forGood = writeGenerated(project, ts).files.filter((one) => one.changed && one.removed !== true);
+      for (const one of forGood) expect(readFileSync(one.path, "utf8")).toContain("@ramonda/css");
+      expect(readFileSync(join(project, "css-system", "index.ts"), "utf8")).toContain("#000");
+    } finally {
+      held.renames = 0;
+    }
+  }));
 
 /**
  * The temporary a scanner holds cannot be removed either. Once the file itself is written, that is
  * no reason to fail the build: the leftover is removed when it can be (review round 11).
  */
-test("a held temporary that cannot be removed does not fail a write that succeeded", () => {
-  project = mkdtempSync(join(tmpdir(), "ramonda-atomic-"));
-  const config = JSON.stringify(resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "config.js"));
-  writeFileSync(
-    join(project, "ramonda.css.ts"),
-    `import { kind } from ${config};\nexport default { tokens: { $color: kind("color", { surface: "#123456" }) } };\n`,
-  );
-  held.renames = Number.POSITIVE_INFINITY;
-  held.removes = Number.POSITIVE_INFINITY;
-  try {
-    writeGenerated(project, ts);
-    expect(readFileSync(join(project, "css-system", "index.ts"), "utf8")).toContain("#123456");
-  } finally {
-    held.renames = 0;
-    held.removes = 0;
-  }
-});
+test("a held temporary that cannot be removed does not fail a write that succeeded", () =>
+  on("win32", () => {
+    project = mkdtempSync(join(tmpdir(), "ramonda-atomic-"));
+    const config = JSON.stringify(resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "config.js"));
+    writeFileSync(
+      join(project, "ramonda.css.ts"),
+      `import { kind } from ${config};\nexport default { tokens: { $color: kind("color", { surface: "#123456" }) } };\n`,
+    );
+    held.renames = Number.POSITIVE_INFINITY;
+    held.removes = Number.POSITIVE_INFINITY;
+    try {
+      writeGenerated(project, ts);
+      expect(readFileSync(join(project, "css-system", "index.ts"), "utf8")).toContain("#123456");
+    } finally {
+      held.renames = 0;
+      held.removes = 0;
+    }
+  }));
+
+/**
+ * Elsewhere an `EPERM` or `EACCES` from a rename is the answer, not a held file: waited on, each such
+ * write blocked for a second and then skipped the atomic rename (review round 16).
+ */
+test("off Windows, a refused rename is thrown at once and nothing is written in place", () =>
+  on("linux", () => {
+    project = mkdtempSync(join(tmpdir(), "ramonda-atomic-"));
+    const config = JSON.stringify(resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "config.js"));
+    writeFileSync(
+      join(project, "ramonda.css.ts"),
+      `import { kind } from ${config};\nexport default { tokens: { $color: kind("color", { surface: "#abcdef" }) } };\n`,
+    );
+    held.renames = Number.POSITIVE_INFINITY;
+    const started = Date.now();
+    try {
+      expect(() => writeGenerated(project, ts)).toThrow(/EPERM/);
+      expect(Date.now() - started).toBeLessThan(500);
+    } finally {
+      held.renames = 0;
+    }
+  }));

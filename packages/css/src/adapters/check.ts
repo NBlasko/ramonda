@@ -1,5 +1,4 @@
-import { existsSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import ts from "typescript";
 import { CssBlockError } from "../compiler/errors";
 import { REPLACED_CODES, SPEAKS_OVER_TYPES } from "../compiler/rules";
@@ -68,14 +67,12 @@ export interface CheckOptions {
    */
   readonly only?: readonly string[];
   /**
-   * Codegen for the project a file belongs to, run once per config before its first file is read.
-   *
-   * The CLI runs it for the app before the check; a block in a workspace package the app imports is
-   * checked against THAT package's generated module, which a missing or stale one would weaken with
-   * nothing said — measured, a need of the wrong kind was reported as "declare your tokens" (step 2,
-   * review round 1). A caller that writes nothing (`check_code`) leaves it out.
+   * Codegen for the tsconfig's OWN project, run before its first file is read. Only that project is
+   * written: a workspace package the app reaches is somebody else's, and a stale or missing module
+   * there is said (`generated-module-stale`) rather than rewritten — see `generateFor`. A caller that
+   * writes nothing (`check_code`) leaves it out, and its own module is asked about the same way.
    */
-  readonly generate?: (directory: string) => { readonly files: readonly { readonly changed: boolean }[] } | void;
+  readonly generate?: (directory: string) => unknown;
 }
 
 export interface Finding {
@@ -179,26 +176,6 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
   const settings = findConfig(dirname(configPath));
   const generated = new Set<string>();
   /**
-   * The repository the tsconfig is in — the folder holding `.git` above it — or the tsconfig's own
-   * folder when there is none. Codegen WRITES only inside it: a package linked in from elsewhere
-   * (`npm link`, a `link:` dependency) is somebody else's tree, and a command that reads as a check
-   * left uncommitted files in it (review round 15). Outside, a stale module is said instead.
-   */
-  const repository = repositoryOf(dirname(configPath));
-  const ours = (owner: string): boolean => {
-    const where = relative(repository, dirname(owner));
-    return !where.startsWith("..") && !isAbsolute(where);
-  };
-  /** Whether codegen wrote anything this pass — a reason to build the program again (round 11). */
-  let rewrote = false;
-  /** Codegen for a directory; a caller that does not say what it wrote is taken to have written. */
-  const generateIn = (directory: string): void => {
-    const result = options.generate?.(directory);
-    if (options.generate !== undefined && (result === undefined || result.files.some((one) => one.changed))) {
-      rewrote = true;
-    }
-  };
-  /**
    * Codegen for the project a file belongs to, or — for a caller that writes nothing — a word when a
    * reached package's generated module is not what its config says.
    *
@@ -233,7 +210,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     generated.add(owner);
     // The tsconfig's own project: its codegen, when the caller writes, and its fault stops the check.
     if (owner === settings && options.generate !== undefined) {
-      generateIn(dirname(owner));
+      options.generate(dirname(owner));
       return true;
     }
     /**
@@ -247,10 +224,13 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       // Read first: a config that cannot be read fails here, not later inside a rule.
       configFor(fileName);
       read = true;
-      if (options.generate !== undefined && ours(owner)) {
-        generateIn(dirname(owner));
-        return true;
-      }
+      /**
+       * **Only the tsconfig's own project is written.** Any other is somebody else's, and is only
+       * asked about: writing into it needed a line around "ours" — the repository, the workspace —
+       * and every line drawn missed a real layout (a Docker build without `.git`, a home directory
+       * under git, a submodule, a linked package; review rounds 15–16). In a monorepo the package's
+       * own check runs its codegen first, so a stale module there is a real fault, said here.
+       */
       /**
        * **One rule, no boundary:** a caller that writes nothing is told about a stale module for EVERY
        * project it checks against, its own included. Each boundary tried — the files the tsconfig
@@ -261,8 +241,8 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       if (!stale) return true;
       message =
         `The generated module beside ${owner} is missing or older than the config, so this project's ` +
-        "blocks were checked against types it does not say. Run `ramonda-css codegen` there, or check " +
-        "with `ramonda-css`, which runs it.";
+        "blocks were checked against types it does not say. Run `ramonda-css codegen` in " +
+        `${dirname(owner)}.`;
     } catch (error) {
       if (!(error instanceof ConfigError) && !isFileSystemError(error)) throw error;
       // The tsconfig's own config that cannot be READ stops the check, as it always did. A refusal
@@ -411,18 +391,13 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
    * ships compiled output (step 5), and a workspace package is reached by its own path unless
    * `preserveSymlinks` is on.
    *
-   * Repeated until a pass overlays nothing and runs no codegen — a rewritten module the last program
-   * loaded must be read again even when the file that caused it was refused (review round 3). The
-   * host keeps every unchanged source file, so a rebuild parses only what changed.
-   *
-   * Built WITHOUT `oldProgram`: it keeps an unchanged file's module lookups, and a lookup that failed
-   * because codegen had not yet written the module stayed failed — `TS2307` on a file importing
-   * `../css-system` after codegen had created it (review rounds 5 and 7). The parsing is the cost, and
-   * the host's cache already saves it.
+   * Repeated until a pass overlays nothing, because an overlaid file can import one the raw text did
+   * not. Nothing is written during it — codegen runs for the tsconfig's own project only, before the
+   * first program — and the host keeps every unchanged source file, so a rebuild parses only what was
+   * overlaid since.
    */
   for (;;) {
     const before = overlays.size;
-    rewrote = false;
     for (const file of program.getSourceFiles()) {
       if (walked.has(file.fileName)) continue;
       if (file.fileName.includes("/node_modules/")) {
@@ -439,8 +414,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       }
       walk(file.fileName);
     }
-    // A pass that only ASKED — codegen that changed nothing, a probe that reads — builds nothing (round 11).
-    if (overlays.size === before && !rewrote) break;
+    if (overlays.size === before) break;
     program = ts.createProgram(roots, compilerOptions, host);
   }
 
@@ -890,18 +864,8 @@ const ERRNO = /^E[A-Z0-9]+$/;
 const DECLARATION = /\.d\.[cm]?ts$/;
 
 /** An error the filesystem raised — `EACCES`, `EROFS`, `EPERM` — rather than a bug of ours. */
-function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
+export function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && ERRNO.test(String((error as NodeJS.ErrnoException).code));
-}
-
-/** The nearest folder at or above `from` that holds `.git`, or `from` itself when none does. */
-function repositoryOf(from: string): string {
-  for (let directory = from; ; ) {
-    if (existsSync(join(directory, ".git"))) return directory;
-    const above = dirname(directory);
-    if (above === directory) return from;
-    directory = above;
-  }
 }
 
 /**

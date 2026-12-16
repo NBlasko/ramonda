@@ -1,19 +1,10 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { checkProject, overlaying } from "../adapters/check";
+import { checkProject, isFileSystemError, overlaying } from "../adapters/check";
 import { writeGenerated } from "../config/generate";
 
 /**
@@ -134,20 +125,6 @@ test("a block in a file under node_modules is one finding, not the app's rules a
 });
 
 /**
- * The package's generated module is made by the check's own codegen, not assumed: without it a need
- * of the wrong kind read as "declare your tokens" (review round 1).
- */
-test("the check runs codegen for the package it reaches", () => {
-  const tsconfig = monorepo("padding: $color.surface;", { generate: false });
-  const [only, ...rest] = checkProject(tsconfig, {
-    generate: (directory) => writeGenerated(directory, ts),
-  }).findings.map((one) => `${one.code}: ${one.message}`);
-  expect(rest).toEqual([]);
-  expect(only).toMatch(/^2322: Type 'Token<"color", SetByTheApp<CssColor>>'/);
-  expect(readFileSync(join(root, "packages", "league", "css-system", "index.ts"), "utf8")).toContain("$color");
-});
-
-/**
  * A second program — after a reached file is overlaid — parses only what changed: the host hands back
  * the SAME source file for a name whose text did not change, which is what lets `oldProgram` reuse it.
  * Made fresh each call, every lib file was parsed again (review round 1).
@@ -164,28 +141,6 @@ test("the host hands back one source file per unchanged file", () => {
   const first = host.getSourceFile(name, ts.ScriptTarget.ES2022);
   expect(first).toBeDefined();
   expect(host.getSourceFile(name, ts.ScriptTarget.ES2022)).toBe(first);
-});
-
-/**
- * A module the first program loaded, rewritten by codegen before the second, is read again: the host
- * keyed it on "the disk" and handed the old one back (review round 2).
- */
-test("a module codegen rewrites during the check is read again", () => {
-  const tsconfig = monorepo("padding: $space.gap;");
-  // Stale: generated from a config that did not need `$space` yet.
-  const config = join(root, "packages", "league", "ramonda.css.ts");
-  const needs = readFileSync(config, "utf8");
-  writeFileSync(config, needs.replace(', $space: kind("length", ["gap"])', ""));
-  writeGenerated(join(root, "packages", "league"), ts);
-  writeFileSync(config, needs);
-  // A file without a block that loads the module in the FIRST program, before the block is reached.
-  write("packages/league/src/types.ts", `import "../css-system";\nexport {};\n`);
-  write(
-    "app/src/main.tsx",
-    `import "../../packages/league/src/types";\nimport { Card } from "../../packages/league/src/Card";\nexport const app = <Card />;\n`,
-  );
-  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
-  expect(found.map((one) => `${one.code}: ${one.message}`)).toEqual([]);
 });
 
 /**
@@ -207,31 +162,6 @@ test("a reached package codegen refuses is a finding, not a throw", () => {
   const stale = checkProject(tsconfig).findings.filter((one) => one.code === "package-codegen-refused");
   expect(stale).toHaveLength(1);
   expect(stale[0]?.message).toContain("was not written by this package");
-});
-
-/**
- * A module codegen rewrites is read again even when the file that made it run is refused and adds no
- * overlay: the loop stopped on "no new overlay" and checked the rest against the old one (round 3).
- */
-test("a rewritten module is read again when the block that caused it is refused", () => {
-  const tsconfig = monorepo("padding: ;");
-  const config = join(root, "packages", "league", "ramonda.css.ts");
-  const needs = readFileSync(config, "utf8");
-  writeFileSync(config, needs.replace(', $space: kind("length", ["gap"])', ""));
-  writeGenerated(join(root, "packages", "league"), ts);
-  writeFileSync(config, needs);
-  write(
-    "packages/league/src/gap.ts",
-    `import { $space } from "../css-system";\nexport const gap: string = $space.gap;\n`,
-  );
-  write(
-    "app/src/main.tsx",
-    `import { gap } from "../../packages/league/src/gap";\nimport { Card } from "../../packages/league/src/Card";\nexport const app = <Card />;\nexport { gap };\n`,
-  );
-  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
-  expect(found.map((one) => `${one.code} ${one.file.slice(root.length + 1)}`)).toEqual([
-    "0 packages/league/src/Card.tsx",
-  ]);
 });
 
 /** A dependency's block that even the tolerant reader refuses is still the one finding, not a crash (round 4). */
@@ -257,25 +187,6 @@ test("a reached package codegen refuses is a finding when the check writes, too"
   const refused = found.filter((one) => one.code === "package-codegen-refused");
   expect(refused).toHaveLength(1);
   expect(refused[0]?.message).toContain("was not written by this package");
-});
-
-/**
- * A module the check's own codegen CREATES resolves in the next program, for a file without a block
- * too. Here an overlaid file changing hid it; the next test is the shape where `oldProgram` kept the
- * unchanged file's failed lookup and said TS2307 (rounds 5 and 7).
- */
-test("a module codegen creates during the check resolves for a file without a block", () => {
-  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
-  write(
-    "packages/league/src/gap.ts",
-    `import { $space } from "../css-system";\nexport const gap: string = $space.gap;\n`,
-  );
-  write(
-    "app/src/main.tsx",
-    `import { gap } from "../../packages/league/src/gap";\nimport { Card } from "../../packages/league/src/Card";\nexport const app = <Card />;\nexport { gap };\n`,
-  );
-  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
-  expect(found.map((one) => `${one.code}: ${one.message}`)).toEqual([]);
 });
 
 /** Said on the tsconfig, so a caller that keeps only the files it asked about keeps it (round 5). */
@@ -325,22 +236,6 @@ test("a broken package's file a typed rule would report is skipped, not a crash"
   }
 });
 
-/** A package codegen cannot WRITE to — a read-only mount — is a finding, not a stack trace (round 6). */
-test.skipIf(process.getuid?.() === 0)("a reached package codegen cannot write to is a finding", () => {
-  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
-  const folder = join(root, "packages", "league", "css-system");
-  mkdirSync(folder, { recursive: true });
-  chmodSync(folder, 0o555);
-  try {
-    const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
-    const refused = found.filter((one) => one.code === "package-codegen-refused");
-    expect(refused).toHaveLength(1);
-    expect(refused[0]?.message).toMatch(/EACCES|permission denied/);
-  } finally {
-    chmodSync(folder, 0o755);
-  }
-});
-
 /**
  * A file the tsconfig NAMES under another project's config is that project's, like a reached one:
  * its codegen refusal is a finding. Only the config beside the tsconfig stops the check (round 6).
@@ -354,25 +249,6 @@ test("a named file under another config: its codegen refusal is a finding", () =
   const refused = found.filter((one) => one.code === "package-codegen-refused");
   expect(refused).toHaveLength(1);
   expect(refused[0]?.message).toContain("was not written by this package");
-});
-
-/**
- * A package the app reaches only through a file WITHOUT a block still gets its codegen — and, with a
- * caller that writes nothing, the stale word. Asked only on a file with a block, it got neither (round 7).
- */
-test("a package reached only through a file without a block gets its codegen too", () => {
-  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
-  write(
-    "packages/league/src/gap.ts",
-    `import { $space } from "../css-system";\nexport const gap: string = $space.gap;\n`,
-  );
-  write("app/src/main.tsx", `import { gap } from "../../packages/league/src/gap";\nexport const app = gap;\n`);
-
-  const stale = checkProject(tsconfig).findings.map((one) => one.code);
-  expect(stale).toContain("generated-module-stale");
-
-  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
-  expect(found.map((one) => `${one.code}: ${one.message}`)).toEqual([]);
 });
 
 /** A broken package's files WITHOUT a block are not judged either: no compiler word about them (round 8). */
@@ -417,24 +293,6 @@ test("a broken package reached only through a declaration file is not a crash", 
   expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual(["package-codegen-refused"]);
 });
 
-/**
- * Only an error the FILESYSTEM raised is a package's fault. Anything else carrying a `code` — Node's
- * `ERR_INVALID_ARG_TYPE` is ours — is a bug and must not be dressed up as one of theirs (round 10).
- */
-test("an error of ours with a code is not dressed up as the package's", () => {
-  const tsconfig = monorepo("padding: $space.gap;");
-  const ours = Object.assign(new TypeError('The "path" argument must be of type string'), {
-    code: "ERR_INVALID_ARG_TYPE",
-  });
-  expect(() =>
-    checkProject(tsconfig, {
-      generate: (directory) => {
-        if (directory.endsWith("league")) throw ours;
-      },
-    }),
-  ).toThrow(ours);
-});
-
 /** The report's two counts measure one set: a reached package's overlaid file is a checked file (round 11). */
 test("the files counted include a reached package's, so styled never exceeds them", () => {
   const report = checkProject(monorepo("padding: $space.gap;"));
@@ -476,31 +334,6 @@ test("a stale package under a root tsconfig is said too", () => {
   write("tsconfig.json", JSON.stringify({ ...json, include: ["app/src", "packages/league/src"] }));
   const found = checkProject(join(root, "tsconfig.json")).findings.map((one) => one.code);
   expect(found).toContain("generated-module-stale");
-});
-
-/** A package reached only through its built declarations gets its codegen too (review round 12). */
-test("a package reached only through a declaration file gets its codegen", () => {
-  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
-  write(
-    "packages/league/dist/index.d.ts",
-    `export type { } from "../css-system";\nexport declare const gap: string;\n`,
-  );
-  write("app/src/main.tsx", `import { gap } from "../../packages/league/dist/index";\nexport const app = gap;\n`);
-  expect(checkProject(tsconfig).findings.map((one) => one.code)).toContain("generated-module-stale");
-  checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) });
-  expect(readFileSync(join(root, "packages", "league", "css-system", "index.ts"), "utf8")).toContain("$space");
-});
-
-/** Every errno the filesystem raises is the filesystem's — a quota, a name too long (review round 12). */
-test("a quota exceeded while writing a package is a finding, not a crash", () => {
-  const tsconfig = monorepo("padding: $space.gap;");
-  const quota = Object.assign(new Error("EDQUOT: disk quota exceeded, write"), { code: "EDQUOT" });
-  const found = checkProject(tsconfig, {
-    generate: (directory) => {
-      if (directory.endsWith("league")) throw quota;
-    },
-  }).findings.map((one) => one.code);
-  expect(found).toContain("package-codegen-refused");
 });
 
 /**
@@ -549,4 +382,45 @@ test("codegen does not write into a package outside the app's repository", () =>
   const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
   expect(found.map((one) => one.code)).toContain("generated-module-stale");
   expect(existsSync(join(root, "packages", "league", "css-system", "index.ts"))).toBe(false);
+});
+
+/**
+ * The app's check writes only its OWN project. A package it reaches is somebody else's: a stale or
+ * missing module there is said, with where to run codegen, and nothing is written into the package.
+ * Writing needed a line around "ours", and every line drawn missed a real layout (review rounds 15–16).
+ */
+test("the app's check does not write a package's module; it says it is stale", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  const found = checkProject(tsconfig, { generate: (directory) => writeGenerated(directory, ts) }).findings;
+  const stale = found.filter((one) => one.code === "generated-module-stale");
+  expect(stale).toHaveLength(1);
+  expect(stale[0]?.message).toContain(`Run \`ramonda-css codegen\` in ${join(root, "packages", "league")}.`);
+  expect(existsSync(join(root, "packages", "league", "css-system", "index.ts"))).toBe(false);
+});
+
+/** Reached through a file without a block, or only through its declarations — said the same way. */
+test("a stale package reached without a block, or through its declarations, is said", () => {
+  for (const [file, text, from] of [
+    ["src/gap.ts", `import { $space } from "../css-system";\nexport const gap: string = $space.gap;\n`, "src/gap"],
+    ["dist/index.d.ts", `export type { } from "../css-system";\nexport declare const gap: string;\n`, "dist/index"],
+  ]) {
+    const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+    write(`packages/league/${file}`, text);
+    write("app/src/main.tsx", `import { gap } from "../../packages/league/${from}";\nexport const app = gap;\n`);
+    for (const generate of [undefined, (directory: string) => writeGenerated(directory, ts)]) {
+      expect(checkProject(tsconfig, { generate }).findings.map((one) => one.code)).toContain("generated-module-stale");
+    }
+  }
+});
+
+/**
+ * Only an errno is the filesystem's — `EACCES`, `EDQUOT`, `ENAMETOOLONG` (round 12). Node's own
+ * argument errors carry a code too, and a bug of ours must crash, not read as a package's fault (round 10).
+ */
+test("only an errno is the filesystem's", () => {
+  const coded = (code: string) => Object.assign(new Error(code), { code });
+  for (const code of ["EACCES", "EDQUOT", "ENAMETOOLONG", "EROFS"]) expect(isFileSystemError(coded(code))).toBe(true);
+  for (const code of ["ERR_INVALID_ARG_TYPE", "ERR_MODULE_NOT_FOUND"])
+    expect(isFileSystemError(coded(code))).toBe(false);
+  expect(isFileSystemError(new Error("no code"))).toBe(false);
 });

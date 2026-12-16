@@ -167,7 +167,8 @@ function replace(temporary: string, path: string): void {
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === undefined || !HELD.has(code)) throw error;
+      // Only Windows refuses a rename over a held file; elsewhere these codes are the answer (round 16).
+      if (process.platform !== "win32" || code === undefined || !HELD.has(code)) throw error;
       if (attempt === 10) break;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
     }
