@@ -50,7 +50,13 @@ export class KeepsIt extends Panel {
   }
 }
 
-/** Reported: a method named as the base's state. */
+/** Reported once: a method named as the base's state — its overload's signature is types only. */
 export class MethodHides extends Panel {
+  open(): void;
   open() {}
+}
+
+/** Not reported: `declare` narrows the type and writes nothing at run time. */
+export class OnlyNarrows extends Panel {
+  declare open: true;
 }

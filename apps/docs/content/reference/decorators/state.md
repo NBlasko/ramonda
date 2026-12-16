@@ -94,6 +94,20 @@ another render from inside a render, and is reported as
 [`state-written-while-rendering`](/rules/state-written-while-rendering) finding it in the source,
 including through a helper the render calls three files away.
 
+## Read by its name
+
+A `@state` field is read and written by its name: `this.total`, `this.total = 3`. The
+[build](/reference/build#the-state-fields-it-writes) keeps its value in a slot of the instance, behind
+a getter and a setter on the class, so `Object.keys(this)`, a spread `{...this}` and `JSON.stringify(this)`
+list the instance's own properties, and the field is not among them. To copy the state, name the
+fields:
+
+```ts
+const saved = { items: this.items, total: this.total };
+```
+
+That reads the same in a class the build writes and in one that keeps the decorator.
+
 ## What it costs
 
 One signal per field, and a comparison on assignment: writing the value it already holds re-renders

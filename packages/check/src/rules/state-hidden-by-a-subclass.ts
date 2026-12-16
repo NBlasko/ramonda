@@ -13,7 +13,8 @@ import type { Rule } from "./rule";
  * are on the base class, where the subclass's member hides them. Either way the field is no longer what `@state`
  * promises, and nothing says so.
  *
- * Re-declaring it as `@state` is not reported: the subclass's field is state, on both paths.
+ * Re-declaring it as `@state` is not reported: the subclass's field is state, on both paths. Nor is a member that
+ * exists in types only — `declare open: true`, an `abstract` member, an overload's signature.
  */
 export interface StateHiddenByASubclassIssue {
   /** The subclass. */
@@ -26,6 +27,8 @@ export interface StateHiddenByASubclassIssue {
   line: number;
   column: number;
 }
+
+const NOTHING_AT_RUN_TIME = new Set([ts.SyntaxKind.DeclareKeyword, ts.SyntaxKind.AbstractKeyword]);
 
 export const stateHiddenByASubclass = {
   id: "state-hidden-by-a-subclass",
@@ -63,6 +66,10 @@ export const stateHiddenByASubclass = {
       if (ts.isConstructorDeclaration(member)) continue;
       const modifiers = ts.canHaveModifiers(member) ? ts.getModifiers(member) : undefined;
       if (modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword)) continue;
+      // Types only, nothing at run time: `declare open: true` narrows the field, `abstract` and an overload's
+      // signature have no body. The state is still what answers.
+      if (modifiers?.some((modifier) => NOTHING_AT_RUN_TIME.has(modifier.kind))) continue;
+      if (ts.isFunctionLike(member) && !("body" in member && member.body)) continue;
       const name = memberName(member);
       if (name === undefined || !inherited.has(name)) continue;
       if (ts.isPropertyDeclaration(member) && hasDecorator(member, "state", resolve)) continue;

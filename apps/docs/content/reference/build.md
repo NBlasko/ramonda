@@ -109,7 +109,9 @@ You write `@state count = 0`. The compiler writes the field as its signal, made 
 and held in a slot of the instance, and a getter and a setter on the class that read and write it. The
 signal and every development check are `@state`'s own; what changes is that nothing is defined on the
 instance as it is constructed, which was most of what a field cost: a component with five `@state` fields
-takes about 0.5 µs to construct instead of about 7, and reading a field is several times faster.
+takes about 0.5 µs to construct instead of about 7, and reading a field is several times faster. The field
+is read by its name; `Object.keys`, a spread and `JSON.stringify` list the instance's own properties, and the
+getter is on the class — see [`@state`](/reference/decorators/state#read-by-its-name).
 
 It writes a field that `@state` alone decorates, in a class declaration, in a `.tsx`, `.jsx`, `.ts` or `.js`
 module. A field in a class expression, beside another decorator, or written as `accessor` keeps the decorator,
