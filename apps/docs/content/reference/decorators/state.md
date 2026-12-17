@@ -104,16 +104,19 @@ leaves as it is, or with [`ramonda({ compile: false })`](/reference/build#the-js
 field is an own property, and they list it. Every question about the instance's own properties
 answers differently between the two — `Object.hasOwn(this, "total")` is `false` with the build and `true` with
 the decorator — and `delete this.total` does nothing with the build and empties the field with the
-decorator. So in a component or hook [`ramonda-check`](/reference/check) reports each as
+decorator, and `Object.defineProperty(this, "total", { enumerable: false })` hides the field with the
+build and keeps it with the decorator. So in a component or hook [`ramonda-check`](/reference/check) reports each as
 [`instance-copied`](/rules/instance-copied): `JSON.stringify(this)`, also as `JSON.stringify({ cart: this })`, `for…in` over `this`,
 `delete this.total`, `this.hasOwnProperty` and `this.propertyIsEnumerable`, and over `this`
 `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`,
 `getOwnPropertySymbols`, `getOwnPropertyDescriptor`, `hasOwn`, and `Reflect.ownKeys`,
-`getOwnPropertyDescriptor`, `deleteProperty`. `"total" in this` and `Reflect.get(this, "total")` read
+`getOwnPropertyDescriptor`, `deleteProperty`, and `Object.defineProperty`, `defineProperties` and
+`Reflect.defineProperty`. The same holds for a hook the component holds, `this.form`, and for a
+`const` that holds either, `const self = this`. `"total" in this` and `Reflect.get(this, "total")` read
 the same both ways.
 
-An instance is not copied either. `{...this}`, `<Row {...this} />`, `Object.assign(copy, this)` and
-`structuredClone(this)` carry
+An instance is not copied either. `{...this}`, `<Row {...this} />`, `const { props, ...rest } = this`,
+`Object.assign(copy, this)` and `structuredClone(this)` carry
 the framework's own fields along with the app's, and with the build the field's signal, so a write
 to the copy renders the original. `ramonda-check` reports each as `instance-copied` too. To copy or
 send the state, name the fields:

@@ -30,6 +30,27 @@ describe("an instance that copies itself", () => {
     expect(inTs.map((issue) => `${issue.component}:${issue.line}:${issue.kind}`)).toEqual(["Asserted:6:stringify"]);
   });
 
+  test("names the instance as written", () => {
+    const inHolds = found.filter((issue) => issue.component.startsWith("Holds"));
+    expect(inHolds.map((issue) => issue.of)).toEqual([
+      "this",
+      "this",
+      "this.store",
+      'this["store"]',
+      "self",
+      "held",
+      "store",
+      "renamed",
+      "this",
+      "self",
+      "this.store",
+      "held",
+      "this.store",
+      "this.store",
+      "store",
+    ]);
+  });
+
   test("names the class it is in", () => {
     expect(found.map((issue) => issue.component)).toEqual([
       "Copies",
@@ -37,6 +58,9 @@ describe("an instance that copies itself", () => {
       "Copies",
       "Store",
       ...Array(27).fill("Lists"),
+      ...Array(13).fill("Holds"),
+      "HoldsMore",
+      "HoldsMore",
       "Asserted",
     ]);
   });

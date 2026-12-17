@@ -78,6 +78,88 @@ export class Lists extends Component {
   }
 }
 
+/** A `const` outside every class holds no instance of one. */
+const top = this as unknown as object;
+
+/** Something else with a `use` of its own. */
+const shared = { use: (_: unknown) => ({}) };
+
+/** Reported: a hook in a field, and a `const` that holds an instance, are the instance too. */
+export class Holds extends Component {
+  store = this.use(Store) as Store;
+  bag = { a: 1 };
+  sent() {
+    const self = this;
+    const held = this.store;
+    const { store } = this;
+    const { store: renamed } = this;
+    const { props, ...rest } = this; // REPORT rest
+    let other: object = {};
+    ({ ...other } = this); // REPORT rest
+    return [
+      { ...this.store }, // REPORT spread
+      JSON.stringify(this["store"]), // REPORT stringify
+      Object.keys(self), // REPORT own
+      structuredClone(held), // REPORT clone
+      Object.entries(store), // REPORT own
+      JSON.stringify({ at: renamed }), // REPORT stringify
+      Object.defineProperty(this, "bag", { enumerable: false }), // REPORT define
+      Object.defineProperties(self, {}), // REPORT define
+      Reflect.defineProperty(this.store, "total", { enumerable: false }), // REPORT define
+      delete (held as { total?: number }).total, // REPORT delete
+      props,
+      rest,
+      other,
+    ];
+  }
+  render() {
+    return <Row {...this.store} />; // REPORT spread
+  }
+}
+
+/** Reported: a hook field the class inherits is the same hook. */
+export class HoldsMore extends Holds {
+  more() {
+    const { store } = this;
+    return [
+      Object.keys(this.store), // REPORT own
+      JSON.stringify(store), // REPORT stringify
+    ];
+  }
+}
+
+/** Not reported: a `let`, a field no `this.use` made, a value read off the hook, props. */
+export class HoldsNot extends Component {
+  store = this.use(Store) as Store;
+  bag = { a: 1 };
+  made = { total: 0 };
+  elsewhere = shared.use(Store);
+  sent() {
+    const { store: notThis } = { store: this.bag };
+    let self: object = this;
+    const { props } = this;
+    const { bag } = this;
+    const total = this.store.total;
+    return [
+      Object.keys(self),
+      Object.keys(props),
+      Object.keys(bag),
+      { ...this.bag },
+      { ...this.props },
+      Object.keys(this.made),
+      JSON.stringify(total),
+      Object.keys(this.store.total),
+      Object.defineProperty(this.bag, "a", { enumerable: false }),
+      Object.keys(this.elsewhere),
+      Object.keys(notThis),
+      Object.keys(top),
+    ];
+  }
+  render() {
+    return <div />;
+  }
+}
+
 /** Not reported: fields named one by one, writes INTO the instance, `this` a function or a static binds. */
 export class Names extends Component {
   @state items: string[] = [];
