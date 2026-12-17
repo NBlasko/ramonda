@@ -99,12 +99,14 @@ including through a helper the render calls three files away.
 A `@state` field is read and written by its name: `this.total`, `this.total = 3`. The
 [build](/reference/build#the-state-fields-it-writes) keeps its value in a slot of the instance, behind
 a getter and a setter on the class, so `Object.keys(this)` and `JSON.stringify(this)` list the
-instance's own properties, and the field is not among them.
+instance's own properties, and the field is not among them. With the decorator — in a class the build
+leaves as it is, or with [`ramonda({ compile: false })`](/reference/build#the-jsx-it-compiles) — the
+field is an own property, and they list it.
 
 An instance is not copied. `{...this}`, `Object.assign(copy, this)` and `structuredClone(this)` carry
 the framework's own fields along with the app's, and with the build the field's signal, so a write
 to the copy renders the original. [`ramonda-check`](/reference/check) reports each as
-[`instance-copied`](/rules/instance-copied). To copy the state, name the fields:
+[`instance-copied`](/rules/instance-copied). To copy or send the state, name the fields:
 
 ```ts
 const saved = { items: this.items, total: this.total };
