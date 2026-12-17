@@ -75,6 +75,7 @@ const EXPECTED_TYPES = [
   "ComputeTakesNoArgumentsIssue",
   "StateFieldTheBuildCannotWriteIssue",
   "StateHiddenByASubclassIssue",
+  "InstanceCopiedIssue",
   "MarkupHelperInRenderIssue",
   "FreshArrayToListIssue",
   "ContextIssue",

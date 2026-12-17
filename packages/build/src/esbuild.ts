@@ -166,5 +166,7 @@ export function ramonda(settings: RamondaOptions = {}): EsbuildPluginLike {
     },
   };
   // Offered only when this plugin compiles: `compile: false` is a build that wants esbuild's own JSX.
-  return settings.compile === false ? plugin : Object.assign(plugin, { [COMPILE_HANDOFF]: compiledForEsbuild });
+  // With this plugin's own settings: a file another plugin loads is compiled as one this plugin loads.
+  const handoff = (code: string, path: string) => compiledForEsbuild(code, path, settings.stateModules);
+  return settings.compile === false ? plugin : Object.assign(plugin, { [COMPILE_HANDOFF]: handoff });
 }

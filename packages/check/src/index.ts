@@ -36,6 +36,7 @@ export type {
   ComputeTakesNoArgumentsIssue,
   StateFieldTheBuildCannotWriteIssue,
   StateHiddenByASubclassIssue,
+  InstanceCopiedIssue,
   MarkupHelperInRenderIssue,
   FreshArrayToListIssue,
   ContextIssue,
