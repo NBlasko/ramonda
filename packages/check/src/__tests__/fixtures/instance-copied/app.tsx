@@ -23,6 +23,32 @@ export class Store extends Hook {
   }
 }
 
+/** Reported: a read of its own properties as a whole, which leaves out a `@state` field the build writes. */
+export class Lists extends Component {
+  @state items: string[] = [];
+  sent() {
+    return JSON.stringify(this); // REPORT stringify
+  }
+  names() {
+    return [
+      Object.keys(this), // REPORT list
+      Object.values(this), // REPORT list
+      Object.entries(this), // REPORT list
+      Object.getOwnPropertyNames(this), // REPORT list
+      Object.getOwnPropertyDescriptors(this), // REPORT list
+      Reflect.ownKeys(this), // REPORT list
+    ];
+  }
+  walk() {
+    const names: string[] = [];
+    for (const name in this) names.push(name); // REPORT for-in
+    return names;
+  }
+  render() {
+    return <div />;
+  }
+}
+
 /** Not reported: fields named one by one, writes INTO the instance, `this` a function or a static binds. */
 export class Names extends Component {
   @state items: string[] = [];
@@ -32,6 +58,22 @@ export class Names extends Component {
   load(saved: { items: string[] }) {
     Object.assign(this, saved);
   }
+  fields() {
+    const names: string[] = [];
+    for (const name in this.items) names.push(name);
+    return [
+      JSON.stringify(this.items),
+      JSON.stringify({ cart: this }),
+      Object.keys(this.items),
+      Object.freeze(this),
+      names,
+    ];
+  }
+  lister = {
+    names() {
+      return [Object.keys(this), JSON.stringify(this)];
+    },
+  };
   helper() {
     return function (this: object) {
       return { ...this };

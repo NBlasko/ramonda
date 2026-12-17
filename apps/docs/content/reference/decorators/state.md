@@ -101,12 +101,16 @@ A `@state` field is read and written by its name: `this.total`, `this.total = 3`
 a getter and a setter on the class, so `Object.keys(this)` and `JSON.stringify(this)` list the
 instance's own properties, and the field is not among them. With the decorator — in a class the build
 leaves as it is, or with [`ramonda({ compile: false })`](/reference/build#the-jsx-it-compiles) — the
-field is an own property, and they list it.
+field is an own property, and they list it. So an instance is not read whole:
+[`ramonda-check`](/reference/check) reports `JSON.stringify(this)`, `Object.keys(this)`,
+`Object.values`, `Object.entries`, `Object.getOwnPropertyNames`, `Object.getOwnPropertyDescriptors`,
+`Reflect.ownKeys` and `for…in` over `this` in a component or hook as
+[`instance-copied`](/rules/instance-copied).
 
-An instance is not copied. `{...this}`, `Object.assign(copy, this)` and `structuredClone(this)` carry
+An instance is not copied either. `{...this}`, `Object.assign(copy, this)` and `structuredClone(this)` carry
 the framework's own fields along with the app's, and with the build the field's signal, so a write
-to the copy renders the original. [`ramonda-check`](/reference/check) reports each as
-[`instance-copied`](/rules/instance-copied). To copy or send the state, name the fields:
+to the copy renders the original. `ramonda-check` reports each as `instance-copied` too. To copy or
+send the state, name the fields:
 
 ```ts
 const saved = { items: this.items, total: this.total };
