@@ -59,8 +59,9 @@ export const instanceCopied = {
     };
 
     const look = (node: ts.Node): void => {
-      // A `function` and a nested class bind a `this` of their own; an arrow keeps the instance's.
-      if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassLike(node)) return;
+      // Every function but an arrow binds a `this` of its own — a `function`, and an object literal's
+      // method, getter or setter — and so does a nested class. An arrow keeps the instance's.
+      if ((ts.isFunctionLike(node) && !ts.isArrowFunction(node)) || ts.isClassLike(node)) return;
       if (ts.isSpreadAssignment(node) && isThis(node.expression)) report("spread", node);
       if (ts.isCallExpression(node)) {
         const callee = node.expression;

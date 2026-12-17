@@ -37,6 +37,24 @@ export class Names extends Component {
       return { ...this };
     };
   }
+  api = {
+    dump() {
+      return Object.assign({}, this);
+    },
+    get copy() {
+      return { ...this };
+    },
+    set into(target: object) {
+      Object.assign(target, this);
+    },
+  };
+  makeApi() {
+    return {
+      snapshot() {
+        return structuredClone(this);
+      },
+    };
+  }
   static copy() {
     return { ...this };
   }
