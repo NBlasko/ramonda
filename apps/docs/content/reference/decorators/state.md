@@ -105,14 +105,15 @@ field is an own property, and they list it. Every question about the instance's 
 answers differently between the two — `Object.hasOwn(this, "total")` is `false` with the build and `true` with
 the decorator — and `delete this.total` does nothing with the build and empties the field with the
 decorator. So in a component or hook [`ramonda-check`](/reference/check) reports each as
-[`instance-copied`](/rules/instance-copied): `JSON.stringify(this)`, `for…in` over `this`,
+[`instance-copied`](/rules/instance-copied): `JSON.stringify(this)`, also as `JSON.stringify({ cart: this })`, `for…in` over `this`,
 `delete this.total`, `this.hasOwnProperty` and `this.propertyIsEnumerable`, and over `this`
 `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`,
 `getOwnPropertySymbols`, `getOwnPropertyDescriptor`, `hasOwn`, and `Reflect.ownKeys`,
 `getOwnPropertyDescriptor`, `deleteProperty`. `"total" in this` and `Reflect.get(this, "total")` read
 the same both ways.
 
-An instance is not copied either. `{...this}`, `Object.assign(copy, this)` and `structuredClone(this)` carry
+An instance is not copied either. `{...this}`, `<Row {...this} />`, `Object.assign(copy, this)` and
+`structuredClone(this)` carry
 the framework's own fields along with the app's, and with the build the field's signal, so a write
 to the copy renders the original. `ramonda-check` reports each as `instance-copied` too. To copy or
 send the state, name the fields:

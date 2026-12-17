@@ -23,8 +23,10 @@ import type { Rule } from "./rule";
  * `Reflect.get`, `Reflect.set`, `Object.freeze(this)`.
  *
  * Read where it can be proven: `this` itself, inside the class, outside any `function` or nested class that binds its
- * own, and as the argument itself: `JSON.stringify({ cart: this })` is not reported. A copy of an instance held in a
- * variable or a ref is not reported either — that needs the value's type, which this package does not read.
+ * own. What `JSON.stringify` and `structuredClone` are given is read through the array and object literals written
+ * there, since they walk into them: `JSON.stringify({ cart: this })` is reported, and so is `<Row {...this} />`. A
+ * copy of an instance held in a variable or a ref is not reported — that needs the value's type, which this package
+ * does not read.
  */
 export interface InstanceCopiedIssue {
   /** The component or hook. */
@@ -94,7 +96,7 @@ export const instanceCopied = {
      */
     severity: "error",
     reportedWhen:
-      "a component or hook copies itself — `{...this}`, `Object.assign(…, this)`, `structuredClone(this)` — or reads or deletes its own properties: `JSON.stringify(this)`, `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`, `getOwnPropertySymbols`, `getOwnPropertyDescriptor`, `hasOwn` and `Reflect.ownKeys`, `getOwnPropertyDescriptor`, `deleteProperty` over `this`, `this.hasOwnProperty`, `this.propertyIsEnumerable`, `for…in this`, `delete this.field`",
+      "a component or hook copies itself — `{...this}`, `<Row {...this} />`, `Object.assign(…, this)`, `structuredClone(this)` — or reads or deletes its own properties: `JSON.stringify(this)`, `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`, `getOwnPropertySymbols`, `getOwnPropertyDescriptor`, `hasOwn` and `Reflect.ownKeys`, `getOwnPropertyDescriptor`, `deleteProperty` over `this`, `this.hasOwnProperty`, `this.propertyIsEnumerable`, `for…in this`, `delete this.field`; for `JSON.stringify` and `structuredClone`, also `this` inside an array or object literal given to them",
     heading: (found) => `${found.length} component(s) or hook(s) that copy themselves or read their own properties:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
@@ -123,11 +125,30 @@ export const instanceCopied = {
       return node?.kind === ts.SyntaxKind.ThisKeyword;
     };
 
+    // `this`, or `this` written inside the array and object literals of a value — what a walk into the value reaches.
+    const holdsThis = (node: ts.Node | undefined): boolean => {
+      if (node === undefined) return false;
+      if (isThis(node)) return true;
+      while (
+        ts.isParenthesizedExpression(node) ||
+        ts.isAsExpression(node) ||
+        ts.isTypeAssertionExpression(node) ||
+        ts.isNonNullExpression(node) ||
+        ts.isSatisfiesExpression(node)
+      )
+        node = node.expression;
+      if (ts.isArrayLiteralExpression(node)) return node.elements.some(holdsThis);
+      if (ts.isObjectLiteralExpression(node))
+        return node.properties.some((property) => ts.isPropertyAssignment(property) && holdsThis(property.initializer));
+      return false;
+    };
+
     const look = (node: ts.Node): void => {
       // Every function but an arrow binds a `this` of its own — a `function`, and an object literal's
       // method, getter or setter — and so does a nested class. An arrow keeps the instance's.
       if ((ts.isFunctionLike(node) && !ts.isArrowFunction(node)) || ts.isClassLike(node)) return;
-      if (ts.isSpreadAssignment(node) && isThis(node.expression)) report("spread", node);
+      if ((ts.isSpreadAssignment(node) || ts.isJsxSpreadAttribute(node)) && isThis(node.expression))
+        report("spread", node);
       if (ts.isCallExpression(node)) {
         const callee = node.expression;
         if (
@@ -137,11 +158,16 @@ export const instanceCopied = {
           node.arguments.slice(1).some((argument) => isThis(argument))
         )
           report("assign", node);
-        if (isThePlatforms(callee, "structuredClone", resolve) && isThis(node.arguments[0])) report("clone", node);
+        if (isThePlatforms(callee, "structuredClone", resolve) && holdsThis(node.arguments[0])) report("clone", node);
+        if (
+          ts.isPropertyAccessExpression(callee) &&
+          callee.name.text === "stringify" &&
+          isThePlatforms(callee.expression, "JSON", resolve) &&
+          holdsThis(node.arguments[0])
+        )
+          report("stringify", node);
         if (ts.isPropertyAccessExpression(callee) && isThis(node.arguments[0]) && ts.isIdentifier(callee.expression)) {
           const on = callee.expression.text;
-          if (on === "JSON" && callee.name.text === "stringify" && isThePlatforms(callee.expression, on, resolve))
-            report("stringify", node);
           if (OWN.get(on)?.has(callee.name.text) && isThePlatforms(callee.expression, on, resolve)) report("own", node);
           if (
             on === "Reflect" &&

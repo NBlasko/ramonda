@@ -36,7 +36,7 @@ describe("an instance that copies itself", () => {
       "Copies",
       "Copies",
       "Store",
-      ...Array(23).fill("Lists"),
+      ...Array(27).fill("Lists"),
       "Asserted",
     ]);
   });

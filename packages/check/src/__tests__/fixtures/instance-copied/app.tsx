@@ -66,8 +66,15 @@ export class Lists extends Component {
     for (const name in this) names.push(name); // REPORT for-in
     return names;
   }
+  inside() {
+    return [
+      JSON.stringify({ cart: this }), // REPORT stringify
+      JSON.stringify([1, { at: [this] }] as const), // REPORT stringify
+      structuredClone({ at: this as object }), // REPORT clone
+    ];
+  }
   render() {
-    return <div />;
+    return <Row {...this} />; // REPORT spread
   }
 }
 
@@ -87,7 +94,9 @@ export class Names extends Component {
     delete saved.items;
     return [
       JSON.stringify(this.items),
-      JSON.stringify({ cart: this }),
+      JSON.stringify({ items: this.items }),
+      JSON.stringify([this.items], null, 2),
+      structuredClone({ items: this.items }),
       Object.keys(this.items),
       Object.freeze(this),
       names,
@@ -131,6 +140,13 @@ export class Names extends Component {
   static copy() {
     return { ...this };
   }
+  render() {
+    return <Row items={this.items} />;
+  }
+}
+
+/** A child to spread into. */
+export class Row extends Component<{ items?: string[] }> {
   render() {
     return <div />;
   }
