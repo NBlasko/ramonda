@@ -23,7 +23,7 @@ export class Store extends Hook {
   }
 }
 
-/** Reported: a read of its own properties as a whole, which leaves out a `@state` field the build writes. */
+/** Reported: a read of its own properties, which with the build does not see a `@state` field. */
 export class Lists extends Component {
   @state items: string[] = [];
   sent() {
@@ -31,13 +31,35 @@ export class Lists extends Component {
   }
   names() {
     return [
-      Object.keys(this), // REPORT list
-      Object.values(this), // REPORT list
-      Object.entries(this), // REPORT list
-      Object.getOwnPropertyNames(this), // REPORT list
-      Object.getOwnPropertyDescriptors(this), // REPORT list
-      Reflect.ownKeys(this), // REPORT list
+      Object.keys(this), // REPORT own
+      Object.values(this), // REPORT own
+      Object.entries(this), // REPORT own
+      Object.getOwnPropertyNames(this), // REPORT own
+      Object.getOwnPropertyDescriptors(this), // REPORT own
+      Reflect.ownKeys(this), // REPORT own
+      Object.getOwnPropertySymbols(this), // REPORT own
+      Object.getOwnPropertyDescriptor(this, "items"), // REPORT own
+      Reflect.getOwnPropertyDescriptor(this, "items"), // REPORT own
+      Object.hasOwn(this, "items"), // REPORT own
+      this.hasOwnProperty("items"), // REPORT own
+      this.propertyIsEnumerable("items"), // REPORT own
+      Object.prototype.hasOwnProperty.call(this, "items"), // REPORT own
+      {}.propertyIsEnumerable.apply(this, ["items"]), // REPORT own
     ];
+  }
+  /** A type around `this` is still the instance. */
+  typed() {
+    return [
+      Object.keys(this as Record<string, unknown>), // REPORT own
+      JSON.stringify(this as object), // REPORT stringify
+      { ...this! }, // REPORT spread
+      structuredClone(this satisfies object), // REPORT clone
+    ];
+  }
+  clear() {
+    delete (this as { items?: string[] }).items; // REPORT delete
+    delete (this as Record<string, unknown>)["items"]; // REPORT delete
+    Reflect.deleteProperty(this, "items"); // REPORT delete
   }
   walk() {
     const names: string[] = [];
@@ -61,12 +83,21 @@ export class Names extends Component {
   fields() {
     const names: string[] = [];
     for (const name in this.items) names.push(name);
+    const saved: Record<string, unknown> = { items: this.items };
+    delete saved.items;
     return [
       JSON.stringify(this.items),
       JSON.stringify({ cart: this }),
       Object.keys(this.items),
       Object.freeze(this),
       names,
+      "items" in this,
+      Reflect.get(this, "items"),
+      Reflect.has(this, "items"),
+      Object.hasOwn(saved, "items"),
+      saved.hasOwnProperty("items"),
+      Object.prototype.hasOwnProperty.call(saved, "items"),
+      this.items.hasOwnProperty(0),
     ];
   }
   lister = {

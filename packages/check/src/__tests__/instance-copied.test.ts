@@ -21,7 +21,13 @@ describe("an instance that copies itself", () => {
       const kind = /\/\/ REPORT ([\w-]+)/.exec(line)?.[1];
       return kind ? [`${i + 1}:${kind}`] : [];
     });
-    expect(found.map((issue) => `${issue.line}:${issue.kind}`)).toEqual(marked);
+    const inApp = found.filter((issue) => issue.file.endsWith("app.tsx"));
+    expect(inApp.map((issue) => `${issue.line}:${issue.kind}`)).toEqual(marked);
+  });
+
+  test("sees the instance through a `<T>this` assertion, in a .ts file", () => {
+    const inTs = found.filter((issue) => issue.file.endsWith("assertion.ts"));
+    expect(inTs.map((issue) => `${issue.component}:${issue.line}:${issue.kind}`)).toEqual(["Asserted:6:stringify"]);
   });
 
   test("names the class it is in", () => {
@@ -30,7 +36,8 @@ describe("an instance that copies itself", () => {
       "Copies",
       "Copies",
       "Store",
-      ...Array(8).fill("Lists"),
+      ...Array(23).fill("Lists"),
+      "Asserted",
     ]);
   });
 });

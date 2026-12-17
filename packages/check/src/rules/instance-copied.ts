@@ -5,8 +5,8 @@ import type { Rule } from "./rule";
 
 /**
  * A component or hook copying itself — `{...this}`, `Object.assign(copy, this)`, `structuredClone(this)` — or
- * reading its own properties as a whole: `JSON.stringify(this)`, `Object.keys(this)` and the rest of that family,
- * `for (… in this)`.
+ * reading or deleting its own properties: `JSON.stringify(this)`, `Object.keys(this)` and the rest of that family,
+ * `Object.hasOwn(this, …)`, `for (… in this)`, `delete this.items`.
  *
  * An instance holds the framework's own fields beside the app's, so a copy carries them: measured with no build,
  * `Object.assign(b, a)` between two mounted components left `a` showing what was written to `b`. And a `@state` field
@@ -16,7 +16,11 @@ import type { Rule } from "./rule";
  *
  * The same holds for a read of the instance's own properties. With the decorator a `@state` field is one of them, so
  * measured with no build `JSON.stringify(this)` gave `{"props":{},"items":[1],"plain":2}`; with the build `items` is
- * not among them, and the same call leaves it out without a word. Named, the fields read the same either way.
+ * not among them, and the same call leaves it out without a word. Named, the fields read the same either way. Measured
+ * both ways, every own-property question differs — `Object.hasOwn(this, "items")` is `true` with the decorator and
+ * `false` with the build, `getOwnPropertySymbols` lists the build's slot — and `delete this.items` empties the field
+ * with the decorator and does nothing with the build. What reads the same both ways is not reported: `"items" in this`,
+ * `Reflect.get`, `Reflect.set`, `Object.freeze(this)`.
  *
  * Read where it can be proven: `this` itself, inside the class, outside any `function` or nested class that binds its
  * own, and as the argument itself: `JSON.stringify({ cart: this })` is not reported. A copy of an instance held in a
@@ -26,7 +30,7 @@ export interface InstanceCopiedIssue {
   /** The component or hook. */
   component: string;
   /** How it is copied, or read as a whole. */
-  kind: "spread" | "assign" | "clone" | "stringify" | "list" | "for-in";
+  kind: "spread" | "assign" | "clone" | "stringify" | "own" | "for-in" | "delete";
   file: string;
   line: number;
   column: number;
@@ -37,17 +41,48 @@ const HOW = {
   assign: "copies itself with `Object.assign`",
   clone: "clones itself with `structuredClone`",
   stringify: "writes itself out with `JSON.stringify`",
-  list: "lists its own properties",
+  own: "reads its own properties",
   "for-in": "walks its own properties with `for…in`",
+  delete: "deletes its own property",
 } as const;
 
-const COPIES = new Set<InstanceCopiedIssue["kind"]>(["spread", "assign", "clone"]);
+const WHY = {
+  copy: "the copy carries the framework's fields, and shares its state.",
+  read: "with the build, its `@state` fields are not among its own properties.",
+  delete: "with the build a `@state` field is not its own property, and the delete does nothing.",
+} as const;
+const WHY_OF: Record<InstanceCopiedIssue["kind"], keyof typeof WHY> = {
+  spread: "copy",
+  assign: "copy",
+  clone: "copy",
+  stringify: "read",
+  own: "read",
+  "for-in": "read",
+  delete: "delete",
+};
 
-/** The calls that read an object's own properties, by the object they are called on. */
-const LISTS = new Map<string, ReadonlySet<string>>([
-  ["Object", new Set(["keys", "values", "entries", "getOwnPropertyNames", "getOwnPropertyDescriptors"])],
-  ["Reflect", new Set(["ownKeys"])],
+/**
+ * The calls that read an object's own properties, by the object they are called on — each measured to answer
+ * differently for a `@state` field the build writes than for one the decorator defines.
+ */
+const OWN = new Map<string, ReadonlySet<string>>([
+  [
+    "Object",
+    new Set([
+      "keys",
+      "values",
+      "entries",
+      "getOwnPropertyNames",
+      "getOwnPropertyDescriptors",
+      "getOwnPropertySymbols",
+      "getOwnPropertyDescriptor",
+      "hasOwn",
+    ]),
+  ],
+  ["Reflect", new Set(["ownKeys", "getOwnPropertyDescriptor"])],
 ]);
+/** `Object.prototype`'s methods that ask about an own property, called on the instance or through `.call`. */
+const ASKS = new Set(["hasOwnProperty", "propertyIsEnumerable"]);
 
 export const instanceCopied = {
   id: "instance-copied",
@@ -59,15 +94,11 @@ export const instanceCopied = {
      */
     severity: "error",
     reportedWhen:
-      "a component or hook copies itself — `{...this}`, `Object.assign(…, this)`, `structuredClone(this)` — or reads its own properties as a whole: `JSON.stringify(this)`, `Object.keys(this)`, `Object.values`, `Object.entries`, `Object.getOwnPropertyNames`, `Object.getOwnPropertyDescriptors`, `Reflect.ownKeys`, `for…in this`",
-    heading: (found) => `${found.length} component(s) or hook(s) that copy themselves or read themselves whole:`,
+      "a component or hook copies itself — `{...this}`, `Object.assign(…, this)`, `structuredClone(this)` — or reads or deletes its own properties: `JSON.stringify(this)`, `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`, `getOwnPropertySymbols`, `getOwnPropertyDescriptor`, `hasOwn` and `Reflect.ownKeys`, `getOwnPropertyDescriptor`, `deleteProperty` over `this`, `this.hasOwnProperty`, `this.propertyIsEnumerable`, `for…in this`, `delete this.field`",
+    heading: (found) => `${found.length} component(s) or hook(s) that copy themselves or read their own properties:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
-      `    <${issue.component}> ${HOW[issue.kind]}: ${
-        COPIES.has(issue.kind)
-          ? "the copy carries the framework's fields, and shares its state."
-          : "with the build, its `@state` fields are not among its own properties."
-      }`,
+      `    <${issue.component}> ${HOW[issue.kind]}: ${WHY[WHY_OF[issue.kind]]}`,
     ],
     advice:
       "Name the fields to copy or send. That reads each by its name, as a `@state` field is read:\n\n" +
@@ -78,8 +109,17 @@ export const instanceCopied = {
     const found: InstanceCopiedIssue[] = [];
     const report = (kind: InstanceCopiedIssue["kind"], at: ts.Node) =>
       found.push({ component: self.name, kind, ...positionOf(at) });
+    // `(this)`, `this as never`, `<any>this`, `this!`, `this satisfies object`: still the instance.
     const isThis = (node: ts.Node | undefined) => {
-      while (node !== undefined && ts.isParenthesizedExpression(node)) node = node.expression;
+      while (
+        node !== undefined &&
+        (ts.isParenthesizedExpression(node) ||
+          ts.isAsExpression(node) ||
+          ts.isTypeAssertionExpression(node) ||
+          ts.isNonNullExpression(node) ||
+          ts.isSatisfiesExpression(node))
+      )
+        node = node.expression;
       return node?.kind === ts.SyntaxKind.ThisKeyword;
     };
 
@@ -102,11 +142,33 @@ export const instanceCopied = {
           const on = callee.expression.text;
           if (on === "JSON" && callee.name.text === "stringify" && isThePlatforms(callee.expression, on, resolve))
             report("stringify", node);
-          if (LISTS.get(on)?.has(callee.name.text) && isThePlatforms(callee.expression, on, resolve))
-            report("list", node);
+          if (OWN.get(on)?.has(callee.name.text) && isThePlatforms(callee.expression, on, resolve)) report("own", node);
+          if (
+            on === "Reflect" &&
+            callee.name.text === "deleteProperty" &&
+            isThePlatforms(callee.expression, on, resolve)
+          )
+            report("delete", node);
+        }
+        // `this.hasOwnProperty("items")`, and `Object.prototype.hasOwnProperty.call(this, "items")` by any route.
+        if (ts.isPropertyAccessExpression(callee)) {
+          if (ASKS.has(callee.name.text) && isThis(callee.expression)) report("own", node);
+          if (
+            (callee.name.text === "call" || callee.name.text === "apply") &&
+            ts.isPropertyAccessExpression(callee.expression) &&
+            ASKS.has(callee.expression.name.text) &&
+            isThis(node.arguments[0])
+          )
+            report("own", node);
         }
       }
       if (ts.isForInStatement(node) && isThis(node.expression)) report("for-in", node);
+      if (
+        ts.isDeleteExpression(node) &&
+        (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression)) &&
+        isThis(node.expression.expression)
+      )
+        report("delete", node);
       ts.forEachChild(node, look);
     };
     for (const member of cls.members) {

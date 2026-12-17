@@ -101,11 +101,16 @@ A `@state` field is read and written by its name: `this.total`, `this.total = 3`
 a getter and a setter on the class, so `Object.keys(this)` and `JSON.stringify(this)` list the
 instance's own properties, and the field is not among them. With the decorator — in a class the build
 leaves as it is, or with [`ramonda({ compile: false })`](/reference/build#the-jsx-it-compiles) — the
-field is an own property, and they list it. So an instance is not read whole:
-[`ramonda-check`](/reference/check) reports `JSON.stringify(this)`, `Object.keys(this)`,
-`Object.values`, `Object.entries`, `Object.getOwnPropertyNames`, `Object.getOwnPropertyDescriptors`,
-`Reflect.ownKeys` and `for…in` over `this` in a component or hook as
-[`instance-copied`](/rules/instance-copied).
+field is an own property, and they list it. Every question about the instance's own properties
+answers differently between the two — `Object.hasOwn(this, "total")` is `false` with the build and `true` with
+the decorator — and `delete this.total` does nothing with the build and empties the field with the
+decorator. So in a component or hook [`ramonda-check`](/reference/check) reports each as
+[`instance-copied`](/rules/instance-copied): `JSON.stringify(this)`, `for…in` over `this`,
+`delete this.total`, `this.hasOwnProperty` and `this.propertyIsEnumerable`, and over `this`
+`Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`,
+`getOwnPropertySymbols`, `getOwnPropertyDescriptor`, `hasOwn`, and `Reflect.ownKeys`,
+`getOwnPropertyDescriptor`, `deleteProperty`. `"total" in this` and `Reflect.get(this, "total")` read
+the same both ways.
 
 An instance is not copied either. `{...this}`, `Object.assign(copy, this)` and `structuredClone(this)` carry
 the framework's own fields along with the app's, and with the build the field's signal, so a write
