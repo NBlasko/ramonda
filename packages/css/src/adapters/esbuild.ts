@@ -3,7 +3,7 @@ import { dirname, relative, resolve } from "node:path";
 import ts from "typescript";
 import { requireItsApi } from "./typescriptApi";
 import { ConfigError, findConfig, knownOutside, configReader, environmentOf } from "../config/config";
-import { outDirFor, proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
+import { forgetGenerated, outDirFor, proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
 import { readModule } from "./modules";
 import { CssBlockError, positionOf } from "../compiler/errors";
 import { settingsAgainst } from "../compiler/declaredSet";
@@ -76,6 +76,8 @@ export interface EsbuildLike {
     plugins?: readonly unknown[];
   };
   onResolve(options: { filter: RegExp }, callback: (args: { path: string }) => Resolved | undefined): void;
+  /** Optional, as `initialOptions` is: an older or hand-made build without it still has the rest. */
+  onStart?(callback: () => undefined): void;
   onLoad(
     options: { filter: RegExp; namespace?: string },
     callback: (args: { path: string }) => Loaded | undefined | Promise<Loaded | undefined>,
@@ -219,6 +221,11 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
    * Kept across rebuilds. A file with no block that is loaded AFTER every file with a block — which is
    * every such file a page imports — is covered by the generated module it reads instead: see the
    * `onLoad` for it below.
+   *
+   * The one boundary, measured narrow: a package with NO file with a block, whose readers import the
+   * generated module only for its types — esbuild drops that import, so the module is never loaded.
+   * Its config is watched from the first rebuild on, since this set outlives the build. A package
+   * with any block is not it: that file adds its own config before it returns (review round 4).
    */
   const configsSeen = new Set<string>();
 
@@ -233,6 +240,28 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
        */
       production = productionFrom(build.initialOptions);
       writeGenerated(build.initialOptions?.absWorkingDir ?? process.cwd(), ts);
+
+      /**
+       * And again at the start of every REBUILD: a config watched in `--watch` is a config saved, and
+       * the tokens it changed would otherwise stay as the first build wrote them while the blocks
+       * compiled against the new ones (review round 4). Not the first build — `setup` just wrote it,
+       * before anything could import it. Writing what has not changed writes nothing.
+       */
+      let started = false;
+      build.onStart?.(() => {
+        if (!started) {
+          started = true;
+          return undefined;
+        }
+        forgetGenerated();
+        try {
+          writeGenerated(build.initialOptions?.absWorkingDir ?? process.cwd(), ts);
+        } catch (error) {
+          if (!(error instanceof ConfigError)) throw error;
+          // Said by every file it decides, at their own lines; a broken config is not a crash here.
+        }
+        return undefined;
+      });
 
       /**
        * RELATIVE to the working directory, because esbuild prints this path into the stylesheet as a

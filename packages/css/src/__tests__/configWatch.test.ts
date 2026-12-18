@@ -134,6 +134,22 @@ describe("esbuild, watching", () => {
     expect(back).toEqual([]);
   }, 30_000);
 
+  /** The rebuild a saved config causes writes its codegen again, or the tokens it changed stay old (round 4). */
+  test("a saved app config writes its tokens again on the rebuild", async () => {
+    const gap = (value: string) => config(`{ tokens: { $space: kind("length", { gap: "${value}" }) } }`);
+    const root = project({
+      "ramonda.css.ts": gap("16px"),
+      "Card.tsx": "export const Card = () => <div className={@@( padding: $space.gap; )}>x</div>;\n",
+      "index.tsx": `export * from "./Card";\n`,
+    });
+
+    const { first, after } = await rebuildAfter(root, () => writeFileSync(join(root, "ramonda.css.ts"), gap("40px")));
+
+    expect(first).toEqual([]);
+    expect(after).toEqual([]);
+    expect(readFileSync(join(root, "css-system", "tokens.css"), "utf8")).toContain("40px");
+  }, 30_000);
+
   /** A half-typed config throws while it is read; it must still be watched, or the finished one never rebuilds (round 2). */
   test("a config saved half-written, then finished, rebuilds clean", async () => {
     const good = config(`{ properties: { "letter-spacing": { values: ["8px"] } } }`);
