@@ -1,14 +1,20 @@
 import "@testing-library/jest-dom";
 import type { TestingLibraryMatchers } from "@testing-library/jest-dom/matchers";
-import { afterEach } from "vitest";
+import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 
 import { bootstrap } from "../";
 import type { ComponentChild, ComponentRegion } from "../types/vdom";
 import { COMPONENT_RUNTIME } from "../core/runtime";
 import { componentAt, componentsIn, unmountChildrenNodes } from "../core/DiffAndMerge";
-import { markComponents } from "../hydration/ssr";
+import { markComponents, resetComponentMarkers } from "../hydration/ssr";
 import { setRenderEnv } from "../core/renderEnv";
+import { resetHeadRegistry } from "../base/Head";
+import { __resetLazyCache } from "../base/AsyncLoad";
+import { resetPortalTargets } from "../base/portalTarget";
+import { resetDiagnostics } from "../debug/diagnostics";
+import { resetFaults } from "../debug/fault";
+import { resetTimerGuard } from "../debug/timerGuard";
 import { flushSync } from "../testing";
 import { configureDev } from "../";
 
@@ -65,6 +71,107 @@ afterEach(() => {
   for (const container of [...liveContainers]) teardown(container);
   containerSeq = 0;
 });
+
+/**
+ * What a fresh test FILE used to get for free, and no longer does.
+ *
+ * The suite runs with `isolate: false`: a worker keeps one `jsdom` and one copy of every module
+ * across the files it is given. Measured, building those per file was ~94% of the run — 269 files,
+ * ~20 s of tests inside ~340 s of CPU, twice over (plain and compiled). The price is that whatever a
+ * file leaves behind, the next file in that worker meets. So this puts back, after every file, what a
+ * new environment and a new module graph used to put back:
+ *
+ * - the document: a tree mounted outside `getDOM`, or a node a test wrote by hand, stays in `body`,
+ *   and a later `getElementById("before")` finds the earlier file's element;
+ * - the marker numbering, which only a page render starts over;
+ * - the registries the core keeps per module — diagnostics and faults reported once, portal targets,
+ *   timer owners, the `AsyncLoad` module cache — and the diagnostics sink a file replaced;
+ * - the devtools panel, which the core appends once per worker — removed from every file instead;
+ * - the `Head` registry, which is per document — and a tree mounted outside `body` outlives the
+ *   cleanup above, so its tags reached a later file's hydrated head;
+ * - spies, fake timers and stubbed globals a file did not undo.
+ *
+ * Each item is here because a file failed without it, found by running with the files in a shuffled
+ * order, or by a review that planted two files in one worker.
+ */
+/**
+ * The diagnostics sink this file found, put back when it ends.
+ *
+ * Not cleared: a fresh environment HAS one — in development the core loads `@ramonda/devtools`, which
+ * installs its hub — and only the first file in a worker would ever get it, because the module that
+ * installs it is not loaded twice. Files install collectors of their own and some end by writing
+ * `undefined`; either way the next file met that instead of the hub.
+ */
+let sinkAtStart: typeof globalThis.__RAMONDA_DIAGNOSTICS__;
+beforeAll(async () => {
+  /**
+   * Awaited first, so what is read is the hub and not the moment before it. The core starts this
+   * import when it loads and does not wait for it. Measured locally the hub was always there by now —
+   * 266 files of 266, three runs — but a cold runner is slower, and the first file to read too early
+   * would put back `undefined` over it for every file after it in that worker. Already loaded, it is
+   * a cache hit. Only where the core loads it: a production run has no hub, and must not be given one.
+   */
+  if (__DEV__) await import("@ramonda/devtools");
+  sinkAtStart = globalThis.__RAMONDA_DIAGNOSTICS__;
+
+  /**
+   * No devtools panel in any file. The core appends one once per worker, when it loads, so after the
+   * rebuild in `afterAll` only the first file in a worker had it — two environments, chosen by
+   * scheduling. Putting it back for every file is what a fresh environment did, and measured, it
+   * costs ~23 s of CPU per run, half the run, for a panel no test here reads: the files that test the
+   * panel are in the isolated project. So every file goes without, including the first; the core's
+   * append runs on `whenDefined`, which settled before the import above did. Only in the shared
+   * project: an isolated file has a fresh environment, and the panel's own tests are there.
+   */
+  if (__DEV__ && process.env.RAMONDA_SHARED_ENVIRONMENT === "1") {
+    await customElements.whenDefined("ramonda-devtools");
+    for (const panel of document.querySelectorAll("ramonda-devtools")) panel.remove();
+  }
+});
+
+afterAll(() => {
+  // Globals first: a file may have stubbed `document` itself, and the cleanup below is for the real one.
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+
+  // A file may also have removed `body`, or the whole `<html>`, so the tree is rebuilt rather than emptied.
+  // What is IN the body — handing over `body` itself removes it, and a panel being disconnected reads it.
+  // In a `try`: the core catches a throwing `@destroyed`, but if anything here ever throws, the resets
+  // below must still run, or the next file inherits all of it. The throw still fails this file.
+  try {
+    if (document.body) unmountChildrenNodes([...document.body.childNodes]);
+  } finally {
+    resetEverythingElse();
+  }
+});
+
+function resetEverythingElse(): void {
+  // A registry keyed by the document, which is the same document now. Dropping it stops what is already
+  // registered from writing into the next file's page; it does not stop the tree. Before the `<html>`
+  // attributes go: dropping it puts back the `lang` a `Head` replaced.
+  //
+  // NOT covered, and known: a tree mounted into a container that was never put in `body` is still
+  // alive, and a timer it armed can fire during a later file and commit there. So can an `AsyncLoad`
+  // import still in flight, which fills the module cache after `__resetLazyCache` emptied it. Nothing lists such
+  // trees, and catching every timer would mean wrapping the globals the code under test uses. Not
+  // seen in 90 shuffled runs; if a file ever fails only after another, look here first.
+  resetHeadRegistry();
+
+  const html = document.documentElement ?? document.appendChild(document.createElement("html"));
+  for (const name of html.getAttributeNames()) html.removeAttribute(name);
+  html.replaceChildren(document.createElement("head"), document.createElement("body"));
+
+  // What a fresh module graph started empty: "reported once" is per file again.
+  resetComponentMarkers();
+  resetDiagnostics();
+  resetFaults();
+  resetPortalTargets();
+  resetTimerGuard();
+  __resetLazyCache();
+  globalThis.__RAMONDA_DIAGNOSTICS__ = sinkAtStart;
+}
 
 /**
  * The component whose markup this node is part of, typed.

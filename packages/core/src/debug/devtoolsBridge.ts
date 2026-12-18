@@ -91,6 +91,13 @@ export function notifyComponentUpdate(): void {
     window.dispatchEvent(new CustomEvent("ramonda:tick"));
   };
 
-  if (typeof requestAnimationFrame === "function") requestAnimationFrame(fire);
-  else setTimeout(fire, 16);
+  // A frame that could not be scheduled leaves nothing pending: lower the flag, or every later
+  // update returns above and the panel never refreshes again.
+  try {
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(fire);
+    else setTimeout(fire, 16);
+  } catch (error) {
+    tickScheduled = false;
+    throw error;
+  }
 }

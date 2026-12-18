@@ -6,6 +6,13 @@ import { resolve } from "node:path";
 import dts from "vite-plugin-dts";
 import { ramonda } from "@ramonda/build/vite";
 
+/** The test files that reset the module graph, and so cannot share one — see `test.projects`. */
+const ISOLATED = [
+  "src/__tests__/DevtoolsPanelWiring.test.ts",
+  "src/__tests__/PurityGuard.test.tsx",
+  "src/__tests__/TimerGuard.test.tsx",
+];
+
 export default defineConfig({
   plugins: [
     // The suite as the runtime is written, JSX through `jsx()`; `vitest.compiled.config.ts` runs the same
@@ -63,5 +70,29 @@ export default defineConfig({
     // NODE_ENV=production, so the default (dev) run skips them and `test:prod`
     // runs them alone via vitest.prod.config.ts.
     exclude: [...configDefaults.exclude, "**/*.prod.test.*"],
+    /**
+     * Two projects, so that only the files that NEED a fresh module graph pay for one.
+     *
+     * Measured on 2026-12-18: 269 files, ~20 s of tests inside ~340 s of CPU, because building a
+     * `jsdom` and running the setup file per file was ~77% of the run — and the suite runs twice,
+     * plain and compiled. Without isolation the same run is ~33 s of CPU. What a file leaves behind is
+     * put back by `src/test/setup.ts` after each file.
+     *
+     * The files in `ISOLATED` call `vi.resetModules()`: after it, the next file in that worker gets a
+     * second copy of the core beside globals the first one installed on `window`, which is the
+     * two-copies case `initDevtoolsBridge` warns about. They keep a worker to themselves.
+     */
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "shared",
+          isolate: false,
+          env: { RAMONDA_SHARED_ENVIRONMENT: "1" },
+          exclude: [...configDefaults.exclude, "**/*.prod.test.*", ...ISOLATED],
+        },
+      },
+      { extends: true, test: { name: "isolated", isolate: true, include: ISOLATED } },
+    ],
   },
 });
