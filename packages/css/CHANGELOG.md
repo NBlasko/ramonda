@@ -1,5 +1,28 @@
 # @ramonda/css
 
+## 0.16.0
+
+### Minor Changes
+
+- 38094b2: A package's `ramonda.css.ts` may declare `needs` instead of `tokens`: the tokens its blocks read, by name and kind, with no value — `needs: { $color: kind("color", ["surface", "primary.main"]) }`. Its blocks read them as an app's read `tokens`, and the kind checks every use. A package reads a need and never sets it: setting one is reported, and `toStyle` refuses it with a type that says the app sets it (`SetByTheApp`, exported). `__proto__` is refused as a name, and so is `value` in a need's path, which no app could declare. `tokens` and `needs` are typed apart, so a list under `tokens` is an error in the editor; a config with both is refused when it loads. Codegen writes the types and no stylesheet, and removes one an earlier run wrote, because only the app that uses the package can say what a token is: a package's own values went nowhere, or fought the app's `:root` over import order. A config with both `tokens` and `needs`, a list under `tokens` and values under `needs` are refused. In the app's build, a package's blocks import the app's `tokens.css`, never the package's own; a build that finds no app, or an app with no sheet, says so once. The app proving it declares every need comes next.
+- 7c68e8b: The app proves a package's `needs`. Its build — Vite or esbuild — and its `ramonda-css` check stop at a need the app's `tokens` do not declare, or declare as another kind, and name the package, the token and the line to add to the app's `ramonda.css.ts`. A narrower kind meets a wider need: a `length` where a package needs a `length-percentage`, an `integer` where it needs a `number`. The check proves against the tsconfig's own config when it is an app's, and proves every package its program takes styles from; a build proves against the config where the bundler runs. A build that passed with a need unmet — a `var()` nothing set — now stops.
+
+### Patch Changes
+
+- 9364e13: A saved `ramonda.css.ts` now reaches a build that is watching:
+  
+  - In esbuild's watch mode, editing a config rebuilds every file it decides something about, and writes its generated tokens again. Before, only a file proved against a package's needs watched one, so a narrowed property, a removed token or a need a package added went unnoticed until some other file was saved — and a changed token value never reached `tokens.css`.
+  - In Vite's dev server, a package's config outside the app's root is watched, so its save proves the package's files again.
+  - Saving a package's config in Vite no longer writes the app's codegen into the package; the package's generated module comes from its own `ramonda-css codegen`.
+- 43a7660: `ramonda-css check` compiles a block in a workspace package the app imports, with that package's own config — its `needs`. The file used to reach the type check raw, as seven syntax errors at the `@@(`, while the package's own check passed. The app's check writes only its own generated module: when a package it reaches has none, and the app uses its styles, it says so (`generated-module-stale`) and names the folder to run `ramonda-css codegen` in. A package whose config cannot be read is one finding (`package-codegen-refused`), and the app's own findings still come. A block in a file under `node_modules` is one finding, `block-in-a-dependency`, in place of the syntax errors. Codegen writes each file whole, so two checks side by side never read half of one.
+- 927626a: Under esbuild, a file holding a `@@( … )` style block is JSX-compiled. esbuild hands each file to one
+  `onLoad`: the compiler cannot read a block and passed the file on, and `@ramonda/css`'s plugin then
+  loaded it as plain JSX, in either plugin order. The build plugin now offers its compile step on its
+  plugin object, and the css plugin runs it on the code it produced. Neither package depends on the other.
+- c566df7: On Vite 8.4 and later the plugin asks for the stylesheet's source map under `dev.sourcemap.css`, so a fresh
+  project no longer prints Vite's deprecation of `css.devSourcemap` on every start and every test run. Before
+  8.4 it still sets `css.devSourcemap`, the only one those versions read.
+
 ## 0.15.0
 
 ### Minor Changes
