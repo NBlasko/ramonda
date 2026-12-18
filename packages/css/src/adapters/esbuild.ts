@@ -77,7 +77,7 @@ export interface EsbuildLike {
   };
   onResolve(options: { filter: RegExp }, callback: (args: { path: string }) => Resolved | undefined): void;
   /** Optional, as `initialOptions` is: an older or hand-made build without it still has the rest. */
-  onStart?(callback: () => undefined): void;
+  onStart?(callback: () => { errors: { text: string }[] } | undefined): void;
   onLoad(
     options: { filter: RegExp; namespace?: string },
     callback: (args: { path: string }) => Loaded | undefined | Promise<Loaded | undefined>,
@@ -246,6 +246,14 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
        * the tokens it changed would otherwise stay as the first build wrote them while the blocks
        * compiled against the new ones (review round 4). Not the first build — `setup` just wrote it,
        * before anything could import it. Writing what has not changed writes nothing.
+       *
+       * The app's, and every other config this session has seen that is not a package's — a nested one
+       * with tokens of its own — which is the rule Vite's `reconfigure` keeps (round 5). A package's
+       * module is its own run's (step 2).
+       *
+       * Its errors fail the rebuild rather than being left to the files: a token name or an `outDir`
+       * only codegen checks is said by no file, and a swallowed one left the old tokens in a green
+       * build (round 5).
        */
       let started = false;
       build.onStart?.(() => {
@@ -254,13 +262,18 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
           return undefined;
         }
         forgetGenerated();
-        try {
-          writeGenerated(build.initialOptions?.absWorkingDir ?? process.cwd(), ts);
-        } catch (error) {
-          if (!(error instanceof ConfigError)) throw error;
-          // Said by every file it decides, at their own lines; a broken config is not a crash here.
+        const app = appConfig();
+        const errors: { text: string }[] = [];
+        for (const config of new Set([...(app === undefined ? [] : [app]), ...configsSeen])) {
+          try {
+            if (config !== app && configFor(config)?.needs !== undefined) continue;
+            writeGenerated(dirname(config), ts);
+          } catch (error) {
+            if (!(error instanceof ConfigError)) throw error;
+            errors.push({ text: error.message });
+          }
         }
-        return undefined;
+        return errors.length === 0 ? undefined : { errors };
       });
 
       /**

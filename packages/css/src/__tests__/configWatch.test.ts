@@ -150,6 +150,40 @@ describe("esbuild, watching", () => {
     expect(readFileSync(join(root, "css-system", "tokens.css"), "utf8")).toContain("40px");
   }, 30_000);
 
+  /** A config only codegen refuses — a token name no CSS variable can carry — fails the rebuild (round 5). */
+  test("a saved config that codegen refuses fails the rebuild", async () => {
+    const root = project({
+      "ramonda.css.ts": config(`{ tokens: { $space: kind("length", { gap: "8px" }) } }`),
+      "Card.tsx": "export const Card = () => <div className={@@( display: flex; )}>x</div>;\n",
+      "index.tsx": `export * from "./Card";\n`,
+    });
+
+    const { first, after } = await rebuildAfter(root, () =>
+      writeFileSync(join(root, "ramonda.css.ts"), config(`{ tokens: { $space: kind("length", { "a b": "8px" }) } }`)),
+    );
+
+    expect(first).toEqual([]);
+    expect(after.length).toBeGreaterThan(0);
+  }, 30_000);
+
+  /** A nested config with tokens of its own, and no `needs`, is written on a rebuild as Vite writes it (round 5). */
+  test("a saved nested config that is not a package writes its tokens again on the rebuild", async () => {
+    const gap = (value: string) => config(`{ tokens: { $space: kind("length", { gap: "${value}" }) } }`);
+    const root = project({
+      "ramonda.css.ts": config(`{ tokens: {} }`),
+      "packages/ui/ramonda.css.ts": gap("16px"),
+      "packages/ui/Card.tsx": "export const Card = () => <div className={@@( padding: $space.gap; )}>x</div>;\n",
+      "index.tsx": `export * from "./packages/ui/Card";\n`,
+    });
+
+    const { after } = await rebuildAfter(root, () =>
+      writeFileSync(join(root, "packages", "ui", "ramonda.css.ts"), gap("40px")),
+    );
+
+    expect(after).toEqual([]);
+    expect(readFileSync(join(root, "packages", "ui", "css-system", "tokens.css"), "utf8")).toContain("40px");
+  }, 30_000);
+
   /** A half-typed config throws while it is read; it must still be watched, or the finished one never rebuilds (round 2). */
   test("a config saved half-written, then finished, rebuilds clean", async () => {
     const good = config(`{ properties: { "letter-spacing": { values: ["8px"] } } }`);
@@ -243,9 +277,10 @@ describe("esbuild, watching", () => {
 });
 
 describe("Vite, a package's config", () => {
+  /** The app in `apps/web`, which is Vite's root, and the package beside it — outside the root, as in a monorepo. */
   const monorepo = () =>
     project({
-      "ramonda.css.ts": config(`{ tokens: { $space: kind("length", { gap: "8px" }) } }`),
+      "apps/web/ramonda.css.ts": config(`{ tokens: { $space: kind("length", { gap: "8px" }) } }`),
       "packages/league/package.json": JSON.stringify({ name: "league" }),
       "packages/league/ramonda.css.ts": config(`{ needs: { $space: kind("length", ["gap"]) } }`),
       "packages/league/Card.tsx": "export const Card = () => <div className={@@( padding: $space.gap; )}>x</div>;\n",
@@ -254,10 +289,11 @@ describe("Vite, a package's config", () => {
   /** The app writes only its own generated module (step 2); a package's comes from the package's own run. */
   test("a saved package config does not write codegen into the package", async () => {
     const root = monorepo();
+    const app = join(root, "apps", "web");
     const generated = join(root, "packages", "league", "css-system");
     rmSync(generated, { recursive: true, force: true });
     const plugin = vitePlugin();
-    plugin.config.call({}, { root }, { command: "serve" });
+    plugin.config.call({}, { root: app }, { command: "serve" });
 
     const hot = plugin.hotUpdate as unknown as (this: unknown, context: unknown) => Promise<unknown>;
     await hot.call(
@@ -300,10 +336,12 @@ describe("Vite, a package's config", () => {
   });
 
   /** Outside Vite's root nothing watches it, so a save of it would never reach `hotUpdate` at all. */
-  test("a package file's transform watches the package's config and the app's", () => {
+  /** The package's config, outside the root — and not the app's, which Vite watches itself (round 5). */
+  test("a package file's transform watches the package's config, and leaves the app's to Vite", () => {
     const root = monorepo();
+    const app = join(root, "apps", "web");
     const plugin = vitePlugin();
-    plugin.config.call({}, { root }, { command: "serve" });
+    plugin.config.call({}, { root: app }, { command: "serve" });
     const card = join(root, "packages", "league", "Card.tsx");
     const watched: string[] = [];
     const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
@@ -314,18 +352,17 @@ describe("Vite, a package's config", () => {
       card,
     );
 
-    expect(watched).toEqual(
-      expect.arrayContaining([join(root, "packages", "league", "ramonda.css.ts"), join(root, "ramonda.css.ts")]),
-    );
+    expect(watched).toEqual([join(root, "packages", "league", "ramonda.css.ts")]);
   });
 
   /** A package config that does not read throws before any proof; it must be watched anyway (round 3). */
   test("a package file still watches its config when the config does not read", () => {
     const root = monorepo();
+    const app = join(root, "apps", "web");
     const own = join(root, "packages", "league", "ramonda.css.ts");
     writeFileSync(own, "export default { needs: { \n");
     const plugin = vitePlugin();
-    plugin.config.call({}, { root }, { command: "serve" });
+    plugin.config.call({}, { root: app }, { command: "serve" });
     const watched: string[] = [];
     const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
 
@@ -339,20 +376,14 @@ describe("Vite, a package's config", () => {
     expect(watched).toContain(own);
   });
 
-  /**
-   * A watched config is a dependency in Vite's graph, so a save of it would go on to every module that
-   * watches it — an update for each, or a full reload. A config save DROPS what it decided and sends
-   * nothing, as it did before the watch (round 3): measured on a real server, one update payload with
-   * the watch and the default return, none before it.
-   */
-  test("a saved config sends no update of its own to the client", async () => {
+  /** What a real dev server sends the client when the app's config is saved, with `main` loaded first. */
+  async function sentOnConfigSave(main: string): Promise<unknown[]> {
     // The real path: Vite keys its graph by it, and a temporary directory on macOS is behind a symlink.
     const root = realpathSync(
       project({
         "ramonda.css.ts": config(`{ properties: {} }`),
         "runtime.js": "export const block = (...a) => a;\nexport const merge = (...a) => a;\n",
-        "src/main.ts":
-          "const a = @@( display: flex; );\nexport default a;\nif (import.meta.hot) import.meta.hot.accept();\n",
+        "src/main.ts": main,
       }),
     );
     const server = await createServer({
@@ -367,15 +398,35 @@ describe("Vite, a package's config", () => {
     };
     try {
       await server.transformRequest("/src/main.ts");
-      // The watch is there, or this would pass for the reason it passed before the watch existed.
-      expect(server.moduleGraph.getModulesByFile(join(root, "ramonda.css.ts"))?.size ?? 0).toBeGreaterThan(0);
+      // What the browser does next for a module that imports the config: asks for the config.
+      if (main.includes("ramonda.css.ts")) await server.transformRequest("/ramonda.css.ts");
       writeFileSync(join(root, "ramonda.css.ts"), config(`{ properties: { display: { values: ["flex"] } } }`));
       server.watcher.emit("change", join(root, "ramonda.css.ts"));
       await new Promise((settle) => setTimeout(settle, 300));
     } finally {
       await server.close();
     }
+    return sent;
+  }
 
-    expect(sent).toEqual([]);
+  /**
+   * A config Vite already watches — inside its root — is not handed to `addWatchFile` too: as a
+   * watched dependency in the graph, its save went on to every module with a block, an update payload
+   * each, where before the watch there was none (round 3, measured).
+   */
+  test("a saved app config sends no update to a module that only has a block", async () => {
+    expect(
+      await sentOnConfigSave(
+        "const a = @@( display: flex; );\nexport default a;\nif (import.meta.hot) import.meta.hot.accept();\n",
+      ),
+    ).toEqual([]);
+  }, 30_000);
+
+  /** …and a module that really imports the config still gets the update it always got (round 5). */
+  test("a saved app config still updates a module that imports it", async () => {
+    const sent = await sentOnConfigSave(
+      `import config from "../ramonda.css.ts";\nexport default config;\nif (import.meta.hot) import.meta.hot.accept();\n`,
+    );
+    expect(sent.length).toBeGreaterThan(0);
   }, 30_000);
 });

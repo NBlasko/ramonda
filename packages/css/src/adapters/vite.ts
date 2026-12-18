@@ -344,10 +344,10 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
     const file = context.file;
     if (basename(file) === "ramonda.css.ts") {
       await reconfigure(file, context);
-      // Nothing of its own to the client. A config is a watched dependency of every module that read
-      // it, so the default would send each of them an update, or reload the page — measured, one update
-      // payload per save where there had been none. What it decided is dropped above, as it always was.
-      return [];
+      // The default, as before the watch: a module that really imports the config still gets its update
+      // (round 5). A module that only has a block is not sent one, because a config inside the root is
+      // never handed to `addWatchFile` — see `watchConfigs` in the transform.
+      return undefined;
     }
     if (!fileMayHoldABlock(file) || file.includes("node_modules")) return undefined;
 
@@ -608,7 +608,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
         if (!fileMayHoldABlock(file) || file.includes("node_modules") || id.startsWith("\0")) return null;
 
         /**
-         * The configs this file is decided against, handed to Vite to watch: its own, and the app's.
+         * The configs this file is decided against — its own, and the app's — handed to Vite to watch
+         * when they are outside its root.
          *
          * Vite watches its root, and a package in a monorepo is usually outside it — so a save of the
          * package's `ramonda.css.ts` reached nothing, and a need it added was not proved until the file
@@ -623,7 +624,10 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
           const addWatchFile = (this as { addWatchFile?: (file: string) => void } | undefined)?.addWatchFile;
           if (addWatchFile === undefined) return;
           for (const one of new Set([findConfig(dirname(file)), findConfig(resolve(root))])) {
-            if (one !== undefined) addWatchFile.call(this, one);
+            // Only outside the root. Vite watches its root itself, and a config added here becomes a
+            // dependency in the graph: its save went on to every module with a block, an update payload
+            // each, where there had been none (round 3, measured on a real server).
+            if (one !== undefined && relative(resolve(root), one).startsWith("..")) addWatchFile.call(this, one);
           }
         };
         if (mayHoldABlock(code)) watchConfigs();
