@@ -119,7 +119,7 @@ export function __lazyCacheSize(): number {
  */
 const ownKeys = new WeakMap<object, string>();
 /** Functions already compared against the entry they hit — checked once, not per mount. */
-const compared = new WeakSet<object>();
+let compared = new WeakSet<object>();
 let minted = 0;
 
 /**
@@ -127,14 +127,19 @@ let minted = 0;
  *
  * A suite run without isolation shares this module between files, and two files writing the same
  * `() => import(…)` text for different components met each other's entry — the second rendered the
- * first one's component with no fallback. The weak maps cannot be emptied and need not be: a key a
+ * first one's component with no fallback. `ownKeys` cannot be emptied and need not be: a key a
  * function still holds was minted once and is never minted again.
+ *
+ * A load still in flight when its file ends is not stopped, and fills the cache after this: the same
+ * boundary as any other work a file leaves running — see the per-file reset in `test/setup.ts`.
  */
 export function __resetLazyCache(): void {
   cachedFiles.clear();
   cachedExports.clear();
   cacheOwners.clear();
   mintedByComponent.clear();
+  // Checked again in the next file: what it was compared with is gone.
+  compared = new WeakSet<object>();
   // `minted` keeps counting: a `lazy` from a module shared between files can outlive the reset with
   // its key still in `ownKeys`, and a recount would mint that key again for another module.
 }

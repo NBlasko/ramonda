@@ -152,7 +152,8 @@ function resetEverythingElse(): void {
   // attributes go: dropping it puts back the `lang` a `Head` replaced.
   //
   // NOT covered, and known: a tree mounted into a container that was never put in `body` is still
-  // alive, and a timer it armed can fire during a later file and commit there. Nothing lists such
+  // alive, and a timer it armed can fire during a later file and commit there. So can an `AsyncLoad`
+  // import still in flight, which fills the module cache after `__resetLazyCache` emptied it. Nothing lists such
   // trees, and catching every timer would mean wrapping the globals the code under test uses. Not
   // seen in 90 shuffled runs; if a file ever fails only after another, look here first.
   resetHeadRegistry();
