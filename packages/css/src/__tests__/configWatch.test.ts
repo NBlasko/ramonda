@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -124,6 +124,49 @@ describe("esbuild, watching", () => {
     expect(back).toEqual([]);
   }, 30_000);
 
+  /** A half-typed config throws while it is read; it must still be watched, or the finished one never rebuilds (round 2). */
+  test("a config saved half-written, then finished, rebuilds clean", async () => {
+    const good = config(`{ properties: { "letter-spacing": { values: ["8px"] } } }`);
+    const root = project({
+      "ramonda.css.ts": good,
+      "Card.tsx": "export const Card = () => <div className={@@( letter-spacing: 8px; )}>x</div>;\n",
+      "index.tsx": `export * from "./Card";\n`,
+    });
+
+    const [first, broken, fixed] = await rebuildsAfter(root, [
+      () => writeFileSync(join(root, "ramonda.css.ts"), "export default { properties: { \n"),
+      () => writeFileSync(join(root, "ramonda.css.ts"), good),
+    ]);
+
+    expect(first).toEqual([]);
+    expect(broken.length).toBeGreaterThan(0);
+    expect(fixed).toEqual([]);
+  }, 30_000);
+
+  /**
+   * Under `outDir: "src"` with no tokens, codegen writes no module, and the `index.ts` there is the
+   * package's own — taken by the generated-module `onLoad`, its block was never compiled (round 2).
+   */
+  test("a hand-written index.ts in the outDir is not taken for the generated module", async () => {
+    const root = project({
+      "ramonda.css.ts": config(`{ outDir: "src", rules: {} }`),
+      "src/index.ts": "export const card = @@( padding: 4px; );\n",
+      "index.tsx": `export * from "./src/index";\n`,
+    });
+    const result = await esbuild.build({
+      entryPoints: [join(root, "index.tsx")],
+      absWorkingDir: root,
+      bundle: true,
+      write: false,
+      outdir: join(root, "dist"),
+      plugins: [esbuildPlugin()],
+      external: ["@ramonda/css"],
+      logLevel: "silent",
+    });
+
+    expect(result.errors).toEqual([]);
+  });
+
   /**
    * A package file with no block, reading the package's tokens. esbuild loads it itself — taking it
    * here took it from every later plugin — so it cannot say what it watches. What it needs is on
@@ -201,6 +244,33 @@ describe("Vite, a package's config", () => {
     );
 
     expect(existsSync(generated)).toBe(false);
+  });
+
+  /**
+   * A nested config that is NOT a package — tokens of its own, no `needs` — is the app's to write
+   * codegen for, as it was before; only a package's is its own run's (round 2).
+   */
+  test("a saved nested config that is not a package still writes its tokens", async () => {
+    const root = project({
+      "ramonda.css.ts": config(`{ tokens: {} }`),
+      "packages/ui/ramonda.css.ts": config(`{ tokens: { $space: kind("length", { gap: "16px" }) } }`),
+    });
+    const nested = join(root, "packages", "ui", "ramonda.css.ts");
+    const plugin = vitePlugin();
+    plugin.config.call({}, { root }, { command: "serve" });
+    writeFileSync(nested, config(`{ tokens: { $space: kind("length", { gap: "40px" }) } }`));
+
+    const hot = plugin.hotUpdate as unknown as (this: unknown, context: unknown) => Promise<unknown>;
+    await hot.call(
+      {},
+      {
+        file: nested,
+        read: async () => "",
+        server: { moduleGraph: { getModuleById: () => undefined, invalidateModule: () => {} } },
+      },
+    );
+
+    expect(readFileSync(join(root, "packages", "ui", "css-system", "tokens.css"), "utf8")).toContain("40px");
   });
 
   /** Outside Vite's root nothing watches it, so a save of it would never reach `hotUpdate` at all. */

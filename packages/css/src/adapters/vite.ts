@@ -398,9 +398,11 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   async function reconfigure(file: string, context: HotUpdate): Promise<void> {
     try {
       forgetGenerated();
-      // Codegen for the APP's config only. A package's own module comes from the package's own run; the
-      // app writing into it is what step 2 decided against. Its save still drops what it decided.
-      if (resolve(file) === findConfig(resolve(root))) writeGenerated(dirname(file), ts);
+      // Not for a PACKAGE's config: a package's own module comes from the package's own run, and the app
+      // writing into it is what step 2 decided against. Its save still drops what it decided. Any other
+      // config — the app's, or a nested one with tokens of its own — is written as before (round 2).
+      const isPackage = resolve(file) !== findConfig(resolve(root)) && configFor(file)?.needs !== undefined;
+      if (!isPackage) writeGenerated(dirname(file), ts);
     } catch {
       // Swallowed on purpose — see above. Nothing is invalidated, because nothing could be read.
       return;
