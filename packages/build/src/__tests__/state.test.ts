@@ -75,6 +75,22 @@ describe("the compile leaves the decorator on", () => {
     ["a variable", `{\n  const state = (_: unknown, __: unknown) => {};\n  class A {\n    @state n = 1;\n  }\n}`],
     ["a catch parameter", `try {} catch (state) {\n  class A {\n    @state n = 1;\n  }\n}`],
     ["a function", `function outer() {\n  function state() {}\n  class A {\n    @state n = 1;\n  }\n}`],
+    ["an `import … =`", `namespace N {\n  import state = Other.track;\n  class A {\n    @state n = 1;\n  }\n}`],
+    [
+      "an exported `import … =`",
+      `namespace N {\n  export import state = Other.track;\n  class A {\n    @state n = 1;\n  }\n}`,
+    ],
+    [
+      "a `declare function`",
+      `namespace N {\n  declare function state(a: unknown, b: unknown): void;\n  class A {\n    @state n = 1;\n  }\n}`,
+    ],
+    ["an enum", `enum state {\n  On,\n}\nclass A {\n  @state n = 1;\n}`],
+    ["a namespace", `namespace state {\n  export const x = 1;\n}\nclass A {\n  @state n = 1;\n}`],
+    ["a dotted namespace", `namespace state.inner {\n  export const x = 1;\n}\nclass A {\n  @state n = 1;\n}`],
+    [
+      "an import inside a `declare module`",
+      `declare module "m" {\n  import { state } from "other";\n}\nclass A {\n  @state n = 1;\n}`,
+    ],
   ])("a `state` the module binds again, in %s: only scope tells which one a decorator names", (_where, source) =>
     untouched(source),
   );

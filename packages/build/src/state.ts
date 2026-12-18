@@ -89,9 +89,11 @@ function bindingsOf(pattern: Node | null | undefined, into: Set<string>): void {
 }
 
 /**
- * Every name the module binds outside its imports, at any depth: a variable, a function and its parameters, a
- * class, a `catch` parameter, an enum, a namespace. A `state` bound there may be what a decorator names in its
- * scope, and only scope tells — so a name in this set is left to the decorator, which is right in every scope.
+ * Every name the module binds outside its own imports, at any depth: a variable, a function and its parameters — a
+ * `declare function` too — a class, a `catch` parameter, an enum, a namespace (`namespace state.inner` binds
+ * `state`), an `import state = Other.track`, and an import inside a `declare module`. A `state` bound there may be
+ * what a decorator names in its scope, and only scope tells — so a name in this set is left to the decorator, which
+ * is right in every scope. The module's own imports are read by `stateNames`, and not walked here.
  */
 function boundOutsideImports(node: unknown, into: Set<string>): Set<string> {
   if (node === null || typeof node !== "object") return into;
@@ -101,12 +103,18 @@ function boundOutsideImports(node: unknown, into: Set<string>): Set<string> {
   }
   const typed = node as Node;
   switch (typed.type) {
+    // Not the module's own — the caller leaves those out — but one in a `declare module "…"` block.
     case "ImportDeclaration":
+      for (const specifier of (typed.specifiers as Node[]) ?? []) bindingsOf(specifier.local as Node, into);
       return into;
+    case "TSImportEqualsDeclaration":
+      bindingsOf(typed.id as Node, into);
+      break;
     case "VariableDeclarator":
       bindingsOf(typed.id as Node, into);
       break;
     case "FunctionDeclaration":
+    case "TSDeclareFunction":
     case "FunctionExpression":
     case "ArrowFunctionExpression":
       bindingsOf(typed.id as Node | null, into);
@@ -115,9 +123,15 @@ function boundOutsideImports(node: unknown, into: Set<string>): Set<string> {
     case "ClassDeclaration":
     case "ClassExpression":
     case "TSEnumDeclaration":
-    case "TSModuleDeclaration":
       if ((typed.id as Node | null)?.type === "Identifier") bindingsOf(typed.id as Node, into);
       break;
+    case "TSModuleDeclaration": {
+      // `namespace a.b.c` binds `a`, the name on the left; `declare module "m"` binds none.
+      let id = typed.id as Node | null;
+      while (id?.type === "TSQualifiedName") id = id.left as Node;
+      if (id?.type === "Identifier") bindingsOf(id, into);
+      break;
+    }
     case "CatchClause":
       bindingsOf(typed.param as Node | null, into);
       break;
@@ -167,7 +181,10 @@ export function writeStateFields(
 ): StateWritten | undefined {
   const names = stateNames(program, modules);
   if (names.size === 0) return undefined;
-  for (const name of boundOutsideImports(program.body, new Set())) names.delete(name);
+  const bound = new Set<string>();
+  for (const statement of program.body as Node[])
+    if (statement.type !== "ImportDeclaration") boundOutsideImports(statement, bound);
+  for (const name of bound) names.delete(name);
   if (names.size === 0) return undefined;
 
   const symbols: string[] = [];
