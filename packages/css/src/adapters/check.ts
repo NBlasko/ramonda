@@ -9,7 +9,8 @@ import { checkedSource } from "../compiler/source";
 import { positionOf } from "../compiler/errors";
 import { ConfigError, knownOutside, configReader, environmentOf } from "../config/config";
 import { findConfig } from "../config/config";
-import { propertiesFor, writeGenerated } from "../config/generate";
+import { propertiesFor, readsItsTokens, writeGenerated } from "../config/generate";
+import { unmetNeeds } from "../config/proof";
 import { readModule } from "./modules";
 import { checkTemplates } from "../compiler/rules";
 import { fileMayHoldABlock, mayHoldABlock } from "../compiler/scan";
@@ -259,6 +260,21 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
     if ((!styled && owner !== settings) || probed.has(owner)) return true;
     probed.add(owner);
     /**
+     * The proof, rule 2 of DESIGN.md "A block in a package": every need of a package the app takes
+     * styles from is declared in the app's config, with a kind that meets it. Asked of the shared
+     * `unmetNeeds`, so this check and both build plugins give one answer. Only when the tsconfig's
+     * own config is an app's: a package's own check has no app to prove against.
+     */
+    if (settings !== undefined && owner !== settings) {
+      const pkg = configFor(fileName);
+      const app = pkg.needs === undefined ? undefined : configFor(settings);
+      if (app !== undefined && app.needs === undefined) {
+        for (const message of unmetNeeds(pkg, owner, app, settings)) {
+          setup.set(message, { file: configPath, line: 1, column: 1, code: "unmet-need", message });
+        }
+      }
+    }
+    /**
      * **Only the tsconfig's own project is written.** Any other is somebody else's, and is only asked
      * about: writing into it needed a line around "ours", and every line drawn missed a real layout
      * (review rounds 15–16).
@@ -310,7 +326,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
       // A package's built declarations import its generated module too: codegen for it (round 12).
       if (DECLARATION.test(fileName)) {
         const text = ts.sys.readFile(fileName);
-        generateFor(fileName, text !== undefined && READS_GENERATED.test(text));
+        generateFor(fileName, text !== undefined && readsItsTokens(text, fileName, findConfig(dirname(fileName))));
       }
       return;
     }
@@ -322,7 +338,7 @@ export function checkProject(tsconfig: string, options: CheckOptions = {}): Repo
      * as much as one with a block, and asked after, it got no codegen and no stale word (round 7).
      */
     if (!mayHoldABlock(text)) {
-      generateFor(fileName, READS_GENERATED.test(text));
+      generateFor(fileName, readsItsTokens(text, fileName, findConfig(dirname(fileName))));
       return;
     }
 
@@ -917,14 +933,6 @@ export function overlaying(
  * crash, not read as a package's fault (round 10).
  */
 const ERRNO = /^E[A-Z0-9]+$/;
-
-/**
- * A file that imports a generated module — `../css-system`, `./css-system/index` — by its folder's
- * name. A project whose `outDir` names another folder, read from plain `.ts`, is not matched: a missing
- * module there is still the compiler's `TS2307`, without this check's advice (review round 18, a
- * boundary rather than a fault).
- */
-const READS_GENERATED = /["'][^"']*css-system[^"']*["']/;
 
 /** Declaration files, which hold no block and may still import a generated module. */
 const DECLARATION = /\.d\.[cm]?ts$/;

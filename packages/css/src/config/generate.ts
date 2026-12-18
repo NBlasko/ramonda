@@ -4,6 +4,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import type ts from "typescript";
 import { generate, namesIn, verifyNames } from "./codegen";
 import { type Config, ConfigError, declaredGroups, findConfig, readConfig } from "./config";
+import { proveNeeds, readsGenerated } from "./proof";
 
 /**
  * Codegen, actually run — the step that turns everything else about `$` into something a project
@@ -52,7 +53,7 @@ const OUT_DIR = "css-system";
  * real config, writes somewhere else — so the two readings are compared and the disagreement is
  * REFUSED. See {@link agreeOnTheFolder}.
  */
-function outDirFor(config: string): string {
+export function outDirFor(config: string): string {
   try {
     const said = /\boutDir\s*:\s*["'`]([^"'`]+)["'`]/.exec(readFileSync(config, "utf8"));
     return said?.[1] ?? OUT_DIR;
@@ -388,11 +389,7 @@ export function variablesSheetFor(file: string, configOf: (file: string) => Conf
   // Absolute: Vite's `root` may be relative, and a relative sheet is emitted as a bare specifier (round 7).
   const own = findConfig(resolve(app));
   if (own === undefined || configOf(own).needs !== undefined) {
-    warnOnce(
-      app,
-      `${resolve(app)} has no app's \`ramonda.css.ts\`, so no tokens are imported beside them. ` +
-        "Run the build from the app's folder — `absWorkingDir` for esbuild, `root` for Vite.",
-    );
+    warnOnce(app, noApp(app));
     return undefined;
   }
   const sheet = sheetBeside(own);
@@ -406,6 +403,58 @@ export function variablesSheetFor(file: string, configOf: (file: string) => Conf
   }
   return sheet;
 }
+
+/**
+ * The proof for a build: a file whose config states `needs` has each of them met by the app's config —
+ * the one {@link variablesSheetFor} finds, in the directory the bundler runs in. Throws a
+ * `ConfigError` naming every unmet need, so the build stops at the first file of the package.
+ *
+ * No app found is a warning, as {@link variablesSheetFor} gives it: a package built on its own has no
+ * app either, and step 4 of DESIGN.md "A block in a package" gives that build its own mode.
+ *
+ * `true` when the file was one to prove — the Vite plugin keeps those, to drop them when a config is
+ * saved, as it drops the files with blocks (review round 3).
+ */
+export function proveNeedsFor(
+  file: string,
+  pkg: Config,
+  code: string,
+  hasBlock: boolean,
+  configOf: (file: string) => Config,
+  app: string,
+): boolean {
+  // The file's config is the caller's, already read: nothing more is asked of a file without needs,
+  // which is every file of an app (review round 3).
+  if (pkg.needs === undefined) return false;
+  const config = findConfig(dirname(file));
+  if (config === undefined) return false;
+  // A file with a block, or one that reads its tokens — as the check proves it (review round 1).
+  if (!hasBlock && !readsItsTokens(code, file, config)) return false;
+  const own = findConfig(resolve(app));
+  const appConfig = own === undefined ? undefined : configOf(own);
+  if (own === undefined || appConfig === undefined || appConfig.needs !== undefined) {
+    // Said here too: a file with no block that reads its tokens asks no sheet, and was silent (round 2).
+    warnOnce(app, noApp(app));
+    return true;
+  }
+  proveNeeds(pkg, config, appConfig, own);
+  return true;
+}
+
+/** Whether `file` reads the generated module of the project `config` is — that project's `outDir`, resolved. */
+export function readsItsTokens(code: string, file: string, config: string | undefined): boolean {
+  // `resolve`, as the import's own target is: `join` kept `outDir: "theme/"`'s slash, and no import
+  // ever equalled it (review round 8).
+  return readsGenerated(
+    code,
+    file,
+    resolve(dirname(config ?? file), config === undefined ? OUT_DIR : outDirFor(config)),
+  );
+}
+
+const noApp = (app: string): string =>
+  `${resolve(app)} has no app's \`ramonda.css.ts\`, so no tokens are imported beside them. ` +
+  "Run the build from the app's folder — `absWorkingDir` for esbuild, `root` for Vite.";
 
 /**
  * Said once per folder: a package's blocks read the app's tokens, and a build that finds no app —

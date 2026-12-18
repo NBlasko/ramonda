@@ -2,8 +2,8 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import ts from "typescript";
 import { requireItsApi } from "./typescriptApi";
-import { knownOutside, configReader, environmentOf } from "../config/config";
-import { variablesSheetFor, writeGenerated } from "../config/generate";
+import { ConfigError, findConfig, knownOutside, configReader, environmentOf } from "../config/config";
+import { proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
 import { readModule } from "./modules";
 import { CssBlockError, positionOf } from "../compiler/errors";
 import { settingsAgainst } from "../compiler/declaredSet";
@@ -304,6 +304,23 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
           };
         }
 
+        // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
+        // Both configs are watched for a proved file that fails, or that holds a block: in `--watch`, a
+        // fixed config clears the error (round 8), and a token removed from the app's is said (round 9).
+        const app = build.initialOptions?.absWorkingDir ?? process.cwd();
+        const configs = () =>
+          [findConfig(dirname(args.path)), findConfig(resolve(app))].filter((one): one is string => one !== undefined);
+        let watchFiles: string[] | undefined;
+        try {
+          if (proveNeedsFor(args.path, config, code, result !== undefined, configFor, app)) watchFiles = configs();
+        } catch (error) {
+          if (!(error instanceof ConfigError)) throw error;
+          return {
+            errors: [{ text: error.message, location: { file: args.path, line: 1, column: 0 } }],
+            watchFiles: configs(),
+          };
+        }
+
         /**
          * Nothing here to compile, so esbuild reads the file with its own loader — and if the file had
          * blocks before, the sheet is told. On a rebuild after the last block is deleted, the sheet
@@ -312,6 +329,9 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
          */
         if (result === undefined) {
           if (styled.delete(args.path)) sheet.add(args.path, []);
+          // Handed on, never loaded here only to say what to watch: loading it took it from every plugin
+          // after this one (review round 10). So a passing file with no block watches no config — the
+          // gap every config edit in `--watch` has, a TODO beside this step.
           return undefined;
         }
 
@@ -334,7 +354,10 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         // The JSX compile `@ramonda/build` would have run, had it been able to read the file — see
         // `COMPILE_HANDOFF`. `undefined` when it has nothing to compile; the code stands as it is.
         const compiled = await compileStep?.(contents, args.path);
-        return compiled ?? { contents, loader: loaderFor(args.path) };
+        return {
+          ...(compiled ?? { contents, loader: loaderFor(args.path) }),
+          ...(watchFiles === undefined ? {} : { watchFiles }),
+        };
       });
 
       /**

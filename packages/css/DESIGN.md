@@ -5723,16 +5723,24 @@ the parse error it gives today.
    finding naming the folder to run codegen in (writing into packages needed a line around "ours",
    and every line drawn missed a real layout). A block in a file under `node_modules` is one finding,
    `block-in-a-dependency`. The editor and `ramonda-check` already overlaid every file their host reads.
-3. The proof (rule 2) in `ramonda-css`, the Vite plugin and the esbuild plugin — and a need's `range`
-   (the recommendation below): until it is built, a package reads every need and sets none from code.
-   Two things step 1 left for it, both measured in its review: a build whose working directory is not
-   the app — esbuild run from the monorepo root — finds no app config, so a package's blocks import
-   no sheet and nothing says so; the proof has to find the app and report when it cannot. And a group
-   that is ONE token in the app — `$gap: kind("length", "16px")` — has no spelling as a need, since
-   a need is a name inside a group; no page teaches that shape, so it waits for a package that reads one.
-   And a package's `units` or `values` on a property: a need goes in whatever its value, since only
-   the app has it — so the proof also checks each need a package uses in a narrowed property against
-   the app's value or range.
+3. The proof (rule 2) in `ramonda-css`, the Vite plugin and the esbuild plugin. BUILT: one function,
+   `unmetNeeds` in `config/proof.ts`, asked by all three. A need the app's `tokens` do not declare, or
+   declare as another kind, stops the build and is an `unmet-need` in the check, naming the line to
+   add. A narrower kind meets a wider need (`length` for `length-percentage`, `integer` for `number`).
+   The check proves against the tsconfig's own config when it is an app's — every package its program
+   takes styles from, one the tsconfig names directly included; a tsconfig with no config above it has
+   no app and proves nothing, and each build still proves. A root tsconfig covering several apps
+   proves against the root config, which is no one app's: loud, and each app's own check is right.
+   Watching: esbuild's `--watch` watches both configs for a file that fails the proof or holds a block;
+   a passing file with no block is handed on and watches none, and the Vite dev server does not watch
+   a package's config outside its root — the gap every config edit in watch mode has had, a TODO. A
+   build that finds no app — esbuild run from the monorepo root — still only warns: a package built on
+   its own has no app either, and step 4 gives that build its mode. Left out, each until a package
+   needs it: a need's `range`, so a package may set one from code (refused today, with a type that
+   says the app sets it); a group that is ONE token in the app, `$gap: kind("length", "16px")`, which
+   has no spelling as a need; and a need a package uses in a property its own `units` or `values`
+   narrow, whose app value is not checked against them — the page is right, the package's narrowing
+   is not enforced on it.
 4. Package mode in the build plugins: no `:root`, the CSS import kept, the needs file written.
 5. The app reads a dependency's needs file; source under `node_modules` gets the "build it" message.
 6. A docs page, "A style block in a package", linked from `modules.md` and `routing/modules.md`.
