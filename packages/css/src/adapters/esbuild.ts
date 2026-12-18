@@ -3,7 +3,7 @@ import { dirname, relative, resolve } from "node:path";
 import ts from "typescript";
 import { requireItsApi } from "./typescriptApi";
 import { ConfigError, findConfig, knownOutside, configReader, environmentOf } from "../config/config";
-import { proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
+import { outDirFor, proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
 import { readModule } from "./modules";
 import { CssBlockError, positionOf } from "../compiler/errors";
 import { settingsAgainst } from "../compiler/declaredSet";
@@ -216,9 +216,9 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
    * again, unchanged files included (measured), so a config any file was proved against only has to be
    * watched by SOME file for that proof to run again on a save.
    *
-   * Kept across rebuilds. Within the very first build a file with a block can be loaded before the
-   * file that names a config, and then the first save of that config alone is missed; any rebuild
-   * after that has the full set.
+   * Kept across rebuilds. A file with no block that is loaded AFTER every file with a block — which is
+   * every such file a page imports — is covered by the generated module it reads instead: see the
+   * `onLoad` for it below.
    */
   const configsSeen = new Set<string>();
 
@@ -286,6 +286,28 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
       });
 
       const compileStep = compileStepIn(build.initialOptions?.plugins);
+      const appConfig = () => findConfig(resolve(build.initialOptions?.absWorkingDir ?? process.cwd()));
+
+      /**
+       * A generated module — `css-system/index.ts`, or wherever `outDir` put it — loaded HERE, so that
+       * what reads it watches the config it came from.
+       *
+       * A file with no block is proved against its package's needs only when it imports this module,
+       * and esbuild loads that file itself (see `configsSeen`), so it cannot say what it watches. The
+       * files with a block could say it for it only if they were loaded after it, and a page importing
+       * the file is loaded BEFORE it, always (review round 1). The module it imports is loaded after
+       * it, always — so the module carries the watch. It is codegen's output, which no other plugin has
+       * anything to do with; that is why taking it here costs nothing, where taking the reader did.
+       */
+      build.onLoad({ filter: /[\\/]index\.ts$/ }, (args) => {
+        if (args.path.includes("node_modules")) return undefined;
+        const owner = findConfig(dirname(args.path));
+        if (owner === undefined || resolve(dirname(owner), outDirFor(owner)) !== dirname(args.path)) return undefined;
+        configsSeen.add(owner);
+        const app = appConfig();
+        if (app !== undefined) configsSeen.add(app);
+        return { contents: readFileSync(args.path, "utf8"), loader: "ts", watchFiles: [...configsSeen] };
+      });
 
       build.onLoad({ filter: options.filter ?? SOURCE }, async (args) => {
         // The regex above is esbuild's own coarse filter; this is the question every consumer asks.
@@ -294,6 +316,10 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         const code = readFileSync(args.path, "utf8");
         // Asked once per file: every call walks up the tree and reads the config to see if it changed.
         const config = configFor(args.path);
+        // Before compiling: a block the config refuses must still watch it, or putting the config back
+        // never rebuilds (review round 1).
+        const own = findConfig(dirname(args.path));
+        if (own !== undefined) configsSeen.add(own);
 
         let result: ReturnType<typeof transform>;
         try {
@@ -317,6 +343,7 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
                 location: { file: error.filename, line: error.line, column: error.column - 1 },
               },
             ],
+            watchFiles: [...configsSeen],
           };
         }
 
@@ -324,24 +351,22 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         // Both configs are watched for a proved file that fails, or that holds a block: in `--watch`, a
         // fixed config clears the error (round 8), and a token removed from the app's is said (round 9).
         const app = build.initialOptions?.absWorkingDir ?? process.cwd();
-        const own = findConfig(dirname(args.path));
-        if (own !== undefined) configsSeen.add(own);
+        const seeApp = () => {
+          const found = appConfig();
+          if (found !== undefined) configsSeen.add(found);
+        };
         let proved: boolean;
         try {
           proved = proveNeedsFor(args.path, config, code, result !== undefined, configFor, app);
         } catch (error) {
           if (!(error instanceof ConfigError)) throw error;
-          const appConfig = findConfig(resolve(app));
-          if (appConfig !== undefined) configsSeen.add(appConfig);
+          seeApp();
           return {
             errors: [{ text: error.message, location: { file: args.path, line: 1, column: 0 } }],
             watchFiles: [...configsSeen],
           };
         }
-        if (proved) {
-          const appConfig = findConfig(resolve(app));
-          if (appConfig !== undefined) configsSeen.add(appConfig);
-        }
+        if (proved) seeApp();
 
         /**
          * Nothing here to compile, so esbuild reads the file with its own loader — and if the file had

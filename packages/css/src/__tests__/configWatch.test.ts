@@ -44,13 +44,11 @@ function project(files: Record<string, string>): string {
 const config = (body: string) => `import { kind } from "@ramonda/css/config";\nexport default ${body};\n`;
 
 /**
- * Starts esbuild in watch mode, waits for the first build, makes `change`, and resolves with the first
- * rebuild's errors — or fails when no rebuild comes, which is what an unwatched config looks like.
+ * Starts esbuild in watch mode, waits for the first build, then makes each change in turn and waits
+ * for the rebuild it causes — failing when none comes, which is what an unwatched config looks like.
+ * The first build's errors, then each rebuild's.
  */
-async function rebuildAfter(
-  root: string,
-  change: () => void,
-): Promise<{ first: esbuild.Message[]; after: esbuild.Message[] }> {
+async function rebuildsAfter(root: string, changes: (() => void)[]): Promise<esbuild.Message[][]> {
   const ends: esbuild.Message[][] = [];
   const spy: esbuild.Plugin = {
     name: "spy",
@@ -74,12 +72,19 @@ async function rebuildAfter(
   try {
     await context.watch();
     await expect.poll(() => ends.length, { timeout: 10_000 }).toBeGreaterThan(0);
-    change();
-    await expect.poll(() => ends.length, { timeout: 10_000 }).toBeGreaterThan(1);
-    return { first: ends[0], after: ends[1] };
+    for (const [index, change] of changes.entries()) {
+      change();
+      await expect.poll(() => ends.length, { timeout: 10_000 }).toBeGreaterThan(index + 1);
+    }
+    return ends.slice(0, changes.length + 1);
   } finally {
     await context.dispose();
   }
+}
+
+async function rebuildAfter(root: string, change: () => void) {
+  const [first, after] = await rebuildsAfter(root, [change]);
+  return { first, after };
 }
 
 const filesOf = (errors: esbuild.Message[]) => errors.map((one) => one.location?.file ?? "");
@@ -100,6 +105,25 @@ describe("esbuild, watching", () => {
     expect(filesOf(after).some((file) => file.endsWith("Card.tsx"))).toBe(true);
   }, 30_000);
 
+  /** A refusal still watches its config, so putting the config back clears it (review round 1). */
+  test("a block a saved config refused compiles again when the config is put back", async () => {
+    const allow = (value: string) => config(`{ properties: { "letter-spacing": { values: ["${value}"] } } }`);
+    const root = project({
+      "ramonda.css.ts": allow("8px"),
+      "Card.tsx": "export const Card = () => <div className={@@( letter-spacing: 8px; )}>x</div>;\n",
+      "index.tsx": `export * from "./Card";\n`,
+    });
+
+    const [first, refused, back] = await rebuildsAfter(root, [
+      () => writeFileSync(join(root, "ramonda.css.ts"), allow("4px")),
+      () => writeFileSync(join(root, "ramonda.css.ts"), allow("8px")),
+    ]);
+
+    expect(first).toEqual([]);
+    expect(refused.length).toBeGreaterThan(0);
+    expect(back).toEqual([]);
+  }, 30_000);
+
   /**
    * A package file with no block, reading the package's tokens. esbuild loads it itself — taking it
    * here took it from every later plugin — so it cannot say what it watches. What it needs is on
@@ -108,6 +132,9 @@ describe("esbuild, watching", () => {
   test.each([
     ["the app's config drops a token the package needs", "app"],
     ["the package's config needs a token the app lacks", "package"],
+    // Imported BY the file with a block, so it is always loaded after that file said what it watches
+    // (review round 1) — the order no set of configs seen so far can cover.
+    ["the package's config needs a token the app lacks, and the file is imported by the page", "imported"],
   ])(
     "a file with no block is proved again when %s",
     async (_, which) => {
@@ -115,11 +142,17 @@ describe("esbuild, watching", () => {
         "ramonda.css.ts": config(
           `{ tokens: { $space: kind("length", { gap: "8px" }), $color: kind("color", { ink: "#000" }) } }`,
         ),
-        "Page.tsx": "export const Page = () => <main className={@@( color: $color.ink; )}>x</main>;\n",
+        "Page.tsx":
+          which === "imported"
+            ? `import { gap } from "./packages/league/uses";\nexport const Page = () => <main className={@@( color: $color.ink; )}>{gap}</main>;\n`
+            : "export const Page = () => <main className={@@( color: $color.ink; )}>x</main>;\n",
         "packages/league/package.json": JSON.stringify({ name: "league" }),
         "packages/league/ramonda.css.ts": config(`{ needs: { $space: kind("length", ["gap"]) } }`),
         "packages/league/uses.ts": `import { $space } from "./css-system";\nexport const gap: string = $space.gap;\n`,
-        "index.tsx": `export * from "./Page";\nexport * from "./packages/league/uses";\n`,
+        "index.tsx":
+          which === "imported"
+            ? `export * from "./Page";\n`
+            : `export * from "./Page";\nexport * from "./packages/league/uses";\n`,
       });
 
       const { first, after } = await rebuildAfter(root, () => {
