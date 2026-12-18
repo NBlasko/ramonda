@@ -85,7 +85,12 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: "shared", isolate: false, exclude: [...configDefaults.exclude, "**/*.prod.test.*", ...ISOLATED] },
+        test: {
+          name: "shared",
+          isolate: false,
+          env: { RAMONDA_SHARED_ENVIRONMENT: "1" },
+          exclude: [...configDefaults.exclude, "**/*.prod.test.*", ...ISOLATED],
+        },
       },
       { extends: true, test: { name: "isolated", isolate: true, include: ISOLATED } },
     ],

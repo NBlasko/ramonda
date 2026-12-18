@@ -123,6 +123,21 @@ const compared = new WeakSet<object>();
 let minted = 0;
 
 /**
+ * Test-only: empties the module cache, as a fresh module graph would. Not re-exported from `index`.
+ *
+ * A suite run without isolation shares this module between files, and two files writing the same
+ * `() => import(…)` text for different components met each other's entry — the second rendered the
+ * first one's component with no fallback. The weak maps hold only functions nothing reaches anymore.
+ */
+export function __resetLazyCache(): void {
+  cachedFiles.clear();
+  cachedExports.clear();
+  cacheOwners.clear();
+  mintedByComponent.clear();
+  minted = 0;
+}
+
+/**
  * The cache key for a set of props.
  *
  * Derived from the SOURCE of `lazy`, which is right whenever that source names the

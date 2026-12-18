@@ -9,6 +9,7 @@ import { COMPONENT_RUNTIME } from "../core/runtime";
 import { componentAt, componentsIn, unmountChildrenNodes } from "../core/DiffAndMerge";
 import { markComponents, resetComponentMarkers } from "../hydration/ssr";
 import { resetHeadRegistry } from "../base/Head";
+import { __resetLazyCache } from "../base/AsyncLoad";
 import { resetPortalTargets } from "../base/portalTarget";
 import { resetDiagnostics } from "../debug/diagnostics";
 import { resetFaults } from "../debug/fault";
@@ -83,7 +84,8 @@ afterEach(() => {
  *   and a later `getElementById("before")` finds the earlier file's element;
  * - the marker numbering, which only a page render starts over;
  * - the registries the core keeps per module — diagnostics and faults reported once, portal targets,
- *   timer owners — and the diagnostics sink a file replaced;
+ *   timer owners, the `AsyncLoad` module cache — and the diagnostics sink a file replaced;
+ * - the devtools panel, which the core appends once per worker — removed from every file instead;
  * - the `Head` registry, which is per document — and a tree mounted outside `body` outlives the
  *   cleanup above, so its tags reached a later file's hydrated head;
  * - spies, fake timers and stubbed globals a file did not undo.
@@ -110,6 +112,20 @@ beforeAll(async () => {
    */
   if (__DEV__) await import("@ramonda/devtools");
   sinkAtStart = globalThis.__RAMONDA_DIAGNOSTICS__;
+
+  /**
+   * No devtools panel in any file. The core appends one once per worker, when it loads, so after the
+   * rebuild in `afterAll` only the first file in a worker had it — two environments, chosen by
+   * scheduling. Putting it back for every file is what a fresh environment did, and measured, it
+   * costs ~23 s of CPU per run, half the run, for a panel no test here reads: the files that test the
+   * panel are in the isolated project. So every file goes without, including the first; the core's
+   * append runs on `whenDefined`, which settled before the import above did. Only in the shared
+   * project: an isolated file has a fresh environment, and the panel's own tests are there.
+   */
+  if (__DEV__ && process.env.RAMONDA_SHARED_ENVIRONMENT === "1") {
+    await customElements.whenDefined("ramonda-devtools");
+    for (const panel of document.querySelectorAll("ramonda-devtools")) panel.remove();
+  }
 });
 
 afterAll(() => {
@@ -121,8 +137,16 @@ afterAll(() => {
 
   // A file may also have removed `body`, or the whole `<html>`, so the tree is rebuilt rather than emptied.
   // What is IN the body — handing over `body` itself removes it, and a panel being disconnected reads it.
-  if (document.body) unmountChildrenNodes([...document.body.childNodes]);
+  // In a `try`: the core catches a throwing `@destroyed`, but if anything here ever throws, the resets
+  // below must still run, or the next file inherits all of it. The throw still fails this file.
+  try {
+    if (document.body) unmountChildrenNodes([...document.body.childNodes]);
+  } finally {
+    resetEverythingElse();
+  }
+});
 
+function resetEverythingElse(): void {
   // A registry keyed by the document, which is the same document now. A tree mounted into a container
   // that was never put in `body` is still alive, and its `Head` would write into the next file's page.
   // Before the `<html>` attributes go: dropping it puts back the `lang` a `Head` replaced.
@@ -138,8 +162,9 @@ afterAll(() => {
   resetFaults();
   resetPortalTargets();
   resetTimerGuard();
+  __resetLazyCache();
   globalThis.__RAMONDA_DIAGNOSTICS__ = sinkAtStart;
-});
+}
 
 /**
  * The component whose markup this node is part of, typed.
