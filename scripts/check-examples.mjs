@@ -655,6 +655,9 @@ const selftest = selftestKind !== undefined;
  * beside it: 42 s each, the same as the real run, so two thirds of this CI step went on checking the
  * documentation three times. Alone: 3 s, and with the planted example swapped for a correct one it
  * still says the gate has gone blind.
+ *
+ * The one thing the pages could do to the planted example — a page providing `./css-system` and so
+ * replacing the generated module — is refused in the real run instead; see where `provides` is read.
  */
 if (selftest) {
   files.length = 0;
@@ -697,6 +700,22 @@ for (const file of files) {
      * is how a gate stops being trusted. Recorded in the TODO.
      */
     if (block.provides !== undefined) {
+      /**
+       * Not the generated module's name. The work directory is flat, so a page providing
+       * `./css-system` writes `css-system.tsx` beside the `css-system/` codegen wrote, and bundler
+       * resolution takes the FILE — every example's `../css-system` import would then be checked
+       * against one page's hand-written stand-in. Refused here, in the real run, because
+       * `SELFTEST=system` checks the planted example alone and cannot see what a page provides.
+       */
+      const name = block.provides.replace(/^(\.\.?\/)+/, "");
+      if (name === "css-system" || name.startsWith("css-system/") || name.startsWith("css-system.")) {
+        console.error(
+          `\n[examples] ${file} provides \`${block.provides}\`, the name of the module codegen writes.\n\n` +
+            "Every example reading `../css-system` would be checked against this one instead of the\n" +
+            "generated module. Give it a different specifier.\n",
+        );
+        process.exit(1);
+      }
       const already = claimed.get(block.provides);
       if (already !== undefined && already !== file) {
         console.error(
