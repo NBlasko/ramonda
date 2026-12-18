@@ -147,9 +147,14 @@ afterAll(() => {
 });
 
 function resetEverythingElse(): void {
-  // A registry keyed by the document, which is the same document now. A tree mounted into a container
-  // that was never put in `body` is still alive, and its `Head` would write into the next file's page.
-  // Before the `<html>` attributes go: dropping it puts back the `lang` a `Head` replaced.
+  // A registry keyed by the document, which is the same document now. Dropping it stops what is already
+  // registered from writing into the next file's page; it does not stop the tree. Before the `<html>`
+  // attributes go: dropping it puts back the `lang` a `Head` replaced.
+  //
+  // NOT covered, and known: a tree mounted into a container that was never put in `body` is still
+  // alive, and a timer it armed can fire during a later file and commit there. Nothing lists such
+  // trees, and catching every timer would mean wrapping the globals the code under test uses. Not
+  // seen in 90 shuffled runs; if a file ever fails only after another, look here first.
   resetHeadRegistry();
 
   const html = document.documentElement ?? document.appendChild(document.createElement("html"));

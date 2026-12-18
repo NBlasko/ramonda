@@ -127,14 +127,16 @@ let minted = 0;
  *
  * A suite run without isolation shares this module between files, and two files writing the same
  * `() => import(…)` text for different components met each other's entry — the second rendered the
- * first one's component with no fallback. The weak maps hold only functions nothing reaches anymore.
+ * first one's component with no fallback. The weak maps cannot be emptied and need not be: a key a
+ * function still holds was minted once and is never minted again.
  */
 export function __resetLazyCache(): void {
   cachedFiles.clear();
   cachedExports.clear();
   cacheOwners.clear();
   mintedByComponent.clear();
-  minted = 0;
+  // `minted` keeps counting: a `lazy` from a module shared between files can outlive the reset with
+  // its key still in `ownKeys`, and a recount would mint that key again for another module.
 }
 
 /**
