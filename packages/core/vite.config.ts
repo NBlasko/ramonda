@@ -6,10 +6,15 @@ import { resolve } from "node:path";
 import dts from "vite-plugin-dts";
 import { ramonda } from "@ramonda/build/vite";
 
-/** The test files that reset the module graph, and so cannot share one — see `test.projects`. */
+/**
+ * The test files that cannot share a module graph — see `test.projects`: the ones that reset it, and
+ * `RowListenerIds`, which renders a row for every id handed out before it and so needs the counter a fresh
+ * graph starts: shared, it rendered 138 to 18 626 rows by the files before it, and timed out at 60 s.
+ */
 const ISOLATED = [
   "src/__tests__/DevtoolsPanelWiring.test.ts",
   "src/__tests__/PurityGuard.test.tsx",
+  "src/__tests__/RowListenerIds.test.tsx",
   "src/__tests__/TimerGuard.test.tsx",
 ];
 
