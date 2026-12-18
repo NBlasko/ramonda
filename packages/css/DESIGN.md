@@ -5744,6 +5744,7 @@ the parse error it gives today.
 4. Package mode in the build plugins: no `:root`, the CSS import kept, the needs file written.
 5. The app reads a dependency's needs file; source under `node_modules` gets the "build it" message.
 6. A docs page, "A style block in a package", linked from `modules.md` and `routing/modules.md`.
+   BUILT: `style-blocks/package.md`, linked from those two and from `config.md`'s `needs`.
 
 Steps 1–3 make the workspace case — the modular monolith's extraction — correct on their own.
 Steps 4–5 are for a package published to a registry, and can wait for one that is.
