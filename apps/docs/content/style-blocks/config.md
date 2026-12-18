@@ -252,10 +252,10 @@ For a package whose blocks are used inside an app. It names the tokens it reads,
 and gives no values: the app that uses the package declares them and sets them. Every read in the
 package is checked against the kind, and a block there never sets one — that is the app's job.
 Codegen writes the package its types and no stylesheet; the app's build loads the app's own
-`tokens.css` beside the package's blocks, and the app's `ramonda-css check` compiles the package's
+`tokens.css` beside the package's blocks, and the app's `ramonda-css` compiles the package's
 blocks it imports with the package's own config. A config has `tokens` or `needs`, never both.
 
-The app proves every need. Its build, and its `ramonda-css check`, stop at a need the app's
+The app proves every need. Its build, and its `ramonda-css`, stop at a need the app's
 `tokens` do not declare, or declare as another kind, and name the line to add:
 
 ```text
@@ -264,7 +264,8 @@ league needs $color.brand (a color), and ramonda.css.ts declares no $color.brand
 ```
 
 A narrower kind meets a wider need: a `length` token where the package needs a
-`length-percentage`, an `integer` where it needs a `number`.
+`length-percentage`, an `integer` where it needs a `number`. The whole of it — what a package may not
+do, and how to build and check one — is [a style block in a package](/style-blocks/package).
 
 ### `outDir` — where `css-system/` goes
 

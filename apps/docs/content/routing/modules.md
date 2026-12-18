@@ -157,7 +157,8 @@ declare module "@ramonda/router" {
 Built on its own, its links are then checked against its own routes, and a link to another feature's
 route is refused until it imports that feature's routes. In the app the two registrations merge.
 `@ramonda/router` and `@ramonda/core` are its peer dependencies — with a copy of its own, its routes
-and its contexts would land on a second router the app never mounts.
+and its contexts would land on a second router the app never mounts. Its style blocks go with it, and
+read the app's tokens: see [a style block in a package](/style-blocks/package).
 
 ## Next
 

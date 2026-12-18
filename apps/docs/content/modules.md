@@ -151,7 +151,9 @@ the rest is still a cycle, that is reported.
 
 ## How much a module weighs
 
-A module can later become a package of its own. Whether one should is measured, not guessed:
+A module can later become a package of its own — its routes go with it
+([routes by feature](/routing/modules#when-a-feature-becomes-a-package)), and so do its style blocks,
+which read the app's tokens ([a style block in a package](/style-blocks/package)). Whether one should is measured, not guessed:
 
 ```text
 npx ramonda-check --modules
@@ -186,5 +188,6 @@ It costs a full type check, so it runs only when asked. `--json --modules` adds 
 ## Next
 
 - [Routes by feature](/routing/modules) — a module's own route table, put together by the app.
+- [A style block in a package](/style-blocks/package) — a module's styles, once it is a package.
 - [Context](/composition/context) — providing a value to everything below.
 - [`ramonda-check`](/reference/check) — every report, and how to say "not here" while a fault is fixed.
