@@ -647,7 +647,17 @@ const unparseable = [];
 const selftestKind =
   process.env.SELFTEST === "block" || process.env.SELFTEST === "system" ? process.env.SELFTEST : undefined;
 const selftest = selftestKind !== undefined;
+/**
+ * The planted example ALONE, not beside every page's.
+ *
+ * Both faults a self-test guards are the reader's own — a block that never parses, an import the work
+ * directory cannot resolve — and neither depends on what else is in the run. Measured with every page
+ * beside it: 42 s each, the same as the real run, so two thirds of this CI step went on checking the
+ * documentation three times. Alone: 3 s, and with the planted example swapped for a correct one it
+ * still says the gate has gone blind.
+ */
 if (selftest) {
+  files.length = 0;
   files.push("SELFTEST");
 }
 
