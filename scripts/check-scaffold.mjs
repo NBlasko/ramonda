@@ -215,6 +215,12 @@ async function mcpAnswers() {
     const result = await client.callTool({ name: "check_code", arguments: { path, code } });
     return JSON.parse(result.content.map((one) => one.text).join(""));
   };
+  /**
+   * Cleared once the server answers. It was not, and an armed 60-second timer keeps Node alive after
+   * everything else is done: measured, both `css` runs took 75 s, ~60 of them waiting on this, while
+   * every command they start adds up to ~13 s.
+   */
+  let timer;
   try {
     await Promise.race([
       client.connect(
@@ -226,10 +232,14 @@ async function mcpAnswers() {
           stderr: "pipe",
         }),
       ),
-      new Promise((_, timedOut) => setTimeout(() => timedOut(new Error("no answer in 60 s")), 60_000)),
+      new Promise((_, timedOut) => {
+        timer = setTimeout(() => timedOut(new Error("no answer in 60 s")), 60_000);
+      }),
     ]);
   } catch (error) {
     fail("the MCP server the project names did not answer", String(error));
+  } finally {
+    clearTimeout(timer);
   }
   try {
     const page = join("src", "App.tsx");
