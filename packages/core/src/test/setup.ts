@@ -1,13 +1,14 @@
 import "@testing-library/jest-dom";
 import type { TestingLibraryMatchers } from "@testing-library/jest-dom/matchers";
-import { afterEach } from "vitest";
+import { afterAll, afterEach, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 
 import { bootstrap } from "../";
 import type { ComponentChild, ComponentRegion } from "../types/vdom";
 import { COMPONENT_RUNTIME } from "../core/runtime";
 import { componentAt, componentsIn, unmountChildrenNodes } from "../core/DiffAndMerge";
-import { markComponents } from "../hydration/ssr";
+import { markComponents, resetComponentMarkers } from "../hydration/ssr";
+import { resetHeadRegistry } from "../base/Head";
 import { flushSync } from "../testing";
 import { configureDev } from "../";
 
@@ -63,6 +64,45 @@ function teardown(container: HTMLElement): void {
 afterEach(() => {
   for (const container of [...liveContainers]) teardown(container);
   containerSeq = 0;
+});
+
+/**
+ * What a fresh test FILE used to get for free, and no longer does.
+ *
+ * The suite runs with `isolate: false`: a worker keeps one `jsdom` and one copy of every module
+ * across the files it is given. Measured, building those per file was ~94% of the run — 269 files,
+ * ~20 s of tests inside ~340 s of CPU, twice over (plain and compiled). The price is that whatever a
+ * file leaves behind, the next file in that worker meets. So this puts back, after every file, what a
+ * new environment and a new module graph used to put back:
+ *
+ * - the document: a tree mounted outside `getDOM`, or a node a test wrote by hand, stays in `body`,
+ *   and a later `getElementById("before")` finds the earlier file's element;
+ * - the marker numbering, which only a page render starts over;
+ * - the `Head` registry, which is per document — and a tree mounted outside `body` outlives the
+ *   cleanup above, so its tags reached a later file's hydrated head;
+ * - spies, fake timers and stubbed globals a file did not undo.
+ *
+ * Each item is here because a file failed without it, found by running with the files in a shuffled
+ * order. A module-level registry the core resets for itself is not repeated here.
+ */
+afterAll(() => {
+  // Globals first: a file may have stubbed `document` itself, and the cleanup below is for the real one.
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+
+  // A file may also have removed `body`, or the whole `<html>`, so the tree is rebuilt rather than emptied.
+  // What is IN the body — handing over `body` itself removes it, and a panel being disconnected reads it.
+  if (document.body) unmountChildrenNodes([...document.body.childNodes]);
+  const html = document.documentElement ?? document.appendChild(document.createElement("html"));
+  for (const name of html.getAttributeNames()) html.removeAttribute(name);
+  html.replaceChildren(document.createElement("head"), document.createElement("body"));
+
+  // A registry keyed by the document, which is the same document now. A tree mounted into a container
+  // that was never put in `body` is still alive, and its `Head` would write into the next file's page.
+  resetHeadRegistry();
+  resetComponentMarkers();
 });
 
 /**

@@ -31,6 +31,16 @@ test("a drain whose DEV hook throws is over once it has thrown", async () => {
   };
   app.instance.count = 1;
 
-  expect(() => drainSync()).toThrow("a devtools hook failed");
-  expect(drainingNow()).toBe(false);
+  try {
+    expect(() => drainSync()).toThrow("a devtools hook failed");
+    expect(drainingNow()).toBe(false);
+  } finally {
+    /**
+     * Put back before the test returns, not in `afterEach`: the write above also queued a drain, and
+     * it runs in the microtask after this function — before any hook. It used to be swallowed by the
+     * flag the throw left up, which is the fault `DevtoolsBridge.test.tsx` now pins; with the flag
+     * lowered, that drain asks for a frame too.
+     */
+    globalThis.requestAnimationFrame = realFrame;
+  }
 });
