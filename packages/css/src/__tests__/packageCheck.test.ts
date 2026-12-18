@@ -44,7 +44,7 @@ function monorepo(block: string, how: { generate?: boolean; through?: "path" | "
   mkdirSync(join(root, ".git"), { recursive: true });
   write(
     "app/ramonda.css.ts",
-    `import { kind } from ${CONFIG};\nexport default { tokens: { $color: kind("color", { surface: "#fff" }) } };\n`,
+    `import { kind } from ${CONFIG};\nexport default { tokens: { $color: kind("color", { surface: "#fff" }), $space: kind("length", { gap: "8px" }) } };\n`,
   );
   write("app/src/jsx.d.ts", JSX);
   write(
@@ -530,4 +530,34 @@ test("a broken package said nothing about still has its typed findings reported"
   );
   write("app/src/main.tsx", `import { cast } from "../../packages/league/src/cast";\nexport const app = cast;\n`);
   expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual(["cast-to-a-block"]);
+});
+
+/**
+ * The proof (DESIGN.md rule 2): a need of a package the app takes styles from, missing in the app's
+ * config, is one `unmet-need` naming the line to add — and a package reached only for a helper is not
+ * asked about, as its module is not (round 17).
+ */
+test("a need the app does not declare is said, with the line to add", () => {
+  const tsconfig = monorepo("padding: $space.gap;");
+  const config = join(root, "app", "ramonda.css.ts");
+  writeFileSync(config, readFileSync(config, "utf8").replace(`, $space: kind("length", { gap: "8px" })`, ""));
+  writeGenerated(join(root, "app"), ts);
+  const unmet = checkProject(tsconfig).findings.filter((one) => one.code === "unmet-need");
+  expect(unmet).toHaveLength(1);
+  expect(unmet[0]?.message).toContain("needs $space.gap (a length)");
+  expect(unmet[0]?.message).toContain('Add it: $space: kind("length", { …, gap: "…" })');
+  expect(unmet[0]?.file).toBe(tsconfig);
+});
+
+test("a package reached only for an unstyled helper is not asked to prove its needs", () => {
+  const tsconfig = monorepo("padding: $space.gap;", { generate: false });
+  const config = join(root, "app", "ramonda.css.ts");
+  writeFileSync(config, readFileSync(config, "utf8").replace(`, $space: kind("length", { gap: "8px" })`, ""));
+  writeGenerated(join(root, "app"), ts);
+  write("packages/league/src/format.ts", "export const format = (n: number): string => n.toFixed(2);\n");
+  write(
+    "app/src/main.tsx",
+    `import { format } from "../../packages/league/src/format";\nexport const app = format(1);\n`,
+  );
+  expect(checkProject(tsconfig).findings.map((one) => one.code)).toEqual([]);
 });
