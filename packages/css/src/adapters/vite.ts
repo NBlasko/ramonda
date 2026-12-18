@@ -404,6 +404,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       // Not for a PACKAGE's config: a package's own module comes from the package's own run, and the app
       // writing into it is what step 2 decided against. Its save still drops what it decided. Any other
       // config — the app's, or a nested one with tokens of its own — is written as before (round 2).
+      // So a package that moved to `needs` keeps its old files until its own codegen runs: its old
+      // sheet is never imported (`variablesSheetFor`), and docs/style-blocks/package.md says where to run it.
       const isPackage = resolve(file) !== findConfig(resolve(root)) && configFor(file)?.needs !== undefined;
       if (!isPackage) writeGenerated(dirname(file), ts);
     } catch {
