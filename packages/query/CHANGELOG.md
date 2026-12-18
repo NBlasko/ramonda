@@ -1,5 +1,11 @@
 # @ramonda/query
 
+## 0.11.2
+
+### Patch Changes
+
+- 8bf385b: The examples in the doc comments pass `list()` a row callback that returns a keyed element, and the tests' list rows carry a `key`, as every `list()` row now does.
+
 ## 0.11.1
 
 ### Patch Changes
