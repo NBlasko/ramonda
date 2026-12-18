@@ -124,6 +124,22 @@ export interface EsbuildCssPluginLike {
   setup(build: EsbuildLike): void;
 }
 
+/**
+ * Where this plugin offers the proof of a package's needs to `@ramonda/build`'s plugin — the other half of
+ * `COMPILE_HANDOFF`.
+ *
+ * esbuild hands each file to ONE `onLoad`. Listed first, the build's plugin loads a file it compiles — JSX in a
+ * `.tsx`, a `@state` field in a `.ts` — and this plugin's `onLoad`, where a file of a package is proved against the
+ * app's config, never ran for it: a file that read a token the app does not declare built without a word. So the
+ * build's plugin runs this step on a file it loads, and stops on what it returns, in either order.
+ *
+ * `Symbol.for`, as `COMPILE_HANDOFF` is, so neither package depends on the other.
+ */
+const PROVE_HANDOFF = Symbol.for("@ramonda/css:prove");
+
+/** What the proof step returns for a file whose needs the app does not meet: esbuild's own error shape. */
+type Proof = { errors: NonNullable<Loaded["errors"]>; watchFiles: string[] } | undefined;
+
 /** The same spelling the Vite plugin uses, so a stylesheet's id names the file it belongs to. */
 const SUFFIX = "?ramonda-css.css";
 
@@ -215,8 +231,12 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
   /** Styled files whose text changed since this plugin read them, until this plugin reads them again. */
   const changed = new Set<string>();
 
-  return {
+  /** The proof alone, for a file another plugin loads — see `PROVE_HANDOFF`. Set in `setup`, which runs first. */
+  let prove: (code: string, path: string) => Proof = () => undefined;
+
+  const plugin: EsbuildCssPluginLike & { [PROVE_HANDOFF]: (code: string, path: string) => Proof } = {
     name: "ramonda-css",
+    [PROVE_HANDOFF]: (code, path) => prove(code, path),
 
     setup(build) {
       /**
@@ -279,6 +299,27 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
       });
 
       const compileStep = compileStepIn(build.initialOptions?.plugins);
+      const app = build.initialOptions?.absWorkingDir ?? process.cwd();
+      const configsOf = (path: string) =>
+        [findConfig(dirname(path)), findConfig(resolve(app))].filter((one): one is string => one !== undefined);
+      // The file this plugin's `onLoad` would read: its filter, a source that may hold a block, never a package's.
+      const reads = (path: string) =>
+        (options.filter ?? SOURCE).test(path) && fileMayHoldABlock(path) && !path.includes("node_modules");
+
+      // A file with no block — one the compiler could read — proved as `onLoad` proves it.
+      prove = (code, path) => {
+        if (!reads(path)) return undefined;
+        try {
+          proveNeedsFor(path, configFor(path), code, false, configFor, app);
+          return undefined;
+        } catch (error) {
+          if (!(error instanceof ConfigError)) throw error;
+          return {
+            errors: [{ text: error.message, location: { file: path, line: 1, column: 0 } }],
+            watchFiles: configsOf(path),
+          };
+        }
+      };
 
       build.onLoad({ filter: options.filter ?? SOURCE }, async (args) => {
         // The regex above is esbuild's own coarse filter; this is the question every consumer asks.
@@ -317,9 +358,7 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
         // Both configs are watched for a proved file that fails, or that holds a block: in `--watch`, a
         // fixed config clears the error (round 8), and a token removed from the app's is said (round 9).
-        const app = build.initialOptions?.absWorkingDir ?? process.cwd();
-        const configs = () =>
-          [findConfig(dirname(args.path)), findConfig(resolve(app))].filter((one): one is string => one !== undefined);
+        const configs = () => configsOf(args.path);
         let watchFiles: string[] | undefined;
         try {
           if (proveNeedsFor(args.path, config, code, result !== undefined, configFor, app)) watchFiles = configs();
@@ -444,6 +483,7 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
       });
     },
   };
+  return plugin;
 }
 
 /**
