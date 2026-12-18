@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom";
 import type { TestingLibraryMatchers } from "@testing-library/jest-dom/matchers";
-import { afterAll, afterEach, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 
 import { bootstrap } from "../";
@@ -9,6 +9,10 @@ import { COMPONENT_RUNTIME } from "../core/runtime";
 import { componentAt, componentsIn, unmountChildrenNodes } from "../core/DiffAndMerge";
 import { markComponents, resetComponentMarkers } from "../hydration/ssr";
 import { resetHeadRegistry } from "../base/Head";
+import { resetPortalTargets } from "../base/portalTarget";
+import { resetDiagnostics } from "../debug/diagnostics";
+import { resetFaults } from "../debug/fault";
+import { resetTimerGuard } from "../debug/timerGuard";
 import { flushSync } from "../testing";
 import { configureDev } from "../";
 
@@ -78,13 +82,28 @@ afterEach(() => {
  * - the document: a tree mounted outside `getDOM`, or a node a test wrote by hand, stays in `body`,
  *   and a later `getElementById("before")` finds the earlier file's element;
  * - the marker numbering, which only a page render starts over;
+ * - the registries the core keeps per module — diagnostics and faults reported once, portal targets,
+ *   timer owners — and the diagnostics sink a file replaced;
  * - the `Head` registry, which is per document — and a tree mounted outside `body` outlives the
  *   cleanup above, so its tags reached a later file's hydrated head;
  * - spies, fake timers and stubbed globals a file did not undo.
  *
  * Each item is here because a file failed without it, found by running with the files in a shuffled
- * order. A module-level registry the core resets for itself is not repeated here.
+ * order, or by a review that planted two files in one worker.
  */
+/**
+ * The diagnostics sink this file found, put back when it ends.
+ *
+ * Not cleared: a fresh environment HAS one — in development the core loads `@ramonda/devtools`, which
+ * installs its hub — and only the first file in a worker would ever get it, because the module that
+ * installs it is not loaded twice. Files install collectors of their own and some end by writing
+ * `undefined`; either way the next file met that instead of the hub.
+ */
+let sinkAtStart: typeof globalThis.__RAMONDA_DIAGNOSTICS__;
+beforeAll(() => {
+  sinkAtStart = globalThis.__RAMONDA_DIAGNOSTICS__;
+});
+
 afterAll(() => {
   // Globals first: a file may have stubbed `document` itself, and the cleanup below is for the real one.
   vi.useRealTimers();
@@ -95,14 +114,23 @@ afterAll(() => {
   // A file may also have removed `body`, or the whole `<html>`, so the tree is rebuilt rather than emptied.
   // What is IN the body — handing over `body` itself removes it, and a panel being disconnected reads it.
   if (document.body) unmountChildrenNodes([...document.body.childNodes]);
+
+  // A registry keyed by the document, which is the same document now. A tree mounted into a container
+  // that was never put in `body` is still alive, and its `Head` would write into the next file's page.
+  // Before the `<html>` attributes go: dropping it puts back the `lang` a `Head` replaced.
+  resetHeadRegistry();
+
   const html = document.documentElement ?? document.appendChild(document.createElement("html"));
   for (const name of html.getAttributeNames()) html.removeAttribute(name);
   html.replaceChildren(document.createElement("head"), document.createElement("body"));
 
-  // A registry keyed by the document, which is the same document now. A tree mounted into a container
-  // that was never put in `body` is still alive, and its `Head` would write into the next file's page.
-  resetHeadRegistry();
+  // What a fresh module graph started empty: "reported once" is per file again.
   resetComponentMarkers();
+  resetDiagnostics();
+  resetFaults();
+  resetPortalTargets();
+  resetTimerGuard();
+  globalThis.__RAMONDA_DIAGNOSTICS__ = sinkAtStart;
 });
 
 /**
