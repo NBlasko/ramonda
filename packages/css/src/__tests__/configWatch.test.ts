@@ -1,0 +1,192 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as esbuild from "esbuild";
+import ts from "typescript";
+import { afterEach, describe, expect, test } from "vitest";
+import { ramondaCss as esbuildPlugin } from "../adapters/esbuild";
+import { ramondaCss as vitePlugin } from "../adapters/vite";
+import { writeGenerated } from "../config/generate";
+
+/**
+ * A saved `ramonda.css.ts` while a build is watching.
+ *
+ * The config decides what a block compiles to — a property's allowed values, the tokens it may read,
+ * what a package needs — so a save of it has to reach every file it decided something about. Before
+ * this, esbuild's `--watch` watched no config at all unless a file was proved against a package's
+ * needs, and Vite neither watched a package's config outside its root nor kept its own codegen out of
+ * the package when one was saved.
+ */
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const one of roots.splice(0)) rmSync(one, { recursive: true, force: true });
+});
+
+/** A project on disk with these files, codegen run for every folder that has a config. */
+function project(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "ramonda-watch-"));
+  roots.push(root);
+  symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"));
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, name)), { recursive: true });
+    writeFileSync(join(root, name), text);
+  }
+  for (const name of Object.keys(files)) {
+    if (name.endsWith("ramonda.css.ts")) writeGenerated(dirname(join(root, name)), ts);
+  }
+  return root;
+}
+
+const config = (body: string) => `import { kind } from "@ramonda/css/config";\nexport default ${body};\n`;
+
+/**
+ * Starts esbuild in watch mode, waits for the first build, makes `change`, and resolves with the first
+ * rebuild's errors — or fails when no rebuild comes, which is what an unwatched config looks like.
+ */
+async function rebuildAfter(
+  root: string,
+  change: () => void,
+): Promise<{ first: esbuild.Message[]; after: esbuild.Message[] }> {
+  const ends: esbuild.Message[][] = [];
+  const spy: esbuild.Plugin = {
+    name: "spy",
+    setup(build) {
+      build.onEnd((result) => {
+        ends.push(result.errors);
+      });
+    },
+  };
+  const context = await esbuild.context({
+    entryPoints: [join(root, "index.tsx")],
+    absWorkingDir: root,
+    bundle: true,
+    write: false,
+    outdir: join(root, "dist"),
+    jsx: "preserve",
+    plugins: [esbuildPlugin(), spy],
+    external: ["@ramonda/css"],
+    logLevel: "silent",
+  });
+  try {
+    await context.watch();
+    await expect.poll(() => ends.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    change();
+    await expect.poll(() => ends.length, { timeout: 10_000 }).toBeGreaterThan(1);
+    return { first: ends[0], after: ends[1] };
+  } finally {
+    await context.dispose();
+  }
+}
+
+const filesOf = (errors: esbuild.Message[]) => errors.map((one) => one.location?.file ?? "");
+
+describe("esbuild, watching", () => {
+  test("a saved config that narrows a property refuses the block that it allowed", async () => {
+    const root = project({
+      "ramonda.css.ts": config(`{ properties: { "letter-spacing": { values: ["8px"] } } }`),
+      "Card.tsx": "export const Card = () => <div className={@@( letter-spacing: 8px; )}>x</div>;\n",
+      "index.tsx": `export * from "./Card";\n`,
+    });
+
+    const { first, after } = await rebuildAfter(root, () => {
+      writeFileSync(join(root, "ramonda.css.ts"), config(`{ properties: { "letter-spacing": { values: ["4px"] } } }`));
+    });
+
+    expect(first).toEqual([]);
+    expect(filesOf(after).some((file) => file.endsWith("Card.tsx"))).toBe(true);
+  }, 30_000);
+
+  /**
+   * A package file with no block, reading the package's tokens. esbuild loads it itself — taking it
+   * here took it from every later plugin — so it cannot say what it watches. What it needs is on
+   * every file that holds a block instead, and esbuild calls each plugin's `onLoad` again on a rebuild.
+   */
+  test.each([
+    ["the app's config drops a token the package needs", "app"],
+    ["the package's config needs a token the app lacks", "package"],
+  ])(
+    "a file with no block is proved again when %s",
+    async (_, which) => {
+      const root = project({
+        "ramonda.css.ts": config(
+          `{ tokens: { $space: kind("length", { gap: "8px" }), $color: kind("color", { ink: "#000" }) } }`,
+        ),
+        "Page.tsx": "export const Page = () => <main className={@@( color: $color.ink; )}>x</main>;\n",
+        "packages/league/package.json": JSON.stringify({ name: "league" }),
+        "packages/league/ramonda.css.ts": config(`{ needs: { $space: kind("length", ["gap"]) } }`),
+        "packages/league/uses.ts": `import { $space } from "./css-system";\nexport const gap: string = $space.gap;\n`,
+        "index.tsx": `export * from "./Page";\nexport * from "./packages/league/uses";\n`,
+      });
+
+      const { first, after } = await rebuildAfter(root, () => {
+        if (which === "app") {
+          writeFileSync(join(root, "ramonda.css.ts"), config(`{ tokens: { $color: kind("color", { ink: "#000" }) } }`));
+        } else {
+          writeFileSync(
+            join(root, "packages", "league", "ramonda.css.ts"),
+            config(`{ needs: { $space: kind("length", ["gap"]), $radius: kind("length", ["round"]) } }`),
+          );
+        }
+      });
+
+      expect(first).toEqual([]);
+      expect(filesOf(after).some((file) => file.endsWith("uses.ts"))).toBe(true);
+    },
+    30_000,
+  );
+});
+
+describe("Vite, a package's config", () => {
+  const monorepo = () =>
+    project({
+      "ramonda.css.ts": config(`{ tokens: { $space: kind("length", { gap: "8px" }) } }`),
+      "packages/league/package.json": JSON.stringify({ name: "league" }),
+      "packages/league/ramonda.css.ts": config(`{ needs: { $space: kind("length", ["gap"]) } }`),
+      "packages/league/Card.tsx": "export const Card = () => <div className={@@( padding: $space.gap; )}>x</div>;\n",
+    });
+
+  /** The app writes only its own generated module (step 2); a package's comes from the package's own run. */
+  test("a saved package config does not write codegen into the package", async () => {
+    const root = monorepo();
+    const generated = join(root, "packages", "league", "css-system");
+    rmSync(generated, { recursive: true, force: true });
+    const plugin = vitePlugin();
+    plugin.config.call({}, { root }, { command: "serve" });
+
+    const hot = plugin.hotUpdate as unknown as (this: unknown, context: unknown) => Promise<unknown>;
+    await hot.call(
+      {},
+      {
+        file: join(root, "packages", "league", "ramonda.css.ts"),
+        read: async () => "",
+        server: { moduleGraph: { getModuleById: () => undefined, invalidateModule: () => {} } },
+      },
+    );
+
+    expect(existsSync(generated)).toBe(false);
+  });
+
+  /** Outside Vite's root nothing watches it, so a save of it would never reach `hotUpdate` at all. */
+  test("a package file's transform watches the package's config and the app's", () => {
+    const root = monorepo();
+    const plugin = vitePlugin();
+    plugin.config.call({}, { root }, { command: "serve" });
+    const card = join(root, "packages", "league", "Card.tsx");
+    const watched: string[] = [];
+    const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
+
+    handler.call(
+      { addWatchFile: (file: string) => watched.push(file) },
+      "export const Card = () => <div className={@@( padding: $space.gap; )}>x</div>;\n",
+      card,
+    );
+
+    expect(watched).toEqual(
+      expect.arrayContaining([join(root, "packages", "league", "ramonda.css.ts"), join(root, "ramonda.css.ts")]),
+    );
+  });
+});

@@ -206,6 +206,22 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
   /** Files that currently contribute rules, so a file losing its last block is noticed. */
   const styled = new Set<string>();
 
+  /**
+   * Every `ramonda.css.ts` a file in this session was decided against — its own, and the app's for a
+   * package file — and what each file with a block hands esbuild to watch.
+   *
+   * On ALL of them, not its own: a file with no block is loaded by esbuild, not here — loading it here
+   * took it from every later plugin (step 3, round 10), and an `onLoad` that returns only `watchFiles`
+   * does too, measured — so it cannot say what it depends on. But a rebuild calls every `onLoad`
+   * again, unchanged files included (measured), so a config any file was proved against only has to be
+   * watched by SOME file for that proof to run again on a save.
+   *
+   * Kept across rebuilds. Within the very first build a file with a block can be loaded before the
+   * file that names a config, and then the first save of that config alone is missed; any rebuild
+   * after that has the full set.
+   */
+  const configsSeen = new Set<string>();
+
   return {
     name: "ramonda-css",
 
@@ -308,17 +324,23 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         // Both configs are watched for a proved file that fails, or that holds a block: in `--watch`, a
         // fixed config clears the error (round 8), and a token removed from the app's is said (round 9).
         const app = build.initialOptions?.absWorkingDir ?? process.cwd();
-        const configs = () =>
-          [findConfig(dirname(args.path)), findConfig(resolve(app))].filter((one): one is string => one !== undefined);
-        let watchFiles: string[] | undefined;
+        const own = findConfig(dirname(args.path));
+        if (own !== undefined) configsSeen.add(own);
+        let proved: boolean;
         try {
-          if (proveNeedsFor(args.path, config, code, result !== undefined, configFor, app)) watchFiles = configs();
+          proved = proveNeedsFor(args.path, config, code, result !== undefined, configFor, app);
         } catch (error) {
           if (!(error instanceof ConfigError)) throw error;
+          const appConfig = findConfig(resolve(app));
+          if (appConfig !== undefined) configsSeen.add(appConfig);
           return {
             errors: [{ text: error.message, location: { file: args.path, line: 1, column: 0 } }],
-            watchFiles: configs(),
+            watchFiles: [...configsSeen],
           };
+        }
+        if (proved) {
+          const appConfig = findConfig(resolve(app));
+          if (appConfig !== undefined) configsSeen.add(appConfig);
         }
 
         /**
@@ -330,14 +352,14 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         if (result === undefined) {
           if (styled.delete(args.path)) sheet.add(args.path, []);
           // Handed on, never loaded here only to say what to watch: loading it took it from every plugin
-          // after this one (review round 10). So a passing file with no block watches no config — the
-          // gap every config edit in `--watch` has, a TODO beside this step.
+          // after this one (review round 10). Its configs are in `configsSeen`, which every file with a
+          // block hands esbuild instead.
           return undefined;
         }
 
         styled.add(args.path);
         sheet.add(args.path, result.blocks, { ...result.variables, ...knownOutside(config) });
-        const own = sheet.cssFor(args.path);
+        const rules = sheet.cssFor(args.path);
         /**
          * The project's `tokens.css` is imported here, beside the file's own rules: without it a token
          * resolves to its registered initial value only, and the page has the right classes and none
@@ -345,7 +367,7 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
          */
         const declared = variablesSheetFor(args.path, configFor, build.initialOptions?.absWorkingDir ?? process.cwd());
         const contents =
-          own === ""
+          rules === ""
             ? result.code
             : `${result.code}\n` +
               `${declared === undefined ? "" : `import ${JSON.stringify(declared)};\n`}` +
@@ -356,7 +378,8 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         const compiled = await compileStep?.(contents, args.path);
         return {
           ...(compiled ?? { contents, loader: loaderFor(args.path) }),
-          ...(watchFiles === undefined ? {} : { watchFiles }),
+          // Every config this session has seen, so a save of any of them rebuilds — see `configsSeen`.
+          watchFiles: [...configsSeen],
         };
       });
 

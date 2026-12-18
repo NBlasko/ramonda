@@ -4,7 +4,7 @@ import { basename, dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { requireItsApi } from "./typescriptApi";
-import { knownOutside, type Config, configReader, environmentOf } from "../config/config";
+import { findConfig, knownOutside, type Config, configReader, environmentOf } from "../config/config";
 import { forgetGenerated, proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
 import { settingsAgainst } from "../compiler/declaredSet";
 import { warnIfStale } from "./stale";
@@ -398,7 +398,9 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   async function reconfigure(file: string, context: HotUpdate): Promise<void> {
     try {
       forgetGenerated();
-      writeGenerated(dirname(file), ts);
+      // Codegen for the APP's config only. A package's own module comes from the package's own run; the
+      // app writing into it is what step 2 decided against. Its save still drops what it decided.
+      if (resolve(file) === findConfig(resolve(root))) writeGenerated(dirname(file), ts);
     } catch {
       // Swallowed on purpose — see above. Nothing is invalidated, because nothing could be read.
       return;
@@ -600,12 +602,37 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
         // file whose blocks silently do not compile.
         if (!fileMayHoldABlock(file) || file.includes("node_modules") || id.startsWith("\0")) return null;
 
+        /**
+         * The configs this file is decided against, handed to Vite to watch: its own, and the app's.
+         *
+         * Vite watches its root, and a package in a monorepo is usually outside it — so a save of the
+         * package's `ramonda.css.ts` reached nothing, and a need it added was not proved until the file
+         * happened to be saved. A watched file's save comes to `hotUpdate` like any other, and from
+         * there to `reconfigure`. Before compiling, because a block that no longer compiles is the one
+         * a fixed config must reach.
+         *
+         * Measured on a dev server with its real watcher, root in `apps/web` and the package beside it:
+         * a save of the package's config reached `hotUpdate` with this, and nothing without it.
+         */
+        const watchConfigs = () => {
+          const addWatchFile = (this as { addWatchFile?: (file: string) => void } | undefined)?.addWatchFile;
+          if (addWatchFile === undefined) return;
+          for (const one of new Set([findConfig(dirname(file)), findConfig(resolve(root))])) {
+            if (one !== undefined) addWatchFile.call(this, one);
+          }
+        };
+        if (mayHoldABlock(code)) watchConfigs();
+
         const result = compile(file, code);
         // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
         // Kept, so a saved config drops it as it drops a file with a block (review round 3).
         // Kept before it can throw: a file that FAILED is the one a fixed config must drop (review round 9).
         proved.add(file);
-        if (!proveNeedsFor(file, configFor(file), code, result !== undefined, configFor, root)) proved.delete(file);
+        try {
+          if (!proveNeedsFor(file, configFor(file), code, result !== undefined, configFor, root)) proved.delete(file);
+        } finally {
+          if (proved.has(file) && !mayHoldABlock(code)) watchConfigs();
+        }
         if (result === undefined) return null;
 
         /**
