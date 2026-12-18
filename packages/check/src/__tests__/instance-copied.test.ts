@@ -43,11 +43,15 @@ describe("an instance that copies itself", () => {
       "renamed",
       "this",
       "self",
+      "this",
+      "this",
+      "this.picked",
       "this.store",
       "held",
       "this.store",
       "this.store",
       "store",
+      "this",
     ]);
   });
 
@@ -58,9 +62,8 @@ describe("an instance that copies itself", () => {
       "Copies",
       "Store",
       ...Array(27).fill("Lists"),
-      ...Array(13).fill("Holds"),
-      "HoldsMore",
-      "HoldsMore",
+      ...Array(16).fill("Holds"),
+      ...Array(3).fill("HoldsMore"),
       "Asserted",
     ]);
   });

@@ -13,6 +13,7 @@ import { markCachedRender } from "../debug/cachedRender";
 import { reportFault } from "../debug/fault";
 import { claimMember } from "../debug/claimMember";
 import { rememberInitial } from "../hydration/initialState";
+import { namesOfClass } from "./namesOfClass";
 import { computePhase } from "../debug/renderPhase";
 import { memoPhase } from "../debug/purityGuard";
 import { recordCompute } from "../debug/computeChurn";
@@ -1230,20 +1231,6 @@ export function memoized<T extends (...args: any[]) => any>(
  * (and be restored from) the hydration JSON. Use it for set-once, render-relevant
  * state that isn't a signal. Must hold a JSON-serializable value.
  */
-/**
- * The names a class marks with `key`'s decorator — `@state`, `@persist` — held once, on the instance's own class
- * prototype, where `instance[key]` reads it: made by the class's first instance, not by every one. A subclass's
- * instance runs its base class's initializers too, so its prototype's set holds the base's names as well.
- */
-function namesOfClass(instance: object, key: typeof STATE_KEYS | typeof PERSIST_KEYS): Set<string> {
-  const prototype = Object.getPrototypeOf(instance) as Record<symbol, Set<string> | undefined>;
-  if (Object.prototype.hasOwnProperty.call(prototype, key)) return prototype[key] as Set<string>;
-  // Seeded with what a base class already holds — a base the build wrote its names for at its definition.
-  const names = new Set<string>(prototype[key]);
-  Object.defineProperty(prototype, key, { value: names, configurable: true });
-  return names;
-}
-
 export function persist(_value: unknown, context: EnhancedClassFieldDecoratorContext) {
   if (__DEV__) {
     // Same silent failure as @state on a method, with less to notice: the name

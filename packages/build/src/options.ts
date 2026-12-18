@@ -6,8 +6,8 @@ export interface RamondaOptions {
    */
   compile?: boolean;
   /**
-   * The modules whose `state` export is `@state`, by the specifier an import names: `["@ramonda/core"]` unless
-   * set. The compile writes each `@state` field it reads as a signal and a getter and setter on the class. Core's
+   * The modules whose `state` export is `@state`, by the specifier an import names — that specifier, or one that ends
+   * in it after a `/`: `"index"` reads `"../index"`, not `"./reindex"`. `["@ramonda/core"]` unless set. The compile writes each `@state` field it reads as a signal and a getter and setter on the class. Core's
    * own suite names its own files here; an app has no reason to.
    */
   stateModules?: readonly string[];

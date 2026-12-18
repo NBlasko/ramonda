@@ -88,6 +88,18 @@ describe("the compile leaves the decorator on", () => {
     const code = compileJsx(`import { state } from "./mine";\nclass A {\n  @state n = 1;\n}`, "/app/a.ts")?.code;
     expect(code ?? "").not.toContain("__ramondaState");
   });
+  test("a `state` from a module whose name only ends like a listed one", () => {
+    const from = (specifier: string) =>
+      compileJsx(`import { state } from "${specifier}";\nclass A {\n  @state n = 1;\n}`, "/app/a.ts", {
+        stateModules: ["store", "index"],
+      })?.code ?? "";
+    expect(from("./datastore")).not.toContain("__ramondaState");
+    expect(from("../reindex")).not.toContain("__ramondaState");
+    // The listed one itself, and one that ends in it after a `/`, are read.
+    expect(from("store")).toContain("__ramondaState");
+    expect(from("../lib/store")).toContain("__ramondaState");
+    expect(from("../index")).toContain("__ramondaState");
+  });
 });
 
 describe("what the compile writes", () => {

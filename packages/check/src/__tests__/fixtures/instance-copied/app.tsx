@@ -18,6 +18,7 @@ export class Copies extends Component {
 /** Reported: a hook copying itself is the same copy. */
 export class Store extends Hook {
   @state total = 0;
+  plain?: number;
   saved() {
     return Object.assign({}, this); // REPORT assign
   }
@@ -81,14 +82,21 @@ export class Lists extends Component {
 /** A `const` outside every class holds no instance of one. */
 const top = this as unknown as object;
 
+/** A hook class only a call returns: which one, the syntax does not say. */
+function pick(): typeof Store {
+  return Store;
+}
+
 /** Something else with a `use` of its own. */
 const shared = { use: (_: unknown) => ({}) };
 
 /** Reported: a hook in a field, and a `const` that holds an instance, are the instance too. */
 export class Holds extends Component {
   store = this.use(Store) as Store;
+  picked = this.use(pick());
   bag = { a: 1 };
-  sent() {
+  @state count = 0;
+  sent(name: string) {
     const self = this;
     const held = this.store;
     const { store } = this;
@@ -103,8 +111,11 @@ export class Holds extends Component {
       structuredClone(held), // REPORT clone
       Object.entries(store), // REPORT own
       JSON.stringify({ at: renamed }), // REPORT stringify
-      Object.defineProperty(this, "bag", { enumerable: false }), // REPORT define
-      Object.defineProperties(self, {}), // REPORT define
+      Object.defineProperty(this, "count", { enumerable: false }), // REPORT define
+      Object.defineProperties(self, { bag: {}, count: { enumerable: false } }), // REPORT define
+      Object.defineProperties(this, { [name]: {} }), // REPORT define
+      Object.hasOwn(this, name), // REPORT own
+      Object.hasOwn(this.picked, "bag"), // REPORT own
       Reflect.defineProperty(this.store, "total", { enumerable: false }), // REPORT define
       delete (held as { total?: number }).total, // REPORT delete
       props,
@@ -124,7 +135,38 @@ export class HoldsMore extends Holds {
     return [
       Object.keys(this.store), // REPORT own
       JSON.stringify(store), // REPORT stringify
+      Object.hasOwn(this, "count"), // REPORT own
     ];
+  }
+}
+
+/**
+ * Not reported: one property, named, that is not a `@state` field — the same own property with the build and without.
+ */
+export class PlainKeys extends Component {
+  @state items: string[] = [];
+  store = this.use(Store) as Store;
+  timer?: number;
+  stop() {
+    delete this.timer;
+    delete this["timer"];
+    delete this.store.plain;
+    Reflect.deleteProperty(this, "timer");
+    return [
+      Object.hasOwn(this, "timer"),
+      this.hasOwnProperty("timer"),
+      this.propertyIsEnumerable(`timer`),
+      Object.prototype.hasOwnProperty.call(this, "timer"),
+      {}.propertyIsEnumerable.apply(this, ["timer"]),
+      Object.getOwnPropertyDescriptor(this, "store"),
+      Reflect.getOwnPropertyDescriptor(this.store, "plain"),
+      Object.defineProperty(this, "timer", { enumerable: false }),
+      Reflect.defineProperty(this, "timer", { enumerable: false }),
+      Object.defineProperties(this, { timer: {}, store: {} }),
+    ];
+  }
+  render() {
+    return <div />;
   }
 }
 

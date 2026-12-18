@@ -111,9 +111,11 @@ build and keeps it with the decorator. So in a component or hook [`ramonda-check
 `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`,
 `getOwnPropertySymbols`, `getOwnPropertyDescriptor`, `hasOwn`, and `Reflect.ownKeys`,
 `getOwnPropertyDescriptor`, `deleteProperty`, and `Object.defineProperty`, `defineProperties` and
-`Reflect.defineProperty`. The same holds for a hook the component holds, `this.form`, and for a
-`const` that holds either, `const self = this`. `"total" in this` and `Reflect.get(this, "total")` read
-the same both ways.
+`Reflect.defineProperty`. One that names its property — `delete this.timer`,
+`Object.hasOwn(this, "timer")` — is reported when the name is a `@state` field, or is not written as a
+literal; on a plain field it answers the same both ways. The same holds for a hook the component holds,
+`this.form`, and for a `const` that holds either, `const self = this`. `"total" in this` and
+`Reflect.get(this, "total")` read the same both ways.
 
 An instance is not copied either. `{...this}`, `<Row {...this} />`, `const { props, ...rest } = this`,
 `Object.assign(copy, this)` and `structuredClone(this)` carry

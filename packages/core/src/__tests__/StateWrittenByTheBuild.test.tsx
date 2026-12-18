@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { getDOM } from "../test/setup";
-import { Component, state } from "../index";
-import { STATE_KEYS } from "../helpers/constants";
+import { Component, persist, state } from "../index";
+import { PERSIST_KEYS, STATE_KEYS } from "../helpers/constants";
 
 /**
  * What `@state` costs an instance to construct, counted rather than timed: through the decorator, one
@@ -63,6 +63,55 @@ describe("a subclass the build did not write, of a base it did", () => {
     const app = await getDOM<InstanceType<typeof Derived>>(<Derived />);
     const names = (app.instance as unknown as Record<symbol, Set<string>>)[STATE_KEYS];
     expect([...names].sort()).toEqual(["count", "open"]);
+  });
+});
+
+/**
+ * A class whose prototype takes no new property — frozen after its definition, or by a static block of its own — still
+ * names its fields: the names go on each instance instead, and the state renders, in both runs.
+ */
+describe("a class whose prototype is frozen", () => {
+  const names = (instance: object, key: symbol) => [...((instance as Record<symbol, Set<string>>)[key] ?? [])].sort();
+
+  test("after its definition", async () => {
+    class Card extends Component {
+      @state count = 1;
+      @persist label = "a";
+      render() {
+        return <b>{`${this.label}${this.count}`}</b>;
+      }
+    }
+    Object.freeze(Card.prototype);
+    const first = await getDOM<Card>(<Card />);
+    const second = await getDOM<Card>(<Card />);
+    expect([names(second.instance, STATE_KEYS), names(second.instance, PERSIST_KEYS)]).toEqual([["count"], ["label"]]);
+    first.instance.count = 2;
+    await first.settle();
+    expect([first.container.textContent, second.container.textContent]).toEqual(["a2", "a1"]);
+  });
+
+  test("by a static block of its own, and a subclass of it holds the base's names and its own", async () => {
+    class Card extends Component {
+      static {
+        Object.freeze(Card.prototype);
+      }
+      @state count = 1;
+      render() {
+        return <b>{`${this.count}`}</b>;
+      }
+    }
+    class Wide extends Card {
+      @state open = true;
+    }
+    const card = await getDOM<Card>(<Card />);
+    const wide = await getDOM<Wide>(<Wide />);
+    expect([names(card.instance, STATE_KEYS), names(wide.instance, STATE_KEYS)]).toEqual([
+      ["count"],
+      ["count", "open"],
+    ]);
+    card.instance.count = 3;
+    await card.settle();
+    expect(card.container.textContent).toBe("3");
   });
 });
 

@@ -1,6 +1,8 @@
 import ts from "typescript";
 import { positionOf } from "../syntax";
+import { classChain } from "./formTable";
 import { isThePlatforms } from "./globals";
+import { hasDecorator } from "./render-reach";
 import type { Rule } from "./rule";
 
 /**
@@ -24,6 +26,10 @@ import type { Rule } from "./rule";
  *
  * `Object.defineProperty(this, "items", { enumerable: false })` edits the decorator's accessor and keeps the field; with
  * the build it makes an own property that hides the getter, measured reading `undefined` and throwing on a write.
+ *
+ * An operation on one named property — `delete this.timer`, `Object.hasOwn(this, "timer")`, `defineProperty` — is
+ * reported when the name is a `@state` field of the instance's class or a class it extends, or when the name or the
+ * class cannot be read from the syntax: on a plain field it answers the same with the build and without.
  *
  * Read where it can be proven, from the syntax: `this`, inside the class, outside any `function` or nested class that
  * binds its own; a hook held in a field, `this.form`, since `form = this.use(…)` is the only place one is made
@@ -100,6 +106,8 @@ const DEFINES = new Map<string, ReadonlySet<string>>([
   ["Object", new Set(["defineProperty", "defineProperties"])],
   ["Reflect", new Set(["defineProperty"])],
 ]);
+/** Of those and the defining ones, the calls about one property, named by their second argument. */
+const KEYED = new Set(["getOwnPropertyDescriptor", "hasOwn", "defineProperty", "deleteProperty"]);
 /** `Object.prototype`'s methods that ask about an own property, called on the instance or through `.call`. */
 const ASKS = new Set(["hasOwnProperty", "propertyIsEnumerable"]);
 
@@ -117,7 +125,7 @@ export const instanceCopied = {
      */
     severity: "error",
     reportedWhen:
-      "a component or hook copies itself or a hook it holds — `{...this}`, `<Row {...this.form} />`, `const { props, ...rest } = this`, `Object.assign(…, this)`, `structuredClone(this)` — or reads, deletes or defines their own properties: `JSON.stringify(this)`, `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`, `getOwnPropertySymbols`, `getOwnPropertyDescriptor`, `hasOwn` and `Reflect.ownKeys`, `getOwnPropertyDescriptor`, `deleteProperty` over `this`, `this.hasOwnProperty`, `this.propertyIsEnumerable`, `Object.defineProperty`, `defineProperties`, `Reflect.defineProperty`, `for…in this`, `delete this.field`; for `JSON.stringify` and `structuredClone`, also `this` inside an array or object literal given to them",
+      "a component or hook copies itself or a hook it holds — `{...this}`, `<Row {...this.form} />`, `const { props, ...rest } = this`, `Object.assign(…, this)`, `structuredClone(this)` — or reads, deletes or defines their own properties: `JSON.stringify(this)`, `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`, `getOwnPropertySymbols`, `getOwnPropertyDescriptor`, `hasOwn` and `Reflect.ownKeys`, `getOwnPropertyDescriptor`, `deleteProperty` over `this`, `this.hasOwnProperty`, `this.propertyIsEnumerable`, `Object.defineProperty`, `defineProperties`, `Reflect.defineProperty`, `for…in this`, `delete this.field`; for `JSON.stringify` and `structuredClone`, also `this` inside an array or object literal given to them; one that names a single property, only when the name is a `@state` field or not a literal",
     heading: (found) => `${found.length} component(s) or hook(s) that copy an instance or read its own properties:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
@@ -228,6 +236,76 @@ export const instanceCopied = {
     const isConst = (declaration: ts.VariableDeclaration) =>
       ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
 
+    // The class a hook field holds an instance of — `form = this.use(Form)` holds a `Form` — when the name resolves to
+    // a class declaration, or a `const` holding a class expression.
+    const hookClass = (declaration: ts.Declaration | undefined): ts.ClassLikeDeclaration | undefined => {
+      if (declaration === undefined || !ts.isPropertyDeclaration(declaration) || declaration.initializer === undefined)
+        return undefined;
+      const made = unwrap(declaration.initializer);
+      const named = ts.isCallExpression(made) ? made.arguments[0] : undefined;
+      let held: ts.Node | undefined = named === undefined ? undefined : resolve(named)?.declarations?.[0];
+      if (held !== undefined && ts.isVariableDeclaration(held) && held.initializer !== undefined)
+        held = unwrap(held.initializer);
+      return held !== undefined && ts.isClassLike(held) ? held : undefined;
+    };
+    // The class of an instance `isInstance` proved: `this`'s is this class, a hook field's the class it holds.
+    const classOfInstance = (node: ts.Node, depth = 0): ts.ClassLikeDeclaration | undefined => {
+      if (depth > 8) return undefined;
+      const at = unwrap(node);
+      if (at.kind === ts.SyntaxKind.ThisKeyword) return cls;
+      if (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at))
+        return hookClass(
+          resolve(ts.isPropertyAccessExpression(at) ? at.name : at.argumentExpression)?.valueDeclaration,
+        );
+      const declaration = ts.isIdentifier(at) ? resolve(at)?.valueDeclaration : undefined;
+      if (declaration !== undefined && ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined)
+        return classOfInstance(declaration.initializer, depth + 1);
+      if (declaration !== undefined && ts.isBindingElement(declaration)) {
+        const key = declaration.propertyName ?? declaration.name;
+        return ts.isIdentifier(key) ? hookClass(fieldNamed(key.text)) : undefined;
+      }
+      return undefined;
+    };
+    // The property a key names, when it is written as a literal: `"items"`, `` `items` ``, `0`.
+    const keyText = (key: ts.Node | undefined): string | undefined => {
+      if (key === undefined) return undefined;
+      const at = unwrap(key);
+      if (ts.isIdentifier(at) && ts.isPropertyAccessExpression(at.parent) && at.parent.name === at) return at.text;
+      return ts.isStringLiteral(at) || ts.isNoSubstitutionTemplateLiteral(at) || ts.isNumericLiteral(at)
+        ? at.text
+        : undefined;
+    };
+    /**
+     * Whether an operation on one property of an instance can be on a `@state` field: the key names one, declared on
+     * the instance's class or a class it extends — or the key, or the class, cannot be read from the syntax. On a
+     * plain field `delete this.timer` and `Object.hasOwn(this, "timer")` answer the same with the build and without.
+     */
+    const mayBeState = (instance: ts.Node, key: ts.Node | undefined): boolean => {
+      const name = keyText(key);
+      const of = classOfInstance(instance);
+      if (name === undefined || of === undefined) return true;
+      return classChain(of, resolve).some((declaring) =>
+        declaring.members.some(
+          (member) =>
+            ts.isPropertyDeclaration(member) &&
+            (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) &&
+            member.name.text === name &&
+            hasDecorator(member, "state", resolve),
+        ),
+      );
+    };
+    // `Object.defineProperties(this, { items: … })`: whether any key it defines can be a `@state` field.
+    const definesState = (instance: ts.Node, properties: ts.Node | undefined): boolean => {
+      const at = properties === undefined ? undefined : unwrap(properties);
+      if (at === undefined || !ts.isObjectLiteralExpression(at)) return true;
+      return at.properties.some((property) => {
+        if (ts.isSpreadAssignment(property) || property.name === undefined) return true;
+        const name = property.name;
+        if (ts.isComputedPropertyName(name)) return mayBeState(instance, name.expression);
+        return mayBeState(instance, ts.isIdentifier(name) ? ts.factory.createStringLiteral(name.text) : name);
+      });
+    };
+
     // The instance in a value, or in the array and object literals written there — what a walk into the value reaches.
     const instanceIn = (node: ts.Node | undefined): ts.Node | undefined => {
       if (node === undefined) return undefined;
@@ -289,28 +367,47 @@ export const instanceCopied = {
           const on = callee.expression.text;
           const name = callee.name.text;
           if (isThePlatforms(callee.expression, on, resolve)) {
-            if (OWN.get(on)?.has(name)) report("own", node, first);
-            if (DEFINES.get(on)?.has(name)) report("define", node, first);
-            if (on === "Reflect" && name === "deleteProperty") report("delete", node, first);
+            const key = node.arguments[1];
+            if (OWN.get(on)?.has(name) && (!KEYED.has(name) || mayBeState(first, key))) report("own", node, first);
+            if (
+              DEFINES.get(on)?.has(name) &&
+              (name === "defineProperties" ? definesState(first, key) : mayBeState(first, key))
+            )
+              report("define", node, first);
+            if (on === "Reflect" && name === "deleteProperty" && mayBeState(first, key)) report("delete", node, first);
           }
         }
         // `this.hasOwnProperty("items")`, and `Object.prototype.hasOwnProperty.call(this, "items")` by any route.
         if (ts.isPropertyAccessExpression(callee)) {
-          if (ASKS.has(callee.name.text) && isInstance(callee.expression)) report("own", node, callee.expression);
+          if (ASKS.has(callee.name.text) && isInstance(callee.expression) && mayBeState(callee.expression, first))
+            report("own", node, callee.expression);
           if (
             (callee.name.text === "call" || callee.name.text === "apply") &&
             ts.isPropertyAccessExpression(callee.expression) &&
             ASKS.has(callee.expression.name.text) &&
             isInstance(first)
-          )
-            report("own", node, first);
+          ) {
+            // `.call(this, "items")`, `.apply(this, ["items"])`.
+            const given = node.arguments[1] === undefined ? undefined : unwrap(node.arguments[1]);
+            const key =
+              callee.name.text === "call"
+                ? given
+                : given !== undefined && ts.isArrayLiteralExpression(given)
+                  ? given.elements[0]
+                  : undefined;
+            if (mayBeState(first, key)) report("own", node, first);
+          }
         }
       }
       if (ts.isForInStatement(node) && isInstance(node.expression)) report("for-in", node, node.expression);
       if (
         ts.isDeleteExpression(node) &&
         (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression)) &&
-        isInstance(node.expression.expression)
+        isInstance(node.expression.expression) &&
+        mayBeState(
+          node.expression.expression,
+          ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression.argumentExpression,
+        )
       )
         report("delete", node, node.expression.expression);
       ts.forEachChild(node, look);

@@ -46,7 +46,9 @@ function stateNames(program: Node, modules: readonly string[]): Set<string> {
   for (const statement of program.body as Node[]) {
     if (statement.type !== "ImportDeclaration") continue;
     const from = (statement.source as { value: string }).value;
-    if (!modules.some((module) => from === module || from.endsWith(module))) continue;
+    // The specifier itself, or one that ends in it after a `/`: `"../index"` for `"index"`, never `"./datastore"` for
+    // `"store"`.
+    if (!modules.some((module) => from === module || from.endsWith(`/${module}`))) continue;
     if (statement.importKind === "type") continue;
     for (const specifier of (statement.specifiers as Node[]) ?? []) {
       if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue;
