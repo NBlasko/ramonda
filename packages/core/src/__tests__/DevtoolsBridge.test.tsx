@@ -108,6 +108,34 @@ describe("devtools bridge", () => {
     expect(ticks).toBe(0);
   });
 
+  /**
+   * A frame that could not be scheduled leaves nothing pending, so the gate must open again.
+   *
+   * It did not: the flag went up before `requestAnimationFrame` was called, and when that threw the
+   * flag stayed up for the life of the page — every later update returned at "already scheduled" and
+   * the panel never refreshed again. Found by running the suite without isolation, where the file
+   * that makes the frame throw shared a module with this one.
+   */
+  test("a frame that failed to schedule does not stop every later tick", async () => {
+    initDevtoolsBridge();
+    window.dispatchEvent(new CustomEvent("ramonda:devtools-watch"));
+    const realFrame = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = () => {
+      throw new Error("a devtools hook failed");
+    };
+    try {
+      expect(() => notifyComponentUpdate()).toThrow("a devtools hook failed");
+    } finally {
+      globalThis.requestAnimationFrame = realFrame;
+    }
+
+    ticks = 0;
+    notifyComponentUpdate();
+    await frame();
+
+    expect(ticks).toBe(1);
+  });
+
   test("inspectTree reads the tree from the root bootstrap set", async () => {
     const app = await getDOM<Counter>(<Counter />);
     await app.settle();
