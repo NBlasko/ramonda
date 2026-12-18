@@ -4,7 +4,7 @@ import { basename, dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { requireItsApi } from "./typescriptApi";
-import { findConfig, knownOutside, type Config, configReader, environmentOf } from "../config/config";
+import { ConfigError, findConfig, knownOutside, type Config, configReader, environmentOf } from "../config/config";
 import { forgetGenerated, proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
 import { settingsAgainst } from "../compiler/declaredSet";
 import { warnIfStale } from "./stale";
@@ -344,7 +344,10 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
     const file = context.file;
     if (basename(file) === "ramonda.css.ts") {
       await reconfigure(file, context);
-      return undefined;
+      // Nothing of its own to the client. A config is a watched dependency of every module that read
+      // it, so the default would send each of them an update, or reload the page — measured, one update
+      // payload per save where there had been none. What it decided is dropped above, as it always was.
+      return [];
     }
     if (!fileMayHoldABlock(file) || file.includes("node_modules")) return undefined;
 
@@ -625,7 +628,15 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
         };
         if (mayHoldABlock(code)) watchConfigs();
 
-        const result = compile(file, code);
+        let result: ReturnType<typeof compile>;
+        try {
+          result = compile(file, code);
+        } catch (error) {
+          // A config that does not read throws here, before any proof — and fixing it must still reach
+          // this file, outside Vite's root for a package (round 3).
+          if (error instanceof ConfigError) watchConfigs();
+          throw error;
+        }
         // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
         // Kept, so a saved config drops it as it drops a file with a block (review round 3).
         // Kept before it can throw: a file that FAILED is the one a fixed config must drop (review round 9).

@@ -1,9 +1,19 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import ts from "typescript";
+import { createServer } from "vite";
 import { afterEach, describe, expect, test } from "vitest";
 import { ramondaCss as esbuildPlugin } from "../adapters/esbuild";
 import { ramondaCss as vitePlugin } from "../adapters/vite";
@@ -292,4 +302,64 @@ describe("Vite, a package's config", () => {
       expect.arrayContaining([join(root, "packages", "league", "ramonda.css.ts"), join(root, "ramonda.css.ts")]),
     );
   });
+
+  /** A package config that does not read throws before any proof; it must be watched anyway (round 3). */
+  test("a package file still watches its config when the config does not read", () => {
+    const root = monorepo();
+    const own = join(root, "packages", "league", "ramonda.css.ts");
+    writeFileSync(own, "export default { needs: { \n");
+    const plugin = vitePlugin();
+    plugin.config.call({}, { root }, { command: "serve" });
+    const watched: string[] = [];
+    const handler = plugin.transform.handler as (this: unknown, code: string, id: string) => unknown;
+
+    expect(() =>
+      handler.call(
+        { addWatchFile: (file: string) => watched.push(file) },
+        `import { space } from "./css-system";\nexport const gap = space.gap;\n`,
+        join(root, "packages", "league", "uses.ts"),
+      ),
+    ).toThrow();
+    expect(watched).toContain(own);
+  });
+
+  /**
+   * A watched config is a dependency in Vite's graph, so a save of it would go on to every module that
+   * watches it — an update for each, or a full reload. A config save DROPS what it decided and sends
+   * nothing, as it did before the watch (round 3): measured on a real server, one update payload with
+   * the watch and the default return, none before it.
+   */
+  test("a saved config sends no update of its own to the client", async () => {
+    // The real path: Vite keys its graph by it, and a temporary directory on macOS is behind a symlink.
+    const root = realpathSync(
+      project({
+        "ramonda.css.ts": config(`{ properties: {} }`),
+        "runtime.js": "export const block = (...a) => a;\nexport const merge = (...a) => a;\n",
+        "src/main.ts":
+          "const a = @@( display: flex; );\nexport default a;\nif (import.meta.hot) import.meta.hot.accept();\n",
+      }),
+    );
+    const server = await createServer({
+      root,
+      logLevel: "silent",
+      server: { middlewareMode: true, ws: false, watch: null },
+      plugins: [vitePlugin({ runtime: join(root, "runtime.js") }) as never],
+    });
+    const sent: unknown[] = [];
+    (server.hot as unknown as { send: (payload: unknown) => void }).send = (payload) => {
+      sent.push(payload);
+    };
+    try {
+      await server.transformRequest("/src/main.ts");
+      // The watch is there, or this would pass for the reason it passed before the watch existed.
+      expect(server.moduleGraph.getModulesByFile(join(root, "ramonda.css.ts"))?.size ?? 0).toBeGreaterThan(0);
+      writeFileSync(join(root, "ramonda.css.ts"), config(`{ properties: { display: { values: ["flex"] } } }`));
+      server.watcher.emit("change", join(root, "ramonda.css.ts"));
+      await new Promise((settle) => setTimeout(settle, 300));
+    } finally {
+      await server.close();
+    }
+
+    expect(sent).toEqual([]);
+  }, 30_000);
 });
