@@ -100,7 +100,15 @@ afterEach(() => {
  * `undefined`; either way the next file met that instead of the hub.
  */
 let sinkAtStart: typeof globalThis.__RAMONDA_DIAGNOSTICS__;
-beforeAll(() => {
+beforeAll(async () => {
+  /**
+   * Awaited first, so what is read is the hub and not the moment before it. The core starts this
+   * import when it loads and does not wait for it. Measured locally the hub was always there by now —
+   * 266 files of 266, three runs — but a cold runner is slower, and the first file to read too early
+   * would put back `undefined` over it for every file after it in that worker. Already loaded, it is
+   * a cache hit. Only where the core loads it: a production run has no hub, and must not be given one.
+   */
+  if (__DEV__) await import("@ramonda/devtools");
   sinkAtStart = globalThis.__RAMONDA_DIAGNOSTICS__;
 });
 
