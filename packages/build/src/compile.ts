@@ -118,6 +118,9 @@ export function compileJsx(code: string, id: string, options: CompileOptions = {
   if (!code.includes("<") && !code.includes("@")) return undefined;
   const lang = languageOf(id);
   if (lang === undefined) return undefined;
+  // A `.ts` or `.js` module has no JSX to compile, so only a decorator can give it something to write: without an
+  // `@` it is not parsed — a `<` there is a type argument or a comparison.
+  if ((lang === "ts" || lang === "js") && !code.includes("@")) return undefined;
   const parsed = parseSync(id, code, { lang, sourceType: "module" });
   // The transform after this reports what does not parse, in its own words.
   if (parsed.errors.length > 0) return undefined;
