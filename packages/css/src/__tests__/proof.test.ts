@@ -488,8 +488,8 @@ test("a saved config drops a file whose proof failed", async () => {
 });
 
 /** In `--watch`, a passing build watches the configs too: a token removed from the app is said (round 9). */
-// A passing file with NO block is handed on to esbuild and watches nothing: loading it here took it
-// from every later plugin (round 10). The config-watch gap is a TODO beside this step.
+// A passing file with NO block is handed on to esbuild: loading it here took it from every later plugin
+// (round 10). It is proved again through the configs a file WITH a block watches — `configWatch.test.ts`.
 test.each([["a file with a block", "./packages/league/Card"]])(
   "in esbuild watch mode, a token removed from the app's config stops %s",
   async (_, entry) => {
