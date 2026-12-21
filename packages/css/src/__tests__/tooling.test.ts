@@ -930,6 +930,37 @@ describe("what the rule reports, the formatter writes", () => {
     expect(checkSource(once, FILE).filter((one) => one.rule === "non-canonical-spelling")).toEqual([]);
   });
 
+  /**
+   * Every place the rule reports a keyword's case, the formatter fixes it — and touches nothing else
+   * (review round 3): a `$` in the author's string, a comment's words and its `;` and apostrophe, a
+   * CSS-wide keyword, a choice's branches, a value match's arms and a block match's declarations.
+   */
+  test.each([
+    ['const a = @@( content: "$$" );\n', 'const a = @@( content: "$$" );\n'],
+    ['const a = @@( content: "a$&b"; display: Flex );\n', 'const a = @@( content: "a$&b"; display: flex );\n'],
+    ["const a = @@(\n  position: Inherit;\n);\n", "const a = @@(\n  position: inherit;\n);\n"],
+    ["const a = @@( display: Flex /* it's */ );\n", "const a = @@( display: flex /* it's */ );\n"],
+    ["const a = @@( display: flex; /* a; color: Red */ );\n", "const a = @@( display: flex; /* a; color: Red */ );\n"],
+    [
+      "const a = @@(\n  color: red;\n  display: block /* Grid Later */\n);\n",
+      "const a = @@(\n  color: red;\n  display: block /* Grid Later */\n);\n",
+    ],
+    ["const a = @@(\n  display: $(c) ? Flex : Grid;\n);\n", "const a = @@(\n  display: $(c) ? flex : grid;\n);\n"],
+    ["const a = @@( display: $(c) ? Flex : Grid; );\n", "const a = @@( display: $(c) ? flex : grid; );\n"],
+    [
+      "const a = @@(\n  display: match $(v) {\n    a => Flex;\n    b => Grid;\n  };\n);\n",
+      "const a = @@(\n  display: match $(v) {\n    a => flex;\n    b => grid;\n  };\n);\n",
+    ],
+    [
+      "const a = @@(\n  match $(v) {\n    a => ( display: Flex; &:hover { color: RED; } );\n  }\n);\n",
+      "const a = @@(\n  match $(v) {\n    a => ( display: flex; &:hover { color: red; } );\n  }\n);\n",
+    ],
+  ])("%s is fixed, and nothing else is touched", (written, fixed) => {
+    const once = formatText(written, FILE, asIs);
+    expect(once).toBe(fixed);
+    expect(checkSource(once, FILE).filter((one) => one.rule === "non-canonical-spelling")).toEqual([]);
+  });
+
   /** And formatting twice is formatting once, which is what makes it safe to run on save. */
   test.each(spellings)("%s formats to a fixed point", (written) => {
     const once = formatText(`const a = @@(\n  ${written}\n);\n`, FILE, asIs);

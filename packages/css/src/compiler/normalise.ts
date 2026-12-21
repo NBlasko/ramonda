@@ -366,11 +366,17 @@ export function canonicalPrelude(written: string): string {
  */
 export const canonicalValue: (property: string, value: string) => string = remember(10_000, foldKeywords);
 
+/** The CSS-wide keywords, which every property takes and no `KEYWORDS` row lists. */
+export const CSS_WIDE: ReadonlySet<string> = new Set(["inherit", "initial", "unset", "revert", "revert-layer"]);
+
 function foldKeywords(property: string, value: string): string {
   if (property.startsWith("--")) return value;
   const accepted = KEYWORDS[propertyName(property)];
-  if (accepted === undefined || accepted === "") return value;
+  if (accepted === undefined) return value;
   const keywords = wordSet(accepted);
+  // The CSS-wide keywords are every property's, and in no row: `position: Inherit` is reported, so it
+  // is folded here too, or the fix the report names does nothing (review round 3).
+  const known = (word: string) => keywords.has(word) || CSS_WIDE.has(word);
 
   let out = "";
   let depth = 0;
@@ -380,15 +386,25 @@ function foldKeywords(property: string, value: string): string {
   /** A run of identifier characters, folded only if the fold names a keyword this property has. */
   const flush = () => {
     const lowered = word.toLowerCase();
-    out += depth === 0 && quote === "" && word !== lowered && keywords.has(lowered) ? lowered : word;
+    out += depth === 0 && quote === "" && word !== lowered && known(lowered) ? lowered : word;
     word = "";
   };
 
-  for (const character of value) {
+  for (let index = 0; index < value.length; index++) {
+    const character = value[index];
     if (quote !== "") {
       // Inside a string, and nothing in one is this function's to rewrite.
       out += character;
       if (character === quote) quote = "";
+      continue;
+    }
+    // A comment is the author's note, copied through whole like a string (review round 3).
+    if (character === "/" && value[index + 1] === "*") {
+      flush();
+      const end = value.indexOf("*/", index + 2);
+      const stop = end === -1 ? value.length : end + 2;
+      out += value.slice(index, stop);
+      index = stop - 1;
       continue;
     }
     if (/[A-Za-z-]/.test(character)) {

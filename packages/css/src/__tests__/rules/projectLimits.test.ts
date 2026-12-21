@@ -133,6 +133,16 @@ describe("a colour written out, where the project said variables only", () => {
     expect(rulesWith(css, listed)).toEqual(expected);
   });
 
+  /**
+   * A spelling the rules take, the list does not hold exactly, and the type — which holds the list
+   * as written — refuses: the list's to refuse, so the build agrees with the editor (review round 3).
+   */
+  test("a taken spelling the list does not hold exactly is refused by the list", () => {
+    const listed: Config = { properties: { "text-rendering": { values: ["optimizelegibility"] } } };
+    expect(rulesWith("  text-rendering: optimizeLegibility;", listed)).toEqual(["value-not-allowed"]);
+    expect(rulesWith("  text-rendering: optimizelegibility;", listed)).toEqual([]);
+  });
+
   /** A custom property holds anything, so only the exact colour word is one: `Highlight` is a name (review round 2). */
   test("a custom property set to a capitalised name is left alone", () => {
     expect(rulesWith("  --area: Highlight;", ONLY)).toEqual([]);

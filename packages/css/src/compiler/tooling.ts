@@ -1,4 +1,4 @@
-import { canonicalDeclaration, canonicalPrelude, collapse } from "./normalise";
+import { canonicalDeclaration, canonicalPrelude, canonicalValue, collapse } from "./normalise";
 import { MATCH, closingHole, opensCode, readBlock } from "./read";
 import { findBlocks, mayHoldABlock } from "./scan";
 
@@ -379,38 +379,60 @@ function relaid(
  * about the line is touched — it is laid out as the author wrote it.
  *
  * `layout` only ever saw the lines between, so what `non-canonical-spelling` reported on these was
- * never fixed by the formatter its message names (review, 2026-12-21). A declaration is the text
- * before a top-level `;`, `}` or the block's own `)`; text before a `{` is a selector, and is left.
- * A piece holding a comment or a hole is left too: its words are not the value's.
+ * never fixed by the formatter its message names (review, 2026-12-21).
  */
 function inlineCanonical(line: string): string {
   const open = /@@[\w-]*\(/.exec(line);
   if (open === null) return line;
   const from = open.index + open[0].length;
-  let out = line.slice(0, from);
+  return line.slice(0, from) + fragmentCanonical(line.slice(from), true);
+}
+
+/**
+ * A piece of CSS with each declaration in it canonicalised and every other byte kept: the text of
+ * a declaration is what stands before a top-level `;` or `}` — or the block's own `)`, after which
+ * nothing is CSS and the rest comes back whole. Text before a `{` is a selector and is left.
+ *
+ * A string and a comment are stepped over whole, so a `;` or a quote inside one ends nothing
+ * (review round 3); `canonicalValue` leaves both, and every word inside a parenthesis or a hole, as
+ * they are. `cut`: whether the text's last piece may be a declaration cut off by a line break —
+ * the end of an opening line — which is left as written.
+ */
+function fragmentCanonical(text: string, cut: boolean): string {
+  let out = "";
   let piece = "";
   let depth = 0;
-  let quote = "";
   const settle = () => {
     const trimmed = piece.trim();
-    const plain = trimmed !== "" && !trimmed.includes("/*") && !trimmed.includes("$(") && !trimmed.includes("{");
-    out += plain ? piece.replace(trimmed, canonicalDeclaration(trimmed)) : piece;
+    if (trimmed === "") out += piece;
+    else {
+      const at = piece.indexOf(trimmed);
+      // Sliced, not `replace`: a `$` in the new text is a replacement pattern there (review round 3).
+      out += piece.slice(0, at) + canonicalDeclaration(trimmed) + piece.slice(at + trimmed.length);
+    }
     piece = "";
   };
-  for (let index = from; index < line.length; index++) {
-    const character = line[index];
-    if (quote !== "") {
-      piece += character;
-      if (character === quote) quote = "";
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (character === '"' || character === "'") {
+      const stop = endOfString(text, index);
+      piece += text.slice(index, stop);
+      index = stop - 1;
       continue;
     }
-    if (character === '"' || character === "'") quote = character;
-    else if (character === "(") depth++;
+    if (character === "/" && text[index + 1] === "*") {
+      const end = text.indexOf("*/", index + 2);
+      const stop = end === -1 ? text.length : end + 2;
+      piece += text.slice(index, stop);
+      index = stop - 1;
+      continue;
+    }
+    if (character === "(") depth++;
     else if (character === ")" && depth > 0) depth--;
     else if (depth === 0 && character === ")") {
       // The block's own close: nothing after it is CSS.
       settle();
-      return out + line.slice(index);
+      return out + text.slice(index);
     } else if (depth === 0 && (character === ";" || character === "}")) {
       settle();
       out += character;
@@ -422,8 +444,9 @@ function inlineCanonical(line: string): string {
     }
     piece += character;
   }
-  // The rest of an opening line that goes on is a declaration cut by the line break, and is left.
-  return out + piece;
+  if (cut) return out + piece;
+  settle();
+  return out;
 }
 
 /**
@@ -552,7 +575,7 @@ function layout(body: string, indent: string, step: string, expression: Placehol
       const head = tightenedMatchHead(line.trim(), expression);
 
       out.push(indent + step.repeat(depth) + `${head} {`);
-      for (const arm of armsIn(body.slice(index + 1, stop))) {
+      for (const arm of armsIn(body.slice(index + 1, stop), head.slice(0, head.indexOf(":")).trim())) {
         out.push(indent + step.repeat(depth + 1) + arm);
       }
 
@@ -657,7 +680,8 @@ function layout(body: string, indent: string, step: string, expression: Placehol
        * DECLARATION is written the one way it may be written, so what `non-canonical-spelling`
        * reports is exactly what this fixes.
        */
-      const choice = choiceLines(line.trim());
+      // Canonical first, so a choice's branches are folded like any value (review round 3).
+      const choice = choiceLines(canonicalDeclaration(line.trim()));
       if (choice !== undefined) {
         for (const one of choice) out.push(indent + step.repeat(depth) + one);
         line = "";
@@ -728,7 +752,7 @@ function tightenedMatchHead(line: string, expression: PlaceholdOptions["expressi
  * and `rgb(0 0 0 / 50%);` does not end in the middle of itself. An arm with no `;` is the last one
  * written without a trailing semicolon, which the reader accepts and which comes back with one.
  */
-function armsIn(body: string): string[] {
+function armsIn(body: string, property: string): string[] {
   const arms: string[] = [];
   let current = "";
   let parens = 0;
@@ -764,7 +788,8 @@ function armsIn(body: string): string[] {
 
   const widest = split.reduce((width, one) => Math.max(width, one.key.length), 0);
   return split.map(({ key, value }) =>
-    value === "" ? `${key};` : `${key.padEnd(widest)} => ${canonicalDeclaration(`x:${value}`).slice(2)};`,
+    // The match's own property, so its keywords fold — `x` had none (review round 3).
+    value === "" ? `${key};` : `${key.padEnd(widest)} => ${canonicalValue(property, ` ${value}`).trim()};`,
   );
 }
 
@@ -936,9 +961,14 @@ function blockArmsIn(body: string): string[] {
       .map((piece) => piece.trim())
       .filter((piece) => piece !== "")
       .map((piece) => {
-        if (piece.includes("{") || onlyComments(piece)) return piece;
+        if (onlyComments(piece)) return piece;
+        // A nested rule inside an arm: its declarations folded where they stand (review round 3).
+        if (piece.includes("{")) return fragmentCanonical(piece, false);
         const colon = splitTop(piece, 58 /* : */);
-        return colon.length < 2 ? `${piece};` : `${colon[0].trim()}: ${valueLaid(colon.slice(1).join(":"))};`;
+        const property = colon[0].trim();
+        return colon.length < 2
+          ? `${piece};`
+          : `${property}: ${canonicalValue(property, ` ${valueLaid(colon.slice(1).join(":"))}`).trim()};`;
       });
     return { key: one.slice(0, at).trim(), inside, note };
   });

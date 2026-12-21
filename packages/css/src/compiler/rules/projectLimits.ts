@@ -1,6 +1,6 @@
 /** Rules the project's own `properties` in `ramonda.css.ts` switch on: hardcoded values, units, words, shorthands. */
 
-import { KEYWORDS, PRIMITIVE, SHORTHANDS, UNIT_TYPE } from "../keywords.generated";
+import { KEYWORDS, PRIMITIVE, SHORTHANDS, SPELLED, UNIT_TYPE } from "../keywords.generated";
 import { type PropertyRules } from "../../config/config";
 import { COLOUR_REFERENCES } from "../../config/colourReferences";
 import { type Named, NARROW, hardcodedFor, ruleFor, tokensOnlyKinds } from "../../config/codegen";
@@ -382,10 +382,19 @@ export function valueNotAllowed(block: Block, rules: PropertyRules | undefined, 
     if (written.startsWith('"') || written.startsWith("'")) continue;
     // Both spellings, because a block is CSS: `z-index: 5` arrives as the string `"5"`.
     if (values.some((one) => String(one) === written)) continue;
-    // A keyword in another case is on the list: its spelling is `non-canonical-spelling`'s to say,
-    // and "add `Absolute` to `values`" named a spelling the rules refuse (review, 2026-12-21).
-    if (KEYWORDS[property] !== undefined && values.some((one) => String(one).toLowerCase() === written.toLowerCase()))
-      continue;
+    /**
+     * A keyword in a THIRD spelling of a listed one: its spelling is `non-canonical-spelling`'s to say,
+     * and "add `Absolute` to `values`" named a spelling the rules refuse (review round 2). Only a third
+     * one: lower case and the printed spelling are taken, so one the list does not hold exactly is the
+     * list's to refuse — as the type, which holds the list as written, does (review round 3).
+     */
+    const lowered = written.toLowerCase();
+    const third =
+      KEYWORDS[property] !== undefined &&
+      written !== lowered &&
+      !wordSet(SPELLED[property] ?? "").has(written) &&
+      values.some((one) => String(one).toLowerCase() === lowered);
+    if (third) continue;
 
     findings.push({
       rule: "value-not-allowed",
