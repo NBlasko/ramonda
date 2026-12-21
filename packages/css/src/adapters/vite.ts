@@ -4,7 +4,7 @@ import { basename, dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { requireItsApi } from "./typescriptApi";
-import { knownOutside, type Config, configReader, environmentOf } from "../config/config";
+import { ConfigError, findConfig, knownOutside, type Config, configReader, environmentOf } from "../config/config";
 import { forgetGenerated, proveNeedsFor, variablesSheetFor, writeGenerated } from "../config/generate";
 import { settingsAgainst } from "../compiler/declaredSet";
 import { warnIfStale } from "./stale";
@@ -344,6 +344,9 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
     const file = context.file;
     if (basename(file) === "ramonda.css.ts") {
       await reconfigure(file, context);
+      // The default, as before the watch: a module that really imports the config still gets its update
+      // (round 5). A module that only has a block is not sent one, because a config inside the root is
+      // never handed to `addWatchFile` — see `watchConfigs` in the transform.
       return undefined;
     }
     if (!fileMayHoldABlock(file) || file.includes("node_modules")) return undefined;
@@ -398,7 +401,13 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   async function reconfigure(file: string, context: HotUpdate): Promise<void> {
     try {
       forgetGenerated();
-      writeGenerated(dirname(file), ts);
+      // Not for a PACKAGE's config: a package's own module comes from the package's own run, and the app
+      // writing into it is what step 2 decided against. Its save still drops what it decided. Any other
+      // config — the app's, or a nested one with tokens of its own — is written as before (round 2).
+      // So a package that moved to `needs` keeps its old files until its own codegen runs: its old
+      // sheet is never imported (`variablesSheetFor`), and docs/style-blocks/package.md says where to run it.
+      const isPackage = resolve(file) !== findConfig(resolve(root)) && configFor(file)?.needs !== undefined;
+      if (!isPackage) writeGenerated(dirname(file), ts);
     } catch {
       // Swallowed on purpose — see above. Nothing is invalidated, because nothing could be read.
       return;
@@ -600,12 +609,49 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
         // file whose blocks silently do not compile.
         if (!fileMayHoldABlock(file) || file.includes("node_modules") || id.startsWith("\0")) return null;
 
-        const result = compile(file, code);
+        /**
+         * The configs this file is decided against — its own, and the app's — handed to Vite to watch
+         * when they are outside its root.
+         *
+         * Vite watches its root, and a package in a monorepo is usually outside it — so a save of the
+         * package's `ramonda.css.ts` reached nothing, and a need it added was not proved until the file
+         * happened to be saved. A watched file's save comes to `hotUpdate` like any other, and from
+         * there to `reconfigure`. Before compiling, because a block that no longer compiles is the one
+         * a fixed config must reach.
+         *
+         * Measured on a dev server with its real watcher, root in `apps/web` and the package beside it:
+         * a save of the package's config reached `hotUpdate` with this, and nothing without it.
+         */
+        const watchConfigs = () => {
+          const addWatchFile = (this as { addWatchFile?: (file: string) => void } | undefined)?.addWatchFile;
+          if (addWatchFile === undefined) return;
+          for (const one of new Set([findConfig(dirname(file)), findConfig(resolve(root))])) {
+            // Only outside the root. Vite watches its root itself, and a config added here becomes a
+            // dependency in the graph: its save went on to every module with a block, an update payload
+            // each, where there had been none (round 3, measured on a real server).
+            if (one !== undefined && relative(resolve(root), one).startsWith("..")) addWatchFile.call(this, one);
+          }
+        };
+        if (mayHoldABlock(code)) watchConfigs();
+
+        let result: ReturnType<typeof compile>;
+        try {
+          result = compile(file, code);
+        } catch (error) {
+          // A config that does not read throws here, before any proof — and fixing it must still reach
+          // this file, outside Vite's root for a package (round 3).
+          if (error instanceof ConfigError) watchConfigs();
+          throw error;
+        }
         // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
         // Kept, so a saved config drops it as it drops a file with a block (review round 3).
         // Kept before it can throw: a file that FAILED is the one a fixed config must drop (review round 9).
         proved.add(file);
-        if (!proveNeedsFor(file, configFor(file), code, result !== undefined, configFor, root)) proved.delete(file);
+        try {
+          if (!proveNeedsFor(file, configFor(file), code, result !== undefined, configFor, root)) proved.delete(file);
+        } finally {
+          if (proved.has(file) && !mayHoldABlock(code)) watchConfigs();
+        }
         if (result === undefined) return null;
 
         /**
