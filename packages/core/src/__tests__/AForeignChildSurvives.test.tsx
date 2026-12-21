@@ -6,6 +6,7 @@ import { state, mounted, deferHydration, catchError } from "../base/decorators";
 import { Component } from "../base/Component";
 import { createRef, type Ref } from "../base/Ref";
 import { list } from "../base/list";
+import { flushSync } from "../testing";
 
 /**
  * A node some other code puts into an element the render owns — a chart library's `<canvas>` in a
@@ -689,6 +690,64 @@ describe("a ref's callback", () => {
     expect(later).toHaveLength(1);
     // Whatever the waiting callback was handed of the `<div>` thrown away, it was handed `null` after.
     expect(host.filter((node) => node !== null)).toHaveLength(host.filter((node) => node === null).length);
+  });
+
+  for (const on of ["client", "server"] as const) {
+    test(`on an element and on one inside it ends holding the one it was handed last, on a page ${on === "client" ? "the client built" : "adopted from the server"}`, async () => {
+      const handed: string[] = [];
+      const shared = createRef<HTMLElement>((node) => {
+        if (node !== null && !onServer) handed.push(node.nodeName);
+      });
+      class Nested extends Component {
+        render() {
+          return (
+            <section ref={shared}>
+              <div ref={shared} />
+            </section>
+          );
+        }
+      }
+      const container = await place(on, () => <Nested />);
+      expect(handed).toEqual(["DIV", "SECTION"]);
+      expect(shared.current?.nodeName).toBe(handed[handed.length - 1]);
+      container.remove();
+    });
+  }
+
+  test("set on an element that is not new is handed over at once, inside a pass still building", async () => {
+    const order: string[] = [];
+    let other: Other | undefined;
+    class Other extends Component {
+      @state which = 0;
+      first = createRef<HTMLElement>();
+      second = createRef<HTMLElement>((node) => {
+        if (node !== null) order.push("second");
+      });
+      self = (other = this);
+      render() {
+        return <em ref={this.which === 0 ? this.first : this.second} />;
+      }
+    }
+    class Late extends Component {
+      outer = createRef<HTMLElement>();
+      inner = createRef<HTMLDivElement>((node) => {
+        if (node === null || other === undefined) return;
+        // An update, run from a callback while the `<section>` around it is still being built.
+        other.which = 1;
+        flushSync();
+        order.push("after the update");
+      });
+      render() {
+        return (
+          <section ref={this.outer}>
+            <div ref={this.inner} />
+          </section>
+        );
+      }
+    }
+    await getDOM(<Other />);
+    await getDOM(<Late />);
+    expect(order).toEqual(["second", "after the update"]);
   });
 
   test("that throws lets go of the refs whose callbacks never ran", async () => {

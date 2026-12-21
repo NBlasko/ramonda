@@ -108,10 +108,17 @@ export function runCallbacks(mark: number): void {
  * element rather than of `current`: one ref on several elements is handed each of them.
  */
 function run({ ref, element, callback }: Held): void {
-  if (callback !== undefined && element[REF_SYM] === ref) callback(element);
+  if (callback === undefined || element[REF_SYM] !== ref) return;
+  // `current` is the element the callback was handed last — one ref on an element and on one inside it
+  // is set outer first, and called inner first.
+  setCurrentOnly(ref, element);
+  callback(element);
 }
 
-/** Ends a level that threw: each ref set inside it that still holds one of its elements is let go of. */
+/**
+ * Ends a level that threw: each ref set inside it that still holds one of its elements is let go of, as
+ * unmounting lets go of a removed element's.
+ */
 export function dropCallbacks(mark: number): void {
   while (waiting.length > 0 && waiting[waiting.length - 1].at >= mark) waiting.pop();
   for (const { ref, element } of held.splice(mark)) if (ref.current === element) setCurrentOnly(ref, null);
@@ -170,6 +177,8 @@ export function applyChangesOnAttributes(
   rawNextAttributes: NodeAttributes,
   onServer = false,
   built = false,
+  /** New to the page — built, or adopted from the server: its ref's callback waits for its children. */
+  fresh = built,
 ) {
   if (!("tagName" in enhancedNode)) return;
 
@@ -181,7 +190,7 @@ export function applyChangesOnAttributes(
   const nextAttributes = formatAttributes(rawNextAttributes);
   try {
     removePreviousFromenhancedNode(enhancedNode as EnhancedHTMLNode, previousAttributes, nextAttributes);
-    attachNextOnenhancedNode(enhancedNode as EnhancedHTMLNode, previousAttributes, nextAttributes, onServer);
+    attachNextOnenhancedNode(enhancedNode as EnhancedHTMLNode, previousAttributes, nextAttributes, onServer, fresh);
   } catch (error) {
     // A pass that throws halfway — a name the DOM refuses — leaves no record, and the next one reads the
     // page it left.
@@ -212,6 +221,7 @@ export function writeHoleAttributes(
   enhancedNode: ChildNode,
   rawNextAttributes: NodeAttributes,
   onServer = false,
+  fresh = false,
 ): void {
   if ((enhancedNode as Written)[WRITTEN] === undefined) {
     // Matched by the attribute each name writes: the page holds `readonly` where the hole says `readOnly`.
@@ -226,7 +236,7 @@ export function writeHoleAttributes(
     }
     (enhancedNode as Written)[WRITTEN] = written;
   }
-  applyChangesOnAttributes(enhancedNode, rawNextAttributes, onServer);
+  applyChangesOnAttributes(enhancedNode, rawNextAttributes, onServer, false, fresh);
 }
 
 /**
@@ -471,6 +481,7 @@ function attachNextOnenhancedNode(
   previousAttributes: NodeAttributes,
   nextAttributes: NodeAttributes,
   onServer: boolean,
+  fresh: boolean,
 ) {
   for (const name in nextAttributes) {
     if (!Object.hasOwn(nextAttributes, name)) continue;
@@ -506,7 +517,7 @@ function attachNextOnenhancedNode(
       changedInPlace(name, nextAttribute) ||
       formPropertyDiverged(enhancedNode, name, nextAttribute)
     ) {
-      setNextOnenhancedNode(enhancedNode, name, nextAttribute, onServer);
+      setNextOnenhancedNode(enhancedNode, name, nextAttribute, onServer, fresh);
     }
   }
 }
@@ -518,7 +529,13 @@ function attachNextOnenhancedNode(
  * than removing it. What would actually delete it is a discriminated value, which is a redesign of
  * how a vnode carries attributes.
  */
-function setNextOnenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, value: any, onServer: boolean) {
+function setNextOnenhancedNode(
+  enhancedNode: EnhancedHTMLNode,
+  name: string,
+  value: any,
+  onServer: boolean,
+  fresh = false,
+) {
   // Here rather than at vnode creation, because this is where the value is FINAL — anything that
   // was going to normalise it already has.
   if (__DEV__) checkBooleanAttribute(enhancedNode.nodeName, name, value);
@@ -547,7 +564,7 @@ function setNextOnenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, val
     const previous = enhancedNode[REF_SYM];
     if (previous && previous !== value) previous.setCurrent(null);
     enhancedNode[REF_SYM] = value ?? undefined;
-    if (levels.length > 0 && value instanceof Ref) {
+    if (fresh && levels.length > 0 && value instanceof Ref) {
       if (value.current !== enhancedNode) {
         const entry = {
           ref: value,

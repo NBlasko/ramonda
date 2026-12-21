@@ -316,7 +316,7 @@ function hydrateElement(
           },
           attributes: (element, attributes) => {
             if (__DEV__) reportAttributeMismatches(placeholder, element, formatAttributes(attributes));
-            writeHoleAttributes(element as unknown as ChildNode, attributes);
+            writeHoleAttributes(element as unknown as ChildNode, attributes, false, true);
           },
         },
         miss,
@@ -363,7 +363,7 @@ function hydrateElement(
 
 /** An element's attributes and children, adopted from the server's node. */
 function adoptElement(vnode: VNodeString, placeholder: MaybeComponent, cursor: EnhancedChildNode): void {
-  applyChangesOnAttributes(cursor, vnode.attributes);
+  applyChangesOnAttributes(cursor, vnode.attributes, false, false, true);
   // Adopted nodes come from parsed HTML, so they carry no origin. Without this
   // the first client update finds every node "built by someone else" and
   // rebuilds the page it just adopted.
