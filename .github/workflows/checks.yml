@@ -70,8 +70,9 @@ jobs:
       # The two `test` jobs must together run every test task and neither twice. Here
       # rather than in a test job, because it must fail on the tree that broke it rather
       # than beside the very tasks it is checking.
+      # And the css shards are every shard, 1..N — with a self-test that plants a list one short.
       - name: Check the test jobs partition the suite
-        run: node scripts/check-test-jobs.mjs
+        run: SELFTEST=shards node scripts/check-test-jobs.mjs && node scripts/check-test-jobs.mjs
 
       # Every gate `pnpm check` runs must be run here too, or it protects the machine it was run on
       # rather than `main`. Written after a measurement found TEN that were not — including the one
@@ -270,15 +271,65 @@ jobs:
   #
   # Both halves are still `turbo run test`, which keeps the gate exactly what it was: each
   # package's own `test` script, instrumented, exiting non-zero on a failure.
-  test-css:
-    name: Test (css)
+  # `@ramonda/css`, in four shards and one job that joins them.
+  #
+  # Measured 2026-12-21: as one job it was the slowest in CI, ~11 min, while the rest finished in ~7.
+  # Vitest shards by a hash of the file path, not by time, so the slow files cluster: of 313 s of test
+  # time, the heaviest of two shards held 194 s, of three 146 s, of four 110 s, and of six still 108 s
+  # — four is where it stops paying. The simulation of vitest's own split matched a real run to 2 s.
+  #
+  # The coverage floor is a property of the WHOLE suite, so a shard carries none
+  # (`--coverage.thresholds.lines=0`) and writes a blob instead; `Test (css)` merges the four with
+  # `--merge-reports`, which applies the config's floor to the merged coverage. Measured both ways:
+  # three blobs of three pass at 99%+, two of three fail at 94.89%. That job keeps the old name, so a
+  # required status check on `Test (css)` still means "every css test passed, at the floor".
+  #
+  # `check-test-jobs.mjs` asserts the shard list is exactly 1..N for the N in `--shard=…/N` — a list
+  # one short would drop a quarter of the files and stay green.
+  test-css-shard:
+    name: Test (css shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
 
       - name: Test with coverage
-        run: pnpm exec turbo run test --filter=@ramonda/css
+        run: >-
+          pnpm exec turbo run test --filter=@ramonda/css --
+          --shard=${{ matrix.shard }}/4 --coverage.thresholds.lines=0 --reporter=default --reporter=blob
+
+      - name: Keep the shard's report
+        uses: actions/upload-artifact@v7
+        with:
+          name: css-blob-${{ matrix.shard }}
+          path: packages/css/.vitest/blob/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  test-css:
+    name: Test (css)
+    runs-on: ubuntu-latest
+    needs: [test-css-shard]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+
+      - name: Collect the shards' reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: css-blob-*
+          path: packages/css/.vitest/blob/
+          merge-multiple: true
+
+      # Fails on a failed test in any shard, and on the merged coverage under the config's floor.
+      - name: Merge the shards, at the coverage floor
+        working-directory: packages/css
+        run: pnpm exec vitest run --merge-reports --coverage
 
       - name: Merge into one report
         run: SELFTEST=1 node scripts/merge-lcov.mjs && node scripts/merge-lcov.mjs

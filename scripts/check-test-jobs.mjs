@@ -63,6 +63,53 @@ function tasksFor(filter) {
   );
 }
 
+/**
+ * A sharded test run must list every shard, once: `shard: [1, 2, 3, 4]` beside `--shard=…/4`.
+ *
+ * The same fault as a filter pair, one level down. Each shard runs `1/N` of the files, so a list one
+ * short drops a quarter of them, and every job that runs is green — vitest has no way to know a
+ * sibling shard was never scheduled. Read from the text, as the filters are; a shard count that is
+ * not a literal is not found, and that is refused too.
+ *
+ * Returns what is wrong, or nothing. `SELFTEST=shards` plants the short list and expects it refused.
+ */
+function shardFault(text) {
+  const counts = [...text.matchAll(/--shard=\$\{\{\s*matrix\.shard\s*\}\}\/(\S+)/g)].map((one) => one[1]);
+  if (counts.length === 0) return undefined;
+  const lists = [...text.matchAll(/^\s*shard:\s*\[([^\]]*)\]/gm)].map((one) =>
+    one[1].split(",").map((each) => each.trim()),
+  );
+  if (counts.length !== 1 || lists.length !== 1) {
+    return `expected one \`--shard=\${{ matrix.shard }}/N\` and one \`shard: [...]\` list, found ${counts.length} and ${lists.length}`;
+  }
+  const count = Number(counts[0]);
+  if (!Number.isInteger(count) || count < 2) return `the shard count \`${counts[0]}\` is not a whole number of shards`;
+  const expected = Array.from({ length: count }, (_, index) => String(index + 1));
+  if (lists[0].join(",") !== expected.join(",")) {
+    return `\`--shard=…/${count}\` needs \`shard: [${expected.join(", ")}]\`, and the matrix lists [${lists[0].join(", ")}]`;
+  }
+  return undefined;
+}
+
+if (process.env.SELFTEST === "shards") {
+  const planted = readFileSync(workflow, "utf8").replace(
+    /^(\s*shard:\s*\[)([^\]]*)\]/m,
+    (_, head, list) => `${head}${list.split(",").slice(0, -1).join(",")}]`,
+  );
+  if (shardFault(planted) === undefined) {
+    console.error("[test-jobs] SELFTEST=shards: a matrix one shard short was NOT refused.");
+    process.exit(1);
+  }
+  console.log(`[test-jobs] SELFTEST=shards: refused — ${shardFault(planted)}`);
+  process.exit(0);
+}
+
+const shards = shardFault(readFileSync(workflow, "utf8"));
+if (shards !== undefined) {
+  console.error(`\n[test-jobs] The sharded test job does not run every shard: ${shards}.\n`);
+  process.exit(1);
+}
+
 const filters = filtersInTheWorkflow();
 
 if (filters.length !== 2) {
