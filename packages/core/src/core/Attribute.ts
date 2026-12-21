@@ -48,7 +48,7 @@ type NodeAttributes = Record<string, any>;
  *
  * Every ref set while holding is recorded until the outermost level ends: a level that throws took out
  * everything it built, and each ref set inside it still holding one of those elements is let go of
- * (`dropCallbacks`) — a callback still waiting is never run, and `current` goes back to `null`. No
+ * (`dropCallbacks`) — a callback still waiting is never run, and `current` goes back to what it held. No
  * callback is called there: it runs while another error is on its way out, and that error is the one to
  * keep. A `RefTarget` that is not a `Ref` has no callback apart from `setCurrent`, and is handed its
  * element at once.
@@ -59,6 +59,8 @@ type Held = {
   callback: RefCallback<unknown> | undefined;
   /** Its callback was handed the element. */
   ran: boolean;
+  /** What the ref held before — given back if the element is let go of before its callback ran. */
+  before: unknown;
   /** Its place in `held`. */
   at: number;
 };
@@ -119,14 +121,18 @@ function run(entry: Held): void {
 }
 
 /**
- * Ends a level that threw: each ref set inside it that still holds one of its elements and whose
- * callback has not been handed it is let go of. One that was handed its element is let go of as on any
- * page: removing the element hands its callback `null`.
+ * Ends a level that threw: each ref set inside it that still holds one of its elements, and whose
+ * callback was not handed it, goes back to what it held before — what its callback was last handed.
+ * Last set first, so a ref set twice inside the level unwinds to where it stood before it. One whose callback was handed its element is let go of
+ * as on any page: removing the element hands its callback `null`.
  */
 export function dropCallbacks(mark: number): void {
   while (waiting.length > 0 && waiting[waiting.length - 1].at >= mark) waiting.pop();
-  for (const { ref, element, ran } of held.splice(mark)) {
-    if (!ran && ref.current === element) setCurrentOnly(ref, null);
+  const dropped = held.splice(mark);
+  for (let i = dropped.length - 1; i >= 0; i--) {
+    const { ref, element, ran, before } = dropped[i];
+    if (ran || ref.current !== element) continue;
+    setCurrentOnly(ref, before);
   }
   end();
 }
@@ -575,6 +581,7 @@ function setNextOnenhancedNode(
         const entry = {
           ref: value,
           element: enhancedNode,
+          before: value.current,
           callback: setCurrentOnly(value, enhancedNode),
           ran: false,
           at: held.length,

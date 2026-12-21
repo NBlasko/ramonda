@@ -732,6 +732,64 @@ describe("a ref's callback", () => {
     });
   }
 
+  test("taken by an element whose pass throws goes back to the element it held, its callback none the wiser", async () => {
+    const told: (string | null)[] = [];
+    const shared = createRef<HTMLElement>((node) => {
+      told.push(node === null ? null : node.nodeName);
+    });
+    class Sub extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the library failed to start");
+      });
+      render() {
+        return (
+          <section ref={shared}>
+            <b ref={shared}>
+              <canvas ref={this.chart} />
+            </b>
+          </section>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>no chart</p> : <Sub />;
+      }
+    }
+    let show: () => void = () => {};
+    let again: () => void = () => {};
+    class Page extends Component {
+      @state big = false;
+      @state n = 0;
+      self = ((show = () => (this.big = true)), (again = () => this.n++));
+      render() {
+        return (
+          <main data-n={String(this.n)}>
+            <div ref={shared} />
+            {this.big ? <Guard /> : null}
+          </main>
+        );
+      }
+    }
+    const { container } = await getDOM(<Page />);
+    expect(told).toEqual(["DIV"]);
+    show();
+    await flush();
+    again();
+    await flush();
+    expect(container.textContent).toBe("no chart");
+    // The `<div>` still carries it; its callback was told of nothing else, and is not handed it twice.
+    expect(shared.current).toBe(container.querySelector("div"));
+    expect(told[told.length - 1]).toBe("DIV");
+    expect(told.filter((name) => name === "DIV").length - told.filter((name) => name === null).length).toBe(1);
+  });
+
   test("set on an element that is not new is handed over at once, inside a pass still building", async () => {
     const order: string[] = [];
     let other: Other | undefined;
