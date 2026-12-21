@@ -319,7 +319,8 @@ jobs:
           if-no-files-found: error
           # A re-run of the shard uploads the same name to the same run, which is refused without it.
           overwrite: true
-          retention-days: 1
+          # A week: "re-run failed jobs" days later downloads every shard's report, not only the re-run's.
+          retention-days: 7
 
   test-css:
     name: Test (css)
@@ -348,6 +349,13 @@ jobs:
           pattern: css-blob-*
           path: packages/css/.vitest/blob/
           merge-multiple: true
+
+      # Every shard's report, or the merge below would judge part of the suite — and could pass on it.
+      - name: Every shard's report arrived
+        working-directory: packages/css
+        run: |
+          found=$(find .vitest/blob -name 'blob-*-4.json' | wc -l)
+          if [ "$found" -ne 4 ]; then echo "Expected 4 css shard reports, found $found."; exit 1; fi
 
       # Fails on a failed test in any shard, and on the merged coverage under the config's floor.
       - name: Merge the shards, at the coverage floor

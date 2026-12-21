@@ -74,6 +74,20 @@ function tasksFor(filter) {
  * Returns what is wrong, or nothing. `SELFTEST=shards`, `=skipped` and `=spelling` each plant one fault
  * and expect it refused.
  */
+/**
+ * The job ids a job's `needs` names, in each of YAML's three spellings — `needs: a`, `needs: [a, b]`,
+ * and a block list of `- a` lines — compared whole, so `test-css-shard-extra` is not `test-css-shard`.
+ */
+function needsOf(body) {
+  const flow = /^ {4}needs:[ \t]*\[([^\]]*)\]/m.exec(body);
+  if (flow !== null) return flow[1].split(",").map((each) => each.trim().replace(/^['"]|['"]$/g, ""));
+  const scalar = /^ {4}needs:[ \t]*([\w-]+)[ \t]*$/m.exec(body);
+  if (scalar !== null) return [scalar[1]];
+  const block = /^ {4}needs:[ \t]*\n((?: {6}- .*\n)+)/m.exec(body);
+  if (block !== null) return [...block[1].matchAll(/- [ \t]*['"]?([\w-]+)/g)].map((one) => one[1]);
+  return [];
+}
+
 const SHARD = /--shard=\$\{\{\s*matrix\.shard\s*\}\}\/(\S+)/;
 
 function shardFault(workflowText) {
@@ -89,10 +103,12 @@ function shardFault(workflowText) {
   if (odd.length > 0)
     return `\`${odd[0]}\` is not written \`--shard=\${{ matrix.shard }}/N\`, the one spelling this check reads`;
   const counts = written.map((one) => SHARD.exec(one)?.[1]);
-  if (counts.length === 0) return undefined;
   const lists = [...text.matchAll(/^\s*shard:\s*\[([^\]]*)\]/gm)].map((one) =>
     one[1].split(",").map((each) => each.trim()),
   );
+  // A shard matrix whose count this cannot read — moved into a script, or an env var — is refused,
+  // not passed: the list could be one short and nothing here would say so (round 5).
+  if (counts.length === 0 && lists.length === 0 && !/\bmatrix\.shard\b/.test(text)) return undefined;
   if (counts.length !== 1 || lists.length !== 1) {
     return `expected one \`--shard=\${{ matrix.shard }}/N\` and one \`shard: [...]\` list, found ${counts.length} and ${lists.length}`;
   }
@@ -103,9 +119,7 @@ function shardFault(workflowText) {
     body: one[2],
   }));
   const sharded = jobs.find((job) => SHARD.test(job.body));
-  const joining = jobs.filter(
-    (job) => sharded !== undefined && new RegExp(`needs:\\s*\\[[^\\]]*\\b${sharded.id}\\b`).test(job.body),
-  );
+  const joining = jobs.filter((job) => sharded !== undefined && needsOf(job.body).includes(sharded.id));
   if (sharded === undefined || joining.length === 0) return "no job joins the shards";
   for (const job of joining) {
     if (!/^ {4}if:\s*always\(\)/m.test(job.body) || !job.body.includes(`needs.${sharded.id}.result != 'success'`)) {
@@ -117,6 +131,13 @@ function shardFault(workflowText) {
   const expected = Array.from({ length: count }, (_, index) => String(index + 1));
   if (lists[0].join(",") !== expected.join(",")) {
     return `\`--shard=…/${count}\` needs \`shard: [${expected.join(", ")}]\`, and the matrix lists [${lists[0].join(", ")}]`;
+  }
+  // The joining job counts the reports that arrived; its N is a second copy of this one (round 5).
+  const counted = joining.find(
+    (job) => job.body.includes(`'blob-*-${count}.json'`) && job.body.includes(`-ne ${count} `),
+  );
+  if (counted === undefined) {
+    return `the job that joins the shards must count \`blob-*-${count}.json\` and refuse fewer than ${count} (\`-ne ${count}\`)`;
   }
   return undefined;
 }
