@@ -11,6 +11,8 @@ const ISOLATED = [
   "src/__tests__/DevtoolsPanelWiring.test.ts",
   "src/__tests__/PurityGuard.test.tsx",
   "src/__tests__/TimerGuard.test.tsx",
+  // Renders as many rows as the process has handed out ids: shared, that grew past 100 000 (see the file).
+  "src/__tests__/RowListenerIds.test.tsx",
 ];
 
 export default defineConfig({
@@ -80,7 +82,8 @@ export default defineConfig({
      *
      * The files in `ISOLATED` call `vi.resetModules()`: after it, the next file in that worker gets a
      * second copy of the core beside globals the first one installed on `window`, which is the
-     * two-copies case `initDevtoolsBridge` warns about. They keep a worker to themselves.
+     * two-copies case `initDevtoolsBridge` warns about. They keep a worker to themselves — and so does
+     * a file whose cost grows with the process-wide id counter, which a shared worker never resets.
      */
     projects: [
       {
