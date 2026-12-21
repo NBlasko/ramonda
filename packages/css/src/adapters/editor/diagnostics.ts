@@ -5,7 +5,7 @@
  * Part of the editor plugin — see `../plugin.ts`, which wires these into the language service.
  */
 import { type Config } from "../../config/config";
-import { type Finding, REPLACED_CODES, SPEAKS_OVER_TYPES } from "../../compiler/rules";
+import { type Finding, REPLACED_CODES, SPEAKS_OVER_TYPES, spellingSaid } from "../../compiler/rules";
 import { type Imported } from "../../compiler/references";
 import { checkedSource } from "../../compiler/source";
 import type ts from "typescript";
@@ -109,8 +109,15 @@ export function withoutRepeats(
    * TypeScript and must say it itself — so the editor drops the compiler's word the same way
    * `check.ts` does.
    */
+  // The chain's first message, which is where the compiler names the literal it refused.
+  const headOf = (text: string | ts.DiagnosticMessageChain) => (typeof text === "string" ? text : text.messageText);
+  const oursAt = (diagnostic: ts.Diagnostic) =>
+    ours.filter((one) => declarationOf(one) === declarationOf(diagnostic)).map((one) => headOf(one.messageText));
   return theirs.filter(
-    (diagnostic) => !(REPLACED_CODES.includes(diagnostic.code) && said.has(declarationOf(diagnostic))),
+    (diagnostic) =>
+      !(REPLACED_CODES.includes(diagnostic.code) && said.has(declarationOf(diagnostic))) &&
+      // Only a TS2820 gathers ours: asked for every diagnostic, it was theirs × ours × the text (round 4).
+      !(diagnostic.code === 2820 && spellingSaid(diagnostic.code, headOf(diagnostic.messageText), oursAt(diagnostic))),
   );
 }
 

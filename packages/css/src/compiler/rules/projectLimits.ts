@@ -19,6 +19,33 @@ export const COLOUR_WORDS = new Set(
   (KEYWORDS.color ?? "").split(" ").filter((one) => one !== "" && !COLOUR_REFERENCES.includes(one)),
 );
 
+/**
+ * Whether a bare word is a named colour, in any case: CSS keywords ignore it, so `Red` is `red`. The
+ * build runs these rules and no TypeScript, and an exact comparison served `color: Red` (2026-12-21).
+ */
+const isColourWord = (text: string): boolean => COLOUR_WORDS.has(text.toLowerCase());
+
+/**
+ * The spelling the type takes, when `word` is a colour REFERENCE written another way — `Transparent`,
+ * `CurrentColor` — and nothing otherwise.
+ *
+ * The type takes the references only as `COLOUR_REFERENCES` spells them and says "did you mean
+ * `transparent`" to the rest. The rules are all the build has, so they say the same; before, a
+ * shorthand took `TRANSPARENT` while a longhand refused `Transparent` (decided 2026-12-21).
+ */
+function referenceSpelledOtherwise(word: string): string | undefined {
+  if (COLOUR_REFERENCES.includes(word)) return undefined;
+  return COLOUR_REFERENCES.filter((one) => one.toLowerCase() === word.toLowerCase()).at(-1);
+}
+
+/**
+ * What a colour reference in another spelling is told. Its first words are what the editor and the
+ * command match a compiler's `TS2820` against — see `spellingSaid` in `rules/index.ts`.
+ */
+export const referenceMessage = (written: string, meant: string): string =>
+  `\`${written}\` is written \`${meant}\` in this project. CSS reads either, but the check keeps one ` +
+  `spelling of the colour references: \`${COLOUR_REFERENCES.join("`, `")}\`.`;
+
 /** The functions that produce a colour — `rgb()`, `oklch()`, `color-mix()`. */
 const COLOUR_CALL = /(?<![\w-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\s*\(/i;
 
@@ -51,6 +78,7 @@ export function literalNotAllowed(
 
   for (const item of declarationsIn(block)) {
     const property = propertyName(item.property);
+    if (!property.startsWith("--") && referenceSpelling(item, property, rules, findings)) continue;
     // A property whose grammar SAYS it takes a colour is the types' to refuse — see above.
     if (PRIMITIVE[property] === "color") continue;
     // One that does not accept a colour at all has nothing here to find.
@@ -84,6 +112,62 @@ export function literalNotAllowed(
       break;
     }
   }
+}
+
+/** A value cut at its top-level commas, each piece with where it starts. */
+function layersOf(text: string, start: number): { piece: string; at: number }[] {
+  const layers: { piece: string; at: number }[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let index = 0; index <= text.length; index++) {
+    const char = text[index];
+    if (char === "(") depth++;
+    else if (char === ")") depth--;
+    else if (index === text.length || (char === "," && depth === 0)) {
+      layers.push({ piece: text.slice(from, index), at: start + from });
+      from = index + 1;
+    }
+  }
+  return layers;
+}
+
+/**
+ * A colour reference in a spelling the type does not take, on any property that takes a colour —
+ * see {@link referenceSpelledOtherwise}. Whether it reported, so the walk for a colour written out
+ * does not speak about the same declaration too.
+ */
+function referenceSpelling(
+  item: ReturnType<typeof declarationsIn>[number],
+  property: string,
+  rules: PropertyRules | undefined,
+  findings: Finding[],
+): boolean {
+  if (PRIMITIVE[property] !== "color" && !wordSet(KEYWORDS[property] ?? "").has("rebeccapurple")) return false;
+  // Exempted the way a colour written out is — by its own name, or for its kind (review round 1).
+  if ((rules?.[property as keyof PropertyRules] as { hardcoded?: boolean } | undefined)?.hardcoded === true)
+    return false;
+  // A colour longhand by its kind too; a composite has no kind, so only its name can exempt it.
+  if (PRIMITIVE[property] === "color" && hardcodedFor(rules, property, "color") !== false) return false;
+  // A whole value, never a word inside one: `url(icons/Transparent.png)` names a file (review round 1).
+  for (const value of topLevelValues(item.value)) {
+    if (value.text === undefined || value.at === undefined) continue;
+    // A value may hold layers — `0 0 2px Transparent, 0 0 1px red`, or `Transparent,0 0 1px red` with
+    // no space — and the comma is no part of the word (review rounds 2 and 3).
+    // At depth 0 only: a comma inside a call — `linear-gradient(to right,Transparent,red)` — is the
+    // call's, and the words in it are the call's too (review round 4).
+    for (const { piece, at } of layersOf(value.text, value.at)) {
+      const meant = referenceSpelledOtherwise(piece);
+      if (meant === undefined) continue;
+      findings.push({
+        rule: "hardcoded-not-allowed",
+        at,
+        length: piece.length,
+        message: referenceMessage(piece, meant),
+      });
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -135,6 +219,7 @@ function dimensionNotAllowed(
         const family = unit === undefined ? undefined : UNIT_TYPE[unit];
         const dimension = family !== undefined && kinds.includes(family) ? family : undefined;
         const colour =
+          // Exact, not case-blind: a custom property holds anything, and `--area: Highlight` is a name (review round 2).
           kinds.includes("color") && (HEX.test(text) || COLOUR_CALL.test(text) || COLOUR_WORDS.has(text))
             ? "color"
             : undefined;
@@ -174,7 +259,7 @@ function dimensionNotAllowed(
        * says `<color>` to the types, which is true of the checker and false of the BUILD, which
        * runs no TypeScript. Forty properties, `color: red` the first of them.
        */
-      const isColour = primitive === "color" && (HEX.test(text) || COLOUR_CALL.test(text) || COLOUR_WORDS.has(text));
+      const isColour = primitive === "color" && (HEX.test(text) || COLOUR_CALL.test(text) || isColourWord(text));
       if (!isColour && !A_DIMENSION.test(text) && !A_NUMBER.test(text)) continue;
       if (primitive === "color" && !isColour) continue;
       // A zero needs no unit in CSS and is not a value anybody wrote instead of reaching for one.

@@ -603,6 +603,23 @@ export const SPEAKS_OVER_TYPES: readonly RuleId[] = [
 /** The compiler codes those rules replace. See {@link SPEAKS_OVER_TYPES}. */
 export const REPLACED_CODES: readonly number[] = [2322, 2353, 2561];
 
+/**
+ * Whether a compiler's `TS2820` — *is not assignable … Did you mean* — is about the very word a
+ * colour reference finding of ours named, so the pair is one fault told twice (2026-12-21).
+ *
+ * By the WORD and not by place alone: on the line `<Pick variant="Primary" className={@@(
+ * background-color: Transparent; )} />` the two TS2820s share a declaration, and the one about
+ * `"Primary"` is a different fault that must stay (review round 1). The boundary left: a prop on the
+ * same line misspelt as the very same word — `variant="Transparent"` beside `Transparent` — goes with
+ * ours, since nothing here tells two refusals of one literal apart (round 4). `ours` are the messages of our
+ * findings in that declaration; read by the editor and by `ramonda-css check`, one rule for both.
+ */
+export function spellingSaid(code: number | string, message: string, ours: readonly string[]): boolean {
+  if (code !== 2820) return false;
+  const literal = /^Type '"([^"]+)"' is not assignable/.exec(message)?.[1];
+  return literal !== undefined && ours.some((one) => one.includes(`\`${literal}\` is written \``));
+}
+
 export const NAMED_BLOCKS = ["keyframes", "font-face", "property"] as const;
 
 /**
