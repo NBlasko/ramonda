@@ -55,14 +55,19 @@ describe("checkProject over files in memory", () => {
     const { root, tsconfig } = project();
     const card = join(root, "src", "Card.tsx");
     expect(checkProject(tsconfig).findings).toEqual([]);
-    expect(where(checkProject(tsconfig, { files: { [card]: BLOCK_FAULT } }).findings)).toEqual(["Card.tsx:2:2820"]);
+    expect(where(checkProject(tsconfig, { files: { [card]: BLOCK_FAULT } }).findings)).toEqual([
+      "Card.tsx:2:unknown-value",
+    ]);
     expect(readFileSync(card, "utf8")).toBe(CLEAN);
   });
 
   test("a file no disk holds joins the project, block or no block", () => {
     const { root, tsconfig } = project();
     const files = { [join(root, "src", "New.tsx")]: BLOCK_FAULT, [join(root, "src", "count.ts")]: TYPE_FAULT };
-    expect(where(checkProject(tsconfig, { files }).findings).sort()).toEqual(["New.tsx:2:2820", "count.ts:1:2322"]);
+    expect(where(checkProject(tsconfig, { files }).findings).sort()).toEqual([
+      "New.tsx:2:unknown-value",
+      "count.ts:1:2322",
+    ]);
   });
 });
 
@@ -76,11 +81,11 @@ describe("only", () => {
     writeFileSync(join(root, "src", "broken.ts"), TYPE_FAULT);
     const card = join(root, "src", "Card.tsx");
     expect(where(checkProject(tsconfig, { files: { [card]: BLOCK_FAULT } }).findings).sort()).toEqual([
-      "Card.tsx:2:2820",
+      "Card.tsx:2:unknown-value",
       "broken.ts:1:2322",
     ]);
     expect(where(checkProject(tsconfig, { files: { [card]: BLOCK_FAULT }, only: [card] }).findings)).toEqual([
-      "Card.tsx:2:2820",
+      "Card.tsx:2:unknown-value",
     ]);
   });
 });

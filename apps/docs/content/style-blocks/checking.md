@@ -59,15 +59,20 @@ declaration, a condition or a selector has a canonical form, the other one is re
 
 ```tsx expect-report:non-canonical-spelling
 const card = @@(
-  COLOR: red;
+  display: Flex;
   @media (min-width:40rem) { color: blue; }
 );
 ```
 
-Both of those are correct CSS — a browser reads `COLOR` and `color` as one property, and a media
-query with no space after the colon is the same query. What they cost is a second thing to grep for.
+Both of those are correct CSS — a browser reads `Flex` and `flex` as one keyword, and a media query
+with no space after the colon is the same query. What they cost is a second thing to grep for.
 
 CSS does not mind either. Your repository does.
+
+A keyword is taken in lower case, or as the CSS specification prints it: `currentColor`, and the
+system colours such as `ButtonText` and `Canvas`. Any other spelling is reported with the one to
+write — `position: Absolute` says `` `Absolute` is written `absolute` ``. The case of a selector or
+an at-rule, `&:HOVER` or `@MEDIA`, is not reported; `ramonda-css format` lowers it.
 
 ## Inside a named block, the vocabulary is its own
 

@@ -544,34 +544,44 @@ describe("a quoted string where the property has no place for one", () => {
  */
 describe("a keyword written in capitals", () => {
   /**
-   * **And it is not reported at all now** — see `onlyCase`, decided in review pass 3.
+   * **Reported again, and for a reason of its own this time** — decided 2026-12-21.
    *
-   * The finding above stands and was the right half of the answer: saying a keyword in capitals
-   * DOES NOT EXIST is a lie. What it kept was the verdict, and its own note says why: *the verdict
-   * does not change — it is still refused — but the REASON becomes true.* The refusal was inherited
-   * from the false report, not argued for.
-   *
-   * Measured in pass 3: `color: currentColor` — the spelling MDN documents — failed the build, and
-   * `csstype`, the shared type behind emotion, styled-components, vanilla-extract and StyleX, lists
-   * `"currentColor"` outright and ends its colour with `(string & {})`, so none of them reports a
-   * case at all.
-   *
-   * The FORMATTER still rewrites every one of these, which is the user's own condition, and
-   * `case and the atomic class` below holds the part that actually mattered: one class either way.
+   * Review pass 3 stopped reporting case at all, because the refusal was inherited from the false
+   * report rather than argued for, and `color: currentColor` — the spelling MDN documents — failed the
+   * build. The argument came later and it is the TYPES: on the 157 properties typed as a union,
+   * `position: Absolute` is TS2820 in the editor, and the build, which runs no TypeScript, served it.
+   * One spelling everywhere makes the two agree, and the specification's own capitals stay — see
+   * `keywords CSS spells with capitals` below — which keeps what pass 3 was about.
    */
   test.each([
-    ["color", "RED"],
-    ["display", "FLEX"],
-    ["background-image", "NONE"],
-    ["overflow", "Hidden"],
-    ["text-transform", "UPPERCASE"],
-  ])("%s: %s is the same CSS, and is left alone", (property, value) => {
-    expect(checkNamedFree(`${property}: ${value};`)).toEqual([]);
+    ["color", "RED", "red"],
+    ["display", "FLEX", "flex"],
+    ["display", "Flex", "flex"],
+    ["background-image", "NONE", "none"],
+    ["overflow", "Hidden", "hidden"],
+    ["text-transform", "UPPERCASE", "uppercase"],
+    ["position", "Absolute", "absolute"],
+    ["cursor", "Pointer", "pointer"],
+    ["color", "Inherit", "inherit"],
+  ])("%s: %s is refused, with the spelling it is written in", (property, value, meant) => {
+    const found = checkNamedFree(`${property}: ${value};`);
+
+    expect(found.map((one) => one.rule)).toEqual(["non-canonical-spelling"]);
+    expect(found[0].message).toContain(`\`${value}\` is written \`${meant}\``);
+    expect(found[0].message).toContain("ramonda-css format");
   });
 
-  /** Every word in the value, because a shorthand carries several. */
-  test("a shorthand's keywords are all left alone", () => {
-    expect(checkNamedFree("flex-flow: ROW WRAP;")).toEqual([]);
+  /** Once per declaration, on the first word: a shorthand carries several, and the fix is the whole value. */
+  test("a shorthand's keywords are said once", () => {
+    const found = checkNamedFree("flex-flow: ROW WRAP;");
+
+    expect(found.map((one) => one.rule)).toEqual(["non-canonical-spelling"]);
+    expect(found[0].message).toContain("`ROW` is written `row`");
+  });
+
+  /** The flag is not a keyword of the property: `!IMPORTANT` is CSS, see `the important flag`. */
+  test("a keyword in lower case with the flag in capitals says nothing", () => {
+    expect(checkNamedFree("display: flex !IMPORTANT;")).toEqual([]);
   });
 
   /** And a value that really is wrong is still wrong, whatever its case. */
@@ -582,22 +592,18 @@ describe("a keyword written in capitals", () => {
   });
 
   /**
-   * **The 154 properties TYPESCRIPT checks are a different answer, and it is a limit rather than a
-   * fix.**
-   *
-   * `position` and `flex-direction` are typed as a closed union, so the rule stays silent on purpose
-   * — a review measured `position: statik` being reported by both halves. For those, an uppercase
-   * keyword is refused by `tsc`, and measured it is TS2820, which is TypeScript's own *did you mean*:
-   *
-   *     position: ABSOLUTE   TS2820 Type '"ABSOLUTE"' is not assignable to … Did you mean '"absolute"'?
-   *
-   * So the author still gets the right fix, phrased as a type error rather than as a spelling. It is
-   * left that way deliberately: accepting both cases in a type means doubling 154 unions, and the
-   * type map's instantiation count is FLAT today, which is the property worth keeping.
+   * **The properties TYPESCRIPT checks are the rules' to check too**, since 2026-12-21. They were
+   * left to the compiler's TS2820 — and the build runs no TypeScript, so `position: statik` and
+   * `text-align: centre` were served without a word, and a browser drops them. The editor and
+   * `ramonda-css check` drop the compiler's word about the same word, so it is still said once.
    */
-  test.each(["position", "flex-direction"])("%s is TypeScript's to answer, so no rule speaks", (property) => {
-    expect(KEYWORDS[property]).toBeUndefined();
-    expect(checkNamedFree(`${property}: ABSOLUTE;`)).toEqual([]);
+  test.each([
+    ["position", "statik", "unknown-value"],
+    ["flex-direction", "colum", "unknown-value"],
+    ["position", "ABSOLUTE", "non-canonical-spelling"],
+  ])("%s: %s is reported by a rule", (property, value, rule) => {
+    expect(KEYWORDS[property]).toBeDefined();
+    expect(checkNamedFree(`${property}: ${value};`).map((one) => one.rule)).toEqual([rule]);
   });
 
   /**
@@ -722,16 +728,21 @@ describe("keywords CSS spells with capitals", () => {
     expect(rules("background-color: currentcolor;")).toEqual([]);
   });
 
-  test("a system colour is accepted in either case, and lower case is still canonical", () => {
+  test("a system colour is accepted in lower case and as the specification prints it, and no third way", () => {
     expect(rules("color: buttontext;")).toEqual([]);
     expect(rules("background-color: canvas;")).toEqual([]);
+    expect(rules("background-color: Canvas;")).toEqual([]);
+    expect(rules("color: currentColor;")).toEqual([]);
+    expect(rules("color: BUTTONTEXT;")).toEqual(["non-canonical-spelling"]);
+    expect(rules("color: Buttontext;")).toEqual(["non-canonical-spelling"]);
+    expect(rules("color: CurrentColor;")).toEqual(["non-canonical-spelling"]);
 
     // Chrome round-trips every one of these to lower case — `ButtonText` in, `"buttontext"` out,
     // and the same for `currentColor` and even `Red`. So the table folds case and the NORMALISER
     // agrees with what the browser will do to the value anyway, rather than with how a spec prints
-    // it. What changed in pass 3 is only that the case is no longer REPORTED: the spec spells these
-    // `ButtonText` and `Canvas`, and failing a build on the documented spelling is the fault that
-    // finding was about. `case and the atomic class` holds the guarantee that matters.
+    // it. The spec spells these `ButtonText` and `Canvas`, and failing a build on the documented
+    // spelling is the fault pass 3 found, so that spelling is taken (2026-12-21) — and any other
+    // capitals are not. `case and the atomic class` holds the guarantee that matters.
     expect(rules("color: ButtonText;")).toEqual([]);
     expect(canonicalValue("color", " ButtonText").trim()).toBe("buttontext");
   });
@@ -915,11 +926,10 @@ describe("case and the atomic class", () => {
   };
 
   test.each([
+    // The two spellings a keyword may take — any other is refused before it reaches a class (2026-12-21).
     ["a colour keyword", " color: currentColor; ", " color: currentcolor; "],
     ["a system colour", " background-color: Canvas; ", " background-color: canvas; "],
-    ["an ordinary keyword", " display: FLEX; ", " display: flex; "],
-    ["a shorthand's words", " flex-flow: ROW WRAP; ", " flex-flow: row wrap; "],
-    ["several at once", " color: RED; overflow: Hidden; ", " color: red; overflow: hidden; "],
+    ["a system colour in a shorthand", " border: 1px solid ButtonText; ", " border: 1px solid buttontext; "],
   ])("%s gives one class whichever case is written", (_what, written, lowered) => {
     expect(classesOf(written)).toEqual(classesOf(lowered));
   });

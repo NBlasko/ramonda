@@ -781,7 +781,7 @@ function inOrder(css: readonly Finding[], types: readonly Finding[], sources: Re
     ) {
       return false;
     }
-    // A colour reference in another spelling: the compiler's *did you mean* about the same word.
+    // A word of ours the compiler also refused — another spelling, or one not taken: its *did you mean*.
     // Only a TS2820 gathers ours: asked for every finding, it was theirs × ours (review round 4).
     if (
       finding.code === 2820 &&

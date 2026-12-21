@@ -81,32 +81,39 @@ describe("a colour written out, where the project said variables only", () => {
 
   /**
    * CSS keywords ignore case, so `Red` is `red` — and the build, which runs these rules and no
-   * TypeScript, compared the word exactly and served `color: Red` (decided 2026-12-21).
+   * TypeScript, compared the word exactly and served `color: Red` (decided 2026-12-21). The case is
+   * its own fault besides, said by `non-canonical-spelling` on every property: two faults, two words.
    */
   test.each([
     ["a longhand", "  color: Red;"],
     ["a longhand in capitals", "  background-color: RED;"],
     ["a shorthand", "  border-left: 4px solid RED;"],
   ])("a named colour in another case is still a colour written out, in %s", (_what, css) => {
-    expect(rulesWith(css, ONLY)).toEqual(["hardcoded-not-allowed"]);
+    expect(rulesWith(css, ONLY).sort()).toEqual(["hardcoded-not-allowed", "non-canonical-spelling"]);
   });
 
   /**
-   * And the two colour REFERENCES are taken in the spellings the type takes, and no other: the type
-   * refuses `Transparent` with "did you mean `transparent`", so the rules — all the build has — say
-   * the same, rather than let a shorthand carry what a longhand cannot (decided 2026-12-21).
+   * And a colour REFERENCE in another spelling is a keyword in another case, nothing more: it was a
+   * check of its own here until 2026-12-21, and is the one every keyword gets now — see
+   * `unknownValue`. Not a colour written out, so it is said once, whatever the project's limits.
    */
   test.each([
-    ["a shorthand", "  border: 1px solid TRANSPARENT;", "transparent"],
-    ["a longhand", "  background-color: Transparent;", "transparent"],
-    ["currentColor misspelt", "  border-left: 4px solid CurrentColor;", "currentColor"],
-    ["a layer before a comma", "  box-shadow: 0 0 2px Transparent, 0 0 1px currentColor;", "transparent"],
-    ["a layer before a comma with no space", "  box-shadow: 0 0 2px Transparent,0 0 1px red;", "transparent"],
-    ["a layer after a comma with no space", "  box-shadow: 0 0 1px red ,Transparent 0 0 2px;", "transparent"],
-  ])("a colour reference in another spelling is refused, in %s", (_what, css, meant) => {
+    ["a shorthand", "  border: 1px solid TRANSPARENT;", "TRANSPARENT"],
+    ["a longhand", "  background-color: Transparent;", "Transparent"],
+    ["currentColor misspelt", "  border-left: 4px solid CurrentColor;", "CurrentColor"],
+    ["a layer before a comma", "  box-shadow: 0 0 2px Transparent, 0 0 1px currentColor;", "Transparent"],
+  ])("a colour reference in another spelling is said once, in %s", (_what, css, written) => {
     const [only, ...rest] = messagesWith(css, ONLY);
     expect(rest).toEqual([]);
-    expect(only).toContain(`\`${meant}\``);
+    expect(only).toContain(`\`${written}\` is written \`${written.toLowerCase()}\``);
+  });
+
+  /** With no space at a comma, the word is still read — and a colour beside it is its own fault. */
+  test.each([
+    ["before a comma", "  box-shadow: 0 0 2px Transparent,0 0 1px red;"],
+    ["after a comma", "  box-shadow: 0 0 1px red ,Transparent 0 0 2px;"],
+  ])("a layer %s with no space is read for its spelling", (_what, css) => {
+    expect(rulesWith(css, ONLY).sort()).toEqual(["hardcoded-not-allowed", "non-canonical-spelling"]);
   });
 
   /** A custom property holds anything, so only the exact colour word is one: `Highlight` is a name (review round 2). */
@@ -115,10 +122,14 @@ describe("a colour written out, where the project said variables only", () => {
     expect(rulesWith("  --own: red;", ONLY)).toEqual(["hardcoded-not-allowed"]);
   });
 
-  /** A property exempted by name is exempted from this too: the author asked for it (review round 1). */
-  test("a property exempted by name takes any spelling", () => {
+  /**
+   * An exemption from the LIMIT is not one from the spelling: `hardcoded: true` lets a colour be
+   * written out, and says nothing about its case (2026-12-21; it exempted both before).
+   */
+  test("a property exempted by name is still read for its spelling", () => {
     const exempt: Config = { properties: { "<color>": { hardcoded: false }, border: { hardcoded: true } } };
-    expect(rulesWith("  border: 1px solid TRANSPARENT;", exempt)).toEqual([]);
+    expect(rulesWith("  border: 1px solid TRANSPARENT;", exempt)).toEqual(["non-canonical-spelling"]);
+    expect(rulesWith("  border: 1px solid red;", exempt)).toEqual([]);
   });
 
   /** A word inside a call is the call's, whatever the commas look like (review round 4). `red` there is refused as a colour. */

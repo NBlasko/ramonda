@@ -587,6 +587,12 @@ function outermost(block: Block, findings: readonly Finding[]): Finding[] {
 export const SPEAKS_OVER_TYPES: readonly RuleId[] = [
   /** The whole value, said once: the compiler's `is not assignable` at the same place would be the second. */
   "invalid-value",
+  /**
+   * A word the property does not take, on the properties typed as a union too since 2026-12-21: the
+   * compiler's `TS2322` beside it — `position: 5` — is the same fault. Its `TS2820` *did you mean* is
+   * matched by word instead, in `spellingSaid`.
+   */
+  "unknown-value",
   "hardcoded-not-allowed",
   "unit-not-allowed",
   "value-not-allowed",
@@ -605,7 +611,11 @@ export const REPLACED_CODES: readonly number[] = [2322, 2353, 2561];
 
 /**
  * Whether a compiler's `TS2820` — *is not assignable … Did you mean* — is about the very word a
- * colour reference finding of ours named, so the pair is one fault told twice (2026-12-21).
+ * finding of ours named, so the pair is one fault told twice (2026-12-21): a colour reference or a
+ * keyword in another case (`` `Transparent` is written `transparent` ``), or a word a property does
+ * not take (`` `position` does not accept `statik` ``), which the rules now say on the properties
+ * typed as a union too, because the build runs no TypeScript. Every one of those messages names the
+ * word between backticks, and that is what is matched.
  *
  * By the WORD and not by place alone: on the line `<Pick variant="Primary" className={@@(
  * background-color: Transparent; )} />` the two TS2820s share a declaration, and the one about
@@ -617,7 +627,7 @@ export const REPLACED_CODES: readonly number[] = [2322, 2353, 2561];
 export function spellingSaid(code: number | string, message: string, ours: readonly string[]): boolean {
   if (code !== 2820) return false;
   const literal = /^Type '"([^"]+)"' is not assignable/.exec(message)?.[1];
-  return literal !== undefined && ours.some((one) => one.includes(`\`${literal}\` is written \``));
+  return literal !== undefined && ours.some((one) => one.includes(`\`${literal}\``));
 }
 
 export const NAMED_BLOCKS = ["keyframes", "font-face", "property"] as const;

@@ -133,7 +133,8 @@ describe("a project that is not", () => {
 
     expect(report.findings.map((f) => f.line)).toEqual([3, 4, 6]);
     expect(report.findings[0].message).toContain("Did you mean `display`?");
-    expect(report.findings[1].message).toContain(`Did you mean '"static"'?`);
+    // The rule's word now, and once: the build has no TypeScript to say it (2026-12-21).
+    expect(report.findings[1].message).toContain("Did you mean `static`?");
     expect(report.findings[2].message).toContain("Did you mean `color`?");
   });
 
@@ -1358,9 +1359,10 @@ describe("a refusal, and the files that read anyway", () => {
   test("and a fault only the types see, in another file, is reported", () => {
     const said = check({
       ...files,
-      "Typed.tsx": "export const fourth = @@(\n  position: absolutex;\n);\n",
+      // A fault outside any block: `position: absolutex` is a rule's to report now (2026-12-21).
+      "Typed.tsx": 'export const fourth = @@(\n  color: red;\n);\nexport const n: number = "x";\n',
     }).findings.filter((one) => one.file.includes("Typed.tsx"));
-    expect(said.map((one) => one.code)).toEqual([2820]);
+    expect(said.map((one) => one.code)).toEqual([2322]);
   });
 
   /** A file that IMPORTS from the refused one is not blamed for what the refusal left behind. */

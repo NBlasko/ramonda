@@ -5,10 +5,10 @@ import {
   ARITY,
   FUNCTIONS,
   KEYWORDS,
+  SPELLED,
   PROPERTIES,
   PROPERTY_NAMED,
   SHORTHANDS,
-  UNION_TYPED,
   UNITS,
   UNIT_TYPE,
 } from "../keywords.generated";
@@ -16,7 +16,7 @@ import { splitOf, tokensOf } from "../split";
 import { holdsVar } from "../holdsVar";
 import { valueMatchesGrammar } from "../validateValue";
 import { ENGINE_OPEN } from "../keywords.engine.generated";
-import { canonicalValue, propertyName } from "../normalise";
+import { propertyName } from "../normalise";
 import { type Declaration, type ValuePart, textOnly, textPartsOf } from "../ast";
 import { urlsIn, withoutQuery } from "../urlsIn";
 import { wordSet } from "../wordSet";
@@ -32,7 +32,7 @@ import {
 import { GLOBAL, KNOWN, STRINGS_FIT, type Block, words, declarationsIn, withoutImportant } from "./shared";
 import { type Finding } from "./index";
 import { bareColon, endOfCall, endOfString, terminator } from "./text";
-import { PREFIXES, onlyCase } from "./properties";
+import { PREFIXES } from "./properties";
 
 /**
  * More values than this project allows a property to take — `padding: 8px 12px` under `arity: 1`.
@@ -231,6 +231,9 @@ export function urlNotFound(
  * reachable through `<custom-ident>` and its kind is absent, because `animation-name: slidein` is a
  * name the author invented and nothing here can judge it.
  */
+/** The specification's own capitals — see `SPELLED`, and the note at the end of {@link unknownValue}. */
+const SPELLED_AS_PRINTED = new Set(SPELLED);
+
 export function unknownValue(item: Declaration, findings: Finding[]): void {
   numberDropped(item, findings);
 
@@ -244,8 +247,9 @@ export function unknownValue(item: Declaration, findings: Finding[]): void {
 
   // An EMPTY row is a property that accepts no keyword at all — `wordSet` gives it an empty set.
   const keywords = wordSet(accepted);
-  /** Whether any word's only fault was its case — see the note beside the check below. */
-  let miscased = false;
+  /** The words whose only fault is their case — see the note beside the check below. */
+  const miscased: { text: string; at: number }[] = [];
+  const before = findings.length;
 
   for (const word of words(item.value)) {
     /**
@@ -272,7 +276,8 @@ export function unknownValue(item: Declaration, findings: Finding[]): void {
      * rather than once per word, because the fix is the whole value.
      */
     if (keywords.has(word.text.toLowerCase()) || GLOBAL.has(word.text.toLowerCase())) {
-      miscased = true;
+      if (!SPELLED_AS_PRINTED.has(word.text))
+        miscased.push({ text: word.text, at: word.at ?? item.valueAt ?? item.at ?? 0 });
       continue;
     }
 
@@ -288,25 +293,30 @@ export function unknownValue(item: Declaration, findings: Finding[]): void {
     });
   }
 
-  if (!miscased || findings.length > 0) return;
   /**
-   * A value carrying a HOLE is left alone, and silence is the safe direction here: the hole is a
-   * runtime value, so the text this would name is not the text the author wrote.
+   * **A keyword is taken in lower case, or as the specification prints it — and in no third
+   * spelling** (decided 2026-12-21). CSS reads every case, and the types take one: on the 157
+   * properties typed as a union, `position: Absolute` was TS2820 in the editor and served by the
+   * build, which runs no TypeScript. One spelling makes the two agree.
+   *
+   * The specification's own capitals stay, and that keeps the reason an earlier pass stopped
+   * reporting case at all: `currentColor` and `ButtonText` are how MDN and the spec write them, and
+   * failing a build on the documented spelling is the fault that pass was about — see `SPELLED`.
+   * `Canvas` is fine; `CANVAS` is not.
+   *
+   * Once per declaration, naming the first word: the fix is the whole value, and the formatter makes
+   * it. Its words are what the editor and the command match the compiler's TS2820 against, so the
+   * pair is said once — see `spellingSaid`.
    */
-  const written = textOnly(item.value);
-  if (written === undefined) return;
-
-  const canonical = canonicalValue(item.property, written);
-  if (onlyCase(written, canonical)) return;
-
+  if (miscased.length === 0 || findings.length > before) return;
+  const [first] = miscased;
   findings.push({
     rule: "non-canonical-spelling",
-    at: item.valueAt ?? item.at ?? 0,
-    length: written.length,
+    at: first.at,
+    length: first.text.length,
     message:
-      `write this as \`${canonical}\` — a CSS keyword is ` +
-      `case-insensitive, so the two are the same declaration, and one spelling is what lets two ` +
-      `blocks writing it agree on one class. \`ramonda-css format\` fixes it.`,
+      `\`${first.text}\` is written \`${first.text.toLowerCase()}\`. CSS reads either, but a keyword is ` +
+      `taken in lower case, or as the specification prints it. \`ramonda-css format\` fixes it.`,
   });
 }
 
@@ -777,11 +787,12 @@ export function invalidValue(item: Declaration, findings: Finding[]): void {
   if (part.kind !== "text" || part.resolved || part.at === undefined) return;
   const property = item.property.toLowerCase();
   // A vendor's own name or word is that vendor's vocabulary, and no grammar here has it — the same
-  // line every rule in this file draws. A property with a whole union for a type is the compiler's
-  // to answer, and it answers with a suggestion this cannot give.
+  // line every rule in this file draws. A property with a whole union for a type is asked too: the
+  // build runs no TypeScript, so left to the compiler `position: static relative` was served unsaid
+  // (2026-12-21); the editor and the command drop the compiler's word beside this one.
   // And a property the ENGINES take more of than its grammar says — `column-rule-style: solid, dashed`
   // — is one this cannot judge: `ENGINE_OPEN` is the measured list.
-  if (property.startsWith("-") || UNION_TYPED.includes(property) || ENGINE_OPEN.includes(property)) return;
+  if (property.startsWith("-") || ENGINE_OPEN.includes(property)) return;
   if (/(?:^|[\s,(/])-(?:webkit|moz|ms|o|apple|epub)-/i.test(part.text)) return;
   if (valueMatchesGrammar(property, part.text) !== false) return;
   const text = withoutImportant(part.text).trimEnd();

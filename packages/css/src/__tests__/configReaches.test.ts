@@ -366,7 +366,25 @@ describe("a kind this project takes only from variables", () => {
     const { reported } = editorWith(ONLY, `const a = <div className={@@( ${declaration} )}>x</div>;\n`, VARIABLES);
     const said = reported();
     expect(said).toHaveLength(1);
-    expect(said[0]).toContain("`transparent`");
+    expect(said[0]).toContain("is written `transparent`");
+  });
+
+  /**
+   * And on the properties typed as a union, where the compiler refuses the word too — a keyword in
+   * another case, and a word the property does not take. The rules say both now, because the build
+   * runs no TypeScript, and the editor shows each once (2026-12-21).
+   */
+  test.each([
+    ["a keyword in another case", "position: Absolute;", "`Absolute` is written `absolute`"],
+    ["a word the property does not take", "position: statik;", "Did you mean `static`?"],
+    ["the same in another property", "text-align: centre;", "`text-align` does not accept `centre`"],
+    // The compiler's TS2322 here, not a TS2820, so it is the rule list that drops it, not the word.
+    ["a number where a keyword goes", "position: 5;", "`position`"],
+  ])("%s is said once, by the rule", (_what, declaration, words) => {
+    const { reported } = editorWith(ONLY, `const a = <div className={@@( ${declaration} )}>x</div>;\n`, VARIABLES);
+    const said = reported();
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(words);
   });
 
   /**

@@ -839,6 +839,12 @@ describe("what the rule reports, the formatter writes", () => {
     "background-image: NONE;",
     "text-transform: UPPERCASE;",
   ];
+  /**
+   * The keyword VALUES, which are reported again since 2026-12-21: the types refuse `Absolute` on the
+   * properties typed as a union, and one spelling everywhere is what makes the build agree. A
+   * selector's or an at-rule's case stays the formatter's alone — no type spells those.
+   */
+  const keywordValues = spellings.filter((one) => !one.startsWith("&") && !one.startsWith("@"));
 
   /**
    * Every one of them formats to something the checker is silent about. That claim is unchanged.
@@ -850,18 +856,22 @@ describe("what the rule reports, the formatter writes", () => {
   });
 
   /**
-   * What is still REPORTED is a difference of more than case — see `onlyCase`, pass 3.
+   * What is REPORTED: a difference of more than case — see `onlyCase`, pass 3 — and a keyword value
+   * in another case.
    *
-   * `2N + 1` is not spelled `2n+1`, which is a real difference and stays a finding. Everything else
-   * in the list above differs only in case and is the formatter's alone now.
+   * `2N + 1` is not spelled `2n+1`, which is a real difference and stays a finding. A selector or an
+   * at-rule that differs only in case is the formatter's alone.
    */
-  test.each(["&:NTH-CHILD(2N + 1) { gap: 8px; }"])("%s is reported, and formatting settles it", (written) => {
-    const source = `const a = @@(\n  ${written}\n);\n`;
+  test.each(["&:NTH-CHILD(2N + 1) { gap: 8px; }", ...keywordValues])(
+    "%s is reported, and formatting settles it",
+    (written) => {
+      const source = `const a = @@(\n  ${written}\n);\n`;
 
-    const before = checkSource(source, FILE).filter((one) => one.rule === "non-canonical-spelling");
-    expect(before.length, `nothing reported ${written}`).toBeGreaterThan(0);
-    expect(checkSource(formatText(source, FILE, asIs), FILE)).toEqual([]);
-  });
+      const before = checkSource(source, FILE).filter((one) => one.rule === "non-canonical-spelling");
+      expect(before.length, `nothing reported ${written}`).toBeGreaterThan(0);
+      expect(checkSource(formatText(source, FILE, asIs), FILE)).toEqual([]);
+    },
+  );
 
   /**
    * **And the case-only ones are rewritten WITHOUT being reported**, which is the user's own
@@ -872,11 +882,13 @@ describe("what the rule reports, the formatter writes", () => {
    * text still changes.
    */
   /** A filter that matched nothing would register no cases at all — see `test.each([])`. */
+  const caseOnly = spellings.filter((one) => !one.includes("2N") && !keywordValues.includes(one));
   test("the filter leaves something to rewrite", () => {
-    expect(spellings.filter((one) => !one.includes("2N")).length).toBeGreaterThan(0);
+    expect(keywordValues.length).toBeGreaterThan(0);
+    expect(caseOnly.length).toBeGreaterThan(0);
   });
 
-  test.each(spellings.filter((one) => !one.includes("2N")))("%s is rewritten and never reported", (written) => {
+  test.each(caseOnly)("%s is rewritten and never reported", (written) => {
     const source = `const a = @@(\n  ${written}\n);\n`;
 
     expect(checkSource(source, FILE).filter((one) => one.rule === "non-canonical-spelling")).toEqual([]);
