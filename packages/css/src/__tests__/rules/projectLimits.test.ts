@@ -121,6 +121,12 @@ describe("a colour written out, where the project said variables only", () => {
     expect(rulesWith("  border: 1px solid TRANSPARENT;", exempt)).toEqual([]);
   });
 
+  /** A word inside a call is the call's, whatever the commas look like (review round 4). `red` there is refused as a colour. */
+  test("a reference inside a call, with no space after its commas, is not read for its spelling", () => {
+    const said = messagesWith("  background: linear-gradient(to right,Transparent,red);", ONLY);
+    expect(said.some((one) => one.includes("`Transparent` is written"))).toBe(false);
+  });
+
   /** A file name is not a colour, whatever it is called (review round 1). */
   test.each([
     ["url()", "  background: url(icons/Transparent.png) no-repeat;"],

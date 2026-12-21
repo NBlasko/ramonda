@@ -609,7 +609,9 @@ export const REPLACED_CODES: readonly number[] = [2322, 2353, 2561];
  *
  * By the WORD and not by place alone: on the line `<Pick variant="Primary" className={@@(
  * background-color: Transparent; )} />` the two TS2820s share a declaration, and the one about
- * `"Primary"` is a different fault that must stay (review round 1). `ours` are the messages of our
+ * `"Primary"` is a different fault that must stay (review round 1). The boundary left: a prop on the
+ * same line misspelt as the very same word — `variant="Transparent"` beside `Transparent` — goes with
+ * ours, since nothing here tells two refusals of one literal apart (round 4). `ours` are the messages of our
  * findings in that declaration; read by the editor and by `ramonda-css check`, one rule for both.
  */
 export function spellingSaid(code: number | string, message: string, ours: readonly string[]): boolean {

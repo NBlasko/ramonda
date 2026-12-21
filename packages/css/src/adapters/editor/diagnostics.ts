@@ -116,7 +116,8 @@ export function withoutRepeats(
   return theirs.filter(
     (diagnostic) =>
       !(REPLACED_CODES.includes(diagnostic.code) && said.has(declarationOf(diagnostic))) &&
-      !spellingSaid(diagnostic.code, headOf(diagnostic.messageText), oursAt(diagnostic)),
+      // Only a TS2820 gathers ours: asked for every diagnostic, it was theirs × ours × the text (round 4).
+      !(diagnostic.code === 2820 && spellingSaid(diagnostic.code, headOf(diagnostic.messageText), oursAt(diagnostic))),
   );
 }
 

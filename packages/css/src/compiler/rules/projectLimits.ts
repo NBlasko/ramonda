@@ -114,6 +114,23 @@ export function literalNotAllowed(
   }
 }
 
+/** A value cut at its top-level commas, each piece with where it starts. */
+function layersOf(text: string, start: number): { piece: string; at: number }[] {
+  const layers: { piece: string; at: number }[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let index = 0; index <= text.length; index++) {
+    const char = text[index];
+    if (char === "(") depth++;
+    else if (char === ")") depth--;
+    else if (index === text.length || (char === "," && depth === 0)) {
+      layers.push({ piece: text.slice(from, index), at: start + from });
+      from = index + 1;
+    }
+  }
+  return layers;
+}
+
 /**
  * A colour reference in a spelling the type does not take, on any property that takes a colour —
  * see {@link referenceSpelledOtherwise}. Whether it reported, so the walk for a colour written out
@@ -136,10 +153,9 @@ function referenceSpelling(
     if (value.text === undefined || value.at === undefined) continue;
     // A value may hold layers — `0 0 2px Transparent, 0 0 1px red`, or `Transparent,0 0 1px red` with
     // no space — and the comma is no part of the word (review rounds 2 and 3).
-    let offset = 0;
-    for (const piece of value.text.split(",")) {
-      const at = value.at + offset;
-      offset += piece.length + 1;
+    // At depth 0 only: a comma inside a call — `linear-gradient(to right,Transparent,red)` — is the
+    // call's, and the words in it are the call's too (review round 4).
+    for (const { piece, at } of layersOf(value.text, value.at)) {
       const meant = referenceSpelledOtherwise(piece);
       if (meant === undefined) continue;
       findings.push({
