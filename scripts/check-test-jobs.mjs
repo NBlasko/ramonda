@@ -71,10 +71,24 @@ function tasksFor(filter) {
  * sibling shard was never scheduled. Read from the text, as the filters are; a shard count that is
  * not a literal is not found, and that is refused too.
  *
- * Returns what is wrong, or nothing. `SELFTEST=shards` plants the short list and expects it refused.
+ * Returns what is wrong, or nothing. `SELFTEST=shards`, `=skipped` and `=spelling` each plant one fault
+ * and expect it refused.
  */
-function shardFault(text) {
-  const counts = [...text.matchAll(/--shard=\$\{\{\s*matrix\.shard\s*\}\}\/(\S+)/g)].map((one) => one[1]);
+const SHARD = /--shard=\$\{\{\s*matrix\.shard\s*\}\}\/(\S+)/;
+
+function shardFault(workflowText) {
+  // The commands, not the prose about them: a comment saying `--shard=…/N` is not a spelling.
+  const text = workflowText
+    .split("\n")
+    .map((line) => (/^\s*#/.test(line) ? "" : line))
+    .join("\n");
+  // Every `--shard` in the file, in the ONE spelling the rest of this reads. Any other — a space,
+  // another matrix name — would otherwise switch the whole guard off, and a short list with it (round 3).
+  const written = [...text.matchAll(/--shard(?:[=\s]+(?:\$\{\{[^}]*\}\}|[^\s/]+)(?:\/\S*)?)?/g)].map((one) => one[0]);
+  const odd = written.filter((one) => !SHARD.test(one));
+  if (odd.length > 0)
+    return `\`${odd[0]}\` is not written \`--shard=\${{ matrix.shard }}/N\`, the one spelling this check reads`;
+  const counts = written.map((one) => SHARD.exec(one)?.[1]);
   if (counts.length === 0) return undefined;
   const lists = [...text.matchAll(/^\s*shard:\s*\[([^\]]*)\]/gm)].map((one) =>
     one[1].split(",").map((each) => each.trim()),
@@ -88,7 +102,7 @@ function shardFault(text) {
     id: one[1],
     body: one[2],
   }));
-  const sharded = jobs.find((job) => job.body.includes("--shard=${{ matrix.shard }}"));
+  const sharded = jobs.find((job) => SHARD.test(job.body));
   const joining = jobs.filter(
     (job) => sharded !== undefined && new RegExp(`needs:\\s*\\[[^\\]]*\\b${sharded.id}\\b`).test(job.body),
   );
@@ -105,6 +119,16 @@ function shardFault(text) {
     return `\`--shard=…/${count}\` needs \`shard: [${expected.join(", ")}]\`, and the matrix lists [${lists[0].join(", ")}]`;
   }
   return undefined;
+}
+
+if (process.env.SELFTEST === "spelling") {
+  const planted = readFileSync(workflow, "utf8").replace("--shard=${{ matrix.shard }}", "--shard ${{ matrix.shard }}");
+  if (shardFault(planted) === undefined) {
+    console.error("[test-jobs] SELFTEST=spelling: `--shard` with a space was NOT refused.");
+    process.exit(1);
+  }
+  console.log(`[test-jobs] SELFTEST=spelling: refused — ${shardFault(planted)}`);
+  process.exit(0);
 }
 
 if (process.env.SELFTEST === "skipped") {

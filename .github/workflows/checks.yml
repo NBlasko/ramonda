@@ -73,7 +73,11 @@ jobs:
       # And the css shards are every shard, 1..N, joined by a job a failed shard cannot skip — each with a
       # self-test that plants the fault.
       - name: Check the test jobs partition the suite
-        run: SELFTEST=shards node scripts/check-test-jobs.mjs && SELFTEST=skipped node scripts/check-test-jobs.mjs && node scripts/check-test-jobs.mjs
+        run: |
+          SELFTEST=shards node scripts/check-test-jobs.mjs
+          SELFTEST=skipped node scripts/check-test-jobs.mjs
+          SELFTEST=spelling node scripts/check-test-jobs.mjs
+          node scripts/check-test-jobs.mjs
 
       # Every gate `pnpm check` runs must be run here too, or it protects the machine it was run on
       # rather than `main`. Written after a measurement found TEN that were not — including the one
