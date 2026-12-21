@@ -1,6 +1,6 @@
 import { enclosingBlock } from "./enclosingBlock";
 import { settleProps } from "../helpers/common";
-import { applyChangesOnAttributes } from "./Attribute";
+import { applyChangesOnAttributes, dropCallbacks, holdCallbacks, runCallbacks } from "./Attribute";
 import { applyBlock, blockOf, blockStateOf, markupOf, type BlockVNode } from "./block";
 import type {
   BaseComponent,
@@ -669,6 +669,19 @@ function executeChangesOnStringNode(
   // inherited down the tree and survives the drain — see `createComponent`.
   const onServer = placeholderComponent?.[COMPONENT_RUNTIME]?.env === "server";
 
+  // A ref's callback runs once the element's children have had their pass — see `holdCallbacks`.
+  if (vnode.attributes?.ref != null) {
+    const mark = holdCallbacks();
+    try {
+      applyChangesOnAttributes(enhancedNode, vnode.attributes, onServer, built);
+      diffChildrenOf(enhancedNode, vnode.children, placeholderComponent, built);
+    } catch (error) {
+      dropCallbacks(mark);
+      throw error;
+    }
+    runCallbacks(mark);
+    return enhancedNode;
+  }
   applyChangesOnAttributes(enhancedNode, vnode.attributes, onServer, built);
   diffChildrenOf(enhancedNode, vnode.children, placeholderComponent, built);
   return enhancedNode;
@@ -1296,7 +1309,17 @@ function applyDiffWithRegions(
   // The fallback is reached on the render an element gains its FIRST region, and again on any render
   // after it momentarily owned none — the line below clears the record then. Both read the DOM, so
   // both have to leave a hosted block out of it: see `ownChildNodes`.
-  const previous = enhancedNode[CHILD_RECORD] ?? (ownChildNodes(enhancedNode) as unknown as RecordEntry[]);
+  //
+  // An element whose children were plain until now has their record (`PLACED`): claimed from, as the plain
+  // path claims from it, so a child some other code added is not read as one of this element's own.
+  const placed = (enhancedNode as Placed)[PLACED];
+  const previous =
+    enhancedNode[CHILD_RECORD] ??
+    ((placed !== undefined && stillPlaced(placed, enhancedNode)
+      ? Array.isArray(placed)
+        ? placed.slice()
+        : [placed]
+      : ownChildNodes(enhancedNode)) as unknown as RecordEntry[]);
 
   const unclaimed: (EnhancedChildNode | DONE)[] = [];
   const result = reconcileEntries(vnodeChildren, previous, undefined, placeholderComponent, enhancedNode, unclaimed);

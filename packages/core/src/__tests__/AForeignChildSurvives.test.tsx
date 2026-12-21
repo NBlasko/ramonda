@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import { getDOM } from "../test/setup";
 import { renderToString } from "../hydration/ssr";
 import { hydrateRoot } from "../hydration/hydrate";
-import { state, mounted, deferHydration } from "../base/decorators";
+import { state, mounted, deferHydration, catchError } from "../base/decorators";
 import { Component } from "../base/Component";
 import { createRef } from "../base/Ref";
 import { list } from "../base/list";
@@ -169,6 +169,27 @@ class TextTurns extends Library {
   }
 }
 
+class GainsComponent extends Library {
+  render() {
+    return <div ref={this.host}>{this.n === 1 ? <Label n={1} /> : null}</div>;
+  }
+}
+
+class GainsList extends Library {
+  row(k: number) {
+    return <i key={k}>{k}</i>;
+  }
+  render() {
+    return <div ref={this.host}>{this.n === 1 ? list([1, 2], this.row) : null}</div>;
+  }
+}
+
+class TextToComponent extends Library {
+  render() {
+    return <div ref={this.host}>{this.n === 1 ? <Label n={1} /> : "idle"}</div>;
+  }
+}
+
 class Nested extends Library {
   render() {
     return (
@@ -193,7 +214,21 @@ class Deferred extends Library {
   }
 }
 
-const shapes = [Empty, OwnElement, OwnText, TwoTexts, Conditional, TextTurns, Reordered, OwnComponent, OwnList, Nested];
+const shapes = [
+  Empty,
+  OwnElement,
+  OwnText,
+  TwoTexts,
+  Conditional,
+  TextTurns,
+  Reordered,
+  OwnComponent,
+  OwnList,
+  GainsComponent,
+  GainsList,
+  TextToComponent,
+  Nested,
+];
 
 /** Every pending render, `@mounted` and timer the cases start. */
 async function flush() {
@@ -361,5 +396,109 @@ describe("what the server sent and the client did not render", () => {
     expect(host.querySelector("i")).toBeNull();
     expect(host.querySelector("b")!.textContent).toBe("1");
     container.remove();
+  });
+});
+
+/**
+ * A ref's callback, on every path that writes an element: built with it, built by a later update,
+ * adopted from the server — and, run under the compiler as well, built inside a compiled block.
+ */
+describe("a ref's callback", () => {
+  /** Serves and adopts `make()`, or builds it in the browser. */
+  async function place(on: "client" | "server", make: () => unknown) {
+    if (on === "server") return adopt(make);
+    const { container } = await getDOM(make() as never);
+    await flush();
+    return container;
+  }
+
+  for (const on of ["client", "server"] as const) {
+    test(`finds its element's children, on a page ${on === "client" ? "the client built" : "adopted from the server"}`, async () => {
+      const found: boolean[] = [];
+      class Form extends Component {
+        @state shown = false;
+        field = createRef<HTMLDivElement>((host) => {
+          if (host !== null && !onServer) found.push(host.querySelector("input") !== null);
+        });
+        later = createRef<HTMLDivElement>((host) => {
+          if (host !== null && !onServer) found.push(host.querySelector("input") !== null);
+        });
+        @mounted({ env: "client" })
+        start() {
+          this.shown = true;
+        }
+        render() {
+          return (
+            <form>
+              <div ref={this.field}>
+                <input aria-label="first" />
+              </div>
+              {this.shown ? (
+                <div ref={this.later}>
+                  <input aria-label="second" />
+                </div>
+              ) : null}
+            </form>
+          );
+        }
+      }
+      const container = await place(on, () => <Form />);
+      await flush();
+      // The first element is built or adopted with the page, the second by the update `@mounted` starts.
+      expect(found).toEqual([true, true]);
+      container.remove();
+    });
+
+    test(`is handed each element one ref is on, on a page ${on === "client" ? "the client built" : "adopted from the server"}`, async () => {
+      const handed: string[] = [];
+      class Items extends Component {
+        watch = createRef<HTMLLIElement>((item) => {
+          if (item !== null && !onServer) handed.push(item.textContent ?? "");
+        });
+        render() {
+          return (
+            <ul>
+              <li ref={this.watch}>a</li>
+              <li ref={this.watch}>b</li>
+            </ul>
+          );
+        }
+      }
+      const container = await place(on, () => <Items />);
+      expect(handed).toEqual(["a", "b"]);
+      container.remove();
+    });
+  }
+
+  test("that throws lets go of the refs whose callbacks never ran", async () => {
+    const after = createRef<HTMLParagraphElement>();
+    class Throws extends Component {
+      first = createRef<HTMLDivElement>((host) => {
+        if (host !== null) throw new Error("the library failed to start");
+      });
+      render() {
+        return (
+          <div ref={this.first}>
+            <p ref={after}>after</p>
+          </div>
+        );
+      }
+    }
+    class Shell extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Throws />;
+      }
+    }
+    const { container } = await getDOM(<Shell />);
+    await flush();
+    expect(container.textContent).toBe("failed");
+    // The `<p>` it was set to is not on the page: nothing may keep reaching for it.
+    expect(after.current).toBeNull();
   });
 });

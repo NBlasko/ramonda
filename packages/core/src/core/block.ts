@@ -505,25 +505,32 @@ function buildBlock(
   return root;
 }
 
-/** Builds or updates the element for a block vnode. `existing` is a node `areSimilarNodes` matched. */
+/**
+ * Builds or updates the element for a block vnode. `existing` is a node `areSimilarNodes` matched. Its refs'
+ * callbacks run once all of it has had its pass — see `holdCallbacks` in Attribute.ts.
+ */
 export function applyBlock(vnode: BlockVNode, existing: Element | undefined, owner: MaybeComponent): Element {
+  const mark = holdCallbacks();
+  let element: Element;
+  try {
+    element = writeBlock(vnode, existing, owner);
+  } catch (error) {
+    dropCallbacks(mark);
+    throw error;
+  }
+  runCallbacks(mark);
+  return element;
+}
+
+/** `applyBlock`'s pass, its refs' callbacks held. */
+function writeBlock(vnode: BlockVNode, existing: Element | undefined, owner: MaybeComponent): Element {
   const { template, values } = vnode[BLOCK];
   const onServer = owner?.[COMPONENT_RUNTIME]?.env === "server";
   const known = blockStateOf(existing);
 
   if (existing === undefined || known === undefined || known.template !== template) {
     if (__DEV__) checkTemplateNesting(template);
-    // Its refs' callbacks run once all of it is built — see `holdCallbacks` in Attribute.ts.
-    const mark = holdCallbacks();
-    let root: Element;
-    try {
-      root = buildBlock(vnode, template, values, owner, onServer);
-    } catch (error) {
-      dropCallbacks(mark);
-      throw error;
-    }
-    runCallbacks(mark);
-    return root;
+    return buildBlock(vnode, template, values, owner, onServer);
   }
 
   const previous = known.values;
