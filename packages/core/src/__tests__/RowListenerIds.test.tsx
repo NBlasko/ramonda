@@ -21,8 +21,18 @@ import { effectLike } from "../test/effectLike";
  * value, and the effect test with exactly one — row 5, the row the effect displaced.
  */
 
-/** More rows than ids handed out so far, so that a row counting from 1 would reach every one of them. */
-const rowsPastEveryId = () => Array.from({ length: createId() + 100 }, (_, i) => i);
+/**
+ * More rows than ids handed out so far, so that a row counting from 1 would reach every one of them.
+ *
+ * The counter is the process's, so the file runs ISOLATED (`vite.config.ts`): in a shared worker it
+ * carried every earlier file's ids, and at four workers it stood at 33 722 and 101 369 here — a page of
+ * a hundred thousand rows, which timed out on CI. Said here rather than timed out, should it come back.
+ */
+const rowsPastEveryId = () => {
+  const handedOut = createId();
+  expect(handedOut, "the id counter carries other files' ids: run this file isolated").toBeLessThan(5_000);
+  return Array.from({ length: handedOut + 100 }, (_, i) => i);
+};
 
 describe("a row and another listener on one signal", () => {
   test("a @compute every row reads is recomputed when its source changes", async () => {

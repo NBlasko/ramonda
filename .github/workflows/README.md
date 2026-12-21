@@ -115,8 +115,8 @@ Both are hard gates in CI. There is no ESLint (there never was a config).
 The `test` job **is** the coverage run: every package's test script carries
 `--coverage`, so one execution is both the gate and the report, which is then merged
 and published to [Coveralls](https://coveralls.io/github/NBlasko/ramonda) — free for
-public repositories, on the built-in `GITHUB_TOKEN`. Coverage is still not a
-*threshold* gate; nothing fails on a percentage (see *Deliberate gaps*).
+public repositories, on the built-in `GITHUB_TOKEN`. One package has a *threshold*
+gate: `@ramonda/css` fails under 99% of lines; nothing else fails on a percentage.
 
 It was briefly a separate `coverage` task in its own job, and that was wrong twice
 over. It ran the whole suite a second time for one report — measured at the time,
@@ -166,7 +166,21 @@ Three pieces, each solving something a plain `vitest --coverage` gets wrong here
   **85.79% alone against 87.82% merged**. `SELFTEST=1` checks the union on two
   hand-worked reports, since a merge that takes the last report seen would look
   right on real input and be wrong here.
-- **`turbo.json`** declares `coverage/**` and `coverage-prod/**` as outputs of `test`.
+- **`turbo.json`** declares `coverage/**` and `coverage-prod/**` as outputs of `test`,
+  and `.vitest/blob/**` for the css shards below.
+
+**`@ramonda/css` runs in four shards, and its 99% floor is checked once, on all four.**
+As one job it took ~11 minutes while every other job finished in ~7. Each `Test (css shard N)`
+runs `--shard=N/4` with the floor off (`--coverage.thresholds.lines=0`, since a quarter of the
+suite covers a quarter of the code) and keeps a blob report; `Test (css)` downloads the four and
+runs `vitest run --merge-reports --coverage`, which applies the package's own floor to the merged
+coverage and fails on a failed test in any shard. Measured locally: four blobs merge to 5193 tests
+and pass; two of three fail the floor at 94.89%. Four rather than more because vitest shards by a
+hash of the path, not by time, and the slow files cluster — the heaviest shard holds 62% of the
+time at two, 47% at three, 35% at four and still 35% at six. `check-test-jobs.mjs` refuses a
+`shard:` list that is not exactly 1..N for the N in `--shard=…/N`, and a `Test (css)` without
+`if: always()` and a step that fails on a failed shard — GitHub SKIPS a job whose `needs` failed,
+and a skipped job satisfies a required status check, so a red shard would have merged.
 
 Whole-repository result today: **95.51% of lines, 6325 of 6622, across 145 files**
 (core 83, query 14, devtools 13, form 11, router 10, lens 7, testing-library 7).
@@ -630,7 +644,9 @@ only with the fix in hand:
      `cache: true` with `outputs` declared, so this is workflow YAML and nothing else.
      It does not help a PR that changes a big package, which is the point: it fixes the
      common case, not the worst one.
-  3. **Split the job** only if the two above are not enough. `css` alone is 836s against
+  3. **Split the job** only if the two above are not enough. (Done: `test-css` became its
+     own job, then four shards — see *Coverage*. And 1b was taken, as two vitest projects,
+     on 2026-12-18.) `css` alone is 836s against
      1602s for everything else, and a second job pays checkout, install and build again.
 - **Node version matrix.** CI runs one version, from `.nvmrc`. A matrix is worth
   adding when the packages have users on other majors — which is a `1.x` concern,
