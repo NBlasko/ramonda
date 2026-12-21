@@ -672,9 +672,9 @@ describe("a ref's callback", () => {
     await flush();
     expect(container.textContent).toBe("failed");
     expect((caught as Error).message).toBe("the library failed to start");
-    // The callback that ran was handed its element; `current` lets go of it.
+    // The callback that ran was handed its element, and `current` agrees with what it was handed last.
     expect(told[0]).toBeInstanceOf(HTMLElement);
-    expect(started?.current).toBeNull();
+    expect(started?.current).toBe(told[told.length - 1]);
 
     // The next element built hands its ref over as ever.
     const later: unknown[] = [];
@@ -693,7 +693,7 @@ describe("a ref's callback", () => {
   });
 
   for (const on of ["client", "server"] as const) {
-    test(`on an element and on one inside it ends holding the one it was handed last, on a page ${on === "client" ? "the client built" : "adopted from the server"}`, async () => {
+    test(`on an element and on one inside it hands over the one it holds, as an update leaves it, on a page ${on === "client" ? "the client built" : "adopted from the server"}`, async () => {
       const handed: string[] = [];
       const shared = createRef<HTMLElement>((node) => {
         if (node !== null && !onServer) handed.push(node.nodeName);
@@ -707,9 +707,27 @@ describe("a ref's callback", () => {
           );
         }
       }
-      const container = await place(on, () => <Nested />);
-      expect(handed).toEqual(["DIV", "SECTION"]);
-      expect(shared.current?.nodeName).toBe(handed[handed.length - 1]);
+      let again: () => void = () => {};
+      class Holder extends Component {
+        @state n = 0;
+        self = (again = () => this.n++);
+        render() {
+          return (
+            <main data-n={String(this.n)}>
+              <Nested />
+            </main>
+          );
+        }
+      }
+      const container = await place(on, () => <Holder />);
+      // The one inside was set last: `current` holds it, and the callback is handed it.
+      expect(shared.current?.nodeName).toBe("DIV");
+      expect(handed).toEqual(["DIV"]);
+      // An update leaves it as it was.
+      again();
+      await flush();
+      expect(shared.current?.nodeName).toBe("DIV");
+      expect(handed).toEqual(["DIV"]);
       container.remove();
     });
   }

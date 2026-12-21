@@ -48,15 +48,17 @@ type NodeAttributes = Record<string, any>;
  *
  * Every ref set while holding is recorded until the outermost level ends: a level that throws took out
  * everything it built, and each ref set inside it still holding one of those elements is let go of
- * (`dropCallbacks`) — `current` set back to `null`, and a callback still waiting never run. No callback
- * is called there: it runs while another error is on its way out, and that error is the one to keep. A
- * `RefTarget` that is not a `Ref` has no callback apart from `setCurrent`, and is handed its element at
- * once.
+ * (`dropCallbacks`) — a callback still waiting is never run, and `current` goes back to `null`. No
+ * callback is called there: it runs while another error is on its way out, and that error is the one to
+ * keep. A `RefTarget` that is not a `Ref` has no callback apart from `setCurrent`, and is handed its
+ * element at once.
  */
 type Held = {
   ref: Ref<unknown>;
   element: EnhancedHTMLNode;
   callback: RefCallback<unknown> | undefined;
+  /** Its callback was handed the element. */
+  ran: boolean;
   /** Its place in `held`. */
   at: number;
 };
@@ -104,24 +106,28 @@ export function runCallbacks(mark: number): void {
 }
 
 /**
- * Runs a callback for an element that still carries its ref — unmounting takes it off. Asked of the
- * element rather than of `current`: one ref on several elements is handed each of them.
+ * Runs a callback for the element its ref still holds. Asked of `current` rather than of the order the
+ * refs were set in: one ref on several elements side by side is handed each of them, each before the
+ * next takes it; on an element and on one inside it, the one inside holds it — set last, in page order,
+ * as an update sets it — and only that one is handed over.
  */
-function run({ ref, element, callback }: Held): void {
-  if (callback === undefined || element[REF_SYM] !== ref) return;
-  // `current` is the element the callback was handed last — one ref on an element and on one inside it
-  // is set outer first, and called inner first.
-  setCurrentOnly(ref, element);
+function run(entry: Held): void {
+  const { ref, element, callback } = entry;
+  if (callback === undefined || ref.current !== element || element[REF_SYM] !== ref) return;
+  entry.ran = true;
   callback(element);
 }
 
 /**
- * Ends a level that threw: each ref set inside it that still holds one of its elements is let go of, as
- * unmounting lets go of a removed element's.
+ * Ends a level that threw: each ref set inside it that still holds one of its elements and whose
+ * callback has not been handed it is let go of. One that was handed its element is let go of as on any
+ * page: removing the element hands its callback `null`.
  */
 export function dropCallbacks(mark: number): void {
   while (waiting.length > 0 && waiting[waiting.length - 1].at >= mark) waiting.pop();
-  for (const { ref, element } of held.splice(mark)) if (ref.current === element) setCurrentOnly(ref, null);
+  for (const { ref, element, ran } of held.splice(mark)) {
+    if (!ran && ref.current === element) setCurrentOnly(ref, null);
+  }
   end();
 }
 
@@ -570,6 +576,7 @@ function setNextOnenhancedNode(
           ref: value,
           element: enhancedNode,
           callback: setCurrentOnly(value, enhancedNode),
+          ran: false,
           at: held.length,
         };
         held.push(entry);
