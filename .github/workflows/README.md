@@ -178,7 +178,9 @@ coverage and fails on a failed test in any shard. Measured locally: four blobs m
 and pass; two of three fail the floor at 94.89%. Four rather than more because vitest shards by a
 hash of the path, not by time, and the slow files cluster — the heaviest shard holds 62% of the
 time at two, 47% at three, 35% at four and still 35% at six. `check-test-jobs.mjs` refuses a
-`shard:` list that is not exactly 1..N for the N in `--shard=…/N`.
+`shard:` list that is not exactly 1..N for the N in `--shard=…/N`, and a `Test (css)` without
+`if: always()` and a step that fails on a failed shard — GitHub SKIPS a job whose `needs` failed,
+and a skipped job satisfies a required status check, so a red shard would have merged.
 
 Whole-repository result today: **95.51% of lines, 6325 of 6622, across 145 files**
 (core 83, query 14, devtools 13, form 11, router 10, lens 7, testing-library 7).

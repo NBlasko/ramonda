@@ -82,6 +82,22 @@ function shardFault(text) {
   if (counts.length !== 1 || lists.length !== 1) {
     return `expected one \`--shard=\${{ matrix.shard }}/N\` and one \`shard: [...]\` list, found ${counts.length} and ${lists.length}`;
   }
+  // The job that joins the shards must run when one fails, and fail then: a job skipped because a
+  // shard it needs failed SATISFIES a required status check, so a red shard could merge (round 1).
+  const jobs = [...text.matchAll(/^ {2}([\w-]+):\n((?:(?: {4}.*)?\n)*)/gm)].map((one) => ({
+    id: one[1],
+    body: one[2],
+  }));
+  const sharded = jobs.find((job) => job.body.includes("--shard=${{ matrix.shard }}"));
+  const joining = jobs.filter(
+    (job) => sharded !== undefined && new RegExp(`needs:\\s*\\[[^\\]]*\\b${sharded.id}\\b`).test(job.body),
+  );
+  if (sharded === undefined || joining.length === 0) return "no job joins the shards";
+  for (const job of joining) {
+    if (!/^ {4}if:\s*always\(\)/m.test(job.body) || !job.body.includes(`needs.${sharded.id}.result != 'success'`)) {
+      return `\`${job.id}\` needs the shards but does not run with \`if: always()\` and fail on \`needs.${sharded.id}.result != 'success'\` — a failed shard would skip it, and a skipped job passes a required check`;
+    }
+  }
   const count = Number(counts[0]);
   if (!Number.isInteger(count) || count < 2) return `the shard count \`${counts[0]}\` is not a whole number of shards`;
   const expected = Array.from({ length: count }, (_, index) => String(index + 1));
@@ -89,6 +105,16 @@ function shardFault(text) {
     return `\`--shard=…/${count}\` needs \`shard: [${expected.join(", ")}]\`, and the matrix lists [${lists[0].join(", ")}]`;
   }
   return undefined;
+}
+
+if (process.env.SELFTEST === "skipped") {
+  const planted = readFileSync(workflow, "utf8").replace(/^ {4}if: always\(\)\n/m, "");
+  if (shardFault(planted) === undefined) {
+    console.error("[test-jobs] SELFTEST=skipped: a joining job without `if: always()` was NOT refused.");
+    process.exit(1);
+  }
+  console.log(`[test-jobs] SELFTEST=skipped: refused — ${shardFault(planted)}`);
+  process.exit(0);
 }
 
 if (process.env.SELFTEST === "shards") {

@@ -70,9 +70,10 @@ jobs:
       # The two `test` jobs must together run every test task and neither twice. Here
       # rather than in a test job, because it must fail on the tree that broke it rather
       # than beside the very tasks it is checking.
-      # And the css shards are every shard, 1..N — with a self-test that plants a list one short.
+      # And the css shards are every shard, 1..N, joined by a job a failed shard cannot skip — each with a
+      # self-test that plants the fault.
       - name: Check the test jobs partition the suite
-        run: SELFTEST=shards node scripts/check-test-jobs.mjs && node scripts/check-test-jobs.mjs
+        run: SELFTEST=shards node scripts/check-test-jobs.mjs && SELFTEST=skipped node scripts/check-test-jobs.mjs && node scripts/check-test-jobs.mjs
 
       # Every gate `pnpm check` runs must be run here too, or it protects the machine it was run on
       # rather than `main`. Written after a measurement found TEN that were not — including the one
@@ -315,7 +316,16 @@ jobs:
     name: Test (css)
     runs-on: ubuntu-latest
     needs: [test-css-shard]
+    # `always()`, and the step below fails it: without them a red shard SKIPS this job, and a skipped
+    # job satisfies a required status check — a failing css test could merge (review round 1).
+    if: always()
     steps:
+      - name: Every shard passed
+        if: needs.test-css-shard.result != 'success'
+        run: |
+          echo "A css shard did not pass: ${{ needs.test-css-shard.result }}. See the Test (css shard N) jobs."
+          exit 1
+
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
 
