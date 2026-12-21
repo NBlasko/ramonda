@@ -39,101 +39,88 @@ type NodeAttributes = Record<string, any>;
  * is not the same node to the page — an `<iframe>` loads again, a custom element is disconnected.
  *
  * A level is one element with a ref (`executeChangesOnStringNode`, `hydrateElement`) or one compiled
- * block (`applyBlock`, and its adoption): it holds from where the stack stood (`holdCallbacks`) and runs
- * what it held when its pass ends (`runCallbacks`) — inside that pass, so a callback that throws throws
- * where its element is written, to the component that writes it. An element inside runs before the
- * element around it.
+ * block (`applyBlock`, `adoptBlock`): it holds from where the stack stood (`holdCallbacks`) and runs what
+ * is still waiting when its pass ends (`runCallbacks`). A block writes many elements in one pass, so
+ * before each part of it, the callback of every element that part is not inside runs
+ * (`runCallbacksBefore`). Either way an element's callback runs right after its own children: an
+ * element inside before the element around it, and before anything after the element is built. It runs
+ * inside the pass that writes its element, so one that throws throws to the component that writes it.
  *
- * Every ref set while holding stays on the stack, run or not, until the outermost level ends: a level
- * that throws took out everything it built, and each ref set inside it is let go of (`dropCallbacks`).
- * A `RefTarget` that is not a `Ref` has no callback apart from `setCurrent`, and is handed its element
- * at once.
+ * Every ref set while holding is recorded until the outermost level ends: a level that throws took out
+ * everything it built, and each ref set inside it still holding one of those elements is let go of
+ * (`dropCallbacks`) — `current` set back to `null`, and a callback still waiting never run. No callback
+ * is called there: it runs while another error is on its way out, and that error is the one to keep. A
+ * `RefTarget` that is not a `Ref` has no callback apart from `setCurrent`, and is handed its element at
+ * once.
  */
 type Held = {
   ref: Ref<unknown>;
   element: EnhancedHTMLNode;
   callback: RefCallback<unknown> | undefined;
-  ran: boolean;
+  /** Its place in `held`. */
+  at: number;
 };
+/** Every ref set while holding, until the outermost level ends. */
 const held: Held[] = [];
-let holding = 0;
+/** Those whose callback has not run, the innermost element last. */
+const waiting: Held[] = [];
+/** Each level open: where it started in `held`, and whether it is a block's. */
+const levels: { mark: number; block: boolean }[] = [];
 
 /** Starts a level; hand the answer to `runCallbacks`, or to `dropCallbacks` if the level threw. */
-export function holdCallbacks(): number {
-  holding++;
-  return held.length;
+export function holdCallbacks(block = false): number {
+  const mark = held.length;
+  levels.push({ mark, block });
+  return mark;
 }
 
 /**
- * Ends a level: runs each callback held since `mark` that has not run, for an element that still carries
- * that ref — unmounting takes it off. Asked of the element rather than of `current`: one ref on several
- * elements is handed each of them.
- *
- * An element inside before the element around it, and in page order otherwise — the order elements
- * built one level each reach this. A compiled block is one level and sets its refs outer first, so its
- * callbacks are put in that order here.
- *
- * A callback that throws ends the level as one that threw: the other refs set inside it are let go of.
+ * Inside a block's pass, before a part of it is written: runs the callback of each element waiting that
+ * `part` is not inside — its own children are done.
+ */
+export function runCallbacksBefore(part: Node): void {
+  const level = levels[levels.length - 1];
+  if (level === undefined || !level.block) return;
+  while (waiting.length > 0) {
+    const entry = waiting[waiting.length - 1];
+    if (entry.at < level.mark || entry.element.contains(part)) return;
+    waiting.pop();
+    run(entry);
+  }
+}
+
+/**
+ * Ends a level: runs each callback still waiting from it, innermost first. One that throws ends the level
+ * as one that threw.
  */
 export function runCallbacks(mark: number): void {
-  if (held.length - mark > 1) {
-    const due = held.slice(mark).sort(innerFirst);
-    for (let i = 0; i < due.length; i++) held[mark + i] = due[i];
-  }
-  for (let i = mark; i < held.length; i++) {
-    const entry = held[i];
-    if (entry.ran) continue;
-    entry.ran = true;
-    if (entry.callback === undefined || entry.element[REF_SYM] !== entry.ref) continue;
-    try {
-      entry.callback(entry.element);
-    } catch (error) {
-      // Not told again: the callback that threw is the one thing here that already knows.
-      entry.ran = false;
-      entry.callback = undefined;
-      dropCallbacks(mark);
-      throw error;
-    }
+  try {
+    while (waiting.length > 0 && waiting[waiting.length - 1].at >= mark) run(waiting.pop() as Held);
+  } catch (error) {
+    dropCallbacks(mark);
+    throw error;
   }
   end();
 }
 
-/** Post-order: an element inside another first, page order otherwise. */
-function innerFirst(a: Held, b: Held): number {
-  if (a.element === b.element) return 0;
-  const position = a.element.compareDocumentPosition(b.element);
-  if (position & 16 /* b is inside a */) return 1;
-  if (position & 8 /* a is inside b */) return -1;
-  return position & 4 /* b follows a */ ? -1 : 1;
+/**
+ * Runs a callback for an element that still carries its ref — unmounting takes it off. Asked of the
+ * element rather than of `current`: one ref on several elements is handed each of them.
+ */
+function run({ ref, element, callback }: Held): void {
+  if (callback !== undefined && element[REF_SYM] === ref) callback(element);
 }
 
-/**
- * Ends a level that threw: what it built is not on the page, so every ref set since `mark` that still
- * holds one of its elements is let go of — and its callback, if it was told of the element, told `null`,
- * as unmounting would tell it.
- *
- * Never throws: it runs while another error is on its way out, and that error is the one to keep. A
- * callback that throws on `null` is thrown on its own, outside this pass, where it is still seen.
- */
+/** Ends a level that threw: each ref set inside it that still holds one of its elements is let go of. */
 export function dropCallbacks(mark: number): void {
-  for (const { ref, element, callback, ran } of held.splice(mark)) {
-    if (ref.current !== element) continue;
-    if (ran && callback !== undefined) {
-      try {
-        ref.setCurrent(null);
-      } catch (error) {
-        queueMicrotask(() => {
-          throw error;
-        });
-      }
-    } else setCurrentOnly(ref, null);
-  }
+  while (waiting.length > 0 && waiting[waiting.length - 1].at >= mark) waiting.pop();
+  for (const { ref, element } of held.splice(mark)) if (ref.current === element) setCurrentOnly(ref, null);
   end();
 }
 
 function end(): void {
-  holding--;
-  if (holding === 0) held.length = 0;
+  levels.pop();
+  if (levels.length === 0) held.length = 0;
 }
 
 /**
@@ -560,9 +547,16 @@ function setNextOnenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, val
     const previous = enhancedNode[REF_SYM];
     if (previous && previous !== value) previous.setCurrent(null);
     enhancedNode[REF_SYM] = value ?? undefined;
-    if (holding > 0 && value instanceof Ref) {
+    if (levels.length > 0 && value instanceof Ref) {
       if (value.current !== enhancedNode) {
-        held.push({ ref: value, element: enhancedNode, callback: setCurrentOnly(value, enhancedNode), ran: false });
+        const entry = {
+          ref: value,
+          element: enhancedNode,
+          callback: setCurrentOnly(value, enhancedNode),
+          at: held.length,
+        };
+        held.push(entry);
+        waiting.push(entry);
       }
     } else value?.setCurrent(enhancedNode);
     return;

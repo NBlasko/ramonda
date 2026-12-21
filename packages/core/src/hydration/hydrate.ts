@@ -298,8 +298,9 @@ function hydrateElement(
   // A compiled block adopts the server's element hole by hole — see `adoptBlock`.
   if (blockOf(vnode) !== undefined) {
     const miss: BlockMiss = { expected: `<${vnodeName(vnode)}>`, found: cursor };
-    // Its refs' callbacks run once all of it is adopted — see `holdCallbacks` in Attribute.ts.
-    const mark = holdCallbacks();
+    // Each of its refs' callbacks runs once its element's children are adopted — see `holdCallbacks` in
+    // Attribute.ts.
+    const mark = holdCallbacks(true);
     let adopted: boolean;
     try {
       adopted = adoptBlock(

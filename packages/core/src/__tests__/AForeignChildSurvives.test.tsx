@@ -1,10 +1,10 @@
-import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import { getDOM } from "../test/setup";
 import { renderToString } from "../hydration/ssr";
 import { hydrateRoot } from "../hydration/hydrate";
 import { state, mounted, deferHydration, catchError } from "../base/decorators";
 import { Component } from "../base/Component";
-import { createRef } from "../base/Ref";
+import { createRef, type Ref } from "../base/Ref";
 import { list } from "../base/list";
 
 /**
@@ -521,10 +521,13 @@ describe("a ref's callback", () => {
           return <p>{String(measured)}</p>;
         }
       }
-      class Page extends Component {
-        probe = createRef<HTMLDivElement>((node) => {
+      const probe = () =>
+        createRef<HTMLDivElement>((node) => {
           if (node !== null && !onServer) measured = "measured";
         });
+      // Beside it: a block of its own. After it in one template: a children hole, and a lone hole.
+      class Beside extends Component {
+        probe = probe();
         render() {
           return (
             <main>
@@ -534,10 +537,38 @@ describe("a ref's callback", () => {
           );
         }
       }
-      const container = await place(on, () => <Page />);
-      // Its own element done, the callback has run: the component built after it reads what it wrote.
-      expect(read[0]).toBe("measured");
-      container.remove();
+      class InAnElement extends Component {
+        probe = probe();
+        render() {
+          return (
+            <main>
+              <div ref={this.probe} />
+              <section>
+                <Reader />
+              </section>
+            </main>
+          );
+        }
+      }
+      class InALoneHole extends Component {
+        probe = probe();
+        reader = <Reader />;
+        render() {
+          return (
+            <main>
+              <div ref={this.probe} />
+              <b>{this.reader}</b>
+            </main>
+          );
+        }
+      }
+      for (const Page of [Beside, InAnElement, InALoneHole]) {
+        measured = undefined;
+        const container = await place(on, () => <Page />);
+        container.remove();
+      }
+      // Its own element done, the callback has run: each component built after it reads what it wrote.
+      expect(read).toEqual(["measured", "measured", "measured"]);
     });
   }
 
@@ -570,33 +601,56 @@ describe("a ref's callback", () => {
     });
   }
 
-  test("that throws when let go of does not hide the error, nor stop the callbacks after it", async () => {
-    const later: unknown[] = [];
-    // Every task still runs; what one throws is kept here rather than left uncaught.
-    const thrown: unknown[] = [];
-    const original = globalThis.queueMicrotask;
-    const queue = vi.spyOn(globalThis, "queueMicrotask").mockImplementation((task) => {
-      original(() => {
-        try {
-          task();
-        } catch (error) {
-          thrown.push(error);
+  for (const on of ["client", "server"] as const) {
+    test(`finds the components inside its element built, on a page ${on === "client" ? "the client built" : "adopted from the server"}`, async () => {
+      const seen: string[] = [];
+      class Row extends Component {
+        render() {
+          return <p>{String("row")}</p>;
         }
-      });
+      }
+      class Card extends Component {
+        box = createRef<HTMLDivElement>((node) => {
+          if (node !== null && !onServer) seen.push(node.textContent ?? "");
+        });
+        render() {
+          return (
+            <div ref={this.box}>
+              <Row />
+              <b>{String("end")}</b>
+            </div>
+          );
+        }
+      }
+      const container = await place(on, () => <Card />);
+      expect(seen).toEqual(["rowend"]);
+      container.remove();
     });
+  }
+
+  test("is not left holding an element a pass that threw took out", async () => {
+    const told: (HTMLElement | null)[] = [];
+    const host: (HTMLDivElement | null)[] = [];
     let caught: unknown;
+    let started: Ref<HTMLElement> | undefined;
     class Fails extends Component {
-      // Started on the canvas, and unable to stop: it throws when handed `null`.
-      canvas = createRef<HTMLCanvasElement>((node) => {
-        if (node === null) throw new TypeError("cannot read the canvas");
-      });
-      host = createRef<HTMLDivElement>((node) => {
+      // Started, and thrown away with the rest of the component.
+      started = (started =
+        createRef<HTMLElement>((node) => {
+          told.push(node);
+        }));
+      chart = createRef<HTMLCanvasElement>((node) => {
         if (node !== null) throw new Error("the library failed to start");
+      });
+      // Still waiting for its children when one of theirs throws.
+      host = createRef<HTMLDivElement>((node) => {
+        host.push(node);
       });
       render() {
         return (
           <div ref={this.host}>
-            <canvas ref={this.canvas} />
+            <i ref={this.started} />
+            <canvas ref={this.chart} />
           </div>
         );
       }
@@ -613,20 +667,16 @@ describe("a ref's callback", () => {
         return this.failed ? <p>failed</p> : <Fails />;
       }
     }
-    try {
-      const { container } = await getDOM(<Shell />);
-      await flush();
-      expect(container.textContent).toBe("failed");
-      await flush();
-    } finally {
-      queue.mockRestore();
-    }
-    // The error that ended the pass, not the one from letting go.
+    const { container } = await getDOM(<Shell />);
+    await flush();
+    expect(container.textContent).toBe("failed");
     expect((caught as Error).message).toBe("the library failed to start");
-    // The one from letting go is thrown on its own, outside the pass.
-    expect(thrown.map((error) => (error as Error).message)).toEqual(["cannot read the canvas"]);
+    // The callback that ran was handed its element; `current` lets go of it.
+    expect(told[0]).toBeInstanceOf(HTMLElement);
+    expect(started?.current).toBeNull();
 
-    // And the next element built hands its ref over as ever.
+    // The next element built hands its ref over as ever.
+    const later: unknown[] = [];
     class Next extends Component {
       box = createRef<HTMLDivElement>((node) => {
         if (node !== null) later.push(node);
@@ -637,6 +687,8 @@ describe("a ref's callback", () => {
     }
     await getDOM(<Next />);
     expect(later).toHaveLength(1);
+    // Whatever the waiting callback was handed of the `<div>` thrown away, it was handed `null` after.
+    expect(host.filter((node) => node !== null)).toHaveLength(host.filter((node) => node === null).length);
   });
 
   test("that throws lets go of the refs whose callbacks never ran", async () => {

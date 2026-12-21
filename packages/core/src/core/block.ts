@@ -34,6 +34,7 @@ import {
   dropServerOnly,
   forgetRecord,
   holdCallbacks,
+  runCallbacksBefore,
   holdsARecord,
   record,
   runCallbacks,
@@ -485,6 +486,7 @@ function buildBlock(
     const site = sites[i];
     const element = resolve(root, site.path);
     elements[i] = element;
+    runCallbacksBefore(element);
     if (site.svg) (element as unknown as Record<symbol, unknown>)[IS_SVG] = true;
     if (site.d !== undefined) applyChangesOnAttributes(element, attributesOf(site, values), onServer, true);
     if (site.h !== undefined) {
@@ -513,8 +515,9 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
 
   if (existing === undefined || known === undefined || known.template !== template) {
     if (__DEV__) checkTemplateNesting(template);
-    // Its refs' callbacks run once all of it is built — see `holdCallbacks` in Attribute.ts.
-    const mark = holdCallbacks();
+    // Each of its refs' callbacks runs once its element's children are built — see `holdCallbacks` in
+    // Attribute.ts.
+    const mark = holdCallbacks(true);
     let root: Element;
     try {
       root = buildBlock(vnode, template, values, owner, onServer);
@@ -667,6 +670,7 @@ export function adoptBlock(
   for (let i = 0; i < sites.length; i++) {
     const site = sites[i];
     const element = elements[i];
+    runCallbacksBefore(element);
     if (site.svg) (element as unknown as Record<symbol, unknown>)[IS_SVG] = true;
     if (site.d !== undefined) adopt.attributes(element, attributesOf(site, values));
     if (site.h !== undefined) {
@@ -754,6 +758,7 @@ export function buildChild(
   value: unknown,
   owner: MaybeComponent,
 ): void {
+  runCallbacksBefore(element);
   const text = element.lastChild as Text;
   if (isText(value)) {
     text.nodeValue = String(value);
@@ -766,6 +771,7 @@ export function buildChild(
 
 /** A children hole (`k`) built. */
 export function buildChildren(element: Element, value: unknown, owner: MaybeComponent): void {
+  runCallbacksBefore(element);
   diffChildrenOf(element, value as unknown[], owner, true);
 }
 
@@ -778,6 +784,7 @@ export function writeChildren(element: Element, value: unknown, previous: unknow
 export function buildRuled(state: BlockState, siteIndex: number, values: unknown[], onServer: boolean): void {
   const site = state.template.sites[siteIndex];
   const element = state.elements[siteIndex];
+  runCallbacksBefore(element);
   if (site.svg) (element as unknown as Record<symbol, unknown>)[IS_SVG] = true;
   applyChangesOnAttributes(element, attributesOf(site, values), onServer, true);
 }
