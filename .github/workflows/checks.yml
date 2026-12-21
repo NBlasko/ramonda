@@ -336,7 +336,11 @@ jobs:
           exit 1
 
       - uses: actions/checkout@v7
+      # No turbo task runs here, so no turbo cache: restoring a shard's and saving it again only made
+      # another entry for a prefix to find (review round 4).
       - uses: ./.github/actions/setup
+        with:
+          turbo-cache: "false"
 
       - name: Collect the shards' reports
         uses: actions/download-artifact@v8

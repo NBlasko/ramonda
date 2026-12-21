@@ -13,6 +13,10 @@ inputs:
       without it the legs race to save ONE key and the next run restores one leg's entries (review).
     required: false
     default: ""
+  turbo-cache:
+    description: Whether to restore and save turbo's cache. Off for a job that runs no turbo task.
+    required: false
+    default: "true"
 runs:
   using: composite
   steps:
@@ -52,11 +56,16 @@ runs:
     # `github.sha` in the key so each run saves its own entry and nothing has to be
     # evicted to make room; the restore-keys walk back to this job's last cache,
     # then to any job's.
+    #
+    # The job's part ends in `/`, which no job id can hold: restore keys match by PREFIX, so
+    # `turbo-Linux-test-` also matched `turbo-Linux-test-css-…`, and the `test` job could restore the
+    # newest css cache and miss on every package of its own (review).
     - name: Cache turbo
+      if: inputs.turbo-cache == 'true'
       uses: actions/cache@v6
       with:
         path: .turbo/cache
-        key: turbo-${{ runner.os }}-${{ github.job }}${{ inputs.cache-id }}-${{ github.sha }}
+        key: turbo-${{ runner.os }}-${{ github.job }}${{ inputs.cache-id }}/${{ github.sha }}
         restore-keys: |
-          turbo-${{ runner.os }}-${{ github.job }}${{ inputs.cache-id }}-
+          turbo-${{ runner.os }}-${{ github.job }}${{ inputs.cache-id }}/
           turbo-${{ runner.os }}-
