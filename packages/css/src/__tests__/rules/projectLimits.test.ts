@@ -101,6 +101,8 @@ describe("a colour written out, where the project said variables only", () => {
     ["a longhand", "  background-color: Transparent;", "transparent"],
     ["currentColor misspelt", "  border-left: 4px solid CurrentColor;", "currentColor"],
     ["a layer before a comma", "  box-shadow: 0 0 2px Transparent, 0 0 1px currentColor;", "transparent"],
+    ["a layer before a comma with no space", "  box-shadow: 0 0 2px Transparent,0 0 1px red;", "transparent"],
+    ["a layer after a comma with no space", "  box-shadow: 0 0 1px red ,Transparent 0 0 2px;", "transparent"],
   ])("a colour reference in another spelling is refused, in %s", (_what, css, meant) => {
     const [only, ...rest] = messagesWith(css, ONLY);
     expect(rest).toEqual([]);

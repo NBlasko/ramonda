@@ -134,17 +134,22 @@ function referenceSpelling(
   // A whole value, never a word inside one: `url(icons/Transparent.png)` names a file (review round 1).
   for (const value of topLevelValues(item.value)) {
     if (value.text === undefined || value.at === undefined) continue;
-    // A layer ends in a comma — `0 0 2px Transparent, 0 0 1px red` — which is not part of the word (round 2).
-    const word = value.text.replace(/,$/, "");
-    const meant = referenceSpelledOtherwise(word);
-    if (meant === undefined) continue;
-    findings.push({
-      rule: "hardcoded-not-allowed",
-      at: value.at,
-      length: word.length,
-      message: referenceMessage(word, meant),
-    });
-    return true;
+    // A value may hold layers — `0 0 2px Transparent, 0 0 1px red`, or `Transparent,0 0 1px red` with
+    // no space — and the comma is no part of the word (review rounds 2 and 3).
+    let offset = 0;
+    for (const piece of value.text.split(",")) {
+      const at = value.at + offset;
+      offset += piece.length + 1;
+      const meant = referenceSpelledOtherwise(piece);
+      if (meant === undefined) continue;
+      findings.push({
+        rule: "hardcoded-not-allowed",
+        at,
+        length: piece.length,
+        message: referenceMessage(piece, meant),
+      });
+      return true;
+    }
   }
   return false;
 }
