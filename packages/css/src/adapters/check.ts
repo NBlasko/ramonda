@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import ts from "typescript";
 import { CssBlockError } from "../compiler/errors";
-import { REPLACED_CODES, SPEAKS_OVER_TYPES } from "../compiler/rules";
+import { REPLACED_CODES, SPEAKS_OVER_TYPES, spellingSaid } from "../compiler/rules";
 import { Sheet, containerMessageFor, messageFor } from "../compiler/sheet";
 import { type Ignored, ignoredIn, isIgnored } from "../compiler/ignore";
 import { checkedSource } from "../compiler/source";
@@ -778,6 +778,16 @@ function inOrder(css: readonly Finding[], types: readonly Finding[], sources: Re
       typeof finding.code === "number" &&
       REPLACED_CODES.includes(finding.code) &&
       literalRefused.has(where(finding))
+    ) {
+      return false;
+    }
+    // A colour reference in another spelling: the compiler's *did you mean* about the same word.
+    if (
+      spellingSaid(
+        finding.code,
+        finding.message,
+        css.filter((one) => where(one) === where(finding)).map((one) => one.message),
+      )
     ) {
       return false;
     }

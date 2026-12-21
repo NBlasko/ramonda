@@ -38,6 +38,14 @@ function referenceSpelledOtherwise(word: string): string | undefined {
   return COLOUR_REFERENCES.filter((one) => one.toLowerCase() === word.toLowerCase()).at(-1);
 }
 
+/**
+ * What a colour reference in another spelling is told. Its first words are what the editor and the
+ * command match a compiler's `TS2820` against — see `spellingSaid` in `rules/index.ts`.
+ */
+export const referenceMessage = (written: string, meant: string): string =>
+  `\`${written}\` is written \`${meant}\` in this project. CSS reads either, but the check keeps one ` +
+  `spelling of the colour references: \`${COLOUR_REFERENCES.join("`, `")}\`.`;
+
 /** The functions that produce a colour — `rgb()`, `oklch()`, `color-mix()`. */
 const COLOUR_CALL = /(?<![\w-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\s*\(/i;
 
@@ -70,7 +78,7 @@ export function literalNotAllowed(
 
   for (const item of declarationsIn(block)) {
     const property = propertyName(item.property);
-    if (!property.startsWith("--") && referenceSpelling(item, property, findings)) continue;
+    if (!property.startsWith("--") && referenceSpelling(item, property, rules, findings)) continue;
     // A property whose grammar SAYS it takes a colour is the types' to refuse — see above.
     if (PRIMITIVE[property] === "color") continue;
     // One that does not accept a colour at all has nothing here to find.
@@ -114,24 +122,27 @@ export function literalNotAllowed(
 function referenceSpelling(
   item: ReturnType<typeof declarationsIn>[number],
   property: string,
+  rules: PropertyRules | undefined,
   findings: Finding[],
 ): boolean {
   if (PRIMITIVE[property] !== "color" && !wordSet(KEYWORDS[property] ?? "").has("rebeccapurple")) return false;
-  for (const part of item.value) {
-    if (part.kind !== "text" || part.at === undefined) continue;
-    for (const match of part.text.matchAll(/(?<![\w-])([a-zA-Z][a-zA-Z0-9-]*)(?![\w-]*\()/g)) {
-      const meant = referenceSpelledOtherwise(match[1]);
-      if (meant === undefined) continue;
-      findings.push({
-        rule: "hardcoded-not-allowed",
-        at: part.at + match.index,
-        length: match[1].length,
-        message:
-          `\`${match[1]}\` is written \`${meant}\` in this project. CSS reads either, but the types ` +
-          `take the colour references only as \`${COLOUR_REFERENCES.join("`, `")}\`.`,
-      });
-      return true;
-    }
+  // Exempted the way a colour written out is — by its own name, or for its kind (review round 1).
+  if ((rules?.[property as keyof PropertyRules] as { hardcoded?: boolean } | undefined)?.hardcoded === true)
+    return false;
+  // A colour longhand by its kind too; a composite has no kind, so only its name can exempt it.
+  if (PRIMITIVE[property] === "color" && hardcodedFor(rules, property, "color") !== false) return false;
+  // A whole value, never a word inside one: `url(icons/Transparent.png)` names a file (review round 1).
+  for (const value of topLevelValues(item.value)) {
+    if (value.text === undefined || value.at === undefined) continue;
+    const meant = referenceSpelledOtherwise(value.text);
+    if (meant === undefined) continue;
+    findings.push({
+      rule: "hardcoded-not-allowed",
+      at: value.at,
+      length: value.text.length,
+      message: referenceMessage(value.text, meant),
+    });
+    return true;
   }
   return false;
 }

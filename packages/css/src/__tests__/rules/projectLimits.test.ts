@@ -107,6 +107,20 @@ describe("a colour written out, where the project said variables only", () => {
     expect(only).toContain(`\`${meant}\``);
   });
 
+  /** A property exempted by name is exempted from this too: the author asked for it (review round 1). */
+  test("a property exempted by name takes any spelling", () => {
+    const exempt: Config = { properties: { "<color>": { hardcoded: false }, border: { hardcoded: true } } };
+    expect(rulesWith("  border: 1px solid TRANSPARENT;", exempt)).toEqual([]);
+  });
+
+  /** A file name is not a colour, whatever it is called (review round 1). */
+  test.each([
+    ["url()", "  background: url(icons/Transparent.png) no-repeat;"],
+    ["a quoted url()", '  background: url("img/CurrentColor.svg") no-repeat;'],
+  ])("a word inside %s is not read for its spelling", (_what, css) => {
+    expect(rulesWith(css, ONLY)).toEqual([]);
+  });
+
   test.each([
     ["transparent", "  border: 1px solid transparent;"],
     ["currentcolor", "  color: currentcolor;"],

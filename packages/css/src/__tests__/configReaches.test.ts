@@ -369,6 +369,23 @@ describe("a kind this project takes only from variables", () => {
     expect(said[0]).toContain("`transparent`");
   });
 
+  /**
+   * The compiler's *did you mean* goes only for the word the rule spoke about: on the same line, a
+   * misspelt prop is a different fault and its TS2820 stays (review round 1).
+   */
+  test("a misspelt prop beside a misspelt colour reference keeps its own report", () => {
+    const { reported } = editorWith(
+      ONLY,
+      `declare function Pick(p: { variant: "primary" | "secondary"; className?: string }): JSX.Element;\n` +
+        `const a = <Pick variant="Primary" className={@@( background-color: Transparent; )} />;\n`,
+      VARIABLES,
+    );
+    const said = reported();
+    expect(said.some((one) => one.includes("is written `transparent`"))).toBe(true);
+    expect(said.some((one) => one.includes('"Primary"'))).toBe(true);
+    expect(said.some((one) => one.includes('"Transparent"'))).toBe(false);
+  });
+
   test("and a colour that IS written out is still refused", () => {
     const { reported } = editorWith(
       ONLY,
