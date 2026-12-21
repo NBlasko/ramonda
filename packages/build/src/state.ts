@@ -4,8 +4,8 @@ import type MagicString from "magic-string";
  * `@state` written by the build: each field the decorator marks becomes its signal, made where the field's
  * initializer ran and held in a slot of the instance, and a getter and a setter on the class that read and write
  * it — what `@state` does, with nothing defined on the instance. Measured (production build, node 24): a component
- * with five `@state` fields cost 7.1–7.5 µs to construct through the decorator, 0.47 µs written this way; two reads
- * 0.45 µs against 0.07–0.14.
+ * with five `@state` fields cost 6.5–6.7 µs to construct through the decorator, 1.4–1.6 µs written this way (measured
+ * side by side, 2026-12-21); two reads 0.45 µs against 0.07–0.14.
  *
  * ```tsx
  * @state count = 0;

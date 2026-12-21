@@ -6,7 +6,7 @@ import { PERSIST_KEYS, STATE_KEYS } from "../helpers/constants";
 /**
  * What `@state` costs an instance to construct, counted rather than timed: through the decorator, one
  * `Object.defineProperty` on the instance for each field — most of what a field cost (measured, five fields:
- * 7.1–7.5 µs against 0.47) — and none at all when the build writes the field as a signal in a slot with a getter
+ * 6.5–6.7 µs against 1.4–1.6 written by the build) — and none at all when the build writes the field as a signal in a slot with a getter
  * and setter on the class. The compiled run of this suite goes through the build; the plain run through the
  * decorator. Both behave the same: every other test of `@state` runs in both.
  */
@@ -112,6 +112,48 @@ describe("a class whose prototype is frozen", () => {
     card.instance.count = 3;
     await card.settle();
     expect(card.container.textContent).toBe("3");
+  });
+});
+
+/**
+ * The build writes a class's names by a statement after the class, so its static blocks run first: an instance one
+ * makes, and a subclass one declares, still hold every name of the class — in both runs.
+ */
+describe("a class used while it is defined", () => {
+  const names = (instance: object) => [...((instance as Record<symbol, Set<string>>)[STATE_KEYS] ?? [])].sort();
+
+  test("a subclass its static block declares holds the base's names and its own", async () => {
+    class Base extends Component {
+      @state a = 1;
+      static Sub: typeof Base;
+      static {
+        class Sub extends Base {
+          @state b = 2;
+        }
+        Base.Sub = Sub;
+      }
+      render() {
+        return <b>{`${this.a}`}</b>;
+      }
+    }
+    const Sub = Base.Sub;
+    const app = await getDOM<Base>(<Sub />);
+    expect(names(app.instance)).toEqual(["a", "b"]);
+  });
+
+  test("an instance its static block makes, then freezes the prototype, holds its names", () => {
+    class Theme extends Component {
+      @state mode = "dark";
+      static shared: Theme;
+      static {
+        Theme.shared = new Theme({} as never, undefined as never);
+        Object.freeze(Theme.prototype);
+      }
+      render() {
+        return <b>{this.mode}</b>;
+      }
+    }
+    expect(names(Theme.shared)).toEqual(["mode"]);
   });
 });
 
