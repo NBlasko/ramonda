@@ -470,6 +470,77 @@ describe("a ref's callback", () => {
     });
   }
 
+  for (const on of ["client", "server"] as const) {
+    const page = on === "client" ? "the client built" : "adopted from the server";
+
+    test(`that throws reaches the nearest @catchError around its element, on a page ${page}`, async () => {
+      const section = createRef<HTMLElement>();
+      class Widget extends Component {
+        canvas = createRef<HTMLCanvasElement>((node) => {
+          if (node !== null && !onServer) throw new Error("the library failed to start");
+        });
+        render() {
+          return <canvas ref={this.canvas} />;
+        }
+      }
+      class Guard extends Component {
+        @state failed = false;
+        @catchError
+        caught(): boolean {
+          this.failed = true;
+          return true;
+        }
+        render() {
+          return this.failed ? <p>no chart</p> : <Widget />;
+        }
+      }
+      class Page extends Component {
+        render() {
+          return (
+            <section ref={section}>
+              <h1>sales</h1>
+              <Guard />
+            </section>
+          );
+        }
+      }
+      const container = await place(on, () => <Page />);
+      await flush();
+      // The guard around the widget took it; the page around the guard is untouched.
+      expect(container.querySelector("section")).toBe(section.current);
+      expect(container.querySelector("section")?.textContent).toBe("salesno chart");
+      container.remove();
+    });
+
+    test(`runs before the component after its element is built, on a page ${page}`, async () => {
+      let measured: string | undefined;
+      const read: (string | undefined)[] = [];
+      class Reader extends Component {
+        render() {
+          if (!onServer) read.push(measured);
+          return <p>{String(measured)}</p>;
+        }
+      }
+      class Page extends Component {
+        probe = createRef<HTMLDivElement>((node) => {
+          if (node !== null && !onServer) measured = "measured";
+        });
+        render() {
+          return (
+            <main>
+              <div ref={this.probe} />
+              <Reader />
+            </main>
+          );
+        }
+      }
+      const container = await place(on, () => <Page />);
+      // Its own element done, the callback has run: the component built after it reads what it wrote.
+      expect(read[0]).toBe("measured");
+      container.remove();
+    });
+  }
+
   test("that throws lets go of the refs whose callbacks never ran", async () => {
     const after = createRef<HTMLParagraphElement>();
     class Throws extends Component {

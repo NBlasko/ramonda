@@ -344,21 +344,30 @@ function hydrateElement(
   }
 
   // Reconciling attributes attaches on* listeners and refs onto the server node — a ref's callback run
-  // once the children are adopted, see `holdCallbacks` in Attribute.ts.
+  // once the children are adopted, as for an element built in the browser: see `holdCallbacks`.
+  if (vnode.attributes?.ref == null) {
+    adoptElement(vnode, placeholder, cursor);
+    return nextOf(cursor);
+  }
   const mark = holdCallbacks();
   try {
-    applyChangesOnAttributes(cursor, vnode.attributes);
-    // Adopted nodes come from parsed HTML, so they carry no origin. Without this
-    // the first client update finds every node "built by someone else" and
-    // rebuilds the page it just adopted.
-    cursor[ORIGIN_SYM] = vnode[ORIGIN_SYM];
-    hydrateChildren(vnode.children, placeholder, cursor);
+    adoptElement(vnode, placeholder, cursor);
   } catch (error) {
     dropCallbacks(mark);
     throw error;
   }
   runCallbacks(mark);
   return nextOf(cursor);
+}
+
+/** An element's attributes and children, adopted from the server's node. */
+function adoptElement(vnode: VNodeString, placeholder: MaybeComponent, cursor: EnhancedChildNode): void {
+  applyChangesOnAttributes(cursor, vnode.attributes);
+  // Adopted nodes come from parsed HTML, so they carry no origin. Without this
+  // the first client update finds every node "built by someone else" and
+  // rebuilds the page it just adopted.
+  cursor[ORIGIN_SYM] = vnode[ORIGIN_SYM];
+  hydrateChildren(vnode.children, placeholder, cursor);
 }
 
 /**

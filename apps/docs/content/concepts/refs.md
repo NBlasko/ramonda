@@ -101,9 +101,9 @@ class Watched extends Component {
 }
 ```
 
-The callback runs once the element's own children are in place, so it can reach into them. `current`
-is set before that, while the children are built, so a component inside the element can already read
-it. Whatever the callback adds to the element stays there — see
+When the element is built, or taken over from a page the server sent, the callback runs once the
+element's own children are in place, so it can reach into them. `current` is set before that, while
+the children are built, so a component inside the element can already read it. Whatever the callback adds to the element stays there — see
 [A library that is not Ramonda](/concepts/libraries).
 
 The callback goes to `createRef`, not into the JSX. A `ref` prop takes a ref — something

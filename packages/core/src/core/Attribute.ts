@@ -25,8 +25,9 @@ import { Ref, setCurrentOnly, type RefCallback } from "../base/Ref";
 type NodeAttributes = Record<string, any>;
 
 /**
- * A ref's callback runs once its element's children have had their pass — on every path that writes an
- * element: built or updated, with or without the compiler, or adopted from the server.
+ * A ref's callback runs once its element's children have had their pass, when the element is BUILT —
+ * with or without the compiler — or adopted from the server. An update hands a ref over at once: the
+ * element's children are already there.
  *
  * A ref's `current` is set at once: a child built inside may read it — a `Portal` aimed at the element
  * it sits in. Its callback waits. A callback may put a node into the element — a chart library started
@@ -34,66 +35,78 @@ type NodeAttributes = Record<string, any>;
  * compiled element keeps a text node as its last child to write its text into, and took the library's
  * node for it; hydration's walk met it as markup the server sent — reported as a mismatch, and taken
  * out by the first update, or replaced where an adopted child belonged. Run after them, the callback
- * finds the element complete — on every path alike, so a callback reading the element's children finds
- * them however the element was built — and nothing has to be moved: a node taken out of a live page and
- * put back is not the same node to the page — an `<iframe>` loads again, a custom element is
- * disconnected.
+ * finds the element complete, and nothing has to be moved: a node taken out of a live page and put back
+ * is not the same node to the page — an `<iframe>` loads again, a custom element is disconnected.
  *
- * One stack for every level, run by the outermost: a level holds from where the stack stood
- * (`holdCallbacks`), and the level around every other runs what all of them held (`runCallbacks`) — in
- * the order the refs were set, an element before the elements inside it, as they ran when each was
- * handed over at once. Every ref set while holding is on it, a callback or not, so a pass that throws
- * can let go of each. A `RefTarget` that is not a `Ref` has no callback apart from `setCurrent`, and is
- * handed its element at once.
+ * A level is one element with a ref (`executeChangesOnStringNode`, `hydrateElement`) or one compiled
+ * block (`applyBlock`, and its adoption): it holds from where the stack stood (`holdCallbacks`) and runs
+ * what it held when its pass ends (`runCallbacks`) — inside that pass, so a callback that throws throws
+ * where its element is written, to the component that writes it. An element inside runs before the
+ * element around it.
+ *
+ * Every ref set while holding stays on the stack, run or not, until the outermost level ends: a level
+ * that throws took out everything it built, and each ref set inside it is let go of (`dropCallbacks`).
+ * A `RefTarget` that is not a `Ref` has no callback apart from `setCurrent`, and is handed its element
+ * at once.
  */
-type Held = { ref: Ref<unknown>; element: EnhancedHTMLNode; callback: RefCallback<unknown> | undefined };
+type Held = {
+  ref: Ref<unknown>;
+  element: EnhancedHTMLNode;
+  callback: RefCallback<unknown> | undefined;
+  ran: boolean;
+};
 const held: Held[] = [];
 let holding = 0;
 
-/** Starts holding refs' callbacks; hand the answer to `runCallbacks`, or to `dropCallbacks` if the level threw. */
+/** Starts a level; hand the answer to `runCallbacks`, or to `dropCallbacks` if the level threw. */
 export function holdCallbacks(): number {
   holding++;
   return held.length;
 }
 
 /**
- * Ends a level; the outermost runs each callback held since `mark`, for an element that still carries that
- * ref — unmounting takes it off. Asked of the element rather than of `current`: one ref on several
+ * Ends a level: runs each callback held since `mark` that has not run, for an element that still carries
+ * that ref — unmounting takes it off. Asked of the element rather than of `current`: one ref on several
  * elements is handed each of them, in order.
  *
- * A callback that throws ends the pass, so the refs after it never reach their callbacks and their
- * elements are not put on the page: they are let go of, as `dropCallbacks` lets go of them.
+ * A callback that throws ends the level as one that threw: the other refs set inside it are let go of.
  */
 export function runCallbacks(mark: number): void {
-  holding--;
-  if (holding > 0 || held.length === mark) return;
-  const due = held.splice(mark);
-  for (let i = 0; i < due.length; i++) {
-    const { ref, element, callback } = due[i];
-    if (callback === undefined || element[REF_SYM] !== ref) continue;
+  for (let i = mark; i < held.length; i++) {
+    const entry = held[i];
+    if (entry.ran) continue;
+    entry.ran = true;
+    if (entry.callback === undefined || entry.element[REF_SYM] !== entry.ref) continue;
     try {
-      callback(element);
+      entry.callback(entry.element);
     } catch (error) {
-      letGo(due, i + 1);
+      // Not told again: the callback that threw is the one thing here that already knows.
+      entry.ran = false;
+      entry.callback = undefined;
+      dropCallbacks(mark);
       throw error;
     }
   }
+  end();
 }
 
 /**
- * Ends a level that threw: what it wrote is not on the page, so every ref set since `mark` that still
- * holds one of its elements is let go of — set back to `null`, which a callback never told of the
- * element is not told of either.
+ * Ends a level that threw: what it built is not on the page, so every ref set since `mark` that still
+ * holds one of its elements is let go of — and its callback, if it was told of the element, told `null`,
+ * as unmounting would tell it.
  */
 export function dropCallbacks(mark: number): void {
-  holding--;
-  letGo(held.splice(mark), 0);
+  for (const { ref, element, callback, ran } of held.splice(mark)) {
+    if (ref.current !== element) continue;
+    if (ran && callback !== undefined) ref.setCurrent(null);
+    else setCurrentOnly(ref, null);
+  }
+  end();
 }
 
-function letGo(entries: readonly Held[], from: number): void {
-  for (let i = from; i < entries.length; i++) {
-    if (entries[i].ref.current === entries[i].element) setCurrentOnly(entries[i].ref, null);
-  }
+function end(): void {
+  holding--;
+  if (holding === 0) held.length = 0;
 }
 
 /**
@@ -522,7 +535,7 @@ function setNextOnenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, val
     enhancedNode[REF_SYM] = value ?? undefined;
     if (holding > 0 && value instanceof Ref) {
       if (value.current !== enhancedNode) {
-        held.push({ ref: value, element: enhancedNode, callback: setCurrentOnly(value, enhancedNode) });
+        held.push({ ref: value, element: enhancedNode, callback: setCurrentOnly(value, enhancedNode), ran: false });
       }
     } else value?.setCurrent(enhancedNode);
     return;

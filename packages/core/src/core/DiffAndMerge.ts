@@ -669,8 +669,8 @@ function executeChangesOnStringNode(
   // inherited down the tree and survives the drain — see `createComponent`.
   const onServer = placeholderComponent?.[COMPONENT_RUNTIME]?.env === "server";
 
-  // A ref's callback runs once the element's children have had their pass — see `holdCallbacks`.
-  if (vnode.attributes?.ref != null) {
+  // The ref's callback of an element built here runs once its children are built — see `holdCallbacks`.
+  if (built && vnode.attributes?.ref != null) {
     const mark = holdCallbacks();
     try {
       applyChangesOnAttributes(enhancedNode, vnode.attributes, onServer, built);
