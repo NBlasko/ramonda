@@ -2,7 +2,14 @@ import { enclosingBlock } from "../core/enclosingBlock";
 import { COMPONENT_TYPE, CHILD_RECORD, ORIGIN_SYM, REQUEST_ATTR, WRITTEN_FROM } from "../helpers/constants";
 import { className, displayName } from "../helpers/utils";
 import { installClientRequestScope } from "./requestContext";
-import { applyChangesOnAttributes, formatAttributes, writeHoleAttributes } from "../core/Attribute";
+import {
+  applyChangesOnAttributes,
+  formatAttributes,
+  dropCallbacks,
+  holdCallbacks,
+  runCallbacks,
+  writeHoleAttributes,
+} from "../core/Attribute";
 import { adoptBlock, blockOf, type BlockMiss, type BlockVNode } from "../core/block";
 import { generateRenderOutput } from "../helpers/generateRenderOutput";
 import { seedWatchProps } from "../helpers/watchProps";
@@ -15,6 +22,7 @@ import {
   filterVirtualChild,
   flattenEntries,
   listHostFor,
+  recordPlaced,
   stampSlot,
 } from "../core/DiffAndMerge";
 import { isComponentClose, isComponentOpen, markerBlob } from "../core/componentMarker";
@@ -290,25 +298,39 @@ function hydrateElement(
   // A compiled block adopts the server's element hole by hole — see `adoptBlock`.
   if (blockOf(vnode) !== undefined) {
     const miss: BlockMiss = { expected: `<${vnodeName(vnode)}>`, found: cursor };
-    const adopted = adoptBlock(
-      vnode as BlockVNode,
-      cursor as unknown as Element,
-      {
-        // Left with more than it claimed — this level, or any level inside it, a nested block's among them:
-        // a hole that holds the same value next time is not diffed, so nothing below it would be reached.
-        children: (children, element) => {
-          const before = leftBehind;
-          hydrateChildren(children, placeholder, element);
-          return leftBehind !== before;
+    // Each of its refs' callbacks runs once its element's children are adopted — see `holdCallbacks` in
+    // Attribute.ts.
+    const mark = holdCallbacks(true);
+    let adopted: boolean;
+    try {
+      adopted = adoptBlock(
+        vnode as BlockVNode,
+        cursor as unknown as Element,
+        {
+          // Left with more than it claimed — this level, or any level inside it, a nested block's among them:
+          // a hole that holds the same value next time is not diffed, so nothing below it would be reached.
+          children: (children, element) => {
+            const before = leftBehind;
+            hydrateChildren(children, placeholder, element);
+            return leftBehind !== before;
+          },
+          attributes: (element, attributes) => {
+            if (__DEV__) reportAttributeMismatches(placeholder, element, formatAttributes(attributes));
+            writeHoleAttributes(element as unknown as ChildNode, attributes, false, true);
+          },
         },
-        attributes: (element, attributes) => {
-          if (__DEV__) reportAttributeMismatches(placeholder, element, formatAttributes(attributes));
-          writeHoleAttributes(element as unknown as ChildNode, attributes);
-        },
-      },
-      miss,
-    );
-    if (adopted) return nextOf(cursor);
+        miss,
+      );
+    } catch (error) {
+      dropCallbacks(mark);
+      throw error;
+    }
+    if (adopted) {
+      runCallbacks(mark);
+      return nextOf(cursor);
+    }
+    // Built again below, and its refs handed the new elements: the adopted ones are thrown away.
+    dropCallbacks(mark);
     // Named where it first differs, inside the element: the tag outside is the template's.
     if (__DEV__) {
       const found = typeof miss.found === "string" ? miss.found : describeFound(miss.found);
@@ -322,14 +344,31 @@ function hydrateElement(
     reportAttributeMismatches(placeholder, cursor as unknown as Element, formatAttributes(vnode.attributes));
   }
 
-  // Reconciling attributes attaches on* listeners and refs onto the server node.
-  applyChangesOnAttributes(cursor, vnode.attributes);
+  // Reconciling attributes attaches on* listeners and refs onto the server node — a ref's callback run
+  // once the children are adopted, as for an element built in the browser: see `holdCallbacks`.
+  if (vnode.attributes?.ref == null) {
+    adoptElement(vnode, placeholder, cursor);
+    return nextOf(cursor);
+  }
+  const mark = holdCallbacks();
+  try {
+    adoptElement(vnode, placeholder, cursor);
+  } catch (error) {
+    dropCallbacks(mark);
+    throw error;
+  }
+  runCallbacks(mark);
+  return nextOf(cursor);
+}
+
+/** An element's attributes and children, adopted from the server's node. */
+function adoptElement(vnode: VNodeString, placeholder: MaybeComponent, cursor: EnhancedChildNode): void {
+  applyChangesOnAttributes(cursor, vnode.attributes, false, false, true);
   // Adopted nodes come from parsed HTML, so they carry no origin. Without this
   // the first client update finds every node "built by someone else" and
   // rebuilds the page it just adopted.
   cursor[ORIGIN_SYM] = vnode[ORIGIN_SYM];
   hydrateChildren(vnode.children, placeholder, cursor);
-  return nextOf(cursor);
 }
 
 /**
@@ -725,6 +764,12 @@ function hydrateChildren(
   // Before the count below, so a tail this level's own repair produced is not reported as content
   // the server sent: it is not content, it is the half of a split nobody claimed.
   walk.cursor = dropUnclaimedRemainders(walk.cursor);
+
+  // Recorded only when the level claimed everything the server sent: a node it did not claim is markup
+  // nobody owns, and the first update reads the page to take it out, as it always has.
+  if (!level.hasRegion && walk.cursor === null) {
+    recordPlaced(existingParent as ChildNode, level.entries as EnhancedChildNode[]);
+  }
 
   if (__DEV__ && walk.cursor) {
     let extra = 0;

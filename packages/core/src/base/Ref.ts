@@ -28,6 +28,16 @@ export class Ref<T = unknown> {
 }
 
 /**
+ * Sets `current` and answers the callback to run for it, without running it — `undefined` when the ref
+ * already held `current`, or has no callback. For the framework's own building: see `holdCallbacks`.
+ */
+export function setCurrentOnly<T>(ref: Ref<T>, current: T | null): RefCallback<T> | undefined {
+  if (ref.current === current) return undefined;
+  ref.current = current;
+  return (ref as unknown as { cb?: RefCallback<T> }).cb;
+}
+
+/**
  * Makes a ref, and refuses to be a good place to do it from.
  *
  * A ref is an IDENTITY: the caller keeps it and reads `current` later. So it belongs where an

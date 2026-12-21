@@ -125,4 +125,5 @@ An `async` one that rejects with nothing to catch it is reported as
 
 - [Lifecycle](/concepts/lifecycle) — all four moments, in order.
 - [Refs](/concepts/refs) — how to hold the element this reaches for.
+- [A library that is not Ramonda](/concepts/libraries) — a chart or a map started here.
 - [`@updated`](/reference/decorators/updated) — every commit after this one.
