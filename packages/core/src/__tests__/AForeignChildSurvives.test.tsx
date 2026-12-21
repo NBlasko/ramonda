@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { getDOM } from "../test/setup";
 import { renderToString } from "../hydration/ssr";
 import { hydrateRoot } from "../hydration/hydrate";
@@ -540,6 +540,104 @@ describe("a ref's callback", () => {
       container.remove();
     });
   }
+
+  for (const on of ["client", "server"] as const) {
+    test(`runs for an element inside before the element around it, on a page ${on === "client" ? "the client built" : "adopted from the server"}`, async () => {
+      const order: string[] = [];
+      class Chart extends Component {
+        outer = createRef<HTMLDivElement>((node) => {
+          if (node !== null && !onServer) order.push("outer");
+        });
+        inner = createRef<HTMLCanvasElement>((node) => {
+          if (node !== null && !onServer) order.push("inner");
+        });
+        render() {
+          return (
+            <section>
+              <div ref={this.outer}>
+                <p>
+                  <canvas ref={this.inner} />
+                </p>
+                <b>{String(order.length)}</b>
+              </div>
+            </section>
+          );
+        }
+      }
+      const container = await place(on, () => <Chart />);
+      expect(order).toEqual(["inner", "outer"]);
+      container.remove();
+    });
+  }
+
+  test("that throws when let go of does not hide the error, nor stop the callbacks after it", async () => {
+    const later: unknown[] = [];
+    // Every task still runs; what one throws is kept here rather than left uncaught.
+    const thrown: unknown[] = [];
+    const original = globalThis.queueMicrotask;
+    const queue = vi.spyOn(globalThis, "queueMicrotask").mockImplementation((task) => {
+      original(() => {
+        try {
+          task();
+        } catch (error) {
+          thrown.push(error);
+        }
+      });
+    });
+    let caught: unknown;
+    class Fails extends Component {
+      // Started on the canvas, and unable to stop: it throws when handed `null`.
+      canvas = createRef<HTMLCanvasElement>((node) => {
+        if (node === null) throw new TypeError("cannot read the canvas");
+      });
+      host = createRef<HTMLDivElement>((node) => {
+        if (node !== null) throw new Error("the library failed to start");
+      });
+      render() {
+        return (
+          <div ref={this.host}>
+            <canvas ref={this.canvas} />
+          </div>
+        );
+      }
+    }
+    class Shell extends Component {
+      @state failed = false;
+      @catchError
+      caught(error: unknown): boolean {
+        caught = error;
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    try {
+      const { container } = await getDOM(<Shell />);
+      await flush();
+      expect(container.textContent).toBe("failed");
+      await flush();
+    } finally {
+      queue.mockRestore();
+    }
+    // The error that ended the pass, not the one from letting go.
+    expect((caught as Error).message).toBe("the library failed to start");
+    // The one from letting go is thrown on its own, outside the pass.
+    expect(thrown.map((error) => (error as Error).message)).toEqual(["cannot read the canvas"]);
+
+    // And the next element built hands its ref over as ever.
+    class Next extends Component {
+      box = createRef<HTMLDivElement>((node) => {
+        if (node !== null) later.push(node);
+      });
+      render() {
+        return <div ref={this.box} />;
+      }
+    }
+    await getDOM(<Next />);
+    expect(later).toHaveLength(1);
+  });
 
   test("that throws lets go of the refs whose callbacks never ran", async () => {
     const after = createRef<HTMLParagraphElement>();

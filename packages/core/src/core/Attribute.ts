@@ -67,11 +67,19 @@ export function holdCallbacks(): number {
 /**
  * Ends a level: runs each callback held since `mark` that has not run, for an element that still carries
  * that ref — unmounting takes it off. Asked of the element rather than of `current`: one ref on several
- * elements is handed each of them, in order.
+ * elements is handed each of them.
+ *
+ * An element inside before the element around it, and in page order otherwise — the order elements
+ * built one level each reach this. A compiled block is one level and sets its refs outer first, so its
+ * callbacks are put in that order here.
  *
  * A callback that throws ends the level as one that threw: the other refs set inside it are let go of.
  */
 export function runCallbacks(mark: number): void {
+  if (held.length - mark > 1) {
+    const due = held.slice(mark).sort(innerFirst);
+    for (let i = 0; i < due.length; i++) held[mark + i] = due[i];
+  }
   for (let i = mark; i < held.length; i++) {
     const entry = held[i];
     if (entry.ran) continue;
@@ -90,16 +98,35 @@ export function runCallbacks(mark: number): void {
   end();
 }
 
+/** Post-order: an element inside another first, page order otherwise. */
+function innerFirst(a: Held, b: Held): number {
+  if (a.element === b.element) return 0;
+  const position = a.element.compareDocumentPosition(b.element);
+  if (position & 16 /* b is inside a */) return 1;
+  if (position & 8 /* a is inside b */) return -1;
+  return position & 4 /* b follows a */ ? -1 : 1;
+}
+
 /**
  * Ends a level that threw: what it built is not on the page, so every ref set since `mark` that still
  * holds one of its elements is let go of — and its callback, if it was told of the element, told `null`,
  * as unmounting would tell it.
+ *
+ * Never throws: it runs while another error is on its way out, and that error is the one to keep. A
+ * callback that throws on `null` is thrown on its own, outside this pass, where it is still seen.
  */
 export function dropCallbacks(mark: number): void {
   for (const { ref, element, callback, ran } of held.splice(mark)) {
     if (ref.current !== element) continue;
-    if (ran && callback !== undefined) ref.setCurrent(null);
-    else setCurrentOnly(ref, null);
+    if (ran && callback !== undefined) {
+      try {
+        ref.setCurrent(null);
+      } catch (error) {
+        queueMicrotask(() => {
+          throw error;
+        });
+      }
+    } else setCurrentOnly(ref, null);
   }
   end();
 }
