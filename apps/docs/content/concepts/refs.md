@@ -138,4 +138,6 @@ that forwards a ref onward.
 
 ## Next
 
+- [A library that is not Ramonda](/concepts/libraries) — handing the element to a chart, a map or
+  an editor, and what it may do inside.
 - [Hooks](/hooks) — state and lifecycle with no element at all.

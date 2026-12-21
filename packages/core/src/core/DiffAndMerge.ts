@@ -593,6 +593,15 @@ const NO_CHILDREN: readonly ChildNode[] = Object.freeze([]);
 type Placed = { [PLACED]?: ChildNode | readonly ChildNode[] };
 
 /**
+ * The record of children HYDRATION adopted into an element, as `appendBuiltChildren` writes it for one it
+ * built: without it the first update after hydration reads the page, and a child some other code added
+ * since — a chart library's `<canvas>` in a `<div ref>` — is taken out as one the render no longer names.
+ */
+export function recordAdopted(parent: ChildNode, adopted: readonly ChildNode[]): void {
+  (parent as Placed)[PLACED] = adopted.length === 0 ? NO_CHILDREN : adopted.length === 1 ? adopted[0] : adopted;
+}
+
+/**
  * The reorder for an element's own children, from the record the pass claimed from. Asked again here
  * whether it still holds: a `@destroyed` or a ref's callback that ran during the pass can take a child
  * out, and then the page is where the order is read.

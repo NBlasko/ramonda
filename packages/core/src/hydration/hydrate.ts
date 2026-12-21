@@ -15,6 +15,7 @@ import {
   filterVirtualChild,
   flattenEntries,
   listHostFor,
+  recordAdopted,
   stampSlot,
 } from "../core/DiffAndMerge";
 import { isComponentClose, isComponentOpen, markerBlob } from "../core/componentMarker";
@@ -725,6 +726,12 @@ function hydrateChildren(
   // Before the count below, so a tail this level's own repair produced is not reported as content
   // the server sent: it is not content, it is the half of a split nobody claimed.
   walk.cursor = dropUnclaimedRemainders(walk.cursor);
+
+  // Recorded only when the level claimed everything the server sent: a node it did not claim is markup
+  // nobody owns, and the first update reads the page to take it out, as it always has.
+  if (!level.hasRegion && walk.cursor === null) {
+    recordAdopted(existingParent as ChildNode, level.entries as EnhancedChildNode[]);
+  }
 
   if (__DEV__ && walk.cursor) {
     let extra = 0;
