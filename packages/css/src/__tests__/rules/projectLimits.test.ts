@@ -86,7 +86,6 @@ describe("a colour written out, where the project said variables only", () => {
   test.each([
     ["a longhand", "  color: Red;"],
     ["a longhand in capitals", "  background-color: RED;"],
-    ["a custom property", "  --own: Red;"],
     ["a shorthand", "  border-left: 4px solid RED;"],
   ])("a named colour in another case is still a colour written out, in %s", (_what, css) => {
     expect(rulesWith(css, ONLY)).toEqual(["hardcoded-not-allowed"]);
@@ -101,10 +100,17 @@ describe("a colour written out, where the project said variables only", () => {
     ["a shorthand", "  border: 1px solid TRANSPARENT;", "transparent"],
     ["a longhand", "  background-color: Transparent;", "transparent"],
     ["currentColor misspelt", "  border-left: 4px solid CurrentColor;", "currentColor"],
+    ["a layer before a comma", "  box-shadow: 0 0 2px Transparent, 0 0 1px currentColor;", "transparent"],
   ])("a colour reference in another spelling is refused, in %s", (_what, css, meant) => {
     const [only, ...rest] = messagesWith(css, ONLY);
     expect(rest).toEqual([]);
     expect(only).toContain(`\`${meant}\``);
+  });
+
+  /** A custom property holds anything, so only the exact colour word is one: `Highlight` is a name (review round 2). */
+  test("a custom property set to a capitalised name is left alone", () => {
+    expect(rulesWith("  --area: Highlight;", ONLY)).toEqual([]);
+    expect(rulesWith("  --own: red;", ONLY)).toEqual(["hardcoded-not-allowed"]);
   });
 
   /** A property exempted by name is exempted from this too: the author asked for it (review round 1). */

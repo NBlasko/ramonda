@@ -134,13 +134,15 @@ function referenceSpelling(
   // A whole value, never a word inside one: `url(icons/Transparent.png)` names a file (review round 1).
   for (const value of topLevelValues(item.value)) {
     if (value.text === undefined || value.at === undefined) continue;
-    const meant = referenceSpelledOtherwise(value.text);
+    // A layer ends in a comma — `0 0 2px Transparent, 0 0 1px red` — which is not part of the word (round 2).
+    const word = value.text.replace(/,$/, "");
+    const meant = referenceSpelledOtherwise(word);
     if (meant === undefined) continue;
     findings.push({
       rule: "hardcoded-not-allowed",
       at: value.at,
-      length: value.text.length,
-      message: referenceMessage(value.text, meant),
+      length: word.length,
+      message: referenceMessage(word, meant),
     });
     return true;
   }
@@ -196,7 +198,8 @@ function dimensionNotAllowed(
         const family = unit === undefined ? undefined : UNIT_TYPE[unit];
         const dimension = family !== undefined && kinds.includes(family) ? family : undefined;
         const colour =
-          kinds.includes("color") && (HEX.test(text) || COLOUR_CALL.test(text) || isColourWord(text))
+          // Exact, not case-blind: a custom property holds anything, and `--area: Highlight` is a name (review round 2).
+          kinds.includes("color") && (HEX.test(text) || COLOUR_CALL.test(text) || COLOUR_WORDS.has(text))
             ? "color"
             : undefined;
         const found = colour ?? dimension;
