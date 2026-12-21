@@ -2,7 +2,7 @@ import { enclosingBlock } from "../core/enclosingBlock";
 import { COMPONENT_TYPE, CHILD_RECORD, ORIGIN_SYM, REQUEST_ATTR, WRITTEN_FROM } from "../helpers/constants";
 import { className, displayName } from "../helpers/utils";
 import { installClientRequestScope } from "./requestContext";
-import { applyChangesOnAttributes, formatAttributes, writeHoleAttributes } from "../core/Attribute";
+import { applyChangesOnAttributes, formatAttributes, keepAside, putBack, writeHoleAttributes } from "../core/Attribute";
 import { adoptBlock, blockOf, type BlockMiss, type BlockVNode } from "../core/block";
 import { generateRenderOutput } from "../helpers/generateRenderOutput";
 import { seedWatchProps } from "../helpers/watchProps";
@@ -291,24 +291,31 @@ function hydrateElement(
   // A compiled block adopts the server's element hole by hole — see `adoptBlock`.
   if (blockOf(vnode) !== undefined) {
     const miss: BlockMiss = { expected: `<${vnodeName(vnode)}>`, found: cursor };
-    const adopted = adoptBlock(
-      vnode as BlockVNode,
-      cursor as unknown as Element,
-      {
-        // Left with more than it claimed — this level, or any level inside it, a nested block's among them:
-        // a hole that holds the same value next time is not diffed, so nothing below it would be reached.
-        children: (children, element) => {
-          const before = leftBehind;
-          hydrateChildren(children, placeholder, element);
-          return leftBehind !== before;
+    // What a ref's callback adds is kept out of the walk until the block is adopted — see `keepAside`.
+    const mark = keepAside();
+    let adopted: boolean;
+    try {
+      adopted = adoptBlock(
+        vnode as BlockVNode,
+        cursor as unknown as Element,
+        {
+          // Left with more than it claimed — this level, or any level inside it, a nested block's among them:
+          // a hole that holds the same value next time is not diffed, so nothing below it would be reached.
+          children: (children, element) => {
+            const before = leftBehind;
+            hydrateChildren(children, placeholder, element);
+            return leftBehind !== before;
+          },
+          attributes: (element, attributes) => {
+            if (__DEV__) reportAttributeMismatches(placeholder, element, formatAttributes(attributes));
+            writeHoleAttributes(element as unknown as ChildNode, attributes);
+          },
         },
-        attributes: (element, attributes) => {
-          if (__DEV__) reportAttributeMismatches(placeholder, element, formatAttributes(attributes));
-          writeHoleAttributes(element as unknown as ChildNode, attributes);
-        },
-      },
-      miss,
-    );
+        miss,
+      );
+    } finally {
+      putBack(mark);
+    }
     if (adopted) return nextOf(cursor);
     // Named where it first differs, inside the element: the tag outside is the template's.
     if (__DEV__) {
@@ -323,13 +330,19 @@ function hydrateElement(
     reportAttributeMismatches(placeholder, cursor as unknown as Element, formatAttributes(vnode.attributes));
   }
 
-  // Reconciling attributes attaches on* listeners and refs onto the server node.
-  applyChangesOnAttributes(cursor, vnode.attributes);
-  // Adopted nodes come from parsed HTML, so they carry no origin. Without this
-  // the first client update finds every node "built by someone else" and
-  // rebuilds the page it just adopted.
-  cursor[ORIGIN_SYM] = vnode[ORIGIN_SYM];
-  hydrateChildren(vnode.children, placeholder, cursor);
+  // Reconciling attributes attaches on* listeners and refs onto the server node. What a ref's callback
+  // adds is kept out of the walk until the children are adopted — see `keepAside`.
+  const mark = keepAside();
+  try {
+    applyChangesOnAttributes(cursor, vnode.attributes);
+    // Adopted nodes come from parsed HTML, so they carry no origin. Without this
+    // the first client update finds every node "built by someone else" and
+    // rebuilds the page it just adopted.
+    cursor[ORIGIN_SYM] = vnode[ORIGIN_SYM];
+    hydrateChildren(vnode.children, placeholder, cursor);
+  } finally {
+    putBack(mark);
+  }
   return nextOf(cursor);
 }
 

@@ -17,6 +17,14 @@ import { list } from "../base/list";
  * page and took out the `<canvas>` as a child the render no longer names. Measured before the fix: the
  * adopted page lost it in six of the nine shapes below and in the deferred one without the compiler, and
  * in three of the nine with it.
+ *
+ * A library is started from `@mounted` or from the ref's own callback. A ref is handed its element
+ * before the element's children are built or adopted, so the callback's node stood where they were still
+ * to go. Measured before the fix: on a page adopted from the server, every shape without the compiler —
+ * the walk met the node as markup the server sent, reported RMD007 and the first update took it out —
+ * and seven with it; on a page the client built with the compiler, five shapes, the element's text hole
+ * taking the node for its own text node: removed for the children, or written into and the text lost.
+ * The element's own text is read back in every case for that reason.
  */
 
 /** The component under test, set when it mounts, so each case can change its state. */
@@ -24,6 +32,9 @@ let current: Library | undefined;
 
 /** Where the library puts its node: after the element's own children, or before them. */
 let where: "append" | "prepend" = "append";
+
+/** Where the library is started: once the component is mounted, or when the ref is handed its element. */
+let from: "mounted" | "ref" = "mounted";
 
 /** True while the server renders, for the one case whose server markup differs from the client's. */
 let onServer = false;
@@ -34,16 +45,26 @@ let release: () => void = () => {};
 /** A component handing one of its elements to a library that is not Ramonda. */
 abstract class Library extends Component {
   @state n = 0;
-  host = createRef<HTMLDivElement>();
+  host = createRef<HTMLDivElement>((host) => {
+    if (host !== null && from === "ref" && !onServer) draw(host);
+  });
 
   @mounted({ env: "client" })
   start() {
     current = this;
-    const canvas = document.createElement("canvas");
-    const host = this.host.current!;
-    if (where === "append") host.appendChild(canvas);
-    else host.insertBefore(canvas, host.firstChild);
+    if (from === "mounted") draw(this.host.current!);
   }
+}
+
+/** False while `ownText` renders a shape with no library at all. */
+let drawing = true;
+
+/** What the library does with the element it is handed. */
+function draw(host: HTMLElement) {
+  if (!drawing) return;
+  const canvas = document.createElement("canvas");
+  if (where === "append") host.appendChild(canvas);
+  else host.insertBefore(canvas, host.firstChild);
 }
 
 class Empty extends Library {
@@ -161,6 +182,31 @@ async function update(read: () => unknown) {
   return seen;
 }
 
+/**
+ * The text the shape's element shows for `n` = 0, 1 and 2 with no library in it: what it must still show
+ * with one. A `<canvas>` holds no text, so the element's `textContent` is its own children's.
+ */
+async function ownText(Shape: (typeof shapes)[number]) {
+  drawing = false;
+  try {
+    const { container } = await getDOM(<Shape />);
+    await flush();
+    const texts = [current!.host.current!.textContent];
+    texts.push(...((await update(() => current!.host.current!.textContent)) as string[]));
+    container.remove();
+    return texts;
+  } finally {
+    drawing = true;
+  }
+}
+
+/** The diagnostics hydration reported, by code. */
+const reported: string[] = [];
+const collect = (event: Event) => {
+  const code = ((event as CustomEvent).detail?.message as string | undefined)?.match(/^\[(RMD\d+)\]/)?.[1];
+  if (code) reported.push(code);
+};
+
 /** Served, then adopted: the container holding the server's markup, after hydration. */
 async function adopt(component: () => unknown) {
   onServer = true;
@@ -177,36 +223,65 @@ async function adopt(component: () => unknown) {
 describe("a node another library put into an element survives its renders", () => {
   beforeEach(() => {
     current = undefined;
+    reported.length = 0;
+    window.addEventListener("ramonda:dev-log", collect);
   });
   afterEach(() => {
     where = "append";
+    from = "mounted";
+    window.removeEventListener("ramonda:dev-log", collect);
   });
 
-  for (const placed of ["append", "prepend"] as const) {
+  for (const [started, placed] of [
+    ["mounted", "append"],
+    ["mounted", "prepend"],
+    ["ref", "append"],
+    ["ref", "prepend"],
+  ] as const) {
     for (const Shape of shapes) {
-      test(`${Shape.name}, ${placed}ed, on a page the client built`, async () => {
+      test(`${Shape.name}, ${placed}ed from ${started}, on a page the client built`, async () => {
         where = placed;
+        from = started;
+        const texts = await ownText(Shape);
         const { container } = await getDOM(<Shape />);
         await flush();
         const host = current!.host.current!;
         const canvas = host.querySelector("canvas")!;
-        expect(canvas).not.toBeNull();
+        // Where the library put it, among the element's own children — those there when it ran: a ref is
+        // handed a built element before its children are built.
+        if (started === "mounted") expect(placed === "append" ? host.lastChild : host.firstChild).toBe(canvas);
+        else expect(canvas).not.toBeNull();
 
-        const seen = await update(() => canvas.parentNode === host && container.contains(host));
-        expect(seen).toEqual([true, true]);
+        expect(host.textContent).toBe(texts[0]);
+
+        const seen = await update(() => [canvas.parentNode === host && container.contains(host), host.textContent]);
+        expect(seen).toEqual([
+          [true, texts[1]],
+          [true, texts[2]],
+        ]);
       });
 
-      test(`${Shape.name}, ${placed}ed, on a page adopted from the server`, async () => {
+      test(`${Shape.name}, ${placed}ed from ${started}, on a page adopted from the server`, async () => {
         where = placed;
+        from = started;
+        const texts = await ownText(Shape);
         const container = await adopt(() => <Shape />);
+        // The library's node is not markup the server sent.
+        expect(reported).toEqual([]);
         const host = current!.host.current!;
         const canvas = host.querySelector("canvas")!;
-        expect(canvas).not.toBeNull();
+        // Where the library put it, among the element's own children: the server's are there when it runs.
+        expect(placed === "append" ? host.lastChild : host.firstChild).toBe(canvas);
         // Adopted, not rebuilt: the server's element is the one the library was handed.
         expect(container.contains(host)).toBe(true);
 
-        const seen = await update(() => canvas.parentNode === host && container.contains(host));
-        expect(seen).toEqual([true, true]);
+        expect(host.textContent).toBe(texts[0]);
+
+        const seen = await update(() => [canvas.parentNode === host && container.contains(host), host.textContent]);
+        expect(seen).toEqual([
+          [true, texts[1]],
+          [true, texts[2]],
+        ]);
         container.remove();
       });
     }

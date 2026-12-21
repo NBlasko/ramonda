@@ -33,6 +33,8 @@ import {
   dropServerOnly,
   forgetRecord,
   holdsARecord,
+  keepAside,
+  putBack,
   record,
   writeHoleAttributes,
 } from "./Attribute";
@@ -456,6 +458,48 @@ function stampRoot(root: Element, vnode: BlockVNode, elements: Element[]): Block
   return state;
 }
 
+/** A block's element built from its template: the writer the build wrote for it, or the sites read in turn. */
+function buildBlock(
+  vnode: BlockVNode,
+  template: BlockVNode[typeof BLOCK]["template"],
+  values: unknown[],
+  owner: MaybeComponent,
+  onServer: boolean,
+): Element {
+  const root = document.importNode(rootOf(template), true);
+  const sites = template.sites;
+  const elements: Element[] = new Array(sites.length);
+  const state = stampRoot(root, vnode, elements);
+  const writer = template.writer;
+  if (writer !== undefined) {
+    writer.create(root, values, state, onServer, owner);
+    state.written = true;
+    return root;
+  }
+  for (let i = 0; i < sites.length; i++) {
+    const site = sites[i];
+    const element = resolve(root, site.path);
+    elements[i] = element;
+    if (site.svg) (element as unknown as Record<symbol, unknown>)[IS_SVG] = true;
+    if (site.d !== undefined) applyChangesOnAttributes(element, attributesOf(site, values), onServer, true);
+    if (site.h !== undefined) {
+      const value = values[site.h];
+      const text = element.lastChild as Text;
+      // A string or a number goes into the text node the template holds; anything else is children,
+      // built into an element that holds nothing once that node is gone.
+      if (isText(value)) {
+        text.nodeValue = String(value);
+        keepText(state, i, text);
+      } else {
+        element.removeChild(text);
+        diffChildrenOf(element, value as unknown[], owner, true);
+      }
+    }
+    if (site.k !== undefined) diffChildrenOf(element, values[site.k] as unknown[], owner, true);
+  }
+  return root;
+}
+
 /** Builds or updates the element for a block vnode. `existing` is a node `areSimilarNodes` matched. */
 export function applyBlock(vnode: BlockVNode, existing: Element | undefined, owner: MaybeComponent): Element {
   const { template, values } = vnode[BLOCK];
@@ -464,38 +508,13 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
 
   if (existing === undefined || known === undefined || known.template !== template) {
     if (__DEV__) checkTemplateNesting(template);
-    const root = document.importNode(rootOf(template), true);
-    const sites = template.sites;
-    const elements: Element[] = new Array(sites.length);
-    const state = stampRoot(root, vnode, elements);
-    const writer = template.writer;
-    if (writer !== undefined) {
-      writer.create(root, values, state, onServer, owner);
-      state.written = true;
-      return root;
+    // What a ref's callback adds waits for the block's children — see `keepAside` in Attribute.ts.
+    const mark = keepAside();
+    try {
+      return buildBlock(vnode, template, values, owner, onServer);
+    } finally {
+      putBack(mark);
     }
-    for (let i = 0; i < sites.length; i++) {
-      const site = sites[i];
-      const element = resolve(root, site.path);
-      elements[i] = element;
-      if (site.svg) (element as unknown as Record<symbol, unknown>)[IS_SVG] = true;
-      if (site.d !== undefined) applyChangesOnAttributes(element, attributesOf(site, values), onServer, true);
-      if (site.h !== undefined) {
-        const value = values[site.h];
-        const text = element.lastChild as Text;
-        // A string or a number goes into the text node the template holds; anything else is children,
-        // built into an element that holds nothing once that node is gone.
-        if (isText(value)) {
-          text.nodeValue = String(value);
-          keepText(state, i, text);
-        } else {
-          element.removeChild(text);
-          diffChildrenOf(element, value as unknown[], owner, true);
-        }
-      }
-      if (site.k !== undefined) diffChildrenOf(element, values[site.k] as unknown[], owner, true);
-    }
-    return root;
   }
 
   const previous = known.values;

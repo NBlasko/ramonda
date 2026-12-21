@@ -66,6 +66,10 @@ This holds on both kinds of page:
   adopts that element, `@mounted` runs, and the library fills it. Every update after that keeps
   the library's nodes, exactly as on a page built in the browser.
 
+A library started from the ref's own [callback](/concepts/refs#callback-refs) keeps its nodes the
+same way, on both kinds of page. `@mounted({ env: "client" })` is the place to start one: it
+runs once, in the browser only, with the element on the page.
+
 **One element, one owner.** An element whose children the render also writes can still take a node
 from a library — a node added beside the render's own stays — but where it sits once the render's
 children move is not fixed. An empty element gives the library a place nothing else touches.
