@@ -8,6 +8,7 @@ import type { ComponentChild, ComponentRegion } from "../types/vdom";
 import { COMPONENT_RUNTIME } from "../core/runtime";
 import { componentAt, componentsIn, unmountChildrenNodes } from "../core/DiffAndMerge";
 import { markComponents, resetComponentMarkers } from "../hydration/ssr";
+import { setRenderEnv } from "../core/renderEnv";
 import { resetHeadRegistry } from "../base/Head";
 import { __resetLazyCache } from "../base/AsyncLoad";
 import { resetPortalTargets } from "../base/portalTarget";
@@ -264,6 +265,20 @@ export function servedMarkup(container: HTMLElement, options?: { state?: boolean
     walk(container);
   }
   return container.innerHTML;
+}
+
+/**
+ * Mounted as `renderToString` mounts: on the server, where the serializer runs — and where alone the record of
+ * what each serialized field held as constructed is taken. The root mount reads the side synchronously, inside
+ * `getDOM` before its first await, so the side is put back right after.
+ */
+export async function getDOMOnServer<T = any>(component: ComponentChild) {
+  setRenderEnv("server");
+  try {
+    return getDOM<T>(component);
+  } finally {
+    setRenderEnv("client");
+  }
 }
 
 export async function getDOM<T = any>(component: ComponentChild) {

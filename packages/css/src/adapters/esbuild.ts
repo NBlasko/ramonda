@@ -77,7 +77,7 @@ export interface EsbuildLike {
   };
   onResolve(options: { filter: RegExp }, callback: (args: { path: string }) => Resolved | undefined): void;
   /** Optional, as `initialOptions` is: an older or hand-made build without it still has the rest. */
-  onStart?(callback: () => { errors: { text: string }[] } | undefined): void;
+  onStart?(callback: () => { errors: { text: string }[] } | undefined | void): void;
   onLoad(
     options: { filter: RegExp; namespace?: string },
     callback: (args: { path: string }) => Loaded | undefined | Promise<Loaded | undefined>,
@@ -125,6 +125,22 @@ export interface EsbuildCssPluginLike {
   setup(build: EsbuildLike): void;
 }
 
+/**
+ * Where this plugin offers the proof of a package's needs to `@ramonda/build`'s plugin — the other half of
+ * `COMPILE_HANDOFF`.
+ *
+ * esbuild hands each file to ONE `onLoad`. Listed first, the build's plugin loads a file it compiles — JSX in a
+ * `.tsx`, a `@state` field in a `.ts` — and this plugin's `onLoad`, where a file of a package is proved against the
+ * app's config, never ran for it: a file that read a token the app does not declare built without a word. So the
+ * build's plugin runs this step on a file it loads, and stops on what it returns, in either order.
+ *
+ * `Symbol.for`, as `COMPILE_HANDOFF` is, so neither package depends on the other.
+ */
+const PROVE_HANDOFF = Symbol.for("@ramonda/css:prove");
+
+/** What the proof step returns for a file whose needs the app does not meet: esbuild's own error shape. */
+type Proof = { errors: NonNullable<Loaded["errors"]>; watchFiles: string[] } | undefined;
+
 /** The same spelling the Vite plugin uses, so a stylesheet's id names the file it belongs to. */
 const SUFFIX = "?ramonda-css.css";
 
@@ -149,7 +165,10 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
  */
 const COMPILE_HANDOFF = Symbol.for("@ramonda/build:compile-jsx");
 
-type CompileStep = (code: string, path: string) => Promise<{ contents: string; loader: "tsx" | "jsx" } | undefined>;
+type CompileStep = (
+  code: string,
+  path: string,
+) => Promise<{ contents: string; loader: "tsx" | "jsx" | "ts" | "js" } | undefined>;
 
 /** The build plugin's compile step, when one of the build's plugins offers it. */
 function compileStepIn(plugins: readonly unknown[] | undefined): CompileStep | undefined {
@@ -205,8 +224,13 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
   let production: boolean | undefined;
   const configFor = configReader(ts, () => environmentOf(production));
 
-  /** Files that currently contribute rules, so a file losing its last block is noticed. */
-  const styled = new Set<string>();
+  /**
+   * Files that currently contribute rules, with the text each had when this plugin read it, so a file losing its
+   * last block is noticed — see `onStart`.
+   */
+  const styled = new Map<string, string>();
+  /** Styled files whose text changed since this plugin read them, until this plugin reads them again. */
+  const changed = new Set<string>();
 
   /**
    * Every `ramonda.css.ts` a file in this session was decided against — its own, and the app's for a
@@ -229,8 +253,12 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
    */
   const configsSeen = new Set<string>();
 
-  return {
+  /** The proof alone, for a file another plugin loads — see `PROVE_HANDOFF`. Set in `setup`, which runs first. */
+  let prove: (code: string, path: string) => Proof = () => undefined;
+
+  const plugin: EsbuildCssPluginLike & { [PROVE_HANDOFF]: (code: string, path: string) => Proof } = {
     name: "ramonda-css",
+    [PROVE_HANDOFF]: (code, path) => prove(code, path),
 
     setup(build) {
       /**
@@ -355,10 +383,38 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
         return { contents, loader: "ts", watchFiles: [...configsSeen] };
       });
 
+      const app = build.initialOptions?.absWorkingDir ?? process.cwd();
+      const seeApp = () => {
+        const found = appConfig();
+        if (found !== undefined) configsSeen.add(found);
+      };
+      // The file this plugin's `onLoad` would read: its filter, a source that may hold a block, never a package's.
+      const reads = (path: string) =>
+        (options.filter ?? SOURCE).test(path) && fileMayHoldABlock(path) && !path.includes("node_modules");
+
+      // A file with no block — one the compiler could read — proved as `onLoad` proves it, its configs seen as there.
+      prove = (code, path) => {
+        if (!reads(path)) return undefined;
+        const own = findConfig(dirname(path));
+        if (own !== undefined) configsSeen.add(own);
+        try {
+          if (proveNeedsFor(path, configFor(path), code, false, configFor, app)) seeApp();
+          return undefined;
+        } catch (error) {
+          if (!(error instanceof ConfigError)) throw error;
+          seeApp();
+          return {
+            errors: [{ text: error.message, location: { file: path, line: 1, column: 0 } }],
+            watchFiles: [...configsSeen],
+          };
+        }
+      };
+
       build.onLoad({ filter: options.filter ?? SOURCE }, async (args) => {
         // The regex above is esbuild's own coarse filter; this is the question every consumer asks.
         if (!fileMayHoldABlock(args.path) || args.path.includes("node_modules")) return undefined;
 
+        changed.delete(args.path);
         const code = readFileSync(args.path, "utf8");
         // Before reading or compiling: a config that does not read, or that refuses this block, must
         // still be watched, or saving the fixed one never rebuilds (review rounds 1 and 2).
@@ -437,7 +493,7 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
           return undefined;
         }
 
-        styled.add(args.path);
+        styled.set(args.path, code);
         sheet.add(args.path, result.blocks, { ...result.variables, ...knownOutside(config) });
         const rules = sheet.cssFor(args.path);
         /**
@@ -469,7 +525,31 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
        * name is in the emitted JavaScript, so a rule that was renamed or dropped ships a page
        * pointing at nothing.
        */
+      /**
+       * A styled file whose text changed may never reach this plugin's `onLoad`: esbuild gives a file to ONE
+       * `onLoad`, and with `@ramonda/build`'s plugin listed first, a file that lost its last block is that plugin's
+       * — it compiles a file that has none. Noted here, before anything loads; a file this plugin loads again is
+       * answered there, and the rest are taken off the sheet in `onEnd`, before it is verified.
+       */
+      build.onStart?.(() => {
+        for (const [file, read] of styled) {
+          let now: string | undefined;
+          try {
+            now = readFileSync(file, "utf8");
+          } catch {
+            now = undefined;
+          }
+          if (now !== read) changed.add(file);
+        }
+      });
+
       build.onEnd((result) => {
+        for (const file of changed) {
+          styled.delete(file);
+          sheet.add(file, []);
+        }
+        changed.clear();
+
         /**
          * A parse error in a file holding a block that `filter` kept from this plugin — esbuild then
          * says *Expected identifier but found "@"*, which names nothing to fix. A note under the error
@@ -513,6 +593,7 @@ export function ramondaCss(options: EsbuildCssPluginOptions = {}): EsbuildCssPlu
       });
     },
   };
+  return plugin;
 }
 
 /**

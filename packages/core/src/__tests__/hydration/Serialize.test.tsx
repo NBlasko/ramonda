@@ -1,9 +1,10 @@
 import { describe, test, expect } from "vitest";
-import { getDOM } from "../../test/setup";
+import { getDOM, getDOMOnServer } from "../../test/setup";
 import { state, persist } from "../../base/decorators";
 import { Component } from "../../base/Component";
 import { Hook } from "../../base/Hook";
 import { serializeComponentTree, serializeComponentToJSON } from "../../hydration/serialize";
+import { initialValuesOf } from "../../hydration/initialState";
 
 describe("hydration: state serialization", () => {
   test("serializes @state and @persist, reflecting current values", async () => {
@@ -122,7 +123,7 @@ describe("hydration: state serialization", () => {
       }
     }
 
-    const app = await getDOM<Widget>(<Widget />);
+    const app = await getDOMOnServer<Widget>(<Widget />);
     app.instance.touched = 1;
     await app.settle();
 
@@ -176,7 +177,7 @@ describe("hydration: state serialization", () => {
       }
     }
 
-    const app = await getDOM<Widget>(<Widget />);
+    const app = await getDOMOnServer<Widget>(<Widget />);
     app.instance.count = 5;
     await app.settle();
     app.instance.count = 0;
@@ -235,7 +236,7 @@ describe("hydration: state serialization", () => {
       }
     }
 
-    const app = await getDOM<Widget>(<Widget />);
+    const app = await getDOMOnServer<Widget>(<Widget />);
     const tree = serializeComponentTree(app.instance);
 
     expect(tree.cleared).toBeUndefined();
@@ -253,5 +254,100 @@ describe("hydration: state serialization", () => {
     const tree = serializeComponentTree(app.instance);
 
     expect(tree).toEqual({ state: {} });
+  });
+});
+
+/**
+ * What a client does not pay for: the record of what each serialized field held as constructed is read only by the
+ * server's serializer, so a client makes none; and the names of a class's serialized fields are held once, on its
+ * prototype, not made by every instance.
+ */
+describe("what a client instance carries for hydration", () => {
+  test("no record of the fields as constructed, on the client", async () => {
+    class Widget extends Component {
+      @state version = 0;
+      @persist token = "abc";
+      render() {
+        return <div>x</div>;
+      }
+    }
+    const client = await getDOM<Widget>(<Widget />);
+    const server = await getDOMOnServer<Widget>(<Widget />);
+    expect({ client: initialValuesOf(client.instance), server: initialValuesOf(server.instance) }).toEqual({
+      client: undefined,
+      server: { version: 0, token: "abc" },
+    });
+  });
+
+  test("the names of a class's state, once on its prototype, a subclass's holding its base's too", async () => {
+    class Base extends Component {
+      @state count = 0;
+      render() {
+        return <b>{this.count}</b>;
+      }
+    }
+    class Derived extends Base {
+      @persist label = "x";
+      @state open = false;
+    }
+    const [one, two, derived] = [
+      (await getDOM<Base>(<Base />)).instance,
+      (await getDOM<Base>(<Base />)).instance,
+      (await getDOM<Derived>(<Derived />)).instance,
+    ];
+    const names = (instance: object, description: string) => {
+      const key = Object.getOwnPropertySymbols(Object.getPrototypeOf(instance)).find(
+        (symbol) => symbol.description === description,
+      );
+      return key === undefined ? undefined : (instance as unknown as Record<symbol, Set<string>>)[key];
+    };
+    expect({
+      shared: names(one, "stateKeys") === names(two, "stateKeys"),
+      ownOnInstance: Object.getOwnPropertySymbols(one).some((symbol) => symbol.description === "stateKeys"),
+      derived: [...(names(derived, "stateKeys") ?? [])].sort(),
+      persisted: [...(names(derived, "persistKeys") ?? [])],
+    }).toEqual({ shared: true, ownOnInstance: false, derived: ["count", "open"], persisted: ["label"] });
+  });
+});
+
+/**
+ * What the record holds: each serialized field's INITIALIZER value, taken as the field is initialized on the server —
+ * not what a constructor body wrote after it, and for a hook whenever a server component makes it.
+ */
+describe("the record of initial values, on the server", () => {
+  test("a value a constructor body wrote is not the initializer's, so it reaches the blob", async () => {
+    class Stamped extends Component {
+      @state at = 0;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        this.at = 101;
+      }
+      render() {
+        return <div>{`${this.at}`}</div>;
+      }
+    }
+    const app = await getDOMOnServer<Stamped>(<Stamped />);
+    expect(serializeComponentTree(app.instance).state).toEqual({ at: 101 });
+  });
+
+  // A hook is made while its owner is made — one made later is refused in every build (RMD063) — so the record
+  // taken while a server component is constructed covers every hook it has.
+
+  test("a hook that freezes itself is still remembered, and the server render does not throw", async () => {
+    class Frozen extends Hook {
+      @state n = 0;
+      constructor(...args: ConstructorParameters<typeof Hook<undefined>>) {
+        super(...args);
+        Object.freeze(this);
+      }
+    }
+    class Owner extends Component {
+      frozen = this.use(Frozen);
+      render() {
+        return <div>x</div>;
+      }
+    }
+    const app = await getDOMOnServer<Owner>(<Owner />);
+    expect(initialValuesOf(app.instance.frozen)).toEqual({ n: 0 });
   });
 });

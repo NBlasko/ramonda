@@ -94,6 +94,41 @@ another render from inside a render, and is reported as
 [`state-written-while-rendering`](/rules/state-written-while-rendering) finding it in the source,
 including through a helper the render calls three files away.
 
+## Read by its name
+
+A `@state` field is read and written by its name: `this.total`, `this.total = 3`. The
+[build](/reference/build#the-state-fields-it-writes) keeps its value in a slot of the instance, behind
+a getter and a setter on the class, so `Object.keys(this)` and `JSON.stringify(this)` list the
+instance's own properties, and the field is not among them. With the decorator — in a class the build
+leaves as it is, or with [`ramonda({ compile: false })`](/reference/build#the-jsx-it-compiles) — the
+field is an own property, and they list it. Every question about the instance's own properties
+answers differently between the two — `Object.hasOwn(this, "total")` is `false` with the build and `true` with
+the decorator — and `delete this.total` does nothing with the build and empties the field with the
+decorator, and `Object.defineProperty(this, "total", { enumerable: false })` hides the field with the
+build and keeps it with the decorator. So in a component or hook [`ramonda-check`](/reference/check) reports each as
+[`instance-copied`](/rules/instance-copied): `JSON.stringify(this)`, also as `JSON.stringify({ cart: this })`, `for…in` over `this`,
+`delete this.total`, `this.hasOwnProperty` and `this.propertyIsEnumerable`, and over `this`
+`Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `getOwnPropertyDescriptors`,
+`getOwnPropertySymbols`, `getOwnPropertyDescriptor`, `hasOwn`, and `Reflect.ownKeys`,
+`getOwnPropertyDescriptor`, `deleteProperty`, and `Object.defineProperty`, `defineProperties` and
+`Reflect.defineProperty`. One that names its property — `delete this.timer`,
+`Object.hasOwn(this, "timer")` — is reported when the name is a `@state` field, or is not written as a
+literal; on a plain field it answers the same both ways. The same holds for a hook the component holds,
+`this.form`, and for a `const` that holds either, `const self = this`. `"total" in this` and
+`Reflect.get(this, "total")` read the same both ways.
+
+An instance is not copied either. `{...this}`, `<Row {...this} />`, `const { props, ...rest } = this`,
+`Object.assign(copy, this)` and `structuredClone(this)` carry
+the framework's own fields along with the app's, and with the build the field's signal, so a write
+to the copy renders the original. `ramonda-check` reports each as `instance-copied` too. To copy or
+send the state, name the fields:
+
+```ts
+const saved = { items: this.items, total: this.total };
+```
+
+That reads the same in a class the build writes and in one that keeps the decorator.
+
 ## What it costs
 
 One signal per field, and a comparison on assignment: writing the value it already holds re-renders

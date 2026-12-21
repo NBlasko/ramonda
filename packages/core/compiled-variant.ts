@@ -15,7 +15,12 @@ export function compiledVariant(base: UserConfig, file: string): UserConfig {
   const config = mergeConfig(
     // `ramonda()` is a list, so the base's sits in `plugins` as an array of its own.
     { ...base, plugins: every(base.plugins).filter((plugin) => !RAMONDA.has(named(plugin) ?? "")) as never },
-    { plugins: [ramonda()], test: { coverage: { enabled: false }, env: { RAMONDA_COMPILED: "1" } } },
+    {
+      // Core's own files import `state` from `./decorators` and `../index`, not from the package: named here, the
+      // compile writes their `@state` fields too, so the whole suite runs through the written getters and setters.
+      plugins: [ramonda({ stateModules: ["@ramonda/core", "index", "decorators"] })],
+      test: { coverage: { enabled: false }, env: { RAMONDA_COMPILED: "1" } },
+    },
   );
   // Asked of the merged config: a second settings plugin would run its hooks, and lower decorators, twice.
   const settings = every(config.plugins).filter((plugin) => named(plugin) === "ramonda").length;

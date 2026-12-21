@@ -1,4 +1,4 @@
-import { attach, detach, STATE_KEYS, PERSIST_KEYS, INITIAL_PRIMITIVES } from "../helpers/constants";
+import { attach, detach, STATE_KEYS, PERSIST_KEYS } from "../helpers/constants";
 import { reportNonSerializableState } from "../debug/serializableState";
 import { labelState } from "../debug/stateLabels";
 import { createId } from "../helpers/createId";
@@ -12,6 +12,8 @@ import { diagnose } from "../debug/diagnostics";
 import { markCachedRender } from "../debug/cachedRender";
 import { reportFault } from "../debug/fault";
 import { claimMember } from "../debug/claimMember";
+import { rememberInitial } from "../hydration/initialState";
+import { namesOfClass } from "./namesOfClass";
 import { computePhase } from "../debug/renderPhase";
 import { memoPhase } from "../debug/purityGuard";
 import { recordCompute } from "../debug/computeChurn";
@@ -269,10 +271,8 @@ export function state(_value: unknown, context: EnhancedClassFieldDecoratorConte
     // Register as serializable state (used by hydration) — always, not dev-only.
     // The cast names the ONE property being written rather than opening the whole instance:
     // `this` is a decorator's `this`, which has no declaration for the framework's own symbol.
-    const self = this as { [STATE_KEYS]?: Set<string> };
-    if (!self[STATE_KEYS]) self[STATE_KEYS] = new Set();
-    self[STATE_KEYS].add(contextName);
-    rememberInitialPrimitive(this, contextName, initialValue);
+    namesOfClass(this, STATE_KEYS).add(contextName);
+    rememberInitial(this, contextName, initialValue);
 
     // Two capabilities, because `@state` gives a field both: a signal, and a place in the hydration
     // blob. Claiming the second is what lets `@persist` beside it be recognised as adding nothing.
@@ -1231,24 +1231,6 @@ export function memoized<T extends (...args: any[]) => any>(
  * (and be restored from) the hydration JSON. Use it for set-once, render-relevant
  * state that isn't a signal. Must hold a JSON-serializable value.
  */
-/**
- * Remembers what a serialized field's own initializer produced, so the serializer can leave it out
- * of the hydration blob while it still holds that value.
- *
- * Only a PRIMITIVE is remembered, and the reason is correctness rather than thrift: an in-place
- * mutation keeps the very object the initializer produced, so an identity test on an object would
- * call a filled array untouched and hand the client an empty one. Measured — `this.rows.push(…)`
- * reaches the blob today, RMD005 and all. A primitive has no in-place to mutate.
- *
- * The record is one plain object per instance, and only for instances that have primitive state.
- * It buys markup bytes on every page the server sends, which is why it is not behind `__DEV__`.
- */
-function rememberInitialPrimitive(instance: object, key: string, value: unknown): void {
-  if (value !== null && (typeof value === "object" || typeof value === "function")) return;
-  const holder = instance as { [INITIAL_PRIMITIVES]?: Record<string, unknown> };
-  (holder[INITIAL_PRIMITIVES] ??= {})[key] = value;
-}
-
 export function persist(_value: unknown, context: EnhancedClassFieldDecoratorContext) {
   if (__DEV__) {
     // Same silent failure as @state on a method, with less to notice: the name
@@ -1259,10 +1241,8 @@ export function persist(_value: unknown, context: EnhancedClassFieldDecoratorCon
 
   const contextName = ensureStringContextName(context.name, "persist");
   context.addInitializer(function (this) {
-    const self = this as unknown as { [PERSIST_KEYS]?: Set<string> };
-    if (!self[PERSIST_KEYS]) self[PERSIST_KEYS] = new Set();
-    self[PERSIST_KEYS].add(contextName);
-    rememberInitialPrimitive(this, contextName, (this as unknown as Record<string, unknown>)[contextName]);
+    namesOfClass(this, PERSIST_KEYS).add(contextName);
+    rememberInitial(this, contextName, (this as unknown as Record<string, unknown>)[contextName]);
 
     // The same capability `@state` claims, which is the whole point: on a field that is already
     // `@state`, this adds nothing.

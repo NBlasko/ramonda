@@ -296,6 +296,86 @@ describe("a rebuild", () => {
   });
 });
 
+/**
+ * The same rebuild with `@ramonda/build`'s plugin beside this one. esbuild gives a file to ONE `onLoad`: listed
+ * first, the build plugin compiles a file that has no block left — JSX in a `.tsx`, a `@state` field in a `.ts` —
+ * and this plugin never reads it. Measured before the fix: the rebuild failed, the sheet still promising the class.
+ * A file that changes and keeps its block stays on the sheet: a post-processing step that drops its rule in that
+ * very rebuild is still caught.
+ */
+describe("a rebuild beside @ramonda/build's plugin", () => {
+  const before = {
+    "Card.tsx": `const card = <div className={@@( color: red; )}>x</div>;\nexport default card;\n`,
+    "Card.ts":
+      `import { Component, state } from "@ramonda/core";\n` +
+      `export default class Card extends Component { @state n = 0; look = @@( color: red; ); }\n`,
+  };
+  const without = {
+    "Card.tsx": `const card = <div>x</div>;\nexport default card;\n`,
+    "Card.ts": `import { Component, state } from "@ramonda/core";\nexport default class Card extends Component { @state n = 0; }\n`,
+  };
+  const kept = {
+    "Card.tsx": `const card = <div className={@@( color: red; )}>y</div>;\nexport default card;\n`,
+    "Card.ts":
+      `import { Component, state } from "@ramonda/core";\n` +
+      `export default class Card extends Component { @state n = 1; look = @@( color: red; ); }\n`,
+  };
+
+  test.each([
+    ["build first", "Card.tsx"],
+    ["build first", "Card.ts"],
+    ["css first", "Card.tsx"],
+    ["css first", "Card.ts"],
+  ] as const)("%s, %s: a block removed leaves the sheet, a block kept stays", async (order, name) => {
+    const { ramonda } = await import("../../../build/src/esbuild");
+    const root = project({
+      "index.tsx": `import Card from "./Card";\nconst a = <div className={@@( display: flex; )}>{String(Card)}</div>;\nexport default a;\n`,
+      [name]: before[name],
+    });
+    let strip = false;
+    // FIRST, so it has finished before the check looks — see "what came back is checked against what the sheet
+    // promised".
+    const dropsRed = {
+      name: "drops-red",
+      setup(build: esbuild.PluginBuild) {
+        build.onEnd((result) => {
+          for (const [index, file] of (result.outputFiles ?? []).entries()) {
+            if (!strip || !file.path.endsWith(".css")) continue;
+            const text = file.text.replace(/\.r-c-red\s*\{[^}]*\}/g, "");
+            // biome-ignore lint/style/noNonNullAssertion: the array is the one just indexed.
+            result.outputFiles![index] = { ...file, text, contents: Buffer.from(text) };
+          }
+        });
+      },
+    };
+    const plugins = order === "build first" ? [dropsRed, ramonda(), ramondaCss()] : [dropsRed, ramondaCss(), ramonda()];
+    const context = await esbuild.context({
+      entryPoints: [join(root, "index.tsx")],
+      bundle: true,
+      write: false,
+      outdir: join(root, "dist"),
+      format: "esm",
+      plugins: plugins as esbuild.Plugin[],
+      external: ["@ramonda/css", "@ramonda/core"],
+    });
+    try {
+      const red = async () => outputs(await context.rebuild()).css?.includes("color: red");
+      const first = await red();
+      // The change that keeps the block, built with a step that drops its rule: the sheet still promises it.
+      writeFileSync(join(root, name), kept[name]);
+      strip = true;
+      await expect(context.rebuild()).rejects.toThrow(/renamed or removed/);
+      strip = false;
+      const changedKept = await red();
+      writeFileSync(join(root, name), without[name]);
+      const removed = await red();
+      expect({ first, changedKept, removed }).toEqual({ first: true, changedKept: true, removed: false });
+    } finally {
+      await context.dispose();
+    }
+  });
+});
+
 describe("what a file is loaded as", () => {
   /**
    * A block written as a VALUE can live in a `.ts` file, where there is no JSX at all — so the loader

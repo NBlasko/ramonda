@@ -39,6 +39,14 @@ export function isTheGlobal(node: ts.Expression, resolve: Resolver): boolean {
 }
 
 /**
+ * Whether an identifier names the platform's own `name` — `Object`, `structuredClone` — by the same test: the name,
+ * unless something in the source declares it for real.
+ */
+export function isThePlatforms(node: ts.Expression, name: string, resolve: Resolver): boolean {
+  return ts.isIdentifier(node) && node.text === name && !declaredForReal(node, resolve);
+}
+
+/**
  * Whether the source declares this name itself, as a binding rather than as an ambient note.
  *
  * A `.d.ts` is ambient by definition, and so is anything under a `declare` — which

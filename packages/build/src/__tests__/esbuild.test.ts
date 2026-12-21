@@ -249,3 +249,24 @@ describe("`import.meta.env.SSR`, from the plugin", () => {
     expect({ server: await said("node"), client: await said("browser") }).toEqual({ server: "true", client: "false" });
   });
 });
+
+/**
+ * The compile step this plugin offers another plugin that loads a file first — `@ramonda/css`'s, for a file with a
+ * style block — runs with this plugin's settings: a module named in `stateModules` is read for `@state` there too.
+ */
+describe("the compile step it hands over", () => {
+  const handoff = (plugin: object) =>
+    (plugin as Record<symbol, (code: string, path: string) => Promise<{ contents: string } | undefined>>)[
+      Symbol.for("@ramonda/build:compile-jsx")
+    ];
+  const module = `import { state } from "../index";\nexport class A {\n  @state n = 1;\n}\n`;
+
+  test("reads the modules `stateModules` names", async () => {
+    const compiled = await handoff(ramonda({ stateModules: ["@ramonda/core", "index"] }))(module, "/app/a.ts");
+    expect(compiled?.contents).toContain(`__ramondaState(this, "n", 1)`);
+  });
+
+  test("and only those", async () => {
+    expect(await handoff(ramonda())(module, "/app/a.ts")).toBeUndefined();
+  });
+});
