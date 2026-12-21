@@ -18,13 +18,17 @@ import { list } from "../base/list";
  * adopted page lost it in six of the nine shapes below and in the deferred one without the compiler, and
  * in three of the nine with it.
  *
- * A library is started from `@mounted` or from the ref's own callback. A ref is handed its element
- * before the element's children are built or adopted, so the callback's node stood where they were still
- * to go. Measured before the fix: on a page adopted from the server, every shape without the compiler —
+ * A library is started from `@mounted` or from the ref's own callback. A ref's callback ran before the
+ * element's children were built or adopted, so the callback's node stood where they were still to go. Measured before the fix: on a page adopted from the server, every shape without the compiler —
  * the walk met the node as markup the server sent, reported RMD007 and the first update took it out —
  * and seven with it; on a page the client built with the compiler, five shapes, the element's text hole
  * taking the node for its own text node: removed for the children, or written into and the text lost.
  * The element's own text is read back in every case for that reason.
+ *
+ * Now the callback runs once the children are in place, and `current` is set before them as it always
+ * was. The library's node is never taken out of the element, not even to be put back — a node taken out
+ * of a live page is not the same node to it — and a compiled element whose text turns into children
+ * keeps it too (`TextTurns`).
  */
 
 /** The component under test, set when it mounts, so each case can change its state. */
@@ -65,6 +69,26 @@ function draw(host: HTMLElement) {
   const canvas = document.createElement("canvas");
   if (where === "append") host.appendChild(canvas);
   else host.insertBefore(canvas, host.firstChild);
+  removed.length = 0;
+  watching = new MutationObserver((records) => {
+    for (const record of records) removed.push(...record.removedNodes);
+  });
+  watching.observe(host, { childList: true });
+}
+
+/**
+ * Watches the element the library drew in since it drew. Its node must never leave it, not even for a
+ * moment: taken out of a live page and put back, an `<iframe>` loads again and a custom element is
+ * disconnected.
+ */
+let watching: MutationObserver | undefined;
+const removed: Node[] = [];
+
+/** Whether the library's node was taken out of its element at any point since it was drawn. */
+function everTakenOut(canvas: HTMLCanvasElement) {
+  for (const record of watching?.takeRecords() ?? []) removed.push(...record.removedNodes);
+  watching?.disconnect();
+  return removed.includes(canvas);
 }
 
 class Empty extends Library {
@@ -139,6 +163,12 @@ class OwnList extends Library {
   }
 }
 
+class TextTurns extends Library {
+  render() {
+    return <div ref={this.host}>{this.n === 1 ? <i>shown</i> : "idle"}</div>;
+  }
+}
+
 class Nested extends Library {
   render() {
     return (
@@ -163,7 +193,7 @@ class Deferred extends Library {
   }
 }
 
-const shapes = [Empty, OwnElement, OwnText, TwoTexts, Conditional, Reordered, OwnComponent, OwnList, Nested];
+const shapes = [Empty, OwnElement, OwnText, TwoTexts, Conditional, TextTurns, Reordered, OwnComponent, OwnList, Nested];
 
 /** Every pending render, `@mounted` and timer the cases start. */
 async function flush() {
@@ -259,6 +289,7 @@ describe("a node another library put into an element survives its renders", () =
           [true, texts[1]],
           [true, texts[2]],
         ]);
+        expect(everTakenOut(canvas)).toBe(false);
       });
 
       test(`${Shape.name}, ${placed}ed from ${started}, on a page adopted from the server`, async () => {
@@ -282,6 +313,7 @@ describe("a node another library put into an element survives its renders", () =
           [true, texts[1]],
           [true, texts[2]],
         ]);
+        expect(everTakenOut(canvas)).toBe(false);
         container.remove();
       });
     }

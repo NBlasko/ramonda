@@ -593,12 +593,14 @@ const NO_CHILDREN: readonly ChildNode[] = Object.freeze([]);
 type Placed = { [PLACED]?: ChildNode | readonly ChildNode[] };
 
 /**
- * The record of children HYDRATION adopted into an element, as `appendBuiltChildren` writes it for one it
- * built: without it the first update after hydration reads the page, and a child some other code added
- * since — a chart library's `<canvas>` in a `<div ref>` — is taken out as one the render no longer names.
+ * The record of an element's children written from outside this diff, as `appendBuiltChildren` writes it
+ * for one it built: by HYDRATION, for the children it adopted, and by a compiled element's text hole, for
+ * the text node it wrote into, when it turns to children. Without it the next pass reads the page, and a
+ * child some other code added since — a chart library's `<canvas>` in a `<div ref>` — is taken out as one
+ * the render no longer names.
  */
-export function recordAdopted(parent: ChildNode, adopted: readonly ChildNode[]): void {
-  (parent as Placed)[PLACED] = adopted.length === 0 ? NO_CHILDREN : adopted.length === 1 ? adopted[0] : adopted;
+export function recordPlaced(parent: ChildNode, placed: readonly ChildNode[]): void {
+  (parent as Placed)[PLACED] = placed.length === 0 ? NO_CHILDREN : placed.length === 1 ? placed[0] : placed;
 }
 
 /**

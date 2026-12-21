@@ -21,74 +21,52 @@ import {
   showsTheModel,
 } from "./field";
 import { queueBeforeTheMounts } from "./commit";
+import { Ref, setCurrentOnly, type RefCallback } from "../base/Ref";
 type NodeAttributes = Record<string, any>;
 
 /**
- * The nodes a ref's callback put into its element while the element's children were still to be built or
- * adopted, kept out of the element until they are — then put back where the callback put them.
+ * The callbacks of refs handed an element while the element's children were still to be built or
+ * adopted, run once they are.
  *
- * A ref is handed its element before the children: a child built inside may read it — a `Portal` aimed
- * at the element it sits in. A callback may also put a node into the element: a chart library started
- * from `createRef(…)`. Left there, that node stood where the children were still to go. A compiled
- * element keeps a text node as its last child to write its text into, and took the library's node for
- * it; hydration's walk met it as markup the server sent — reported as a mismatch, and taken out by the
- * first update, or replaced where an adopted child belonged.
+ * A ref's `current` is set at once: a child built inside may read it — a `Portal` aimed at the element
+ * it sits in. Its callback waits. A callback may put a node into the element — a chart library started
+ * from `createRef(…)` — and run before the children, that node stood where they were still to go. A
+ * compiled element keeps a text node as its last child to write its text into, and took the library's
+ * node for it; hydration's walk met it as markup the server sent — reported as a mismatch, and taken
+ * out by the first update, or replaced where an adopted child belonged. Run after them, the callback
+ * finds the element complete, and nothing has to be moved: a node taken out of a live page and put back
+ * is not the same node to the page — an `<iframe>` loads again, a custom element is disconnected.
  *
- * The levels that keep them: a compiled block being built, and an element or a block hydration adopts.
+ * The levels that hold them: a compiled block being built, and an element or a block hydration adopts.
  * An element built without the compiler needs none — its children are appended after whatever the
  * callback put there, and the record of what it placed leaves that out.
  *
- * One stack for every level: a level keeps from where the stack stood (`keepAside`) and puts back what
- * was set aside since (`putBack`). A level whose refs add nothing sets nothing aside.
+ * One stack for every level: a level holds from where the stack stood (`holdCallbacks`) and runs what
+ * was held since (`runCallbacks`) — an element nested inside before the element around it. A `RefTarget`
+ * that is not a `Ref` has no callback apart from `setCurrent`, and is handed its element at once.
  */
-type Aside = { node: ChildNode; parent: Node; before: readonly ChildNode[] };
-const aside: Aside[] = [];
-let keeping = 0;
+const held: { ref: Ref<unknown>; element: EnhancedHTMLNode; callback: RefCallback<unknown> }[] = [];
+let holding = 0;
 
-/** Starts setting aside what a ref's callback adds; hand the answer to `putBack`. */
-export function keepAside(): number {
-  keeping++;
-  return aside.length;
+/** Starts holding refs' callbacks; hand the answer to `runCallbacks`, or to `dropCallbacks` if the level threw. */
+export function holdCallbacks(): number {
+  holding++;
+  return held.length;
 }
 
-/**
- * Puts every node set aside since `mark` back into its element, before the first of the children it stood
- * before that is still there: hydration takes out a component's markers once it is adopted.
- */
-export function putBack(mark: number): void {
-  keeping--;
-  if (aside.length === mark) return;
-  for (const { node, parent, before } of aside.splice(mark)) {
-    let anchor: ChildNode | null = null;
-    for (const child of before) {
-      if (child.parentNode === parent) {
-        anchor = child;
-        break;
-      }
-    }
-    parent.insertBefore(node, anchor);
+/** Runs each callback held since `mark` — for a ref that still holds that element: unmounting clears it. */
+export function runCallbacks(mark: number): void {
+  holding--;
+  if (held.length === mark) return;
+  for (const { ref, element, callback } of held.splice(mark)) {
+    if (ref.current === element) callback(element);
   }
 }
 
-/**
- * Hands `element` to `ref`, and sets aside every child the hand-over added — each with the children it
- * stood before, of those that were there already. Read as a merge of the two lists, in order: a callback
- * that takes out or moves a child of the element's own is not one this keeps up with.
- */
-function handOver(element: EnhancedHTMLNode, ref: { setCurrent(current: unknown): void }): void {
-  const had = Array.from(element.childNodes);
-  ref.setCurrent(element);
-  if (element.childNodes.length === had.length) return;
-  const added: Aside[] = [];
-  let j = 0;
-  for (let node = element.firstChild; node !== null; node = node.nextSibling) {
-    if (node === had[j]) j++;
-    else added.push({ node, parent: element, before: had.slice(j) });
-  }
-  for (const entry of added) {
-    entry.node.remove();
-    aside.push(entry);
-  }
+/** Forgets the callbacks held since `mark`, for a level that threw: what it built is not on the page. */
+export function dropCallbacks(mark: number): void {
+  holding--;
+  held.length = mark;
 }
 
 /**
@@ -515,9 +493,9 @@ function setNextOnenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, val
     const previous = enhancedNode[REF_SYM];
     if (previous && previous !== value) previous.setCurrent(null);
     enhancedNode[REF_SYM] = value ?? undefined;
-    // A ref already holding this element is handed it again for nothing: a `Ref` answers at once.
-    if (value && keeping > 0 && (value as { current?: unknown }).current !== enhancedNode) {
-      handOver(enhancedNode, value);
+    if (holding > 0 && value instanceof Ref) {
+      const callback = setCurrentOnly(value, enhancedNode);
+      if (callback !== undefined) held.push({ ref: value, element: enhancedNode, callback });
     } else value?.setCurrent(enhancedNode);
     return;
   }

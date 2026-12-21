@@ -30,15 +30,16 @@ import {
   COMPARED_WITH_THE_ELEMENT,
   applyChangesOnAttributes,
   changedInPlace,
+  dropCallbacks,
   dropServerOnly,
   forgetRecord,
+  holdCallbacks,
   holdsARecord,
-  keepAside,
-  putBack,
   record,
+  runCallbacks,
   writeHoleAttributes,
 } from "./Attribute";
-import { diffChildrenOf, holdsARegion } from "./DiffAndMerge";
+import { diffChildrenOf, holdsARegion, recordPlaced } from "./DiffAndMerge";
 import { nodeNameOf, normalizeChildren } from "../vdom/h";
 import { COMPONENT_RUNTIME } from "./runtime";
 import { checkTagNesting } from "../debug/domNesting";
@@ -373,7 +374,11 @@ export function writeChild(
     return;
   }
   if (!settle(state, siteIndex) && sameChildren(value, previous)) return;
-  if (text !== undefined) (state.texts as (Text | undefined)[])[siteIndex] = undefined;
+  if (text !== undefined) {
+    (state.texts as (Text | undefined)[])[siteIndex] = undefined;
+    // The text node was the element's one child of its own: the diff claims from it, not from the page.
+    if (text.parentNode === element) recordPlaced(element, [text]);
+  }
   diffChildrenOf(element, isText(value) ? [String(value)] : (value as unknown[]), owner, false);
   // Back to a lone text node: the next string goes straight into it again.
   if (isText(value) && loneText(element)) keepText(state, siteIndex, element.firstChild as Text);
@@ -508,13 +513,17 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
 
   if (existing === undefined || known === undefined || known.template !== template) {
     if (__DEV__) checkTemplateNesting(template);
-    // What a ref's callback adds waits for the block's children — see `keepAside` in Attribute.ts.
-    const mark = keepAside();
+    // Its refs' callbacks run once all of it is built — see `holdCallbacks` in Attribute.ts.
+    const mark = holdCallbacks();
+    let root: Element;
     try {
-      return buildBlock(vnode, template, values, owner, onServer);
-    } finally {
-      putBack(mark);
+      root = buildBlock(vnode, template, values, owner, onServer);
+    } catch (error) {
+      dropCallbacks(mark);
+      throw error;
     }
+    runCallbacks(mark);
+    return root;
   }
 
   const previous = known.values;

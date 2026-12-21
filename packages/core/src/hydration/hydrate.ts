@@ -2,7 +2,14 @@ import { enclosingBlock } from "../core/enclosingBlock";
 import { COMPONENT_TYPE, CHILD_RECORD, ORIGIN_SYM, REQUEST_ATTR, WRITTEN_FROM } from "../helpers/constants";
 import { className, displayName } from "../helpers/utils";
 import { installClientRequestScope } from "./requestContext";
-import { applyChangesOnAttributes, formatAttributes, keepAside, putBack, writeHoleAttributes } from "../core/Attribute";
+import {
+  applyChangesOnAttributes,
+  formatAttributes,
+  dropCallbacks,
+  holdCallbacks,
+  runCallbacks,
+  writeHoleAttributes,
+} from "../core/Attribute";
 import { adoptBlock, blockOf, type BlockMiss, type BlockVNode } from "../core/block";
 import { generateRenderOutput } from "../helpers/generateRenderOutput";
 import { seedWatchProps } from "../helpers/watchProps";
@@ -15,7 +22,7 @@ import {
   filterVirtualChild,
   flattenEntries,
   listHostFor,
-  recordAdopted,
+  recordPlaced,
   stampSlot,
 } from "../core/DiffAndMerge";
 import { isComponentClose, isComponentOpen, markerBlob } from "../core/componentMarker";
@@ -291,8 +298,8 @@ function hydrateElement(
   // A compiled block adopts the server's element hole by hole — see `adoptBlock`.
   if (blockOf(vnode) !== undefined) {
     const miss: BlockMiss = { expected: `<${vnodeName(vnode)}>`, found: cursor };
-    // What a ref's callback adds is kept out of the walk until the block is adopted — see `keepAside`.
-    const mark = keepAside();
+    // Its refs' callbacks run once all of it is adopted — see `holdCallbacks` in Attribute.ts.
+    const mark = holdCallbacks();
     let adopted: boolean;
     try {
       adopted = adoptBlock(
@@ -313,10 +320,16 @@ function hydrateElement(
         },
         miss,
       );
-    } finally {
-      putBack(mark);
+    } catch (error) {
+      dropCallbacks(mark);
+      throw error;
     }
-    if (adopted) return nextOf(cursor);
+    if (adopted) {
+      runCallbacks(mark);
+      return nextOf(cursor);
+    }
+    // Built again below, and its refs handed the new elements: the adopted ones are thrown away.
+    dropCallbacks(mark);
     // Named where it first differs, inside the element: the tag outside is the template's.
     if (__DEV__) {
       const found = typeof miss.found === "string" ? miss.found : describeFound(miss.found);
@@ -330,9 +343,9 @@ function hydrateElement(
     reportAttributeMismatches(placeholder, cursor as unknown as Element, formatAttributes(vnode.attributes));
   }
 
-  // Reconciling attributes attaches on* listeners and refs onto the server node. What a ref's callback
-  // adds is kept out of the walk until the children are adopted — see `keepAside`.
-  const mark = keepAside();
+  // Reconciling attributes attaches on* listeners and refs onto the server node — a ref's callback run
+  // once the children are adopted, see `holdCallbacks` in Attribute.ts.
+  const mark = holdCallbacks();
   try {
     applyChangesOnAttributes(cursor, vnode.attributes);
     // Adopted nodes come from parsed HTML, so they carry no origin. Without this
@@ -340,9 +353,11 @@ function hydrateElement(
     // rebuilds the page it just adopted.
     cursor[ORIGIN_SYM] = vnode[ORIGIN_SYM];
     hydrateChildren(vnode.children, placeholder, cursor);
-  } finally {
-    putBack(mark);
+  } catch (error) {
+    dropCallbacks(mark);
+    throw error;
   }
+  runCallbacks(mark);
   return nextOf(cursor);
 }
 
@@ -743,7 +758,7 @@ function hydrateChildren(
   // Recorded only when the level claimed everything the server sent: a node it did not claim is markup
   // nobody owns, and the first update reads the page to take it out, as it always has.
   if (!level.hasRegion && walk.cursor === null) {
-    recordAdopted(existingParent as ChildNode, level.entries as EnhancedChildNode[]);
+    recordPlaced(existingParent as ChildNode, level.entries as EnhancedChildNode[]);
   }
 
   if (__DEV__ && walk.cursor) {
