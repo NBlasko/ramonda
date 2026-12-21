@@ -36,6 +36,7 @@
 import { parseSync } from "oxc-parser";
 import MagicString from "magic-string";
 import { RAMONDA_TRANSFORM } from "./settings";
+import { STATE_MODULES, writeStateFields } from "./state";
 import {
   ATTRIBUTE_OF_PROPERTY,
   BOOLEAN_ATTRIBUTES,
@@ -104,13 +105,22 @@ export interface CompileOptions {
    * already pre-bundles. A production bundle carries no file paths and imports `jsx-runtime`.
    */
   development?: boolean;
+  /**
+   * The modules whose `state` export is `@state`, by the specifier an import names — `@ramonda/core` unless told
+   * otherwise. Core's own suite names its own files, so the compiled run writes its `@state` fields too.
+   */
+  stateModules?: readonly string[];
 }
 
 /** Compiles the JSX in one module. `undefined` when there is nothing to compile, or it does not parse. */
 export function compileJsx(code: string, id: string, options: CompileOptions = {}): Compiled | undefined {
-  if (!code.includes("<")) return undefined;
-  const lang = id.endsWith(".tsx") ? "tsx" : id.endsWith(".jsx") ? "jsx" : undefined;
+  // JSX to compile, or a `@state` field to write: neither without one of these.
+  if (!code.includes("<") && !code.includes("@")) return undefined;
+  const lang = languageOf(id);
   if (lang === undefined) return undefined;
+  // A `.ts` or `.js` module has no JSX to compile, so only a decorator can give it something to write: without an
+  // `@` it is not parsed — a `<` there is a type argument or a comparison.
+  if ((lang === "ts" || lang === "js") && !code.includes("@")) return undefined;
   const parsed = parseSync(id, code, { lang, sourceType: "module" });
   // The transform after this reports what does not parse, in its own words.
   if (parsed.errors.length > 0) return undefined;
@@ -118,8 +128,9 @@ export function compileJsx(code: string, id: string, options: CompileOptions = {
   const out = new MagicString(code);
   const development = options.development === true;
   const compiler = new Compiler(out, development ? placesIn(code, id) : undefined);
-  compiler.expression(parsed.program as unknown as Node);
-  if (compiler.templates.length === 0) return undefined;
+  if (lang === "tsx" || lang === "jsx") compiler.expression(parsed.program as unknown as Node);
+  const state = writeStateFields(parsed.program as unknown as Node, out, options.stateModules ?? STATE_MODULES);
+  if (compiler.templates.length === 0 && state === undefined) return undefined;
 
   const body = (parsed.program as unknown as { body: Node[] }).body;
   // After the imports and the directives, and before any code that may build a block while the module
@@ -138,11 +149,19 @@ export function compileJsx(code: string, id: string, options: CompileOptions = {
   // A `var` for each template made where first used; one made where the module is evaluated needs none.
   const names = compiler.kept.length > 0 ? `var ${compiler.kept.join(", ")};\n` : "";
   const runtime = development ? DEV_RUNTIME : RUNTIME;
-  const helpers = [...compiler.helpers].map((name) => `, __${name} as __ramonda${capitalized(name)}`).join("");
-  out.appendLeft(
-    at,
-    `\nimport { __template as ${TEMPLATE}, __block as ${BLOCK}${helpers} } from "${runtime}";\n${names}`,
-  );
+  if (compiler.templates.length > 0) {
+    const helpers = [...compiler.helpers].map((name) => `, __${name} as __ramonda${capitalized(name)}`).join("");
+    out.appendLeft(
+      at,
+      `\nimport { __template as ${TEMPLATE}, __block as ${BLOCK}${helpers} } from "${runtime}";\n${names}`,
+    );
+  }
+  if (state !== undefined) {
+    out.appendLeft(
+      at,
+      `\nimport { __state as __ramondaState, __write as __ramondaWrite, __stateNames as __ramondaStateNames } from "${runtime}";\n${state.declarations}`,
+    );
+  }
   return {
     code: out.toString(),
     // A mapping per word rather than per character: a breakpoint and a stack frame land on a token either
@@ -151,6 +170,15 @@ export function compileJsx(code: string, id: string, options: CompileOptions = {
     templates: compiler.templates,
     writers: compiler.writers,
   };
+}
+
+/** The language `oxc-parser` reads a module in, from its file name; `undefined` for one this does not compile. */
+function languageOf(path: string): "tsx" | "jsx" | "ts" | "js" | undefined {
+  if (path.endsWith(".tsx")) return "tsx";
+  if (path.endsWith(".jsx")) return "jsx";
+  if (/\.[cm]?ts$/.test(path)) return "ts";
+  if (/\.[cm]?js$/.test(path)) return "js";
+  return undefined;
 }
 
 /** A module's file and the line and column of an offset in it, both counted from 1 as `jsxDEV`'s are. */

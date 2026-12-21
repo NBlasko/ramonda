@@ -250,6 +250,72 @@ describe("a package file that only imports its generated module", () => {
 });
 
 /** A build that finds no app says so for a file with no block too: silent, it shipped an unset `var()` (round 2). */
+/**
+ * Beside `@ramonda/build`'s plugin, which loads every file it compiles — JSX in a `.tsx`, a `@state` field in a
+ * `.ts` — so esbuild gives that file to no other `onLoad`. Listed first, it took those files from this plugin's
+ * proof, and a package file reading a token the app does not declare built; now it runs this plugin's proof step.
+ */
+describe("a package file the build's plugin compiles, in either order", () => {
+  const FILES = [
+    ["JSX in a .tsx", "uses.tsx", `import { $space } from "./css-system";\nexport const gap = <i>{$space.gap}</i>;\n`],
+    [
+      "a @state field in a .ts",
+      "uses.ts",
+      `import { $space } from "./css-system";\nimport { Hook, state } from "@ramonda/core";\nexport class Gap extends Hook {\n  @state gap: string = $space.gap;\n}\n`,
+    ],
+    [
+      "nothing to compile, in a .ts",
+      "uses.ts",
+      `import { $space } from "./css-system";\nexport const gap: string = $space.gap;\n`,
+    ],
+  ] as const;
+
+  test.each(
+    FILES.flatMap(([what, file, code]) =>
+      (["build first", "css first"] as const).map((order) => [what, order, file, code] as const),
+    ),
+  )("%s, %s: stops at the need the app does not meet", async (_what, order, file, code) => {
+    const { ramonda } = await import("../../../build/src/esbuild");
+    const root = monorepo(UNMET);
+    writeFileSync(join(root, "packages", "league", file), code);
+    writeFileSync(join(root, "index.tsx"), `import * as uses from "./packages/league/uses";\nexport default uses;\n`);
+    await expect(
+      esbuild.build({
+        entryPoints: [join(root, "index.tsx")],
+        absWorkingDir: root,
+        bundle: true,
+        write: false,
+        outdir: join(root, "dist"),
+        plugins: order === "build first" ? [ramonda(), esbuildPlugin()] : [esbuildPlugin(), ramonda()],
+        external: ["@ramonda/css", "@ramonda/core", "@ramonda/core/*"],
+      }),
+    ).rejects.toMatchObject({
+      errors: [expect.objectContaining({ text: expect.stringContaining("league needs $space.gap (a length)") })],
+    });
+  });
+
+  test("met, the build's plugin still compiles the file, in either order", async () => {
+    const { ramonda } = await import("../../../build/src/esbuild");
+    const compiled: boolean[] = [];
+    for (const order of ["build first", "css first"]) {
+      const root = monorepo(MET);
+      writeFileSync(join(root, "packages", "league", "uses.ts"), FILES[1][2]);
+      writeFileSync(join(root, "index.tsx"), `import * as uses from "./packages/league/uses";\nexport default uses;\n`);
+      const result = await esbuild.build({
+        entryPoints: [join(root, "index.tsx")],
+        absWorkingDir: root,
+        bundle: true,
+        write: false,
+        outdir: join(root, "dist"),
+        plugins: order === "build first" ? [ramonda(), esbuildPlugin()] : [esbuildPlugin(), ramonda()],
+        external: ["@ramonda/css", "@ramonda/core", "@ramonda/core/*"],
+      });
+      compiled.push(result.outputFiles.some((out) => out.text.includes("__stateNames")));
+    }
+    expect(compiled).toEqual([true, true]);
+  });
+});
+
 test("a file with no block, built with no app found, is warned about", async () => {
   const root = monorepo(MET);
   writeFileSync(

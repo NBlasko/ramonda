@@ -90,17 +90,40 @@ and focus, the caret and an open `<details>` stay with the one that went. One el
 changes — `<input className={cond ? "a" : "b"} />` — is the same element throughout. `ramonda({ compile: false })` builds the app without the
 compiler — the way to tell whether something that misbehaves is the compiler's.
 
-With esbuild the compiler reads each `.tsx` and `.jsx` file in its `onLoad` step, and esbuild hands a
-file to the first plugin that loads it. A plugin of yours that loads those files too — to instrument
-them for coverage, say — goes before `ramonda()` in `plugins`, and the files it loads are then
-compiled the ordinary way. `@ramonda/css`'s plugin is the one that does not need to: it loads a file
-holding a style block, which the compiler cannot read, and runs the compiler on what it produced — in
-either order.
+With esbuild the compiler reads each `.tsx` and `.jsx` file in its `onLoad` step, and each `.ts` and
+`.js` file too, for its `@state` fields (see below); it loads a file only when it has something to write
+in it. esbuild hands a file to the first plugin that loads it. A plugin of yours that loads those files
+too — to instrument them for coverage, say — goes before `ramonda()` in `plugins`, and the files it loads
+are then compiled the ordinary way, `@state` through its decorator. `@ramonda/css`'s plugin is the one that does not need to: it loads a file
+holding a style block, which the compiler cannot read, and runs the compiler on what it produced; and a
+file the compiler loads is proved against a package's `needs` by the css plugin's own step — in either
+order.
 
 With Vite the compiler is a plugin of its own, `ramonda:compile`, which `ramonda()` returns beside its
 settings, so `plugins: [ramonda()]` holds both. It compiles each module as Vite read it — a file outside
 `server.fs.allow` is refused before the compiler sees it — after any `order: "pre"` transform, such as
 `@ramonda/css`'s, and before the JSX transform.
+
+## The `@state` fields it writes
+
+You write `@state count = 0`. The compiler writes the field as its signal, made where the initializer runs
+and held in a slot of the instance, and a getter and a setter on the class that read and write it. The
+signal and every development check are `@state`'s own; what changes is that nothing is defined on the
+instance as it is constructed, which was most of what a field cost: a component with five `@state` fields
+takes about 1.5 µs to construct instead of about 6.5, and reading a field is several times faster. The field
+is read by its name; `Object.keys`, a spread and `JSON.stringify` list the instance's own properties, and the
+getter is on the class — see [`@state`](/reference/decorators/state#read-by-its-name).
+
+It writes a field that `@state` alone decorates, in a class declaration, in a `.tsx`, `.jsx`, `.ts` or `.js`
+module. A field in a class expression, beside another decorator, or written as `accessor` keeps the decorator,
+which does the same thing, slower. `@state` on a `#private` field, a computed name or a `static` field is an
+error of [`ramonda-check`](/reference/check) — `state-field-the-build-cannot-write` — because none of them works
+as state; a TypeScript `private` field is the one to write.
+
+The compiler finds `@state` by the name it is imported under from `@ramonda/core`. A module that binds that
+name again — a parameter, a variable, a function called `state` — keeps the decorator on its fields, since only
+scope tells which `state` a decorator names. `ramonda({ stateModules })`
+names other modules whose `state` export is `@state`; an app has no reason to set it.
 
 ## Vite
 

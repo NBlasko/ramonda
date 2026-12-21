@@ -26,8 +26,10 @@ describe("a field set by an event while a commit runs", () => {
   });
 
   test("each is named for what it does and where the commit reached it from", () => {
+    // One analysis for every question: each is a whole project's, and ten of them ran past the timeout under load.
+    const all = found();
     const by = (component: string) =>
-      found()
+      all
         .filter((issue) => issue.component === component)
         .map(({ kind, detail, from }) => `${kind} ${detail} ← ${from}`);
     expect(by("ClicksABoxOnMount")).toEqual(["click this.box ← @mounted start"]);

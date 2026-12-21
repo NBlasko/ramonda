@@ -1,4 +1,5 @@
-import { STATE_KEYS, PERSIST_KEYS, INITIAL_PRIMITIVES } from "../helpers/constants";
+import { STATE_KEYS, PERSIST_KEYS } from "../helpers/constants";
+import { initialValuesOf } from "./initialState";
 import { CHILD_HOOKS } from "../core/runtime";
 import { diagnose } from "../debug/diagnostics";
 import { displayName } from "../helpers/utils";
@@ -32,7 +33,6 @@ export interface SerializedNode {
 interface SerializableInstance {
   [STATE_KEYS]?: Set<string>;
   [PERSIST_KEYS]?: Set<string>;
-  [INITIAL_PRIMITIVES]?: Record<string, unknown>;
   [CHILD_HOOKS]?: SerializableInstance[];
 }
 
@@ -127,7 +127,7 @@ function warnIfNotSerializable(name: string, key: string, value: unknown): void 
  * is untouched here, because a computed value is not the one the initializer produced.
  */
 function unchangedFromInitial(instance: SerializableInstance, key: string, value: unknown): boolean {
-  const initial = instance[INITIAL_PRIMITIVES];
+  const initial = initialValuesOf(instance);
   // `Object.hasOwn`, not `key in`: the record is a plain object, so `in` walks `Object.prototype`
   // and answers yes for a field named `constructor`, `toString` or `valueOf`. It would then compare
   // against an inherited function and correctly decline — but only by accident, and this repository

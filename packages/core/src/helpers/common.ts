@@ -29,6 +29,8 @@ import { trackerContainer } from "../reactivity/tracker";
 import type { State } from "../reactivity/State";
 import { createId } from "./createId";
 import { diagnose } from "../debug/diagnostics";
+import { constructingOnServer } from "../hydration/initialState";
+import { rendersOnServer } from "../core/renderEnv";
 
 /**
  * A props bag as this file handles it: keys the hook's author chose, values it cannot know.
@@ -388,7 +390,16 @@ export function useCommon<T extends BaseHook<unknown>, P>(
 
   const initialProps = ownsItsProps ? undefined : readProps(undefined);
 
-  const hookInstance = new hook(runtime, initialProps);
+  // A hook a server component makes — while it is constructed, or later — remembers its fields' initial values.
+  const wasOnServer = rendersOnServer(runtime.owner as Parameters<typeof rendersOnServer>[0])
+    ? constructingOnServer(true)
+    : undefined;
+  let hookInstance: InstanceType<typeof hook>;
+  try {
+    hookInstance = new hook(runtime, initialProps);
+  } finally {
+    if (wasOnServer !== undefined) constructingOnServer(wasOnServer);
+  }
   if (ownsItsProps) {
     // Called with the owner, as `buildProps` calls it: `(self: Owner) => …` reads the owner from there.
     const read = hookProps as (owner: unknown) => unknown;

@@ -277,10 +277,10 @@ export function ramonda(options: RamondaOptions = {}): [VitePluginLike, CompileP
     },
     transform: {
       async handler(code, id) {
-        if (!compile || id.startsWith("\0") || id.includes("?") || !JSX_SCRIPT.test(id)) return null;
+        if (!compile || id.startsWith("\0") || id.includes("?") || !COMPILED_SCRIPT.test(id)) return null;
         if (id.includes("/node_modules/")) return null;
         const { compileJsx } = await import("./compile");
-        const compiled = compileJsx(code, id, { development });
+        const compiled = compileJsx(code, id, { development, stateModules: options.stateModules });
         return compiled === undefined ? null : { code: compiled.code, map: compiled.map };
       },
     },
@@ -291,4 +291,5 @@ export function ramonda(options: RamondaOptions = {}): [VitePluginLike, CompileP
 
 /** A module Oxc has turned into JavaScript: what a decorator can be written in. */
 const SCRIPT = /\.[cm]?[jt]sx?$/;
-const JSX_SCRIPT = /\.[jt]sx$/;
+/** A module the compile reads: JSX to turn into templates, or `@state` fields to write — those are in `.ts` too. */
+const COMPILED_SCRIPT = /\.(?:[jt]sx|[cm]?[jt]s)$/;
