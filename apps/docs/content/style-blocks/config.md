@@ -134,7 +134,9 @@ Three things it lets through: a bare `0`, which needs no unit and is nobody's ha
 (`0px` is refused); `var()`, which is the escape CSS itself provides; and a word no palette holds —
 `currentcolor` (or `currentColor`), which is the inherited colour; `transparent`, which is no colour
 at all; and CSS's own `inherit`, `initial`, `unset` and `revert`. A project that takes colours from
-its tokens is not asking for a `$color.clear`.
+its tokens is not asking for a `$color.clear`. Those words are taken spelled as here: CSS reads
+`Transparent` too, but one spelling is what the check keeps, so `Transparent` is refused with the
+spelling to write. A named colour is a colour in any case — `Red` is refused like `red`.
 
 `em` is not one of them. It is a length like `px` and `rem`, so where lengths come from tokens, or a
 property takes only some units, an `em` is refused like any other.

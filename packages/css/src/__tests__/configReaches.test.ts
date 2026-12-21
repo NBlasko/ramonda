@@ -357,6 +357,18 @@ describe("a kind this project takes only from variables", () => {
     expect(reported()).toEqual([]);
   });
 
+  // One spelling, as the type takes it — refused once wherever it is written, so a shorthand no
+  // longer carries what a longhand cannot (decided 2026-12-21).
+  test.each([
+    ["in a longhand", "background-color: Transparent;"],
+    ["in a shorthand", "border: 1px solid TRANSPARENT;"],
+  ])("a colour reference in another spelling is refused once, %s", (_what, declaration) => {
+    const { reported } = editorWith(ONLY, `const a = <div className={@@( ${declaration} )}>x</div>;\n`, VARIABLES);
+    const said = reported();
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("`transparent`");
+  });
+
   test("and a colour that IS written out is still refused", () => {
     const { reported } = editorWith(
       ONLY,

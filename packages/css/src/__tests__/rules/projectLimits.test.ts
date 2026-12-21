@@ -79,6 +79,42 @@ describe("a colour written out, where the project said variables only", () => {
     expect(rulesWith("  background-color: #fff;", ONLY)).toEqual(["hardcoded-not-allowed"]);
   });
 
+  /**
+   * CSS keywords ignore case, so `Red` is `red` — and the build, which runs these rules and no
+   * TypeScript, compared the word exactly and served `color: Red` (decided 2026-12-21).
+   */
+  test.each([
+    ["a longhand", "  color: Red;"],
+    ["a longhand in capitals", "  background-color: RED;"],
+    ["a custom property", "  --own: Red;"],
+    ["a shorthand", "  border-left: 4px solid RED;"],
+  ])("a named colour in another case is still a colour written out, in %s", (_what, css) => {
+    expect(rulesWith(css, ONLY)).toEqual(["hardcoded-not-allowed"]);
+  });
+
+  /**
+   * And the two colour REFERENCES are taken in the spellings the type takes, and no other: the type
+   * refuses `Transparent` with "did you mean `transparent`", so the rules — all the build has — say
+   * the same, rather than let a shorthand carry what a longhand cannot (decided 2026-12-21).
+   */
+  test.each([
+    ["a shorthand", "  border: 1px solid TRANSPARENT;", "transparent"],
+    ["a longhand", "  background-color: Transparent;", "transparent"],
+    ["currentColor misspelt", "  border-left: 4px solid CurrentColor;", "currentColor"],
+  ])("a colour reference in another spelling is refused, in %s", (_what, css, meant) => {
+    const [only, ...rest] = messagesWith(css, ONLY);
+    expect(rest).toEqual([]);
+    expect(only).toContain(`\`${meant}\``);
+  });
+
+  test.each([
+    ["transparent", "  border: 1px solid transparent;"],
+    ["currentcolor", "  color: currentcolor;"],
+    ["currentColor", "  border-left: 4px solid currentColor;"],
+  ])("%s, as the type spells it, says nothing", (_what, css) => {
+    expect(rulesWith(css, ONLY)).toEqual([]);
+  });
+
   test("a property that takes no colour has nothing to find", () => {
     expect(rulesWith("  padding: 8px;", ONLY)).toEqual([]);
     expect(rulesWith('  grid-template-areas: "a b";', ONLY)).toEqual([]);

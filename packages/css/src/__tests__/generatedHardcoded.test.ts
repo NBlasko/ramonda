@@ -106,6 +106,23 @@ export default {
       expect(output).toContain("hardcoded-not-allowed");
     });
 
+    /** One fault, one report: the compiler's *did you mean* goes where the rule spoke (2026-12-21). */
+    test("a colour reference in another spelling is refused once, by the rule, in the command", () => {
+      const config = `import { kind } from "@ramonda/css/config";
+export default {
+  tokens: { $brand: kind("color", { main: "#10b981" }) },
+  properties: { "<color>": { hardcoded: false } },
+};
+`;
+      const output = withBoth(
+        config,
+        `export const a = <div className={@@( background-color: Transparent; )}>x</div>;\n`,
+      );
+
+      expect(output).toContain("is written `transparent` in this project");
+      expect(output).not.toContain("Did you mean");
+    });
+
     test("and a composite property exempted by name is left alone", () => {
       const config = `import { kind } from "@ramonda/css/config";
 export default {

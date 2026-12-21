@@ -19,6 +19,25 @@ export const COLOUR_WORDS = new Set(
   (KEYWORDS.color ?? "").split(" ").filter((one) => one !== "" && !COLOUR_REFERENCES.includes(one)),
 );
 
+/**
+ * Whether a bare word is a named colour, in any case: CSS keywords ignore it, so `Red` is `red`. The
+ * build runs these rules and no TypeScript, and an exact comparison served `color: Red` (2026-12-21).
+ */
+const isColourWord = (text: string): boolean => COLOUR_WORDS.has(text.toLowerCase());
+
+/**
+ * The spelling the type takes, when `word` is a colour REFERENCE written another way — `Transparent`,
+ * `CurrentColor` — and nothing otherwise.
+ *
+ * The type takes the references only as `COLOUR_REFERENCES` spells them and says "did you mean
+ * `transparent`" to the rest. The rules are all the build has, so they say the same; before, a
+ * shorthand took `TRANSPARENT` while a longhand refused `Transparent` (decided 2026-12-21).
+ */
+function referenceSpelledOtherwise(word: string): string | undefined {
+  if (COLOUR_REFERENCES.includes(word)) return undefined;
+  return COLOUR_REFERENCES.filter((one) => one.toLowerCase() === word.toLowerCase()).at(-1);
+}
+
 /** The functions that produce a colour — `rgb()`, `oklch()`, `color-mix()`. */
 const COLOUR_CALL = /(?<![\w-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\s*\(/i;
 
@@ -51,6 +70,7 @@ export function literalNotAllowed(
 
   for (const item of declarationsIn(block)) {
     const property = propertyName(item.property);
+    if (!property.startsWith("--") && referenceSpelling(item, property, findings)) continue;
     // A property whose grammar SAYS it takes a colour is the types' to refuse — see above.
     if (PRIMITIVE[property] === "color") continue;
     // One that does not accept a colour at all has nothing here to find.
@@ -84,6 +104,36 @@ export function literalNotAllowed(
       break;
     }
   }
+}
+
+/**
+ * A colour reference in a spelling the type does not take, on any property that takes a colour —
+ * see {@link referenceSpelledOtherwise}. Whether it reported, so the walk for a colour written out
+ * does not speak about the same declaration too.
+ */
+function referenceSpelling(
+  item: ReturnType<typeof declarationsIn>[number],
+  property: string,
+  findings: Finding[],
+): boolean {
+  if (PRIMITIVE[property] !== "color" && !wordSet(KEYWORDS[property] ?? "").has("rebeccapurple")) return false;
+  for (const part of item.value) {
+    if (part.kind !== "text" || part.at === undefined) continue;
+    for (const match of part.text.matchAll(/(?<![\w-])([a-zA-Z][a-zA-Z0-9-]*)(?![\w-]*\()/g)) {
+      const meant = referenceSpelledOtherwise(match[1]);
+      if (meant === undefined) continue;
+      findings.push({
+        rule: "hardcoded-not-allowed",
+        at: part.at + match.index,
+        length: match[1].length,
+        message:
+          `\`${match[1]}\` is written \`${meant}\` in this project. CSS reads either, but the types ` +
+          `take the colour references only as \`${COLOUR_REFERENCES.join("`, `")}\`.`,
+      });
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -135,7 +185,7 @@ function dimensionNotAllowed(
         const family = unit === undefined ? undefined : UNIT_TYPE[unit];
         const dimension = family !== undefined && kinds.includes(family) ? family : undefined;
         const colour =
-          kinds.includes("color") && (HEX.test(text) || COLOUR_CALL.test(text) || COLOUR_WORDS.has(text))
+          kinds.includes("color") && (HEX.test(text) || COLOUR_CALL.test(text) || isColourWord(text))
             ? "color"
             : undefined;
         const found = colour ?? dimension;
@@ -174,7 +224,7 @@ function dimensionNotAllowed(
        * says `<color>` to the types, which is true of the checker and false of the BUILD, which
        * runs no TypeScript. Forty properties, `color: red` the first of them.
        */
-      const isColour = primitive === "color" && (HEX.test(text) || COLOUR_CALL.test(text) || COLOUR_WORDS.has(text));
+      const isColour = primitive === "color" && (HEX.test(text) || COLOUR_CALL.test(text) || isColourWord(text));
       if (!isColour && !A_DIMENSION.test(text) && !A_NUMBER.test(text)) continue;
       if (primitive === "color" && !isColour) continue;
       // A zero needs no unit in CSS and is not a value anybody wrote instead of reaching for one.

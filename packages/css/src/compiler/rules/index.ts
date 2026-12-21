@@ -600,8 +600,13 @@ export const SPEAKS_OVER_TYPES: readonly RuleId[] = [
   "string-not-allowed",
 ];
 
-/** The compiler codes those rules replace. See {@link SPEAKS_OVER_TYPES}. */
-export const REPLACED_CODES: readonly number[] = [2322, 2353, 2561];
+/**
+ * The compiler codes those rules replace. See {@link SPEAKS_OVER_TYPES}.
+ *
+ * `TS2820` is *is not assignable … Did you mean*, which a colour reference in another spelling gets —
+ * `Transparent` — where `hardcoded-not-allowed` already said which spelling to write (2026-12-21).
+ */
+export const REPLACED_CODES: readonly number[] = [2322, 2353, 2561, 2820];
 
 export const NAMED_BLOCKS = ["keyframes", "font-face", "property"] as const;
 
