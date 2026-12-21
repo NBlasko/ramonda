@@ -6,6 +6,13 @@ description: Install pnpm, Node.js and workspace dependencies from the frozen lo
 # follows. pnpm is installed BEFORE setup-node so that `cache: pnpm` can find the
 # store, and the version comes from the root `packageManager` field, so
 # CI can never drift from what the repo pins.
+inputs:
+  cache-id:
+    description: >-
+      Told apart in the turbo cache key, for a matrix: every leg of one has the same `github.job`, so
+      without it the legs race to save ONE key and the next run restores one leg's entries (review).
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -49,7 +56,7 @@ runs:
       uses: actions/cache@v6
       with:
         path: .turbo/cache
-        key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+        key: turbo-${{ runner.os }}-${{ github.job }}${{ inputs.cache-id }}-${{ github.sha }}
         restore-keys: |
-          turbo-${{ runner.os }}-${{ github.job }}-
+          turbo-${{ runner.os }}-${{ github.job }}${{ inputs.cache-id }}-
           turbo-${{ runner.os }}-

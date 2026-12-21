@@ -296,7 +296,10 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
+      # Its own turbo cache per shard: one key for all four kept one shard's results (review round 2).
       - uses: ./.github/actions/setup
+        with:
+          cache-id: -${{ matrix.shard }}
 
       - name: Test with coverage
         run: >-
@@ -310,6 +313,8 @@ jobs:
           path: packages/css/.vitest/blob/
           include-hidden-files: true
           if-no-files-found: error
+          # A re-run of the shard uploads the same name to the same run, which is refused without it.
+          overwrite: true
           retention-days: 1
 
   test-css:
