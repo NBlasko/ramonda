@@ -138,6 +138,52 @@ describe("a project that is not", () => {
     expect(report.findings[2].message).toContain("Did you mean `color`?");
   });
 
+  /** The command keeps a type error after a block, on its line — see `blockSpans` (review, 2026-12-21). */
+  test("a type error after a block on its line is kept beside the rule's", () => {
+    const report = check({
+      "Card.tsx": `declare const n: number;\nexport const a = <div className={@@( display: flx )} id={n}>x</div>;\n`,
+    });
+    expect(report.findings.map((one) => String(one.code)).sort()).toEqual(["2322", "unknown-value"]);
+  });
+
+  /**
+   * A keyword the specification prints with capitals is taken in lower case too, by the TYPE as by
+   * the rules — the union held only `optimizeLegibility`, so the formatter's and the rule's lower
+   * case were a type error (review, 2026-12-21).
+   */
+  test.each([
+    "text-rendering: optimizeLegibility;",
+    "text-rendering: optimizelegibility;",
+    "pointer-events: visibleFill;",
+    "pointer-events: visiblefill;",
+    "shape-rendering: crispedges;",
+    "color-interpolation-filters: linearrgb;",
+  ])("%s is clean in the command", (declaration) => {
+    expect(check({ "Card.tsx": `export const a = @@( ${declaration} );\n` }).findings).toEqual([]);
+  });
+
+  test("and a third spelling is said once, with the lower case", () => {
+    const [only, ...rest] = check({
+      "Card.tsx": "export const a = @@( text-rendering: OptimizeLegibility; );\n",
+    }).findings;
+    expect(rest).toEqual([]);
+    expect(only.message).toContain("`OptimizeLegibility` is written `optimizelegibility`");
+  });
+
+  /**
+   * A value the ENGINES take and `mdn-data`'s grammar does not, on a property typed as a union:
+   * `invalid-value` reads that grammar, so it must leave these to the union (review, 2026-12-21).
+   */
+  test.each([
+    "overflow-x: overlay;",
+    "writing-mode: tb;",
+    "word-wrap: anywhere;",
+    "text-align-last: match-parent;",
+    "image-rendering: optimizeSpeed;",
+  ])("%s, which the engines take, is clean", (declaration) => {
+    expect(check({ "Card.tsx": `export const a = @@( ${declaration} );\n` }).findings).toEqual([]);
+  });
+
   test("two files each report their own", () => {
     const report = check({
       "One.tsx": `const a = <div className={@@( dsiplay: flex; )}>x</div>;\nexport default a;\n`,

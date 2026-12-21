@@ -6,6 +6,8 @@ import { REPLACED_CODES, SPEAKS_OVER_TYPES, spellingSaid } from "../compiler/rul
 import { Sheet, containerMessageFor, messageFor } from "../compiler/sheet";
 import { type Ignored, ignoredIn, isIgnored } from "../compiler/ignore";
 import { checkedSource } from "../compiler/source";
+import { blockSpans, insideBlock } from "../compiler/blockSpans";
+import { type Span } from "../compiler/read";
 import { positionOf } from "../compiler/errors";
 import { ConfigError, knownOutside, configReader, environmentOf } from "../config/config";
 import { findConfig } from "../config/config";
@@ -755,6 +757,21 @@ function inOrder(css: readonly Finding[], types: readonly Finding[], sources: Re
     css.filter((finding) => finding.code === "allow-list-is-an-interface").map((finding) => at(finding)),
   );
 
+  const spansOf = new Map<string, readonly Span[]>();
+  const inBlock = (finding: Finding): boolean => {
+    const text = sources.get(finding.file);
+    if (text === undefined) return false;
+    let spans = spansOf.get(finding.file);
+    if (spans === undefined) {
+      spans = blockSpans(text);
+      spansOf.set(finding.file, spans);
+    }
+    const lines = text.split("\n");
+    let offset = 0;
+    for (let index = 0; index < finding.line - 1 && index < lines.length; index++) offset += lines[index].length + 1;
+    return insideBlock(spans, offset + finding.column - 1);
+  };
+
   const kept = types.filter((finding) => {
     if (holeNotAllowed.has(where(finding))) return false;
     if (finding.code === 2344 && interfaceRefused.has(at(finding))) return false;
@@ -774,6 +791,8 @@ function inOrder(css: readonly Finding[], types: readonly Finding[], sources: Re
      * `unknown-property` speaks for those so that the BUILD sees them — and two reports for one
      * typo is the fault this whole filter exists for.
      */
+    // Only a diagnostic inside a block can be one a rule said — see `blockSpans`.
+    if (!inBlock(finding)) return true;
     if (
       typeof finding.code === "number" &&
       REPLACED_CODES.includes(finding.code) &&

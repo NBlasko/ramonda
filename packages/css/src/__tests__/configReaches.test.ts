@@ -388,6 +388,18 @@ describe("a kind this project takes only from variables", () => {
   });
 
   /**
+   * A type error OUTSIDE the block stays, on the line of a block that a rule spoke about. A block
+   * with no trailing `;` shares its declaration key with the JSX after it, and measured, the
+   * compiler's word about `id={5}` was dropped behind `display: flx` (review, 2026-12-21).
+   */
+  test("a type error after the block, on its line, keeps its own report", () => {
+    const { reported } = editorWith(ONLY, `const a = <div className={@@( display: flx )} id={5}>x</div>;\n`, VARIABLES);
+    const said = reported();
+    expect(said.some((one) => one.includes("`display` does not accept `flx`"))).toBe(true);
+    expect(said.some((one) => one.includes("not assignable to type 'string'"))).toBe(true);
+  });
+
+  /**
    * The compiler's *did you mean* goes only for the word the rule spoke about: on the same line, a
    * misspelt prop is a different fault and its TS2820 stays (review round 1).
    */

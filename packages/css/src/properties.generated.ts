@@ -1946,7 +1946,7 @@ export interface CssProperties {
    * Initial: `linearRGB`. Inherited: yes.
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/color-interpolation-filters
    */
-  "color-interpolation-filters": Keyword<"auto" | "sRGB" | "linearRGB">;
+  "color-interpolation-filters": Keyword<"auto" | "sRGB" | "srgb" | "linearRGB" | "linearrgb">;
   /**
    * `color-scheme` — `normal | [ light | dark | <custom-ident> ]+ && only?`
    * Initial: `normal`. Inherited: yes.
@@ -2711,7 +2711,7 @@ export interface CssProperties {
    * Initial: `auto`. Inherited: yes.
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/image-rendering
    */
-  "image-rendering": Keyword<"auto" | "crisp-edges" | "pixelated" | "smooth" | "optimizeSpeed">;
+  "image-rendering": Keyword<"auto" | "crisp-edges" | "pixelated" | "smooth" | "optimizeSpeed" | "optimizespeed">;
   /**
    * `image-resolution` — `[ from-image || <resolution> ] && snap?`
    * Initial: `1dppx`. Inherited: yes.
@@ -3546,7 +3546,7 @@ export interface CssProperties {
    * Initial: `auto`. Inherited: yes.
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/pointer-events
    */
-  "pointer-events": Keyword<"auto" | "none" | "visiblePainted" | "visibleFill" | "visibleStroke" | "visible" | "painted" | "fill" | "stroke" | "all" | "inherit">;
+  "pointer-events": Keyword<"auto" | "none" | "visiblePainted" | "visiblepainted" | "visibleFill" | "visiblefill" | "visibleStroke" | "visiblestroke" | "visible" | "painted" | "fill" | "stroke" | "all" | "inherit">;
   /**
    * `position` — `static | relative | absolute | sticky | fixed`
    * Initial: `static`. Inherited: no.
@@ -3968,7 +3968,7 @@ export interface CssProperties {
    * Initial: `auto`. Inherited: yes.
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/shape-rendering
    */
-  "shape-rendering": Keyword<"auto" | "optimizeSpeed" | "crispEdges" | "geometricPrecision">;
+  "shape-rendering": Keyword<"auto" | "optimizeSpeed" | "optimizespeed" | "crispEdges" | "crispedges" | "geometricPrecision" | "geometricprecision">;
   /**
    * `speak-as` — `normal | spell-out || digits || [ literal-punctuation | no-punctuation ]`
    * Initial: `auto`. Inherited: yes.
@@ -4206,7 +4206,7 @@ export interface CssProperties {
    * Initial: `auto`. Inherited: yes.
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/text-rendering
    */
-  "text-rendering": Keyword<"auto" | "optimizeSpeed" | "optimizeLegibility" | "geometricPrecision">;
+  "text-rendering": Keyword<"auto" | "optimizeSpeed" | "optimizespeed" | "optimizeLegibility" | "optimizelegibility" | "geometricPrecision" | "geometricprecision">;
   /**
    * `text-shadow` — `none | <shadow-t>#`
    * Initial: `none`. Inherited: yes.

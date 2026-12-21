@@ -895,6 +895,18 @@ describe("what the rule reports, the formatter writes", () => {
     expect(formatText(source, FILE, asIs)).not.toContain(written);
   });
 
+  /**
+   * The formatter lowers a capitalised keyword, and lower case is taken on the properties typed as a
+   * union too — measured before the fix, `optimizeLegibility` was formatted into a type error
+   * (review, 2026-12-21). The type is asked in `check.test.ts`; here, that lower case is what it writes.
+   */
+  test.each([
+    ["text-rendering: optimizeLegibility;", "optimizelegibility"],
+    ["pointer-events: visibleFill;", "visiblefill"],
+  ])("%s is lowered", (written, lowered) => {
+    expect(formatText(`const a = @@(\n  ${written}\n);\n`, FILE, asIs)).toContain(lowered);
+  });
+
   /** And formatting twice is formatting once, which is what makes it safe to run on save. */
   test.each(spellings)("%s formats to a fixed point", (written) => {
     const once = formatText(`const a = @@(\n  ${written}\n);\n`, FILE, asIs);

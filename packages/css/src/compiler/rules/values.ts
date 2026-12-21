@@ -6,6 +6,7 @@ import {
   FUNCTIONS,
   KEYWORDS,
   SPELLED,
+  UNION_TYPED,
   PROPERTIES,
   PROPERTY_NAMED,
   SHORTHANDS,
@@ -787,12 +788,14 @@ export function invalidValue(item: Declaration, findings: Finding[]): void {
   if (part.kind !== "text" || part.resolved || part.at === undefined) return;
   const property = item.property.toLowerCase();
   // A vendor's own name or word is that vendor's vocabulary, and no grammar here has it — the same
-  // line every rule in this file draws. A property with a whole union for a type is asked too: the
-  // build runs no TypeScript, so left to the compiler `position: static relative` was served unsaid
-  // (2026-12-21); the editor and the command drop the compiler's word beside this one.
+  // line every rule in this file draws. A property with a whole union for a type is left alone:
+  // its grammar here is `mdn-data`'s, which lacks the words the ENGINES were measured to take, so
+  // `overflow-x: overlay` was refused (review, 2026-12-21). Its words are `unknownValue`'s, from a
+  // row that has them; a union value of two words — `position: static relative` — the build still
+  // serves, and only the types refuse.
   // And a property the ENGINES take more of than its grammar says — `column-rule-style: solid, dashed`
   // — is one this cannot judge: `ENGINE_OPEN` is the measured list.
-  if (property.startsWith("-") || ENGINE_OPEN.includes(property)) return;
+  if (property.startsWith("-") || UNION_TYPED.includes(property) || ENGINE_OPEN.includes(property)) return;
   if (/(?:^|[\s,(/])-(?:webkit|moz|ms|o|apple|epub)-/i.test(part.text)) return;
   if (valueMatchesGrammar(property, part.text) !== false) return;
   const text = withoutImportant(part.text).trimEnd();

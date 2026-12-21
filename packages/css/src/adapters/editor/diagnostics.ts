@@ -8,6 +8,7 @@ import { type Config } from "../../config/config";
 import { type Finding, REPLACED_CODES, SPEAKS_OVER_TYPES, spellingSaid } from "../../compiler/rules";
 import { type Imported } from "../../compiler/references";
 import { checkedSource } from "../../compiler/source";
+import { blockSpans, insideBlock } from "../../compiler/blockSpans";
 import type ts from "typescript";
 
 /**
@@ -113,11 +114,17 @@ export function withoutRepeats(
   const headOf = (text: string | ts.DiagnosticMessageChain) => (typeof text === "string" ? text : text.messageText);
   const oursAt = (diagnostic: ts.Diagnostic) =>
     ours.filter((one) => declarationOf(one) === declarationOf(diagnostic)).map((one) => headOf(one.messageText));
+  // Only a diagnostic inside a block can be one a rule said — see `blockSpans`.
+  const spans = blockSpans(text);
+  const inBlock = (diagnostic: ts.Diagnostic) => diagnostic.start !== undefined && insideBlock(spans, diagnostic.start);
   return theirs.filter(
     (diagnostic) =>
-      !(REPLACED_CODES.includes(diagnostic.code) && said.has(declarationOf(diagnostic))) &&
-      // Only a TS2820 gathers ours: asked for every diagnostic, it was theirs × ours × the text (round 4).
-      !(diagnostic.code === 2820 && spellingSaid(diagnostic.code, headOf(diagnostic.messageText), oursAt(diagnostic))),
+      !inBlock(diagnostic) ||
+      (!(REPLACED_CODES.includes(diagnostic.code) && said.has(declarationOf(diagnostic))) &&
+        // Only a TS2820 gathers ours: asked for every diagnostic, it was theirs × ours × the text (round 4).
+        !(
+          diagnostic.code === 2820 && spellingSaid(diagnostic.code, headOf(diagnostic.messageText), oursAt(diagnostic))
+        )),
   );
 }
 

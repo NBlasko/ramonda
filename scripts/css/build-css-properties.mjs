@@ -1176,7 +1176,15 @@ for (const name of named) {
    * engines. See `build-engine-keywords.mjs`, whose output this merges.
    */
   const grammar = ENGINE_OPEN.has(name) ? undefined : keywordsOf(properties[name].syntax);
-  const keywords = grammar === undefined ? undefined : [...new Set([...grammar, ...(ENGINE_KEYWORDS[name] ?? [])])];
+  /**
+   * A keyword the specification prints with capitals — `optimizeLegibility`, `visibleFill` — is
+   * taken in lower case too, as every keyword is: the formatter writes lower case and the rules
+   * suggest it, and a union that held only the printed spelling made both a type error (review,
+   * 2026-12-21). The printed one joins `SPELLED`.
+   */
+  const printed = grammar === undefined ? undefined : [...new Set([...grammar, ...(ENGINE_KEYWORDS[name] ?? [])])];
+  for (const one of printed ?? []) if (/[A-Z]/.test(one)) SPELLED.add(one);
+  const keywords = printed === undefined ? undefined : [...new Set(printed.flatMap((one) => [one, one.toLowerCase()]))];
   const key = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
   /**
    * A property whose grammar is keywords plus ONE primitive is RECORDED rather than narrowed here.
@@ -1213,10 +1221,7 @@ for (const name of named) {
     checkable++;
     keywordRows.push(
       `  ${JSON.stringify(name)}: ${JSON.stringify(
-        [...keywords]
-          .map((one) => one.toLowerCase())
-          .sort()
-          .join(" "),
+        [...new Set(keywords.map((one) => one.toLowerCase()))].sort().join(" "),
       )},`,
     );
     continue;
