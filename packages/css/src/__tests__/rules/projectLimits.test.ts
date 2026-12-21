@@ -79,6 +79,70 @@ describe("a colour written out, where the project said variables only", () => {
     expect(rulesWith("  background-color: #fff;", ONLY)).toEqual(["hardcoded-not-allowed"]);
   });
 
+  /**
+   * CSS keywords ignore case, so `Red` is `red` — and the build, which runs these rules and no
+   * TypeScript, compared the word exactly and served `color: Red` (decided 2026-12-21).
+   */
+  test.each([
+    ["a longhand", "  color: Red;"],
+    ["a longhand in capitals", "  background-color: RED;"],
+    ["a shorthand", "  border-left: 4px solid RED;"],
+  ])("a named colour in another case is still a colour written out, in %s", (_what, css) => {
+    expect(rulesWith(css, ONLY)).toEqual(["hardcoded-not-allowed"]);
+  });
+
+  /**
+   * And the two colour REFERENCES are taken in the spellings the type takes, and no other: the type
+   * refuses `Transparent` with "did you mean `transparent`", so the rules — all the build has — say
+   * the same, rather than let a shorthand carry what a longhand cannot (decided 2026-12-21).
+   */
+  test.each([
+    ["a shorthand", "  border: 1px solid TRANSPARENT;", "transparent"],
+    ["a longhand", "  background-color: Transparent;", "transparent"],
+    ["currentColor misspelt", "  border-left: 4px solid CurrentColor;", "currentColor"],
+    ["a layer before a comma", "  box-shadow: 0 0 2px Transparent, 0 0 1px currentColor;", "transparent"],
+    ["a layer before a comma with no space", "  box-shadow: 0 0 2px Transparent,0 0 1px red;", "transparent"],
+    ["a layer after a comma with no space", "  box-shadow: 0 0 1px red ,Transparent 0 0 2px;", "transparent"],
+  ])("a colour reference in another spelling is refused, in %s", (_what, css, meant) => {
+    const [only, ...rest] = messagesWith(css, ONLY);
+    expect(rest).toEqual([]);
+    expect(only).toContain(`\`${meant}\``);
+  });
+
+  /** A custom property holds anything, so only the exact colour word is one: `Highlight` is a name (review round 2). */
+  test("a custom property set to a capitalised name is left alone", () => {
+    expect(rulesWith("  --area: Highlight;", ONLY)).toEqual([]);
+    expect(rulesWith("  --own: red;", ONLY)).toEqual(["hardcoded-not-allowed"]);
+  });
+
+  /** A property exempted by name is exempted from this too: the author asked for it (review round 1). */
+  test("a property exempted by name takes any spelling", () => {
+    const exempt: Config = { properties: { "<color>": { hardcoded: false }, border: { hardcoded: true } } };
+    expect(rulesWith("  border: 1px solid TRANSPARENT;", exempt)).toEqual([]);
+  });
+
+  /** A word inside a call is the call's, whatever the commas look like (review round 4). `red` there is refused as a colour. */
+  test("a reference inside a call, with no space after its commas, is not read for its spelling", () => {
+    const said = messagesWith("  background: linear-gradient(to right,Transparent,red);", ONLY);
+    expect(said.some((one) => one.includes("`Transparent` is written"))).toBe(false);
+  });
+
+  /** A file name is not a colour, whatever it is called (review round 1). */
+  test.each([
+    ["url()", "  background: url(icons/Transparent.png) no-repeat;"],
+    ["a quoted url()", '  background: url("img/CurrentColor.svg") no-repeat;'],
+  ])("a word inside %s is not read for its spelling", (_what, css) => {
+    expect(rulesWith(css, ONLY)).toEqual([]);
+  });
+
+  test.each([
+    ["transparent", "  border: 1px solid transparent;"],
+    ["currentcolor", "  color: currentcolor;"],
+    ["currentColor", "  border-left: 4px solid currentColor;"],
+  ])("%s, as the type spells it, says nothing", (_what, css) => {
+    expect(rulesWith(css, ONLY)).toEqual([]);
+  });
+
   test("a property that takes no colour has nothing to find", () => {
     expect(rulesWith("  padding: 8px;", ONLY)).toEqual([]);
     expect(rulesWith('  grid-template-areas: "a b";', ONLY)).toEqual([]);
