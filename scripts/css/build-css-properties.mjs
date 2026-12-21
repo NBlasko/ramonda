@@ -621,14 +621,18 @@ const NUMERIC = new Set([
 const MATHS = ["calc", "clamp", "min", "max", "round", "abs"];
 
 /**
- * The keywords the specification prints with capitals — `currentColor`, `ButtonText`, `Canvas` — as
- * it prints them. A keyword is taken in lower case or in this spelling, and in no other: see
- * `unknownValue` (2026-12-21).
+ * Property -> the keywords its grammar prints with capitals — `currentColor`, `ButtonText`,
+ * `optimizeLegibility` — as printed. A keyword is taken in lower case or in this spelling, and in no
+ * other: see `unknownValue` (2026-12-21). Per property, because one global list took `Menu` — a
+ * system colour — on `-moz-window-shadow`, whose `menu` is an ordinary keyword and whose type
+ * refuses the capital (review round 2).
  */
-const SPELLED = new Set();
+const spelledRows = [];
 
 function scan(name, from) {
   const words = new Set();
+  /** The capitalised spellings among `words`, as the grammar prints them — see `spelledRows`. */
+  const spelled = new Set();
   /**
    * The FUNCTION names the grammar reaches — `translate`, `linear-gradient`, `repeat`.
    *
@@ -717,7 +721,7 @@ function scan(name, from) {
      */
     for (const match of rest.matchAll(/(?<![\w-])([a-zA-Z][a-zA-Z0-9-]*)(?![\w-]*\()/g)) {
       words.add(match[1].toLowerCase());
-      if (/[A-Z]/.test(match[1])) SPELLED.add(match[1]);
+      if (/[A-Z]/.test(match[1])) spelled.add(match[1]);
     }
     // The function names on their own, for the completion table only — see `calls` above.
     for (const match of rest.matchAll(/(?<![\w-])([a-z][a-zA-Z0-9-]*)\s*\(/g)) calls.add(match[1]);
@@ -725,7 +729,7 @@ function scan(name, from) {
 
   walk(from ?? properties[name].syntax, 0);
   if (numeric) for (const one of MATHS) calls.add(one);
-  return { words: [...words].sort(), calls: [...calls].sort(), free, stringy };
+  return { words: [...words].sort(), calls: [...calls].sort(), spelled: [...spelled].sort(), free, stringy };
 }
 
 /**
@@ -1180,10 +1184,11 @@ for (const name of named) {
    * A keyword the specification prints with capitals — `optimizeLegibility`, `visibleFill` — is
    * taken in lower case too, as every keyword is: the formatter writes lower case and the rules
    * suggest it, and a union that held only the printed spelling made both a type error (review,
-   * 2026-12-21). The printed one joins `SPELLED`.
+   * 2026-12-21). The printed one is the property's row in `SPELLED`.
    */
   const printed = grammar === undefined ? undefined : [...new Set([...grammar, ...(ENGINE_KEYWORDS[name] ?? [])])];
-  for (const one of printed ?? []) if (/[A-Z]/.test(one)) SPELLED.add(one);
+  const capitals = (printed ?? []).filter((one) => /[A-Z]/.test(one)).sort();
+  if (capitals.length > 0) spelledRows.push(`  ${JSON.stringify(name)}: ${JSON.stringify(capitals.join(" "))},`);
   const keywords = printed === undefined ? undefined : [...new Set(printed.flatMap((one) => [one, one.toLowerCase()]))];
   const key = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
   /**
@@ -1256,6 +1261,8 @@ for (const name of named) {
    */
   checkable++;
   keywordRows.push(`  ${JSON.stringify(name)}: ${JSON.stringify(scanned.words.join(" "))},`);
+  if (scanned.spelled.length > 0)
+    spelledRows.push(`  ${JSON.stringify(name)}: ${JSON.stringify(scanned.spelled.join(" "))},`);
 }
 
 /**
@@ -1953,10 +1960,13 @@ ${keywordRows.join("\n")}
 };
 
 /**
- * The keywords the specification prints with capitals, as it prints them — taken beside the lower
- * case spelling, and no third. \`currentColor\` and the \`<system-color>\` names.
+ * Property -> the keywords its grammar prints with capitals, as printed, space separated — taken
+ * beside the lower case spelling, and no third. \`currentColor\`, the \`<system-color>\` names,
+ * \`optimizeLegibility\`.
  */
-export const SPELLED: readonly string[] = ${JSON.stringify([...SPELLED].sort())};
+export const SPELLED: Readonly<Record<string, string>> = {
+${spelledRows.join("\n")}
+};
 
 /**
  * The properties whose remaining identifier is a PROPERTY NAME, and the keywords they also take.

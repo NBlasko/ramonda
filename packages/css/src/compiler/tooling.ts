@@ -361,12 +361,69 @@ function relaid(
   // file with no newline at all falls back to the block's, because there the formatter said nothing.
   const newline = chosen ?? (block.includes("\r\n") ? "\r\n" : "\n");
   const lines = block.split(/\r?\n/);
-  if (lines.length === 1) return block;
+  if (lines.length === 1) return inlineCanonical(block);
 
   const step = inner.slice(outer.length);
   const body = lines.slice(1, -1).join(newline);
 
-  return [lines[0], ...layout(body, inner, step, expression), outer + lines[lines.length - 1].trim()].join(newline);
+  return [
+    inlineCanonical(lines[0]),
+    ...layout(body, inner, step, expression),
+    outer + lines[lines.length - 1].trim(),
+  ].join(newline);
+}
+
+/**
+ * The declarations on a block's OPENING line, canonicalised where they stand: a one-line block,
+ * `@@( display: Flex )`, and the first line of one that goes on, `@@( display: Flex;`. Nothing else
+ * about the line is touched — it is laid out as the author wrote it.
+ *
+ * `layout` only ever saw the lines between, so what `non-canonical-spelling` reported on these was
+ * never fixed by the formatter its message names (review, 2026-12-21). A declaration is the text
+ * before a top-level `;`, `}` or the block's own `)`; text before a `{` is a selector, and is left.
+ * A piece holding a comment or a hole is left too: its words are not the value's.
+ */
+function inlineCanonical(line: string): string {
+  const open = /@@[\w-]*\(/.exec(line);
+  if (open === null) return line;
+  const from = open.index + open[0].length;
+  let out = line.slice(0, from);
+  let piece = "";
+  let depth = 0;
+  let quote = "";
+  const settle = () => {
+    const trimmed = piece.trim();
+    const plain = trimmed !== "" && !trimmed.includes("/*") && !trimmed.includes("$(") && !trimmed.includes("{");
+    out += plain ? piece.replace(trimmed, canonicalDeclaration(trimmed)) : piece;
+    piece = "";
+  };
+  for (let index = from; index < line.length; index++) {
+    const character = line[index];
+    if (quote !== "") {
+      piece += character;
+      if (character === quote) quote = "";
+      continue;
+    }
+    if (character === '"' || character === "'") quote = character;
+    else if (character === "(") depth++;
+    else if (character === ")" && depth > 0) depth--;
+    else if (depth === 0 && character === ")") {
+      // The block's own close: nothing after it is CSS.
+      settle();
+      return out + line.slice(index);
+    } else if (depth === 0 && (character === ";" || character === "}")) {
+      settle();
+      out += character;
+      continue;
+    } else if (depth === 0 && character === "{") {
+      out += piece + character;
+      piece = "";
+      continue;
+    }
+    piece += character;
+  }
+  // The rest of an opening line that goes on is a declaration cut by the line break, and is left.
+  return out + piece;
 }
 
 /**
@@ -419,6 +476,16 @@ function layout(body: string, indent: string, step: string, expression: Placehol
     if (text === "") return;
     out.push(indent + step.repeat(depth) + text);
     emitted = true;
+  };
+
+  /**
+   * The last declaration of a block or of a nested rule, which has no `;` to be canonicalised at —
+   * `@@( display: Flex )`. What `non-canonical-spelling` reports, this fixes there too (review,
+   * 2026-12-21); a text with no top-level `:` comes back from `canonicalDeclaration` unchanged.
+   */
+  const emitLast = (): void => {
+    if (line.trim() !== "") line = canonicalDeclaration(line.trim());
+    emit();
   };
 
   /** A blank line the author wrote, kept once however many they wrote. */
@@ -576,7 +643,7 @@ function layout(body: string, indent: string, step: string, expression: Placehol
     }
 
     if (parens === 0 && code === 125 /* } */) {
-      emit();
+      emitLast();
       depth = Math.max(0, depth - 1);
       out.push(indent + step.repeat(depth) + "}");
       // A comment after the brace on its line belongs to it — `} /* x */ else {` stays one line.
@@ -627,7 +694,7 @@ function layout(body: string, indent: string, step: string, expression: Placehol
     line += String.fromCharCode(code);
   }
 
-  emit();
+  emitLast();
   // A trailing blank line would put an empty one before the closing paren, which nobody wrote.
   while (out.length > 0 && out[out.length - 1] === "") out.pop();
   return out;

@@ -773,8 +773,12 @@ function inOrder(css: readonly Finding[], types: readonly Finding[], sources: Re
   };
 
   const kept = types.filter((finding) => {
-    if (holeNotAllowed.has(where(finding))) return false;
+    // By CHARACTER, and on a type argument that is no block's: before the guard below.
     if (finding.code === 2344 && interfaceRefused.has(at(finding))) return false;
+    // Only a diagnostic inside a block can be one a rule said — every key below is the text back to
+    // the last `;`, which a block with none shares with the JSX after it. See `blockSpans`.
+    if (!inBlock(finding)) return true;
+    if (holeNotAllowed.has(where(finding))) return false;
     if (finding.code === 2353 && said.has(at(finding))) return false;
     if (finding.code === 2322 && finding.message.startsWith("Type 'CssValue' is not assignable")) {
       return !holeRefused.has(where(finding));
@@ -791,8 +795,6 @@ function inOrder(css: readonly Finding[], types: readonly Finding[], sources: Re
      * `unknown-property` speaks for those so that the BUILD sees them — and two reports for one
      * typo is the fault this whole filter exists for.
      */
-    // Only a diagnostic inside a block can be one a rule said — see `blockSpans`.
-    if (!inBlock(finding)) return true;
     if (
       typeof finding.code === "number" &&
       REPLACED_CODES.includes(finding.code) &&

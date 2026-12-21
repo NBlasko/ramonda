@@ -184,6 +184,25 @@ describe("a project that is not", () => {
     expect(check({ "Card.tsx": `export const a = @@( ${declaration} );\n` }).findings).toEqual([]);
   });
 
+  /** Every key-based filter, not only the last: a hole refused beside a type error after the block (review round 2). */
+  test("a type error after a block with a refused hole is kept", () => {
+    const report = check({
+      "Card.tsx":
+        "declare const n: number;\ndeclare const w: string;\n" +
+        "export const a = <div className={@@( position: $(w) )} id={n}>x</div>;\n",
+    });
+    expect(report.findings.map((one) => String(one.code)).sort()).toEqual(["2322", "hole-not-allowed"]);
+  });
+
+  /** The flag is no part of the word: the compiler's literal carries it, ours names the word (review round 2). */
+  test.each([
+    ["position: statik !important;", "unknown-value"],
+    ["position: Absolute !important;", "non-canonical-spelling"],
+  ])("%s is said once", (declaration, rule) => {
+    const report = check({ "Card.tsx": `export const a = @@( ${declaration} );\n` });
+    expect(report.findings.map((one) => String(one.code))).toEqual([rule]);
+  });
+
   test("two files each report their own", () => {
     const report = check({
       "One.tsx": `const a = <div className={@@( dsiplay: flex; )}>x</div>;\nexport default a;\n`,

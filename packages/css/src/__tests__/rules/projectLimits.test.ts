@@ -81,15 +81,16 @@ describe("a colour written out, where the project said variables only", () => {
 
   /**
    * CSS keywords ignore case, so `Red` is `red` — and the build, which runs these rules and no
-   * TypeScript, compared the word exactly and served `color: Red` (decided 2026-12-21). The case is
-   * its own fault besides, said by `non-canonical-spelling` on every property: two faults, two words.
+   * TypeScript, compared the word exactly and served `color: Red` (decided 2026-12-21). Its case is
+   * a fault too, and the inner one: a colour that may not be written out has no spelling to fix, so
+   * `outermost` keeps the limit (review round 2).
    */
   test.each([
     ["a longhand", "  color: Red;"],
     ["a longhand in capitals", "  background-color: RED;"],
     ["a shorthand", "  border-left: 4px solid RED;"],
   ])("a named colour in another case is still a colour written out, in %s", (_what, css) => {
-    expect(rulesWith(css, ONLY).sort()).toEqual(["hardcoded-not-allowed", "non-canonical-spelling"]);
+    expect(rulesWith(css, ONLY)).toEqual(["hardcoded-not-allowed"]);
   });
 
   /**
@@ -113,7 +114,23 @@ describe("a colour written out, where the project said variables only", () => {
     ["before a comma", "  box-shadow: 0 0 2px Transparent,0 0 1px red;"],
     ["after a comma", "  box-shadow: 0 0 1px red ,Transparent 0 0 2px;"],
   ])("a layer %s with no space is read for its spelling", (_what, css) => {
-    expect(rulesWith(css, ONLY).sort()).toEqual(["hardcoded-not-allowed", "non-canonical-spelling"]);
+    // With no limit, so the colour beside it is no fault and the spelling is the only one.
+    expect(rulesWith(css, {})).toEqual(["non-canonical-spelling"]);
+  });
+
+  /**
+   * Under a closed `values` list, the list is the outermost question: `statik` is told the list, not
+   * "did you mean `static`", which the list refuses; and `Absolute` IS on it, so only its spelling is
+   * said — not "add `Absolute` to `values`" (review round 2).
+   */
+  test.each([
+    ["  position: statik;", ["value-not-allowed"]],
+    ["  position: Fixed;", ["value-not-allowed"]],
+    ["  position: Absolute;", ["non-canonical-spelling"]],
+    ["  position: absolute;", []],
+  ])("under a closed list, %s", (css, expected) => {
+    const listed: Config = { properties: { position: { values: ["absolute", "relative"] } } };
+    expect(rulesWith(css, listed)).toEqual(expected);
   });
 
   /** A custom property holds anything, so only the exact colour word is one: `Highlight` is a name (review round 2). */

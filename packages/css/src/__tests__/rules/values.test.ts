@@ -571,6 +571,17 @@ describe("a keyword written in capitals", () => {
     expect(found[0].message).toContain("ramonda-css format");
   });
 
+  /**
+   * The specification's capitals are a PROPERTY's: `Menu` is a system colour, and on
+   * `-moz-window-shadow` `menu` is an ordinary keyword whose type refuses the capital (review round 2).
+   */
+  test("a capital the specification prints is taken only where it prints it", () => {
+    expect(checkNamedFree("color: Menu;")).toEqual([]);
+    expect(checkNamedFree("-moz-window-shadow: Menu;").map((one) => one.rule)).toEqual(["non-canonical-spelling"]);
+    expect(checkNamedFree("text-rendering: optimizeLegibility;")).toEqual([]);
+    expect(checkNamedFree("display: OptimizeLegibility;").map((one) => one.rule)).toEqual(["unknown-value"]);
+  });
+
   /** Once per declaration, on the first word: a shorthand carries several, and the fix is the whole value. */
   test("a shorthand's keywords are said once", () => {
     const found = checkNamedFree("flex-flow: ROW WRAP;");

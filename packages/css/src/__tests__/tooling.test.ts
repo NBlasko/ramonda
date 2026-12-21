@@ -907,6 +907,29 @@ describe("what the rule reports, the formatter writes", () => {
     expect(formatText(`const a = @@(\n  ${written}\n);\n`, FILE, asIs)).toContain(lowered);
   });
 
+  /**
+   * A block's OPENING line is fixed too — a one-line block, and the first line of one that goes on.
+   * `layout` saw only the lines between, so the report's "`ramonda-css format` fixes it" was false
+   * there (review round 2). The JSX around the block is not touched.
+   */
+  test.each([
+    [
+      "const a = <div className={@@( display: Flex )}>x</div>;\n",
+      "const a = <div className={@@( display: flex )}>x</div>;\n",
+    ],
+    ["const a = @@( &:hover { display: Flex } );\n", "const a = @@( &:hover { display: flex } );\n"],
+    [
+      "const a = <div className={@@( color: RED; )} style={{a: 1}}>x</div>;\n",
+      "const a = <div className={@@( color: red; )} style={{a: 1}}>x</div>;\n",
+    ],
+    ["const a = @@( display: Flex;\n  gap: 1px;\n);\n", "const a = @@( display: flex;\n  gap: 1px;\n);\n"],
+  ])("%s is fixed where it stands", (written, fixed) => {
+    const once = formatText(written, FILE, asIs);
+    expect(once).toBe(fixed);
+    // Only the spelling: a block's last `;` missing is `missing-semicolon`, a fault of its own.
+    expect(checkSource(once, FILE).filter((one) => one.rule === "non-canonical-spelling")).toEqual([]);
+  });
+
   /** And formatting twice is formatting once, which is what makes it safe to run on save. */
   test.each(spellings)("%s formats to a fixed point", (written) => {
     const once = formatText(`const a = @@(\n  ${written}\n);\n`, FILE, asIs);

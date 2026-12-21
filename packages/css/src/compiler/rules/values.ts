@@ -232,9 +232,6 @@ export function urlNotFound(
  * reachable through `<custom-ident>` and its kind is absent, because `animation-name: slidein` is a
  * name the author invented and nothing here can judge it.
  */
-/** The specification's own capitals — see `SPELLED`, and the note at the end of {@link unknownValue}. */
-const SPELLED_AS_PRINTED = new Set(SPELLED);
-
 export function unknownValue(item: Declaration, findings: Finding[]): void {
   numberDropped(item, findings);
 
@@ -248,6 +245,8 @@ export function unknownValue(item: Declaration, findings: Finding[]): void {
 
   // An EMPTY row is a property that accepts no keyword at all — `wordSet` gives it an empty set.
   const keywords = wordSet(accepted);
+  /** This property's keywords as the specification prints them with capitals — see `SPELLED`. */
+  const printed = wordSet(SPELLED[item.property] ?? "");
   /** The words whose only fault is their case — see the note beside the check below. */
   const miscased: { text: string; at: number }[] = [];
   const before = findings.length;
@@ -277,8 +276,7 @@ export function unknownValue(item: Declaration, findings: Finding[]): void {
      * rather than once per word, because the fix is the whole value.
      */
     if (keywords.has(word.text.toLowerCase()) || GLOBAL.has(word.text.toLowerCase())) {
-      if (!SPELLED_AS_PRINTED.has(word.text))
-        miscased.push({ text: word.text, at: word.at ?? item.valueAt ?? item.at ?? 0 });
+      if (!printed.has(word.text)) miscased.push({ text: word.text, at: word.at ?? item.valueAt ?? item.at ?? 0 });
       continue;
     }
 

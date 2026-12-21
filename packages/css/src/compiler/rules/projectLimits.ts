@@ -382,6 +382,10 @@ export function valueNotAllowed(block: Block, rules: PropertyRules | undefined, 
     if (written.startsWith('"') || written.startsWith("'")) continue;
     // Both spellings, because a block is CSS: `z-index: 5` arrives as the string `"5"`.
     if (values.some((one) => String(one) === written)) continue;
+    // A keyword in another case is on the list: its spelling is `non-canonical-spelling`'s to say,
+    // and "add `Absolute` to `values`" named a spelling the rules refuse (review, 2026-12-21).
+    if (KEYWORDS[property] !== undefined && values.some((one) => String(one).toLowerCase() === written.toLowerCase()))
+      continue;
 
     findings.push({
       rule: "value-not-allowed",

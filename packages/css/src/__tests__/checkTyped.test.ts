@@ -1418,9 +1418,17 @@ describe("an allow-list value that is not CSS", () => {
     expect(found).toHaveLength(1);
   });
 
+  /** A keyword in a third spelling: the rule refuses it from a caller, the type refuses the lower case (review, 2026-12-21). */
+  test("and a keyword in a spelling no caller can send", () => {
+    const found = card(`{ display?: "Flex" | "grid" }`).filter((one) => one.code === "allow-list-not-css");
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toContain("Flex");
+  });
+
   test.each([
     `{ "font-weight"?: 400 | 600; gap?: "8px" | "16px" }`,
     `{ color?: "red" | "var(--brand)" }`,
+    `{ color?: "currentColor" | "Canvas" }`,
     `{ width?: string }`,
   ])("%s is not", (allows) => {
     expect(card(allows).map((one) => one.code)).not.toContain("allow-list-not-css");

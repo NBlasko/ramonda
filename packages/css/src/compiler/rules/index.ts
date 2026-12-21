@@ -530,6 +530,14 @@ const NESTED: readonly RuleId[] = [
   // `hardcoded-not-allowed` is placed above `unit-not-allowed` to avoid.
   "value-not-allowed",
   "unit-not-allowed",
+  /**
+   * A word the property does not take, then its spelling — the last two questions, asked of the 157
+   * properties typed as a union too since 2026-12-21. Under a closed `values` list, `position:
+   * statik` was told both "takes only absolute, relative" and "did you mean `static`", which the
+   * list refuses (review round 2).
+   */
+  "unknown-value",
+  "non-canonical-spelling",
 ];
 
 /**
@@ -626,7 +634,8 @@ export const REPLACED_CODES: readonly number[] = [2322, 2353, 2561];
  */
 export function spellingSaid(code: number | string, message: string, ours: readonly string[]): boolean {
   if (code !== 2820) return false;
-  const literal = /^Type '"([^"]+)"' is not assignable/.exec(message)?.[1];
+  // The flag is the literal's and not the word's: `statik !important` names `statik` (review round 2).
+  const literal = /^Type '"([^"]+)"' is not assignable/.exec(message)?.[1]?.replace(/\s*!\s*important\s*$/i, "");
   return literal !== undefined && ours.some((one) => one.includes(`\`${literal}\``));
 }
 
