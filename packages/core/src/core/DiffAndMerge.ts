@@ -2850,11 +2850,20 @@ function releaseField(node: EnhancedChildNode): void {
 /**
  * A ref must not outlive the node it points at. Left set, `current` holds a
  * detached element: it reads as present, `focus()` and friends do nothing, and
- * the subtree stays reachable. It is handed `null`, and once the commit is over
- * another element that holds it — see `letGoOfRef`.
+ * the subtree stays reachable. It goes to another element that holds it, or to
+ * `null` — see `letGoOfRef` — never to one inside the part being let go of.
  */
 function releaseRef(node: EnhancedChildNode): void {
-  if (node[REF_SYM] !== undefined) letGoOfRef(node as EnhancedHTMLNode);
+  if (node[REF_SYM] !== undefined) letGoOfRef(node as EnhancedHTMLNode, isGoing);
+}
+
+/** Whether `node` is in a part of the page this commit lets go of: it, or a node around it, was released. */
+function isGoing(node: Node): boolean {
+  const commit = currentCommit();
+  for (let at: Node | null = node; at !== null; at = at.parentNode) {
+    if ((at as Released)[RELEASED] === commit) return true;
+  }
+  return false;
 }
 
 /**

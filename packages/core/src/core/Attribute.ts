@@ -54,7 +54,7 @@ type NodeAttributes = Record<string, any>;
  * element at once.
  */
 type Held = {
-  ref: Ref<unknown>;
+  ref: RefHolder;
   element: EnhancedHTMLNode;
   callback: RefCallback<unknown> | undefined;
   /** Its callback was handed the element. */
@@ -115,7 +115,7 @@ export function runCallbacks(mark: number): void {
  */
 function run(entry: Held): void {
   const { ref, element, callback } = entry;
-  if (callback === undefined || ref.current !== element || element[REF_SYM] !== ref) return;
+  if (callback === undefined || currentOf(ref) !== element || element[REF_SYM] !== ref) return;
   entry.ran = true;
   callback(element);
 }
@@ -137,15 +137,15 @@ export function dropCallbacks(mark: number): void {
     const { ref, element, ran, before } = dropped[i];
     if (element[REF_SYM] !== ref) continue;
     element[REF_SYM] = undefined;
-    leaves(ref, element);
-    if (ref.current !== element) continue;
-    if (!ran) setCurrentOnly(ref, before);
+    leaves(ref);
+    if (currentOf(ref) !== element) continue;
+    if (!ran) setCurrentOnly(ref as Ref<unknown>, before);
     settleLater(ref);
   }
   end();
 }
 
-/** Refs let go of during the commit, to be handed to the element holding them once the commit is over. */
+/** Refs a level that threw let go of, to be handed to the element holding them once the commit is over. */
 const unsettled: RefHolder[] = [];
 
 /** `ref` is handed to the element holding it once the commit is over — see `settleRefs`. */
@@ -155,11 +155,10 @@ function settleLater(ref: RefHolder): void {
 }
 
 /**
- * Hands each ref let go of during the commit to the element holding it now — or `null` — and runs its
- * callback for it, if what it holds is not already that. Once the commit is over, every element it took out
- * has let go of its ref: none of them is handed one on its way out. A ref the commit gave to an element since
- * is that element's, and is left as it is. One callback that throws stops none of the others: the first error
- * is thrown once all are handed over.
+ * Hands each ref a level that threw let go of to the element holding it now — or `null` — and runs its
+ * callback for it, if what it holds is not already that. A ref the commit gave to an element since is that
+ * element's, and is left as it is. One callback that throws stops none of the others: the first error is
+ * thrown once all are handed over.
  */
 function settleRefs(): void {
   let failed: { error: unknown } | undefined;
@@ -177,77 +176,108 @@ function settleRefs(): void {
 type RefHolder = NonNullable<EnhancedHTMLNode[typeof REF_SYM]>;
 
 /**
+ * What a `RefTarget` with no `current` was last handed — it cannot say, and a let-go has to know whether the
+ * element going is the one it holds: a new element may have taken it first, as when one replaces another.
+ */
+const handedTo = new WeakMap<RefHolder, EnhancedHTMLNode | null>();
+
+/** The element `ref` holds: its `current`, or for a `RefTarget` with none, what it was last handed. */
+function currentOf(ref: RefHolder): unknown {
+  return "current" in ref ? ref.current : (handedTo.get(ref) ?? null);
+}
+
+/** Hands `ref` `element`, and runs its callback. */
+function hand(ref: RefHolder, element: EnhancedHTMLNode | null): void {
+  if (!("current" in ref)) handedTo.set(ref, element);
+  ref.setCurrent(element);
+}
+
+/**
  * The elements one ref is on, in the order each took it — recorded from the moment a second element takes
  * a ref the first still holds, and dropped once none does. A ref on one element at a time has none.
  *
  * So when the element that holds a shared ref lets go of it, the ref goes to the one that took it last of
  * those still holding it, wherever that element is: beside it, in another component, in one that did not
  * render.
+ *
+ * An element that lets go is not looked for: it is skipped when the ref is handed over, and dropped from the
+ * end, and all at once when they are more than the elements holding it — so letting go costs the same for a
+ * thousand rows sharing one ref as for one.
  */
-const sharedBy = new WeakMap<RefHolder, EnhancedHTMLNode[]>();
+type Sharing = { elements: EnhancedHTMLNode[]; holding: number };
+const sharedBy = new WeakMap<RefHolder, Sharing>();
 
-/** `element` takes `ref`, which it did not hold. Called before `current` moves to it. */
+/** `element` takes `ref`, which it did not hold. Called before the ref is handed it. */
 function takes(ref: RefHolder, element: EnhancedHTMLNode): void {
   const sharing = sharedBy.get(ref);
   if (sharing !== undefined) {
-    sharing.push(element);
+    sharing.elements.push(element);
+    sharing.holding++;
     return;
   }
-  const other = ref.current as EnhancedHTMLNode | null;
+  const other = currentOf(ref) as EnhancedHTMLNode | null;
   if (other !== element && typeof other === "object" && other !== null && other[REF_SYM] === ref) {
-    sharedBy.set(ref, [other, element]);
+    sharedBy.set(ref, { elements: [other, element], holding: 2 });
   }
 }
 
-/** `element` no longer holds `ref`. Answers whether another element still does. */
-function leaves(ref: RefHolder, element: EnhancedHTMLNode): boolean {
+/** `element`, which held `ref`, no longer does. */
+function leaves(ref: RefHolder): void {
   const sharing = sharedBy.get(ref);
-  if (sharing === undefined) return false;
-  const at = sharing.lastIndexOf(element);
-  if (at !== -1) sharing.splice(at, 1);
-  if (sharing.length > 0) return true;
-  sharedBy.delete(ref);
-  return false;
+  if (sharing === undefined) return;
+  if (--sharing.holding === 0) {
+    sharedBy.delete(ref);
+    return;
+  }
+  const { elements } = sharing;
+  if (elements.length <= 2 * sharing.holding + 8) return;
+  // Kept in order; an element that let go and took the ref again is kept where it took it last.
+  const seen = new Set<EnhancedHTMLNode>();
+  const kept: EnhancedHTMLNode[] = [];
+  for (let i = elements.length - 1; i >= 0; i--) {
+    const element = elements[i];
+    if (element[REF_SYM] !== ref || seen.has(element)) continue;
+    seen.add(element);
+    kept.push(element);
+  }
+  sharing.elements = kept.reverse();
 }
 
 /**
- * The element `ref` belongs to now: of those holding it, the one that took it last — and, when several share
- * it, of those in the document or being built in a pass still open: other code may have taken one out without
- * Ramonda (RMD068), and it holds the ref still. With none, `null`.
+ * The element `ref` belongs to now: the one that took it last of those holding it — passing over any
+ * `going` with the part of the page being taken out — or `null`.
  */
-function holderOf(ref: RefHolder): EnhancedHTMLNode | null {
+function holderOf(ref: RefHolder, going?: (element: Node) => boolean): EnhancedHTMLNode | null {
   const sharing = sharedBy.get(ref);
-  if (sharing !== undefined) {
-    for (let i = sharing.length - 1; i >= 0; i--) {
-      const element = sharing[i];
-      if (element.isConnected || held.some((entry) => entry.element === element)) return element;
-    }
-    return null;
+  if (sharing === undefined) {
+    const current = currentOf(ref) as EnhancedHTMLNode | null;
+    return typeof current === "object" && current !== null && current[REF_SYM] === ref ? current : null;
   }
-  const current = ref.current as EnhancedHTMLNode | null;
-  return typeof current === "object" && current !== null && current[REF_SYM] === ref ? current : null;
+  const { elements } = sharing;
+  // Those at the end that let go are never asked for again.
+  while (elements.length > 0 && elements[elements.length - 1][REF_SYM] !== ref) elements.pop();
+  for (let i = elements.length - 1; i >= 0; i--) {
+    const element = elements[i];
+    if (element[REF_SYM] === ref && (going === undefined || !going(element))) return element;
+  }
+  return null;
 }
 
 /**
- * `element` lets go of its ref — taken out of the page, or no longer given one. A ref that still holds it is
- * handed `null` at once, as when no other element holds it: an element taken out with others cannot tell which
- * of them stay. If another element holds it, the ref goes to it once the commit is over (`settleRefs`). One that
- * already holds another element is left as it is: that element took it after this one.
+ * `element` lets go of its ref — taken out of the page, or no longer given one. A ref that holds it goes at
+ * once to the element that took it last of those still holding it, or to `null`, and its callback is told.
+ * One that holds another element is left as it is: that element took it after this one.
  *
- * A `RefTarget` with no `current` cannot say what it holds, and is handed `null`.
+ * Taken out, `going` says which elements go with it — an element around it that holds the ref too is passed
+ * over. One taken out in another part of the same render may still be handed the ref, and then let go of it.
  */
-export function letGoOfRef(element: EnhancedHTMLNode): void {
+export function letGoOfRef(element: EnhancedHTMLNode, going?: (element: Node) => boolean): void {
   const ref = element[REF_SYM];
   if (ref === undefined) return;
   element[REF_SYM] = undefined;
-  const shared = leaves(ref, element);
-  if (!("current" in ref)) {
-    (ref as RefHolder).setCurrent(null);
-    return;
-  }
-  if (ref.current !== element) return;
-  ref.setCurrent(null);
-  if (shared) settleLater(ref);
+  leaves(ref);
+  if (currentOf(ref) !== element) return;
+  handOver(ref, going);
 }
 
 /**
@@ -255,12 +285,12 @@ export function letGoOfRef(element: EnhancedHTMLNode): void {
  * already. Inside a pass still building, an element whose callback is waiting for its children is handed the
  * ref without the callback: the callback runs for it when its children are done (`run`), and once.
  */
-function handOver(ref: RefHolder): void {
-  const now = holderOf(ref);
-  if (ref.current === now) return;
+function handOver(ref: RefHolder, going?: (element: Node) => boolean): void {
+  const now = holderOf(ref, going);
+  if (currentOf(ref) === now) return;
   if (now !== null && ref instanceof Ref && waiting.some((entry) => entry.ref === ref && entry.element === now)) {
     setCurrentOnly(ref, now);
-  } else ref.setCurrent(now);
+  } else hand(ref, now);
 }
 
 function end(): void {
@@ -699,7 +729,12 @@ function setNextOnenhancedNode(
     if (value == null) return;
     takes(value, enhancedNode);
     enhancedNode[REF_SYM] = value;
-    if (fresh && levels.length > 0 && value instanceof Ref) {
+    if (fresh && levels.length > 0 && !(value instanceof Ref)) {
+      // Handed at once, and recorded: a level that throws lets go of it as of any ref (`dropCallbacks`).
+      const before = currentOf(value);
+      hand(value, enhancedNode);
+      held.push({ ref: value, element: enhancedNode, callback: undefined, ran: true, before, at: held.length });
+    } else if (fresh && levels.length > 0 && value instanceof Ref) {
       if (value.current !== enhancedNode) {
         const entry = {
           ref: value,
@@ -712,7 +747,7 @@ function setNextOnenhancedNode(
         held.push(entry);
         waiting.push(entry);
       }
-    } else value.setCurrent(enhancedNode);
+    } else hand(value, enhancedNode);
     return;
   }
 

@@ -693,6 +693,43 @@ describe("a ref's callback", () => {
     expect(host.filter((node) => node !== null)).toHaveLength(host.filter((node) => node === null).length);
   });
 
+  test("with no `current`, set on an element a pass that threw took out, is handed `null`", async () => {
+    const handed: (string | null)[] = [];
+    const target = {
+      setCurrent(node: HTMLElement | null) {
+        handed.push(node === null ? null : node.nodeName);
+      },
+    };
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the library failed to start");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={target} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>no chart</p> : <Fails />;
+      }
+    }
+    const { container } = await getDOM(<Guard />);
+    await flush();
+    expect(container.textContent).toBe("no chart");
+    expect(handed).toEqual(["I", null]);
+  });
+
   test("handed an element a pass that threw took out, goes back to the element still holding it", async () => {
     const told: (string | null)[] = [];
     const shared = createRef<HTMLElement>((node) => {
@@ -880,8 +917,7 @@ describe("a ref's callback", () => {
     }
     await getDOM(<Other />);
     await getDOM(<Late />);
-    // `null` as the `<em>` goes; the `<section>` once, when its children are done.
-    expect(told).toEqual(["EM", null, "SECTION"]);
+    expect(told).toEqual(["EM", "SECTION"]);
     expect(shared.current?.nodeName).toBe("SECTION");
   });
 

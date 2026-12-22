@@ -120,10 +120,10 @@ built before it threw is removed with that render, and its ref is cleared the sa
 
 One ref can be on several elements — in one component or in several. `current` holds the element that
 took it last, and the callback is handed each element as it takes the ref. When the element holding it
-is removed, or given another ref, the ref is handed `null` at once. Once the render is over, it goes to
-the element that took it last of those still holding it on the page, and the callback is handed that
-element; with none, it stays `null`. A render that leaves every element holding the ref it held hands
-the callback nothing.
+is removed, or given another ref, the ref goes at once to the element that took it last of those still
+holding it, and the callback is handed that element; with none, `current` is `null` and the callback is
+handed `null`. An element removed in the same render may be handed it on its way out, and then hands it
+on. A render that leaves every element holding the ref it held hands the callback nothing.
 
 ## `Ref`, `RefTarget` and `RefCallback`
 
