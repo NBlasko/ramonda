@@ -999,6 +999,14 @@ describe("what the rule reports, the formatter writes", () => {
     expect(checkSource(once, FILE)).toEqual([]);
   });
 
+  /** Both taken spellings are left as written — the formatter folds only a third (review round 6). */
+  test.each([
+    "const a = @@(\n  color: currentcolor;\n  background-color: canvas;\n  text-rendering: optimizelegibility;\n);\n",
+    "const a = @@(\n  color: currentColor;\n  background-color: Canvas;\n  text-rendering: optimizeLegibility;\n);\n",
+  ])("%s is left as written", (written) => {
+    expect(formatText(written, FILE, asIs)).toBe(written);
+  });
+
   /** The Prettier plugin's path, `relaidInside`, fixes a block's opening line as `relaid` does (review round 4). */
   test.each([
     ["@@( display: Flex )", "@@( display: flex )"],

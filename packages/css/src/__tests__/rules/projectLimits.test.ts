@@ -160,6 +160,13 @@ describe("a colour written out, where the project said variables only", () => {
     expect(rulesWith("  text-rendering: optimizeLegibility;", listed)).toEqual([]);
   });
 
+  /** Only a KEYWORD's case is skipped: `10PX` is no keyword, and no other rule would speak (review round 6). */
+  test("a listed value that is not a keyword is matched exactly", () => {
+    const listed: Config = { properties: { width: { values: ["10px", "auto"] } } };
+    expect(rulesWith("  width: 10PX;", listed)).toEqual(["value-not-allowed"]);
+    expect(rulesWith("  width: AUTO;", listed)).toEqual(["non-canonical-spelling"]);
+  });
+
   test("a taken spelling the list does not hold exactly is refused by the list", () => {
     const listed: Config = { properties: { "text-rendering": { values: ["optimizelegibility"] } } };
     expect(rulesWith("  text-rendering: optimizeLegibility;", listed)).toEqual(["value-not-allowed"]);

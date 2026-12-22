@@ -389,8 +389,10 @@ export function valueNotAllowed(block: Block, rules: PropertyRules | undefined, 
      * list's to refuse — as the type, which holds the list as written, does (review round 3).
      */
     const lowered = written.toLowerCase();
+    // Of a KEYWORD: `10PX` under `values: ["10px"]` is no keyword, and no other rule speaks (review round 6).
     const third =
       KEYWORDS[property] !== undefined &&
+      (wordSet(KEYWORDS[property]).has(lowered) || GLOBAL.has(lowered)) &&
       written !== lowered &&
       !wordSet(SPELLED[property] ?? "").has(written) &&
       values.some((one) => String(one).toLowerCase() === lowered);

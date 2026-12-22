@@ -419,8 +419,11 @@ function foldKeywords(property: string, value: string, keepPrinted: boolean): st
     const lowered = word.toLowerCase();
     // A third spelling goes to the printed one where there is one, so a closed list or a slot type
     // holding `optimizeLegibility` is what it lands on (review round 5); to lower case otherwise.
-    const fold = depth === 0 && quote === "" && known(lowered);
-    out += !fold ? word : printed === undefined ? lowered : (printed.get(lowered) ?? lowered);
+    // Only a THIRD spelling: lower case and the printed one are both taken, and left as written —
+    // `currentcolor` became `currentColor`, a diff no rule asked for (review round 6).
+    const taken = word === lowered || (printed !== undefined && printed.get(lowered) === word);
+    const fold = depth === 0 && quote === "" && !taken && known(lowered);
+    out += !fold ? word : (printed?.get(lowered) ?? lowered);
     word = "";
   };
 
