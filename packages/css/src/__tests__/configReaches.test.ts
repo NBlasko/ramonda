@@ -399,6 +399,33 @@ describe("a kind this project takes only from variables", () => {
     expect(said.some((one) => one.includes("not assignable to type 'string'"))).toBe(true);
   });
 
+  /**
+   * Under a config every colour property is narrowed, and the narrowed type takes the spellings the
+   * specification prints as the rules do — `currentColor` was TS2820 there (review round 7).
+   */
+  test.each(["color: currentColor;", "background-color: Canvas;", "border: 1px solid ButtonText;"])(
+    "%s is clean under a config",
+    (declaration) => {
+      const { reported } = editorWith(
+        `{ "<length>": { units: ["px"] } }`,
+        `const a = <div className={@@( ${declaration} )}>x</div>;\n`,
+      );
+      expect(reported()).toEqual([]);
+    },
+  );
+
+  /** The editor keeps a slot's word about the property beside the rule's about the value (review round 7). */
+  test("a property the slot does not take is reported beside a typo in its value", () => {
+    const { reported } = editorWith(
+      "{}",
+      `declare function Card(p: { tone?: import("@ramonda/css/properties").CssBlock<{ color?: "blue" }> }): JSX.Element;\n` +
+        `const a = <Card tone={@@( display: flx; )} />;\n`,
+    );
+    const said = reported();
+    expect(said.some((one) => one.includes("`display` does not accept `flx`"))).toBe(true);
+    expect(said.some((one) => one.includes("'display' does not exist"))).toBe(true);
+  });
+
   /** The editor's key starts at a block's `@@` too, as the command's does (review round 5). */
   test("a type error in a second block on the line keeps its own report", () => {
     const { reported } = editorWith(

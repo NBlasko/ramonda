@@ -605,9 +605,10 @@ export const SPEAKS_OVER_TYPES: readonly RuleId[] = [
   /** The whole value, said once: the compiler's `is not assignable` at the same place would be the second. */
   "invalid-value",
   /**
-   * A word the property does not take, on the properties typed as a union too since 2026-12-21: the
-   * compiler's `TS2322` beside it — `position: 5` — is the same fault. Its `TS2820` *did you mean* is
-   * matched by word instead, in `spellingSaid`.
+   * A word the property does not take — on the properties typed as a union too since 2026-12-21,
+   * so the compiler's `TS2322` beside it, `position: 5`, is the same fault. About the VALUE only:
+   * a slot's `TS2353`, *'display' does not exist in type*, is a different one and stays — see
+   * `VALUE_ONLY` (review round 7).
    */
   "unknown-value",
   "hardcoded-not-allowed",
@@ -622,6 +623,13 @@ export const SPEAKS_OVER_TYPES: readonly RuleId[] = [
    */
   "string-not-allowed",
 ];
+
+/**
+ * Of {@link SPEAKS_OVER_TYPES}, the rules about a declaration's VALUE alone, which speak over the
+ * compiler's `TS2322` (*is not assignable*) and not over its word about the PROPERTY — `TS2353`,
+ * `TS2561`. Read by both consumers.
+ */
+export const VALUE_ONLY: readonly RuleId[] = ["unknown-value"];
 
 /** The compiler codes those rules replace. See {@link SPEAKS_OVER_TYPES}. */
 export const REPLACED_CODES: readonly number[] = [2322, 2353, 2561];

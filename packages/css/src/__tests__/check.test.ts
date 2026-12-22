@@ -217,6 +217,18 @@ describe("a project that is not", () => {
     expect(codes).toContain("2322");
   });
 
+  /** A slot's word about the PROPERTY stays beside a rule's about the value (review round 7). */
+  test("a property the slot does not take is reported beside a typo in its value", () => {
+    const report = check({
+      "Card.tsx":
+        `import type { CssBlock } from "@ramonda/css/properties";\n` +
+        `export function Card(props: { tone?: CssBlock<{ color?: "blue" }> }) { return <div>x</div>; }\n` +
+        `export const b = <Card tone={@@( display: flx; )} />;\n`,
+    });
+    const codes = report.findings.filter((one) => one.line === 3).map((one) => String(one.code));
+    expect(codes.sort()).toEqual(["2353", "unknown-value"]);
+  });
+
   test("two files each report their own", () => {
     const report = check({
       "One.tsx": `const a = <div className={@@( dsiplay: flex; )}>x</div>;\nexport default a;\n`,

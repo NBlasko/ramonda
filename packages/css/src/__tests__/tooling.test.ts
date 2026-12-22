@@ -1007,6 +1007,14 @@ describe("what the rule reports, the formatter writes", () => {
     expect(formatText(written, FILE, asIs)).toBe(written);
   });
 
+  /** A declaration on a block's CLOSING line, and a match whose head starts with a comment (review round 7). */
+  test.each([
+    ["const a = @@(\n  color: red;\n  position: Absolute )\n", "position: absolute )"],
+    ["const a = @@( /* tone */ display: match $(v) { a => Flex; } );\n", "a => flex;"],
+  ])("%s is fixed", (written, fixed) => {
+    expect(formatText(written, FILE, asIs)).toContain(fixed);
+  });
+
   /** The Prettier plugin's path, `relaidInside`, fixes a block's opening line as `relaid` does (review round 4). */
   test.each([
     ["@@( display: Flex )", "@@( display: flex )"],

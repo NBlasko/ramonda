@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import ts from "typescript";
 import { CssBlockError } from "../compiler/errors";
-import { REPLACED_CODES, SPEAKS_OVER_TYPES, spellingSaid } from "../compiler/rules";
+import { REPLACED_CODES, SPEAKS_OVER_TYPES, VALUE_ONLY, spellingSaid } from "../compiler/rules";
 import { Sheet, containerMessageFor, messageFor } from "../compiler/sheet";
 import { type Ignored, ignoredIn, isIgnored } from "../compiler/ignore";
 import { checkedSource } from "../compiler/source";
@@ -724,6 +724,13 @@ function inOrder(css: readonly Finding[], types: readonly Finding[], sources: Re
   const literalRefused = new Set(
     css.filter((finding) => (SPEAKS_OVER_TYPES as readonly string[]).includes(String(finding.code))).map(where),
   );
+  /** The same, without the rules about a value alone — for the compiler's word about a PROPERTY. */
+  const propertyRefused = new Set(
+    css
+      .filter((finding) => (SPEAKS_OVER_TYPES as readonly string[]).includes(String(finding.code)))
+      .filter((finding) => !(VALUE_ONLY as readonly string[]).includes(String(finding.code)))
+      .map(where),
+  );
 
   /**
    * A DECLARATION whose hole is refused outright, so nothing the compiler says about it is kept.
@@ -798,7 +805,7 @@ function inOrder(css: readonly Finding[], types: readonly Finding[], sources: Re
     if (
       typeof finding.code === "number" &&
       REPLACED_CODES.includes(finding.code) &&
-      literalRefused.has(where(finding))
+      (finding.code === 2322 ? literalRefused : propertyRefused).has(where(finding))
     ) {
       return false;
     }

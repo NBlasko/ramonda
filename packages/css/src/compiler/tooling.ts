@@ -369,7 +369,8 @@ function relaid(
   return [
     inlineCanonical(lines[0]),
     ...layout(body, inner, step, expression),
-    outer + lines[lines.length - 1].trim(),
+    // The closing line may hold a declaration too — `  position: Absolute )` (review round 7).
+    outer + fragmentCanonical(lines[lines.length - 1].trim(), false),
   ].join(newline);
 }
 
@@ -445,7 +446,9 @@ function fragmentCanonical(text: string, cut: boolean): string {
        */
       const close = OPENS_A_MATCH.test(piece) ? closingBrace(text, index) : -1;
       if (close !== -1) {
-        const property = piece.slice(0, piece.indexOf(":")).trim();
+        // Comments out first: `/* tone */ display: match …` names `display` (review round 7).
+        const head = piece.replace(/\/\*[\s\S]*?\*\//g, "");
+        const property = head.slice(0, head.indexOf(":")).trim();
         const arms = text.slice(index + 1, close - 1).replace(/(=>)([^;]*)/g, (_whole, arrow, value) => {
           return arrow + writtenValue(property, value);
         });
@@ -475,7 +478,8 @@ export function relaidInside(block: string, step: string): string {
   // The opening line as `relaid` writes it, so the two formatters agree on one block (review round 4).
   if (lines.length === 1) return inlineCanonical(block);
   const body = lines.slice(1, -1).join("\n");
-  return [inlineCanonical(lines[0]), ...layout(body, step, step, undefined), lines[lines.length - 1].trim()].join("\n");
+  const last = fragmentCanonical(lines[lines.length - 1].trim(), false);
+  return [inlineCanonical(lines[0]), ...layout(body, step, step, undefined), last].join("\n");
 }
 
 /**
@@ -592,7 +596,9 @@ function layout(body: string, indent: string, step: string, expression: Placehol
       const head = tightenedMatchHead(line.trim(), expression);
 
       out.push(indent + step.repeat(depth) + `${head} {`);
-      for (const arm of armsIn(body.slice(index + 1, stop), head.slice(0, head.indexOf(":")).trim())) {
+      // Comments out of the head first, or `/* tone */ display` names no property (review round 7).
+      const bare = head.replace(/\/\*[\s\S]*?\*\//g, "");
+      for (const arm of armsIn(body.slice(index + 1, stop), bare.slice(0, bare.indexOf(":")).trim())) {
         out.push(indent + step.repeat(depth + 1) + arm);
       }
 

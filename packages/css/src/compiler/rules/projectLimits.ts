@@ -4,7 +4,7 @@ import { KEYWORDS, PRIMITIVE, SHORTHANDS, SPELLED, UNIT_TYPE } from "../keywords
 import { type PropertyRules } from "../../config/config";
 import { COLOUR_REFERENCES } from "../../config/colourReferences";
 import { type Named, NARROW, hardcodedFor, ruleFor, tokensOnlyKinds } from "../../config/codegen";
-import { propertyName } from "../normalise";
+import { printedOf, propertyName } from "../normalise";
 import { wordSet } from "../wordSet";
 import { SHAPES } from "../shapes.generated";
 import { holdsVar, misplacedWord } from "../split";
@@ -395,7 +395,9 @@ export function valueNotAllowed(block: Block, rules: PropertyRules | undefined, 
       (wordSet(KEYWORDS[property]).has(lowered) || GLOBAL.has(lowered)) &&
       written !== lowered &&
       !wordSet(SPELLED[property] ?? "").has(written) &&
-      values.some((one) => String(one).toLowerCase() === lowered);
+      // Where the spelling fix LANDS — the printed spelling, or lower case — must be on the list, or
+      // following it ends in this rule anyway; then the list speaks, naming its own (review round 7).
+      values.some((one) => String(one) === (printedOf(property).get(lowered) ?? lowered));
     if (third) continue;
 
     findings.push({

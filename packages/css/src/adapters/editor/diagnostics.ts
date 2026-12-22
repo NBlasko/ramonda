@@ -5,7 +5,7 @@
  * Part of the editor plugin — see `../plugin.ts`, which wires these into the language service.
  */
 import { type Config } from "../../config/config";
-import { type Finding, REPLACED_CODES, SPEAKS_OVER_TYPES, spellingSaid } from "../../compiler/rules";
+import { type Finding, REPLACED_CODES, SPEAKS_OVER_TYPES, VALUE_ONLY, spellingSaid } from "../../compiler/rules";
 import { type Imported } from "../../compiler/references";
 import { checkedSource } from "../../compiler/source";
 import { blockSpans, insideBlock } from "../../compiler/blockSpans";
@@ -98,9 +98,14 @@ export function withoutRepeats(
     return start;
   };
 
-  const said = new Set(
-    ours
-      .filter((diagnostic) => SPEAKS_OVER_TYPES.some((rule) => String(diagnostic.messageText).startsWith(`[${rule}]`)))
+  const speaking = ours.filter((diagnostic) =>
+    SPEAKS_OVER_TYPES.some((rule) => String(diagnostic.messageText).startsWith(`[${rule}]`)),
+  );
+  const said = new Set(speaking.map(declarationOf));
+  // Without the rules about a value alone, for the compiler's word about a PROPERTY — see `VALUE_ONLY`.
+  const saidOfProperty = new Set(
+    speaking
+      .filter((diagnostic) => !VALUE_ONLY.some((rule) => String(diagnostic.messageText).startsWith(`[${rule}]`)))
       .map(declarationOf),
   );
 
@@ -121,7 +126,10 @@ export function withoutRepeats(
   return theirs.filter(
     (diagnostic) =>
       !inBlock(diagnostic) ||
-      (!(REPLACED_CODES.includes(diagnostic.code) && said.has(declarationOf(diagnostic))) &&
+      (!(
+        REPLACED_CODES.includes(diagnostic.code) &&
+        (diagnostic.code === 2322 ? said : saidOfProperty).has(declarationOf(diagnostic))
+      ) &&
         // Only a TS2820 gathers ours: asked for every diagnostic, it was theirs × ours × the text (round 4).
         !(
           diagnostic.code === 2820 && spellingSaid(diagnostic.code, headOf(diagnostic.messageText), oursAt(diagnostic))

@@ -167,6 +167,16 @@ describe("a colour written out, where the project said variables only", () => {
     expect(rulesWith("  width: AUTO;", listed)).toEqual(["non-canonical-spelling"]);
   });
 
+  /**
+   * Where the spelling fix lands must be on the list: `OPTIMIZELEGIBILITY` would be told
+   * `optimizeLegibility`, which a list holding `optimizelegibility` refuses — so the list speaks,
+   * naming its own (review round 7).
+   */
+  test("a third spelling whose fix the list does not hold is the list's to refuse", () => {
+    const listed: Config = { properties: { "text-rendering": { values: ["optimizelegibility"] } } };
+    expect(rulesWith("  text-rendering: OPTIMIZELEGIBILITY;", listed)).toEqual(["value-not-allowed"]);
+  });
+
   test("a taken spelling the list does not hold exactly is refused by the list", () => {
     const listed: Config = { properties: { "text-rendering": { values: ["optimizelegibility"] } } };
     expect(rulesWith("  text-rendering: optimizeLegibility;", listed)).toEqual(["value-not-allowed"]);
