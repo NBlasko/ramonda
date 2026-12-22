@@ -113,7 +113,17 @@ one on every render, which
 reports.
 
 A ref is cleared when its element is removed, so it can't keep a detached node alive. It is cleared
-last: every component inside the element still finds it set in its `@destroyed`.
+last: every component inside the element still finds it set in its `@destroyed`. An element a render
+built before it threw is removed with that render, and its ref is cleared the same way.
+
+## One ref on several elements
+
+One ref can be on several elements — in one component or in several. `current` holds the element that
+took it last, and the callback is handed each element as it takes the ref. When the element holding it
+is removed, or given another ref, the ref goes to the element that took it last of those still holding
+it, and the callback is handed that element; once no element holds it, `current` is `null` and the
+callback is handed `null`. A render that leaves every element holding the ref it held hands the
+callback nothing.
 
 ## `Ref`, `RefTarget` and `RefCallback`
 

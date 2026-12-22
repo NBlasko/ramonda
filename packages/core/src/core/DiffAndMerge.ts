@@ -1,6 +1,14 @@
 import { enclosingBlock } from "./enclosingBlock";
 import { settleProps } from "../helpers/common";
-import { applyChangesOnAttributes, dropCallbacks, holdCallbacks, runCallbacks } from "./Attribute";
+import {
+  applyChangesOnAttributes,
+  dropCallbacks,
+  holdCallbacks,
+  letGoOfRef,
+  runCallbacks,
+  startLettingGo,
+  stopLettingGo,
+} from "./Attribute";
 import { applyBlock, blockOf, blockStateOf, markupOf, type BlockVNode } from "./block";
 import type {
   BaseComponent,
@@ -2775,7 +2783,15 @@ export function unmountNodeInPlace(node: EnhancedChildNode): void {
   // the element itself, a collection later: measured as 0.56 MB still in use after one collection, once
   // 1,000 rows were cleared.
   if (held[WRITTEN_FROM] !== undefined) held[WRITTEN_FROM] = undefined;
-  releaseNode(node);
+  // A ref an element in it lets go of is handed over once all of it is let go of — see `letGoOfRef`.
+  let threw = true;
+  startLettingGo();
+  try {
+    releaseNode(node);
+    threw = false;
+  } finally {
+    stopLettingGo(threw);
+  }
 }
 
 /**
@@ -2834,18 +2850,11 @@ function releaseField(node: EnhancedChildNode): void {
 /**
  * A ref must not outlive the node it points at. Left set, `current` holds a
  * detached element: it reads as present, `focus()` and friends do nothing, and
- * the subtree stays reachable.
+ * the subtree stays reachable. It goes to another element that holds it, or to
+ * `null` — see `letGoOfRef`.
  */
 function releaseRef(node: EnhancedChildNode): void {
-  const ref = node[REF_SYM];
-  if (!ref) return;
-  node[REF_SYM] = undefined;
-
-  // Only if it still points HERE. Mounting runs before unmounting, so when one
-  // element replaces another that shared a ref, the new node has already
-  // claimed it — clearing then would wipe the value that was just set.
-  if (ref.current !== node) return;
-  ref.setCurrent(null);
+  if (node[REF_SYM] !== undefined) letGoOfRef(node as EnhancedHTMLNode);
 }
 
 /**

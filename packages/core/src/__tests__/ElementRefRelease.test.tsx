@@ -2,6 +2,8 @@ import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { getDOM } from "../test/setup";
 import { Component, state, createRef } from "../index";
 import { REF_SYM } from "../helpers/constants";
+import { renderToString } from "../hydration/ssr";
+import { hydrateRoot } from "../hydration/hydrate";
 
 /**
  * An element whose `ref` prop goes away.
@@ -16,9 +18,8 @@ import { REF_SYM } from "../helpers/constants";
  * A component's ref has behaved correctly since it was unified across create,
  * update and adopt. This is the same rule on the element side.
  *
- * The thing NOT to break while fixing it: an element re-asserts its ref on every
- * render, deliberately, and that is what makes two elements sharing one ref fall
- * back to the first when the second goes away. Releasing must be about the ref
+ * The thing NOT to break while fixing it: two elements sharing one ref, when the
+ * one holding it goes away, hand it to the other. Releasing is about the ref
  * DISAPPEARING from the JSX, not about the handle being unchanged.
  */
 describe("an element's ref, when the JSX stops giving it one", () => {
@@ -125,9 +126,7 @@ describe("an element's ref, when the JSX stops giving it one", () => {
   test("two elements sharing one ref still fall back to the survivor", async () => {
     /**
      * The behaviour the fix must not cost. Both claim it; the last one written
-     * wins. When the second goes away, the first re-asserts on the same pass and
-     * gets it back — which only works because an element applies its ref on every
-     * render rather than only when the handle changes.
+     * wins. When the second goes away, the first gets it back.
      */
     const ref = createRef<HTMLElement>();
 
@@ -154,5 +153,220 @@ describe("an element's ref, when the JSX stops giving it one", () => {
     await app.settle();
 
     expect(ref.current).toBe(app.container.querySelector("#a"));
+  });
+});
+
+/**
+ * One ref on several elements: `current` holds the one that took it last, and when that one lets go of it —
+ * taken out, or given another ref — the ref goes to the one that took it last of those still holding it,
+ * wherever that is, and its callback is told. An update that leaves each element holding what it held hands
+ * the ref nothing.
+ */
+describe("one ref on several elements", () => {
+  /** A ref whose callback writes down what it is handed: an element's text, or `null`. */
+  function watched() {
+    const told: (string | null)[] = [];
+    const ref = createRef<HTMLElement>((node) => {
+      told.push(node === null ? null : (node.textContent ?? ""));
+    });
+    return { ref, told };
+  }
+
+  test("goes to an element in another component when the one holding it is taken out", async () => {
+    const { ref, told } = watched();
+    let toggle: () => void = () => {};
+    class Other extends Component {
+      @state shown = true;
+      self = (toggle = () => (this.shown = !this.shown));
+      render() {
+        return this.shown ? <b ref={ref}>other</b> : <i />;
+      }
+    }
+    class App extends Component {
+      render() {
+        return (
+          <div>
+            <p ref={ref}>kept</p>
+            <Other />
+          </div>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(ref.current?.textContent).toBe("other");
+
+    // `App` does not render: only the component that took the `<b>` out does.
+    toggle();
+    await app.settle();
+    expect(ref.current).toBe(app.container.querySelector("p"));
+    expect(told).toEqual(["kept", "other", "kept"]);
+
+    // Taken again, and let go of again.
+    toggle();
+    await app.settle();
+    toggle();
+    await app.settle();
+    expect(told).toEqual(["kept", "other", "kept", "other", "kept"]);
+  });
+
+  test("goes to an element in another component on a page adopted from the server", async () => {
+    const { ref, told } = watched();
+    let toggle: () => void = () => {};
+    class Other extends Component {
+      @state shown = true;
+      self = (toggle = () => (this.shown = !this.shown));
+      render() {
+        return this.shown ? <b ref={ref}>other</b> : <i />;
+      }
+    }
+    class App extends Component {
+      render() {
+        return (
+          <div>
+            <p ref={ref}>kept</p>
+            <Other />
+          </div>
+        );
+      }
+    }
+    const html = await renderToString(<App />);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = html;
+    told.length = 0;
+    hydrateRoot(<App />, container);
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ref.current).toBe(container.querySelector("b"));
+    toggle();
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ref.current).toBe(container.querySelector("p"));
+    expect(told).toEqual(["kept", "other", "kept"]);
+    container.remove();
+  });
+
+  test("goes to the one that took it last of those left", async () => {
+    const { ref, told } = watched();
+    class App extends Component {
+      @state shown = 3;
+      render() {
+        return (
+          <div>
+            <p ref={ref}>a</p>
+            {this.shown > 1 ? <p ref={ref}>b</p> : null}
+            {this.shown > 2 ? <p ref={ref}>c</p> : null}
+          </div>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(told).toEqual(["a", "b", "c"]);
+    app.instance.shown = 2;
+    await app.settle();
+    expect(told).toEqual(["a", "b", "c", "b"]);
+    app.instance.shown = 1;
+    await app.settle();
+    expect(told).toEqual(["a", "b", "c", "b", "a"]);
+    expect(ref.current?.textContent).toBe("a");
+  });
+
+  test("is handed nothing by an update that leaves each element holding it", async () => {
+    const { ref, told } = watched();
+    class App extends Component {
+      @state n = 0;
+      render() {
+        return (
+          <ul data-n={String(this.n)}>
+            <li ref={ref}>a</li>
+            <li ref={ref}>b{String(this.n)}</li>
+          </ul>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(told).toEqual(["a", "b0"]);
+    app.instance.n = 1;
+    await app.settle();
+    app.instance.n = 2;
+    await app.settle();
+    expect(told).toEqual(["a", "b0"]);
+    expect(ref.current?.textContent).toBe("b2");
+  });
+
+  test("taken out with the element around it that holds it too, goes past both", async () => {
+    const { ref, told } = watched();
+    class App extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <main>
+            <p ref={ref}>kept</p>
+            {this.shown ? (
+              <section ref={ref}>
+                <b ref={ref}>inner</b>
+              </section>
+            ) : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(ref.current?.textContent).toBe("inner");
+    const before = told.length;
+    app.instance.shown = false;
+    await app.settle();
+    // Handed once, to the element that stays — never to the `<section>` on its way out.
+    expect(told.slice(before)).toEqual(["kept"]);
+    expect(ref.current).toBe(app.container.querySelector("p"));
+  });
+
+  test("given another ref by the element holding it, goes to the element left holding it", async () => {
+    const { ref, told } = watched();
+    const other = createRef<HTMLElement>();
+    class App extends Component {
+      @state moved = false;
+      render() {
+        return (
+          <div>
+            <p ref={ref}>a</p>
+            <p ref={this.moved ? other : ref}>b</p>
+          </div>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.moved = true;
+    await app.settle();
+    expect(told).toEqual(["a", "b", "a"]);
+    expect(other.current?.textContent).toBe("b");
+    expect(ref.current?.textContent).toBe("a");
+  });
+
+  test("ends `null` once no element holds it", async () => {
+    const { ref, told } = watched();
+    class App extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <div>
+            {this.shown ? <p ref={ref}>a</p> : null}
+            {this.shown ? <p ref={ref}>b</p> : null}
+          </div>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.shown = false;
+    await app.settle();
+    expect(ref.current).toBe(null);
+    expect(told[told.length - 1]).toBe(null);
+    expect(told.filter((name) => name === null)).toHaveLength(1);
   });
 });
