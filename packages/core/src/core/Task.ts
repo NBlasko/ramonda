@@ -1,7 +1,7 @@
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
-import { takeTeardownFailure } from "./Attribute";
+import { reportTeardownFailure, takeTeardownFailure } from "./Attribute";
 import { errorHandler } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
@@ -394,6 +394,8 @@ function processTask() {
         }
 
         try {
+          // One a teardown before this render left — a mount, an adoption — has no render to go to.
+          reportTeardownFailure();
           /**
            * Timed only while the profiler is recording, and the bracket is the one the catch already
            * needs — so when it is off this costs a boolean test, and when it is on it costs the two
@@ -411,6 +413,8 @@ function processTask() {
           const failed = takeTeardownFailure();
           if (failed !== undefined) throw failed.error;
         } catch (e) {
+          // One this render left as it threw is reported: the render's own error goes on to the component.
+          reportTeardownFailure();
           errorHandler(e, component);
         }
       }

@@ -1,6 +1,6 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { getDOM } from "../test/setup";
-import { Component, state, createRef, destroyed, catchError, mounted, bootstrap, unmount } from "../index";
+import { Component, state, createRef, destroyed, catchError, mounted, bootstrap, unmount, Select } from "../index";
 import { flushSync } from "../testing";
 import { list } from "../base/list";
 import type { RefTarget } from "../base/Ref";
@@ -944,5 +944,134 @@ describe("a ref whose element a pass that threw built", () => {
     await app.settle();
     expect(app.container.querySelector("em")).not.toBe(null);
     expect(em.current).toBe(app.container.querySelector("em"));
+  });
+});
+
+describe("a shared ref, whatever holds it", () => {
+  test("a ref target with a `current` of its own goes back to the element still holding it", async () => {
+    const target = {
+      current: null as HTMLElement | null,
+      setCurrent(node: HTMLElement | null) {
+        this.current = node;
+      },
+    };
+    class App extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <ul>
+            <li ref={target}>a</li>
+            {this.shown ? <li ref={target}>b</li> : null}
+          </ul>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.shown = false;
+    await app.settle();
+    expect(target.current?.textContent).toBe("a");
+  });
+
+  test("whose callback ends a teardown of its own, is told `null` once", async () => {
+    const told: (string | null)[] = [];
+    const inner = document.createElement("div");
+    let open = false;
+    const ref = createRef<HTMLElement>((node) => {
+      told.push(node === null ? null : (node.textContent as string));
+      if (node === null && open) {
+        open = false;
+        unmount(inner);
+      }
+    });
+    class App extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <ul>
+            {this.shown ? <li ref={ref}>a</li> : null}
+            {this.shown ? <li ref={ref}>b</li> : null}
+          </ul>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    bootstrap(<p>inner</p>, inner);
+    flushSync();
+    open = true;
+    app.instance.shown = false;
+    await app.settle();
+    expect(told).toEqual(["a", "b", null]);
+  });
+
+  test("on a `<Select>` and an element, goes back to the element when the `<Select>` goes", async () => {
+    const ref = createRef<HTMLElement>();
+    class App extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <form>
+            <input ref={ref} />
+            {this.shown ? (
+              <Select ref={ref} value="a">
+                <option value="a">a</option>
+              </Select>
+            ) : null}
+          </form>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(ref.current?.nodeName).toBe("SELECT");
+    app.instance.shown = false;
+    await app.settle();
+    expect(ref.current).toBe(app.container.querySelector("input"));
+  });
+
+  test("on a `<Select>` and an element, goes back to the `<Select>` when the element goes", async () => {
+    const ref = createRef<HTMLElement>();
+    class App extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <form>
+            <Select ref={ref} value="a">
+              <option value="a">a</option>
+            </Select>
+            {this.shown ? <input ref={ref} /> : null}
+          </form>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(ref.current?.nodeName).toBe("INPUT");
+    app.instance.shown = false;
+    await app.settle();
+    expect(ref.current).toBe(app.container.querySelector("select"));
+  });
+
+  test("set by a server render first, never goes back to the element that render built", async () => {
+    const ref = createRef<HTMLElement>();
+    class Page extends Component {
+      render() {
+        return <main ref={ref} />;
+      }
+    }
+    await renderToString(<Page />);
+    await renderToString(<Page />);
+    class App extends Component {
+      @state shown = true;
+      render() {
+        return <section>{this.shown ? <b ref={ref} /> : null}</section>;
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.shown = false;
+    await app.settle();
+    expect(ref.current).toBe(null);
   });
 });

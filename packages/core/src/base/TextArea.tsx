@@ -1,4 +1,4 @@
-import { writeValue } from "../core/Attribute";
+import { forwardRef, writeValue } from "../core/Attribute";
 import type { EnhancedHTMLNode } from "../types/vdom";
 import { Component } from "./Component";
 import { createRef } from "./Ref";
@@ -68,11 +68,19 @@ export class TextArea extends Component<TextAreaProps> {
   /** `h` — the caller's ref as of the last HAND-OVER, so a swapped one can be let go of. */
   private h: RefTarget<HTMLTextAreaElement> | undefined;
 
+  /**
+   * `x` — the element the caller's ref was handed on, until it goes. A ref, written straight to `current`:
+   * the component's own bookkeeping, not state a served page carries (RMD034).
+   */
+  private x = createRef<HTMLTextAreaElement>();
+
   private g(node: HTMLTextAreaElement | null): void {
-    const theirs = this.props.ref;
-    if (this.h !== undefined && this.h !== theirs) this.h.setCurrent(null);
+    const element = node ?? this.x.current;
+    this.x.current = node;
+    const theirs = node === null ? undefined : this.props.ref;
     this.h = theirs;
-    theirs?.setCurrent(node);
+    // Held as the element's own ref is: one the caller shares with another element goes back to it.
+    if (element !== null) forwardRef(element, theirs);
   }
 
   /**

@@ -6,8 +6,9 @@ One ref on several elements goes to the element still holding it when the one th
 or given another ref, in any component, on a page built in the browser and on one adopted from the
 server, once everything removed with it is gone; with none left, it is `null`. A ref target with no
 `current` is told the same, and one that a new element took before the old one went is left with the new
-one. A render that leaves each element holding its ref hands the ref's callback nothing, so a library
-started from the callback starts once per element.
+one, and a ref given to a `<Select>` or a `<TextArea>` is shared as one on its element is. A render that
+leaves each element holding its ref hands the ref's callback nothing, so a library started from the
+callback starts once per element.
 
 An element a render built before it threw is removed with that render, and its ref — a `createRef` or any
 ref target — is handed `null`, or the element still holding it, once the commit is over: with the compiler
