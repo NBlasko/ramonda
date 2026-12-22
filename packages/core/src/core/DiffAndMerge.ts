@@ -1,6 +1,14 @@
 import { enclosingBlock } from "./enclosingBlock";
 import { settleProps } from "../helpers/common";
-import { applyChangesOnAttributes, dropCallbacks, holdCallbacks, letGoOfRef, runCallbacks } from "./Attribute";
+import {
+  applyChangesOnAttributes,
+  dropCallbacks,
+  holdCallbacks,
+  letGoOfRef,
+  runCallbacks,
+  startLettingGo,
+  stopLettingGo,
+} from "./Attribute";
 import { applyBlock, blockOf, blockStateOf, markupOf, type BlockVNode } from "./block";
 import { checkStillPlaced } from "../debug/takenOut";
 import type {
@@ -2676,6 +2684,16 @@ function findIndexOfSimilarNodes(
  * through it. See `ScopeCleanup.test.tsx`, which fails without this call.
  */
 export function disposeRegions(entries: RecordEntry[]): void {
+  startLettingGo();
+  try {
+    disposeEach(entries);
+  } finally {
+    stopLettingGo();
+  }
+}
+
+/** `disposeRegions`, inside one teardown: a ref's callback is told once all of it is let go of. */
+function disposeEach(entries: RecordEntry[]): void {
   for (const entry of entries) {
     if (!isRegion(entry)) {
       /**
@@ -2697,7 +2715,7 @@ export function disposeRegions(entries: RecordEntry[]): void {
     // Regions nest, and only the outermost is reachable from the record. Inside-out: a child's
     // `@destroyed` must run while its parent is still standing, which is the order the DOM walk
     // gave when a component was an element and its children were under it.
-    disposeRegions(entry.entries);
+    disposeEach(entry.entries);
 
     if (isComponentRegion(entry)) {
       /**
@@ -2742,11 +2760,17 @@ export function releaseChildRecord(node: EnhancedChildNode): void {
 }
 
 export function unmountChildrenNodes(children: (EnhancedChildNode | DONE)[], flushCommitWork = true) {
-  for (const child of children) {
-    if (child === DONE) continue;
+  // One teardown: a ref the children share is handed over once all of them are let go of.
+  startLettingGo();
+  try {
+    for (const child of children) {
+      if (child === DONE) continue;
 
-    unmountNodeInPlace(child);
-    child.remove();
+      unmountNodeInPlace(child);
+      child.remove();
+    }
+  } finally {
+    stopLettingGo();
   }
 
   /**
@@ -2791,7 +2815,12 @@ export function unmountNodeInPlace(node: EnhancedChildNode): void {
   // the element itself, a collection later: measured as 0.56 MB still in use after one collection, once
   // 1,000 rows were cleared.
   if (held[WRITTEN_FROM] !== undefined) held[WRITTEN_FROM] = undefined;
-  releaseNode(node);
+  startLettingGo();
+  try {
+    releaseNode(node);
+  } finally {
+    stopLettingGo();
+  }
 }
 
 /**
@@ -2851,19 +2880,10 @@ function releaseField(node: EnhancedChildNode): void {
  * A ref must not outlive the node it points at. Left set, `current` holds a
  * detached element: it reads as present, `focus()` and friends do nothing, and
  * the subtree stays reachable. It goes to another element that holds it, or to
- * `null` — see `letGoOfRef` — never to one inside the part being let go of.
+ * `null` — see `letGoOfRef` — once the teardown is over, never to one going with it.
  */
 function releaseRef(node: EnhancedChildNode): void {
-  if (node[REF_SYM] !== undefined) letGoOfRef(node as EnhancedHTMLNode, isGoing);
-}
-
-/** Whether `node` is in a part of the page this commit lets go of: it, or a node around it, was released. */
-function isGoing(node: Node): boolean {
-  const commit = currentCommit();
-  for (let at: Node | null = node; at !== null; at = at.parentNode) {
-    if ((at as Released)[RELEASED] === commit) return true;
-  }
-  return false;
+  if (node[REF_SYM] !== undefined) letGoOfRef(node as EnhancedHTMLNode);
 }
 
 /**

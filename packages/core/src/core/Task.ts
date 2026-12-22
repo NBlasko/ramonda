@@ -1,6 +1,7 @@
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
+import { takeTeardownFailure } from "./Attribute";
 import { errorHandler } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
@@ -406,6 +407,9 @@ function processTask() {
           } else {
             updateBuild(component);
           }
+          // A ref's callback that threw as this render took its element out — see `stopLettingGo`.
+          const failed = takeTeardownFailure();
+          if (failed !== undefined) throw failed.error;
         } catch (e) {
           errorHandler(e, component);
         }

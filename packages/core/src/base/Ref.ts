@@ -38,6 +38,15 @@ export function setCurrentOnly<T>(ref: Ref<T>, current: T | null): RefCallback<T
 }
 
 /**
+ * Sets `current` and runs the callback for it, whether or not the ref already held it — for one whose
+ * `current` was set without its callback being told (`setCurrentOnly`). For the framework's own teardown.
+ */
+export function tellCurrent<T>(ref: Ref<T>, current: T | null): void {
+  ref.current = current;
+  (ref as unknown as { cb?: RefCallback<T> }).cb?.(current);
+}
+
+/**
  * Makes a ref, and refuses to be a good place to do it from.
  *
  * A ref is an IDENTITY: the caller keeps it and reads `current` later. So it belongs where an

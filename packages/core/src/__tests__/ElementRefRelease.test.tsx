@@ -2,6 +2,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { getDOM } from "../test/setup";
 import { Component, state, createRef, destroyed, catchError, mounted, bootstrap, unmount } from "../index";
 import { flushSync } from "../testing";
+import { list } from "../base/list";
 import type { RefTarget } from "../base/Ref";
 import { REF_SYM } from "../helpers/constants";
 import { renderToString } from "../hydration/ssr";
@@ -374,7 +375,7 @@ describe("one ref on several elements", () => {
 });
 
 describe("a ref let go of in a commit that takes out several elements", () => {
-  test("taken out with an element beside it that holds it too, ends `null`", async () => {
+  test("is never handed an element taken out with the one that held it", async () => {
     const told: (string | null)[] = [];
     const ref = createRef<HTMLElement>((node) => {
       told.push(node === null ? null : node.nodeName);
@@ -411,8 +412,7 @@ describe("a ref let go of in a commit that takes out several elements", () => {
     expect(told).toEqual(["DIV", "P"]);
     app.instance.shown = false;
     await app.settle();
-    // The two go one after the other: the `<div>` may be handed the ref on its way out, then lets go of it.
-    expect(told[told.length - 1]).toBe(null);
+    expect(told).toEqual(["DIV", "P", null]);
     expect(ref.current).toBe(null);
   });
 
@@ -581,5 +581,368 @@ describe("a ref let go of, handed over at once", () => {
     app.instance.input = false;
     await app.settle();
     expect(handed[handed.length - 1]).toBe("BUTTON");
+  });
+});
+
+/**
+ * A ref several elements share, let go of as the page is taken out: handed over once all of it is gone, to an
+ * element still holding it or to `null` — its callback told once, never of an element on its way out.
+ */
+describe("a shared ref let go of in a teardown", () => {
+  test("cleared with every row holding it, is told `null` once", async () => {
+    const told: (string | null)[] = [];
+    const ref = createRef<HTMLElement>((node) => told.push(node === null ? null : (node.textContent as string)));
+    class Rows extends Component {
+      @state rows = ["a"];
+      row(name: string) {
+        return (
+          <li key={name} ref={ref}>
+            {name}
+          </li>
+        );
+      }
+      render() {
+        return <ul>{list(this.rows, this.row)}</ul>;
+      }
+    }
+    const app = await getDOM<Rows>(<Rows />);
+    await app.settle();
+    // Each new row goes first, and takes the ref.
+    app.instance.rows = ["b", "a"];
+    await app.settle();
+    app.instance.rows = ["c", "b", "a"];
+    await app.settle();
+    expect(told).toEqual(["a", "b", "c"]);
+    app.instance.rows = [];
+    await app.settle();
+    expect(told).toEqual(["a", "b", "c", null]);
+  });
+
+  test("is never handed an element going with it when a @destroyed ends a teardown of its own", async () => {
+    const told: (string | null)[] = [];
+    const ref = createRef<HTMLElement>((node) => told.push(node === null ? null : node.nodeName));
+    class Widget extends Component {
+      tip = document.createElement("div");
+      @mounted
+      open() {
+        bootstrap(<i>tip</i>, this.tip);
+      }
+      @destroyed
+      close() {
+        unmount(this.tip);
+      }
+      render() {
+        return <b />;
+      }
+    }
+    class App extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <main>
+            {this.shown ? (
+              <div ref={ref}>
+                <Widget />
+                <span ref={ref} />
+              </div>
+            ) : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(told).toEqual(["SPAN"]);
+    app.instance.shown = false;
+    await app.settle();
+    expect(told).toEqual(["SPAN", null]);
+  });
+
+  test("whose callback throws, lets the rest of the page go before the error goes on", async () => {
+    let armed = false;
+    const ref = createRef<HTMLElement>((node) => {
+      if (armed && node?.id === "kept") throw new Error("the library failed to start");
+    });
+    const destroyedAfter: string[] = [];
+    class Leaf extends Component {
+      @destroyed
+      gone() {
+        destroyedAfter.push("leaf");
+      }
+      render() {
+        return <em />;
+      }
+    }
+    let caught: unknown;
+    class Rows extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <div>
+            <p id="kept" ref={ref} />
+            {this.shown ? <b ref={ref} /> : null}
+            {this.shown ? <Leaf /> : null}
+          </div>
+        );
+      }
+    }
+    let rows: Rows | undefined;
+    class Watched extends Rows {
+      self = (rows = this);
+    }
+    class Guard extends Component {
+      @catchError
+      caught(error: unknown): boolean {
+        caught ??= { error, leafGone: destroyedAfter.length, bGone: document.querySelector("b") === null };
+        return true;
+      }
+      render() {
+        return <Watched />;
+      }
+    }
+    const app = await getDOM(<Guard />);
+    await app.settle();
+    armed = true;
+    (rows as Rows).shown = false;
+    await app.settle();
+    expect(caught).toEqual({ error: new Error("the library failed to start"), leafGone: 1, bGone: true });
+  });
+});
+
+describe("a ref on one element, let go of in a teardown", () => {
+  test("whose callback throws, lets the rest of the page go before the error goes on", async () => {
+    let armed = false;
+    const ref = createRef<HTMLElement>((node) => {
+      if (armed && node === null) throw new Error("the library failed to stop");
+    });
+    const gone: string[] = [];
+    class Leaf extends Component {
+      @destroyed
+      done() {
+        gone.push("leaf");
+      }
+      render() {
+        return <em />;
+      }
+    }
+    let caught: unknown;
+    class Rows extends Component {
+      @state shown = true;
+      render() {
+        return <div>{this.shown ? [<b key="b" ref={ref} />, <Leaf key="leaf" />] : null}</div>;
+      }
+    }
+    let rows: Rows | undefined;
+    class Watched extends Rows {
+      self = (rows = this);
+    }
+    class Guard extends Component {
+      @catchError
+      caught(error: unknown): boolean {
+        caught ??= { error, leafGone: gone.length, emGone: document.querySelector("em") === null };
+        return true;
+      }
+      render() {
+        return <Watched />;
+      }
+    }
+    const app = await getDOM(<Guard />);
+    await app.settle();
+    armed = true;
+    (rows as Rows).shown = false;
+    await app.settle();
+    expect(caught).toEqual({ error: new Error("the library failed to stop"), leafGone: 1, emGone: true });
+  });
+
+  test("whose callback throws as a root is unmounted, reports the error as uncaught once the root is gone", async () => {
+    const ref = createRef<HTMLElement>((node) => {
+      if (node === null) throw new Error("the library failed to stop");
+    });
+    const reported: string[] = [];
+    const listener = (event: ErrorEvent) => {
+      event.preventDefault();
+      reported.push((event.error as Error).message);
+    };
+    const container = document.createElement("div");
+    bootstrap(
+      <p>
+        <b ref={ref} />
+        <i />
+      </p>,
+      container,
+    );
+    flushSync();
+    window.addEventListener("error", listener);
+    try {
+      unmount(container);
+    } finally {
+      window.removeEventListener("error", listener);
+    }
+    expect({ reported, empty: container.childNodes.length }).toEqual({
+      reported: ["the library failed to stop"],
+      empty: 0,
+    });
+  });
+});
+
+describe("a ref whose element a pass that threw built", () => {
+  test("handed to the element still holding it, never loses an error its callback throws", async () => {
+    let armed = false;
+    const ref = createRef<HTMLElement>((node) => {
+      if (armed && node?.nodeName === "B") throw new Error("the library failed to start");
+    });
+    const reported: [string, string][] = [];
+    const listener = (event: ErrorEvent) => {
+      event.preventDefault();
+      reported.push(["uncaught", (event.error as Error).message]);
+    };
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={ref} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(error: unknown): boolean {
+        reported.push(["caught", (error as Error).message]);
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    class App extends Component {
+      @state shown = false;
+      render() {
+        return (
+          <section>
+            <b ref={ref} />
+            {this.shown ? <Guard /> : null}
+          </section>
+        );
+      }
+    }
+    window.addEventListener("error", listener);
+    try {
+      const app = await getDOM<App>(<App />);
+      await app.settle();
+      armed = true;
+      app.instance.shown = true;
+      await app.settle();
+    } finally {
+      window.removeEventListener("error", listener);
+    }
+    // Not lost: caught where the commit can hand it to a component, and reported as uncaught where it cannot.
+    expect(reported.map(([, message]) => message)).toContain("the library failed to start");
+  });
+
+  test("with no `current`, whose own `setCurrent` threw, is let go of with it", async () => {
+    const handed: (string | null)[] = [];
+    const target: RefTarget<HTMLElement> = {
+      setCurrent(node) {
+        handed.push(node === null ? null : node.nodeName);
+        if (node?.nodeName === "I") throw new Error("the library failed to start");
+      },
+    };
+    class Fails extends Component {
+      render() {
+        return <i ref={target} />;
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    class App extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <section>
+            {this.shown ? <b ref={target} /> : null}
+            <Guard />
+          </section>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(app.container.textContent).toBe("failed");
+    app.instance.shown = false;
+    await app.settle();
+    expect(handed[handed.length - 1]).toBe(null);
+  });
+
+  test("leaves alone a ref a commit its callback ran set", async () => {
+    const em = createRef<HTMLElement>();
+    let other: { shown: boolean } | undefined;
+    class Other extends Component {
+      @state shown = false;
+      self = (other = this);
+      render() {
+        return <aside>{this.shown ? <em ref={em} /> : null}</aside>;
+      }
+    }
+    class Fails extends Component {
+      opens = createRef<HTMLElement>((node) => {
+        if (node === null) return;
+        (other as { shown: boolean }).shown = true;
+        flushSync();
+      });
+      chart = createRef<HTMLElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <section ref={this.chart}>
+            <i ref={this.opens} />
+          </section>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    class App extends Component {
+      @state shown = false;
+      render() {
+        return (
+          <main>
+            <Other />
+            {this.shown ? <Guard /> : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.shown = true;
+    await app.settle();
+    expect(app.container.querySelector("em")).not.toBe(null);
+    expect(em.current).toBe(app.container.querySelector("em"));
   });
 });
