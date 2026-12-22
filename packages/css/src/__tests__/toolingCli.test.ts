@@ -161,12 +161,14 @@ describe("format", () => {
    * an at-rule name and a media feature — because a rule going quiet while the formatter also went
    * quiet would leave nothing anywhere.
    */
-  test("the formatter lowers a keyword's case, which is what makes the rule's silence safe", () => {
+  // The spec's printed spellings stay, and a third spelling is lowered (2026-12-21, review round 4).
+  test("the formatter lowers a keyword's case, which is what makes the rule's report fixable", () => {
     const root = project({
       "Card.tsx":
         `export const a = <div className={@@(\n` +
         `  color: currentColor;\n` +
         `  background-color: Canvas;\n` +
+        `  border-color: CANVAS;\n` +
         `  display: FLEX;\n` +
         `  &:HOVER { color: RED; }\n` +
         `  @MEDIA (MIN-WIDTH: 40rem) { gap: 8px; }\n` +
@@ -176,8 +178,9 @@ describe("format", () => {
     run(root, ["format", "src/Card.tsx"]);
     const out = readFileSync(join(root, "src", "Card.tsx"), "utf8");
 
-    expect(out).toContain("color: currentcolor;");
-    expect(out).toContain("background-color: canvas;");
+    expect(out).toContain("color: currentColor;");
+    expect(out).toContain("background-color: Canvas;");
+    expect(out).toContain("border-color: canvas;");
     expect(out).toContain("display: flex;");
     expect(out).toContain("&:hover {");
     expect(out).toContain("@media (min-width: 40rem) {");

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { cpuTime } from "./cpuTime";
 import { checkSource } from "../compiler/source";
-import { placehold } from "../compiler/tooling";
+import { placehold, relaidInside } from "../compiler/tooling";
 import { formatText } from "../adapters/tooling";
 import prettier from "prettier";
 import { transform } from "../compiler/transform";
@@ -896,13 +896,14 @@ describe("what the rule reports, the formatter writes", () => {
   });
 
   /**
-   * The formatter lowers a capitalised keyword, and lower case is taken on the properties typed as a
-   * union too — measured before the fix, `optimizeLegibility` was formatted into a type error
-   * (review, 2026-12-21). The type is asked in `check.test.ts`; here, that lower case is what it writes.
+   * The formatter lowers a keyword in a third spelling, and lower case is taken on the properties
+   * typed as a union too — measured before the fix, it was formatted into a type error (review,
+   * 2026-12-21). The type is asked in `check.test.ts`; here, that lower case is what it writes.
    */
   test.each([
-    ["text-rendering: optimizeLegibility;", "optimizelegibility"],
-    ["pointer-events: visibleFill;", "visiblefill"],
+    // A THIRD spelling: the printed one stays as written (review round 4).
+    ["text-rendering: OptimizeLegibility;", "optimizelegibility"],
+    ["pointer-events: VisibleFill;", "visiblefill"],
   ])("%s is lowered", (written, lowered) => {
     expect(formatText(`const a = @@(\n  ${written}\n);\n`, FILE, asIs)).toContain(lowered);
   });
@@ -959,6 +960,33 @@ describe("what the rule reports, the formatter writes", () => {
     const once = formatText(written, FILE, asIs);
     expect(once).toBe(fixed);
     expect(checkSource(once, FILE).filter((one) => one.rule === "non-canonical-spelling")).toEqual([]);
+  });
+
+  /**
+   * The spec's printed spellings stay as written: the rules take them, and a closed list or a
+   * slot's type may hold only them — lowered, the formatter wrote a fault (review round 4). A third
+   * spelling still goes to lower case. A one-line value match and a comment's `:` are fixed too.
+   */
+  test.each([
+    [
+      "const a = @@(\n  text-rendering: optimizeLegibility;\n  color: currentColor;\n  background-color: Canvas;\n  position: Absolute;\n);\n",
+      "const a = @@(\n  text-rendering: optimizeLegibility;\n  color: currentColor;\n  background-color: Canvas;\n  position: absolute;\n);\n",
+    ],
+    [
+      "const a = @@( display: match $(v) { a => Flex; b => grid; } );\n",
+      "const a = @@( display: match $(v) { a => flex; b => grid; } );\n",
+    ],
+    ["const a = @@( /* a: b */ display: Flex );\n", "const a = @@( /* a: b */ display: flex );\n"],
+  ])("%s keeps what is taken and fixes the rest", (written, fixed) => {
+    expect(formatText(written, FILE, asIs)).toBe(fixed);
+  });
+
+  /** The Prettier plugin's path, `relaidInside`, fixes a block's opening line as `relaid` does (review round 4). */
+  test.each([
+    ["@@( display: Flex )", "@@( display: flex )"],
+    ["@@( display: Flex;\n  gap: 1px;\n)", "@@( display: flex;\n  gap: 1px;\n)"],
+  ])("%s is fixed by the Prettier path too", (written, fixed) => {
+    expect(relaidInside(written, "  ")).toBe(fixed);
   });
 
   /** And formatting twice is formatting once, which is what makes it safe to run on save. */

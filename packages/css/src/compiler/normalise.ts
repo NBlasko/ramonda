@@ -1,6 +1,6 @@
 import type { Block, BlockItem, ValuePart } from "./ast";
 import { nameFor } from "./dollar";
-import { AT_RULE_LINKS, KEYWORDS, MEDIA_FEATURES, PROPERTIES, SELECTORS } from "./keywords.generated";
+import { AT_RULE_LINKS, KEYWORDS, MEDIA_FEATURES, PROPERTIES, SELECTORS, SPELLED } from "./keywords.generated";
 import { remember } from "./remember";
 import { wordSet } from "./wordSet";
 
@@ -364,16 +364,29 @@ export function canonicalPrelude(written: string): string {
  * property with no closed keyword row, because `animation-name: SlideIn` is a name the author
  * invented. So this folds a bare word at the top level of the value and nothing else.
  */
-export const canonicalValue: (property: string, value: string) => string = remember(10_000, foldKeywords);
+export const canonicalValue: (property: string, value: string) => string = remember(10_000, (property, value) =>
+  foldKeywords(property, value, false),
+);
+
+/**
+ * What the FORMATTER writes: `canonicalValue`, except that a keyword the specification prints with
+ * capitals stays as printed. The rules take that spelling, and a closed `values` list or a slot's
+ * type may hold only it — lowered, `optimizeLegibility` under `values: ["optimizeLegibility"]` was
+ * formatted into a fault (review round 4). The CLASS still comes from `canonicalValue`, one for both.
+ */
+export const writtenValue: (property: string, value: string) => string = remember(10_000, (property, value) =>
+  foldKeywords(property, value, true),
+);
 
 /** The CSS-wide keywords, which every property takes and no `KEYWORDS` row lists. */
 export const CSS_WIDE: ReadonlySet<string> = new Set(["inherit", "initial", "unset", "revert", "revert-layer"]);
 
-function foldKeywords(property: string, value: string): string {
+function foldKeywords(property: string, value: string, keepPrinted: boolean): string {
   if (property.startsWith("--")) return value;
   const accepted = KEYWORDS[propertyName(property)];
   if (accepted === undefined) return value;
   const keywords = wordSet(accepted);
+  const printed = keepPrinted ? wordSet(SPELLED[propertyName(property)] ?? "") : undefined;
   // The CSS-wide keywords are every property's, and in no row: `position: Inherit` is reported, so it
   // is folded here too, or the fix the report names does nothing (review round 3).
   const known = (word: string) => keywords.has(word) || CSS_WIDE.has(word);
@@ -386,7 +399,8 @@ function foldKeywords(property: string, value: string): string {
   /** A run of identifier characters, folded only if the fold names a keyword this property has. */
   const flush = () => {
     const lowered = word.toLowerCase();
-    out += depth === 0 && quote === "" && word !== lowered && known(lowered) ? lowered : word;
+    const fold = depth === 0 && quote === "" && word !== lowered && known(lowered) && !printed?.has(word);
+    out += fold ? lowered : word;
     word = "";
   };
 
@@ -443,13 +457,22 @@ export function canonicalDeclaration(line: string): string {
       if (character === quote) quote = "";
       continue;
     }
+    // A comment's `:` is not the declaration's: `/* a: b */ display: Flex` (review round 4).
+    if (character === "/" && line[index + 1] === "*") {
+      const end = line.indexOf("*/", index + 2);
+      if (end === -1) return line;
+      index = end + 1;
+      continue;
+    }
     if (character === '"' || character === "'") quote = character;
     else if (character === "(" || character === "{") depth++;
     else if (character === ")" || character === "}") depth = Math.max(0, depth - 1);
     else if (character === ":" && depth === 0) {
-      const property = line.slice(0, index).trim();
+      // What the formatter writes, so the spec's printed spellings stay — see `writtenValue`.
+      const head = line.slice(0, index);
+      const property = head.replace(/\/\*[\s\S]*?\*\//g, "").trim();
       const value = line.slice(index + 1);
-      return `${property}:${canonicalValue(property, value)}`;
+      return `${head.trimEnd()}:${writtenValue(property, value)}`;
     }
   }
   return line;

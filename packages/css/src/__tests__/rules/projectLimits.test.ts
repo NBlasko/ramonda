@@ -134,6 +134,18 @@ describe("a colour written out, where the project said variables only", () => {
   });
 
   /**
+   * A rule switched off hides nothing it nests over, and a word's own fault is dropped only when
+   * the outer finding is about that word: `2rem autto` is a unit and a typo (review round 4).
+   */
+  test("a typo beside a refused unit is reported, with the unit rule on or off", () => {
+    const units: Config = { properties: { "<length>": { units: ["px"] } } };
+    expect(rulesWith("  margin: 2rem autto;", units)).toEqual(["unit-not-allowed", "unknown-value"]);
+    expect(rulesWith("  margin: 2rem autto;", { ...units, rules: { "unit-not-allowed": "off" } })).toEqual([
+      "unknown-value",
+    ]);
+  });
+
+  /**
    * A spelling the rules take, the list does not hold exactly, and the type — which holds the list
    * as written — refuses: the list's to refuse, so the build agrees with the editor (review round 3).
    */

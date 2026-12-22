@@ -1,4 +1,4 @@
-import { canonicalDeclaration, canonicalPrelude, canonicalValue, collapse } from "./normalise";
+import { canonicalDeclaration, canonicalPrelude, collapse, writtenValue } from "./normalise";
 import { MATCH, closingHole, opensCode, readBlock } from "./read";
 import { findBlocks, mayHoldABlock } from "./scan";
 
@@ -438,6 +438,22 @@ function fragmentCanonical(text: string, cut: boolean): string {
       out += character;
       continue;
     } else if (depth === 0 && character === "{") {
+      /**
+       * A value match on one line — `display: match $(v) { a => Flex; }` — whose arms are values of
+       * its property, folded as `armsIn` folds them; read as a selector, they were left (review
+       * round 4). Any other `{` opens a rule, and the text before it is a selector, left as written.
+       */
+      const close = OPENS_A_MATCH.test(piece) ? closingBrace(text, index) : -1;
+      if (close !== -1) {
+        const property = piece.slice(0, piece.indexOf(":")).trim();
+        const arms = text.slice(index + 1, close - 1).replace(/(=>)([^;]*)/g, (_whole, arrow, value) => {
+          return arrow + writtenValue(property, value);
+        });
+        out += piece + character + arms + "}";
+        piece = "";
+        index = close - 1;
+        continue;
+      }
       out += piece + character;
       piece = "";
       continue;
@@ -456,9 +472,10 @@ function fragmentCanonical(text: string, cut: boolean): string {
  */
 export function relaidInside(block: string, step: string): string {
   const lines = block.split(/\r?\n/);
-  if (lines.length === 1) return block;
+  // The opening line as `relaid` writes it, so the two formatters agree on one block (review round 4).
+  if (lines.length === 1) return inlineCanonical(block);
   const body = lines.slice(1, -1).join("\n");
-  return [lines[0], ...layout(body, step, step, undefined), lines[lines.length - 1].trim()].join("\n");
+  return [inlineCanonical(lines[0]), ...layout(body, step, step, undefined), lines[lines.length - 1].trim()].join("\n");
 }
 
 /**
@@ -789,7 +806,7 @@ function armsIn(body: string, property: string): string[] {
   const widest = split.reduce((width, one) => Math.max(width, one.key.length), 0);
   return split.map(({ key, value }) =>
     // The match's own property, so its keywords fold — `x` had none (review round 3).
-    value === "" ? `${key};` : `${key.padEnd(widest)} => ${canonicalValue(property, ` ${value}`).trim()};`,
+    value === "" ? `${key};` : `${key.padEnd(widest)} => ${writtenValue(property, ` ${value}`).trim()};`,
   );
 }
 
@@ -968,7 +985,7 @@ function blockArmsIn(body: string): string[] {
         const property = colon[0].trim();
         return colon.length < 2
           ? `${piece};`
-          : `${property}: ${canonicalValue(property, ` ${valueLaid(colon.slice(1).join(":"))}`).trim()};`;
+          : `${property}: ${writtenValue(property, ` ${valueLaid(colon.slice(1).join(":"))}`).trim()};`;
       });
     return { key: one.slice(0, at).trim(), inside, note };
   });

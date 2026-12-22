@@ -501,11 +501,11 @@ export function checkBlock(written: AnyBlock, options: CheckOptions = {}): Findi
       invalidValue(item, findings);
     }
   }
-  const once = outermost(block, findings);
-
+  // Switched off BEFORE the grouping: a rule that is off must not hide the one it nests over —
+  // `margin: 2rem autto` with `unit-not-allowed` off reported nothing (review round 4).
   const silenced = config?.rules;
-  const kept = silenced === undefined ? once : once.filter((one) => silenced[one.rule] !== "off");
-  return kept.sort((a, b) => a.at - b.at);
+  const live = silenced === undefined ? findings : findings.filter((one) => silenced[one.rule] !== "off");
+  return outermost(block, live).sort((a, b) => a.at - b.at);
 }
 
 /**
@@ -553,6 +553,9 @@ const NESTED: readonly RuleId[] = [
  * and a units list gives both *`2rem` is not one of the values* and *`rem` is a unit this project
  * does not use*, for one word — which is why `value-not-allowed` is among them.
  */
+/** The two NESTED rules about one WORD, rather than about the declaration. */
+const WORD_RULES: readonly RuleId[] = ["unknown-value", "non-canonical-spelling"];
+
 function outermost(block: Block, findings: readonly Finding[]): Finding[] {
   if (findings.length < 2) return [...findings];
 
@@ -569,7 +572,13 @@ function outermost(block: Block, findings: readonly Finding[]): Finding[] {
      * about one — measured, `padding: 2rem 3em` names both units, and collapsing them would fix
      * one and re-report the other on the next save.
      */
-    for (const one of here) if (one.rule !== keep.rule) dropped.add(one);
+    for (const one of here) {
+      if (one.rule === keep.rule) continue;
+      // A word's own fault goes only when the outer finding is about that word: `2rem autto` is
+      // a unit AND a typo, two faults (review round 4).
+      if (WORD_RULES.includes(one.rule) && !(keep.at < one.at + one.length && one.at < keep.at + keep.length)) continue;
+      dropped.add(one);
+    }
   }
   return findings.filter((one) => !dropped.has(one));
 }
