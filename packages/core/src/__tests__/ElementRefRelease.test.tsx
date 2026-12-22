@@ -1,6 +1,7 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { getDOM } from "../test/setup";
-import { Component, state, createRef } from "../index";
+import { Component, state, createRef, destroyed } from "../index";
+import type { RefTarget } from "../base/Ref";
 import { REF_SYM } from "../helpers/constants";
 import { renderToString } from "../hydration/ssr";
 import { hydrateRoot } from "../hydration/hydrate";
@@ -158,9 +159,9 @@ describe("an element's ref, when the JSX stops giving it one", () => {
 
 /**
  * One ref on several elements: `current` holds the one that took it last, and when that one lets go of it —
- * taken out, or given another ref — the ref goes to the one that took it last of those still holding it,
- * wherever that is, and its callback is told. An update that leaves each element holding what it held hands
- * the ref nothing.
+ * taken out, or given another ref — the ref is handed `null` at once, and once the commit is over the one
+ * that took it last of those still holding it, wherever that is. An update that leaves each element holding
+ * what it held hands the ref nothing.
  */
 describe("one ref on several elements", () => {
   /** A ref whose callback writes down what it is handed: an element's text, or `null`. */
@@ -200,14 +201,15 @@ describe("one ref on several elements", () => {
     toggle();
     await app.settle();
     expect(ref.current).toBe(app.container.querySelector("p"));
-    expect(told).toEqual(["kept", "other", "kept"]);
+    // `null` as the `<b>` goes, then the `<p>` once the commit is over.
+    expect(told).toEqual(["kept", "other", null, "kept"]);
 
     // Taken again, and let go of again.
     toggle();
     await app.settle();
     toggle();
     await app.settle();
-    expect(told).toEqual(["kept", "other", "kept", "other", "kept"]);
+    expect(told).toEqual(["kept", "other", null, "kept", "other", null, "kept"]);
   });
 
   test("goes to an element in another component on a page adopted from the server", async () => {
@@ -243,7 +245,7 @@ describe("one ref on several elements", () => {
     for (let i = 0; i < 4; i++) await Promise.resolve();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(ref.current).toBe(container.querySelector("p"));
-    expect(told).toEqual(["kept", "other", "kept"]);
+    expect(told).toEqual(["kept", "other", null, "kept"]);
     container.remove();
   });
 
@@ -266,10 +268,10 @@ describe("one ref on several elements", () => {
     expect(told).toEqual(["a", "b", "c"]);
     app.instance.shown = 2;
     await app.settle();
-    expect(told).toEqual(["a", "b", "c", "b"]);
+    expect(told).toEqual(["a", "b", "c", null, "b"]);
     app.instance.shown = 1;
     await app.settle();
-    expect(told).toEqual(["a", "b", "c", "b", "a"]);
+    expect(told).toEqual(["a", "b", "c", null, "b", null, "a"]);
     expect(ref.current?.textContent).toBe("a");
   });
 
@@ -320,8 +322,8 @@ describe("one ref on several elements", () => {
     const before = told.length;
     app.instance.shown = false;
     await app.settle();
-    // Handed once, to the element that stays — never to the `<section>` on its way out.
-    expect(told.slice(before)).toEqual(["kept"]);
+    // `null` as they go, then the element that stays — never the `<section>` on its way out.
+    expect(told.slice(before)).toEqual([null, "kept"]);
     expect(ref.current).toBe(app.container.querySelector("p"));
   });
 
@@ -343,7 +345,7 @@ describe("one ref on several elements", () => {
     await app.settle();
     app.instance.moved = true;
     await app.settle();
-    expect(told).toEqual(["a", "b", "a"]);
+    expect(told).toEqual(["a", "b", null, "a"]);
     expect(other.current?.textContent).toBe("b");
     expect(ref.current?.textContent).toBe("a");
   });
@@ -368,5 +370,172 @@ describe("one ref on several elements", () => {
     expect(ref.current).toBe(null);
     expect(told[told.length - 1]).toBe(null);
     expect(told.filter((name) => name === null)).toHaveLength(1);
+  });
+});
+
+describe("a ref let go of in a commit that takes out several elements", () => {
+  test("is never handed an element taken out with the one that held it", async () => {
+    const told: (string | null)[] = [];
+    const ref = createRef<HTMLElement>((node) => {
+      told.push(node === null ? null : node.nodeName);
+    });
+    // The two elements stand side by side in one component's own run of nodes, with no element around them.
+    class Pass extends Component<{ children?: unknown }> {
+      render() {
+        return this.props.children as never;
+      }
+    }
+    let late: () => void = () => {};
+    class App extends Component {
+      @state shown = true;
+      @state late = false;
+      self = (late = () => (this.late = true));
+      render() {
+        return (
+          <main>
+            {this.shown ? (
+              <Pass>
+                {this.late ? <p ref={ref} /> : null}
+                <div ref={ref} />
+              </Pass>
+            ) : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    // The `<p>` comes later, so it took the ref last.
+    late();
+    await app.settle();
+    expect(told).toEqual(["DIV", "P"]);
+    app.instance.shown = false;
+    await app.settle();
+    expect(told).toEqual(["DIV", "P", null]);
+    expect(ref.current).toBe(null);
+  });
+
+  for (const how of ["its own region dropped", "the element around it taken out"] as const) {
+    test(`finds its own element's ref cleared in its @destroyed, ${how}`, async () => {
+      const seen: unknown[] = [];
+      class Chart extends Component {
+        host = createRef<HTMLDivElement>();
+        @destroyed
+        stop() {
+          seen.push(this.host.current);
+        }
+        render() {
+          return <div ref={this.host} />;
+        }
+      }
+      class App extends Component {
+        @state shown = true;
+        render() {
+          if (how === "its own region dropped") return <main>{this.shown ? <Chart /> : null}</main>;
+          return (
+            <main>
+              {this.shown ? (
+                <section>
+                  <Chart />
+                </section>
+              ) : null}
+            </main>
+          );
+        }
+      }
+      const app = await getDOM<App>(<App />);
+      await app.settle();
+      app.instance.shown = false;
+      await app.settle();
+      expect(seen).toEqual([null]);
+    });
+  }
+
+  test("hands a ref with no `current` `null` when its element takes another or none", async () => {
+    const handed: unknown[] = [];
+    const target: RefTarget<HTMLElement> = { setCurrent: (node) => handed.push(node) };
+    const other = createRef<HTMLElement>();
+    class App extends Component {
+      @state which = 0;
+      render() {
+        return <p ref={this.which === 0 ? target : this.which === 1 ? other : undefined} />;
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.which = 1;
+    await app.settle();
+    expect(handed).toEqual([app.container.querySelector("p"), null]);
+    expect(other.current).toBe(app.container.querySelector("p"));
+  });
+
+  test("hands every ref over even when one of their callbacks throws", async () => {
+    let armed = false;
+    const first = createRef<HTMLElement>((node) => {
+      if (armed && node !== null) throw new Error("the library failed to start");
+    });
+    const second = createRef<HTMLElement>();
+    class App extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <div>
+            <p id="kept-first" ref={first} />
+            <p id="kept-second" ref={second} />
+            {this.shown ? <b ref={first} /> : null}
+            {this.shown ? <b ref={second} /> : null}
+          </div>
+        );
+      }
+    }
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    armed = true;
+    app.instance.shown = false;
+    await app.settle();
+    // `first`'s callback threw as it was handed its `<p>`; `second` was handed its own all the same.
+    expect(second.current?.id).toBe("kept-second");
+    expect(first.current?.id).toBe("kept-first");
+    error.mockRestore();
+  });
+
+  test("is never handed an element other code took out of the page", async () => {
+    const told: (string | null)[] = [];
+    const ref = createRef<HTMLElement>((node) => {
+      told.push(node === null ? null : node.nodeName);
+    });
+    const host = createRef<HTMLElement>();
+    // Rendered once: nothing puts the `<span>` back.
+    class Holder extends Component {
+      render() {
+        return (
+          <div ref={host}>
+            <span ref={ref} />
+          </div>
+        );
+      }
+    }
+    class App extends Component {
+      @state late = false;
+      render() {
+        return (
+          <main>
+            <Holder />
+            {this.late ? <p ref={ref} /> : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.late = true;
+    await app.settle();
+    // A library clears the `<div>`, `<span>` and all, behind Ramonda's back.
+    host.current?.replaceChildren();
+    app.instance.late = false;
+    await app.settle();
+    expect(told).toEqual(["SPAN", "P", null]);
+    expect(ref.current).toBe(null);
   });
 });

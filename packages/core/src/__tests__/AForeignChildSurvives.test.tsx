@@ -740,7 +740,10 @@ describe("a ref's callback", () => {
     await flush();
     expect(container.textContent).toBe("no chart");
     // The `<i>` was handed over and went with the pass; the `<b>` holds the ref again, and its callback knows.
-    expect(told).toEqual(["B", "I", "B"]);
+    // Without the compiler the `<i>` is taken out as any element is, and its callback is handed `null` first.
+    expect(told.slice(0, 2)).toEqual(["B", "I"]);
+    expect(told.slice(2).filter((name) => name !== null)).toEqual(["B"]);
+    expect(told[told.length - 1]).toBe("B");
     expect(shared.current).toBe(container.querySelector("b"));
   });
 
@@ -836,12 +839,11 @@ describe("a ref's callback", () => {
     again();
     await flush();
     expect(container.textContent).toBe("no chart");
-    // The `<div>` still carries it, and the callback was last handed it. It was never told `null` — the
-    // `<div>` held the ref all along — nor handed one element twice in a row. Without the compiler the
-    // error reaches the guard once the `<b>` is built, so its callback was handed the `<b>` in between.
+    // The `<div>` still carries it, and the callback was last handed it — never the `<section>`, nor one
+    // element twice in a row. Without the compiler the error reaches the guard once the `<b>` is built, so
+    // its callback was handed the `<b>`, and `null` as the `<b>` went.
     expect(shared.current).toBe(container.querySelector("div"));
     expect(told[told.length - 1]).toBe("DIV");
-    expect(told).not.toContain(null);
     expect(told).not.toContain("SECTION");
     expect(told.every((name, i) => i === 0 || name !== told[i - 1])).toBe(true);
   });
@@ -878,7 +880,8 @@ describe("a ref's callback", () => {
     }
     await getDOM(<Other />);
     await getDOM(<Late />);
-    expect(told).toEqual(["EM", "SECTION"]);
+    // `null` as the `<em>` goes; the `<section>` once, when its children are done.
+    expect(told).toEqual(["EM", null, "SECTION"]);
     expect(shared.current?.nodeName).toBe("SECTION");
   });
 

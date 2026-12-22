@@ -1,14 +1,6 @@
 import { enclosingBlock } from "./enclosingBlock";
 import { settleProps } from "../helpers/common";
-import {
-  applyChangesOnAttributes,
-  dropCallbacks,
-  holdCallbacks,
-  letGoOfRef,
-  runCallbacks,
-  startLettingGo,
-  stopLettingGo,
-} from "./Attribute";
+import { applyChangesOnAttributes, dropCallbacks, holdCallbacks, letGoOfRef, runCallbacks } from "./Attribute";
 import { applyBlock, blockOf, blockStateOf, markupOf, type BlockVNode } from "./block";
 import { checkStillPlaced } from "../debug/takenOut";
 import type {
@@ -2799,15 +2791,7 @@ export function unmountNodeInPlace(node: EnhancedChildNode): void {
   // the element itself, a collection later: measured as 0.56 MB still in use after one collection, once
   // 1,000 rows were cleared.
   if (held[WRITTEN_FROM] !== undefined) held[WRITTEN_FROM] = undefined;
-  // A ref an element in it lets go of is handed over once all of it is let go of — see `letGoOfRef`.
-  let threw = true;
-  startLettingGo();
-  try {
-    releaseNode(node);
-    threw = false;
-  } finally {
-    stopLettingGo(threw);
-  }
+  releaseNode(node);
 }
 
 /**
@@ -2866,8 +2850,8 @@ function releaseField(node: EnhancedChildNode): void {
 /**
  * A ref must not outlive the node it points at. Left set, `current` holds a
  * detached element: it reads as present, `focus()` and friends do nothing, and
- * the subtree stays reachable. It goes to another element that holds it, or to
- * `null` — see `letGoOfRef`.
+ * the subtree stays reachable. It is handed `null`, and once the commit is over
+ * another element that holds it — see `letGoOfRef`.
  */
 function releaseRef(node: EnhancedChildNode): void {
   if (node[REF_SYM] !== undefined) letGoOfRef(node as EnhancedHTMLNode);
