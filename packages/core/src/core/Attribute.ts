@@ -21,7 +21,126 @@ import {
   showsTheModel,
 } from "./field";
 import { queueBeforeTheMounts } from "./commit";
+import { Ref, setCurrentOnly, type RefCallback } from "../base/Ref";
 type NodeAttributes = Record<string, any>;
+
+/**
+ * A ref's callback runs once its element's children have had their pass, when the element is BUILT —
+ * with or without the compiler — or adopted from the server. An update hands a ref over at once: the
+ * element's children are already there.
+ *
+ * A ref's `current` is set at once: a child built inside may read it — a `Portal` aimed at the element
+ * it sits in. Its callback waits. A callback may put a node into the element — a chart library started
+ * from `createRef(…)` — and run before the children, that node stood where they were still to go. A
+ * compiled element keeps a text node as its last child to write its text into, and took the library's
+ * node for it; hydration's walk met it as markup the server sent — reported as a mismatch, and taken
+ * out by the first update, or replaced where an adopted child belonged. Run after them, the callback
+ * finds the element complete, and nothing has to be moved: a node taken out of a live page and put back
+ * is not the same node to the page — an `<iframe>` loads again, a custom element is disconnected.
+ *
+ * A level is one element with a ref (`executeChangesOnStringNode`, `hydrateElement`) or one compiled
+ * block (`applyBlock`, `adoptBlock`): it holds from where the stack stood (`holdCallbacks`) and runs what
+ * is still waiting when its pass ends (`runCallbacks`). A block writes many elements in one pass, so
+ * before each part of it, the callback of every element that part is not inside runs
+ * (`runCallbacksBefore`). Either way an element's callback runs right after its own children: an
+ * element inside before the element around it, and before anything after the element is built. It runs
+ * inside the pass that writes its element, so one that throws throws to the component that writes it.
+ *
+ * Every ref set while holding is recorded until the outermost level ends: a level that throws took out
+ * everything it built, and each ref set inside it still holding one of those elements is let go of
+ * (`dropCallbacks`) — a callback still waiting is never run, and `current` goes back to what it held. No
+ * callback is called there: it runs while another error is on its way out, and that error is the one to
+ * keep. A `RefTarget` that is not a `Ref` has no callback apart from `setCurrent`, and is handed its
+ * element at once.
+ */
+type Held = {
+  ref: Ref<unknown>;
+  element: EnhancedHTMLNode;
+  callback: RefCallback<unknown> | undefined;
+  /** Its callback was handed the element. */
+  ran: boolean;
+  /** What the ref held before — given back if the element is let go of before its callback ran. */
+  before: unknown;
+  /** Its place in `held`. */
+  at: number;
+};
+/** Every ref set while holding, until the outermost level ends. */
+const held: Held[] = [];
+/** Those whose callback has not run, the innermost element last. */
+const waiting: Held[] = [];
+/** Each level open: where it started in `held`, and whether it is a block's. */
+const levels: { mark: number; block: boolean }[] = [];
+
+/** Starts a level; hand the answer to `runCallbacks`, or to `dropCallbacks` if the level threw. */
+export function holdCallbacks(block = false): number {
+  const mark = held.length;
+  levels.push({ mark, block });
+  return mark;
+}
+
+/**
+ * Inside a block's pass, before a part of it is written: runs the callback of each element waiting that
+ * `part` is not inside — its own children are done.
+ */
+export function runCallbacksBefore(part: Node): void {
+  const level = levels[levels.length - 1];
+  if (level === undefined || !level.block) return;
+  while (waiting.length > 0) {
+    const entry = waiting[waiting.length - 1];
+    if (entry.at < level.mark || entry.element.contains(part)) return;
+    waiting.pop();
+    run(entry);
+  }
+}
+
+/**
+ * Ends a level: runs each callback still waiting from it, innermost first. One that throws ends the level
+ * as one that threw.
+ */
+export function runCallbacks(mark: number): void {
+  try {
+    while (waiting.length > 0 && waiting[waiting.length - 1].at >= mark) run(waiting.pop() as Held);
+  } catch (error) {
+    dropCallbacks(mark);
+    throw error;
+  }
+  end();
+}
+
+/**
+ * Runs a callback for the element its ref still holds. Asked of `current` rather than of the order the
+ * refs were set in: one ref on several elements side by side is handed each of them, each before the
+ * next takes it; on an element and on one inside it, the one inside holds it — set last, in page order,
+ * as an update sets it — and only that one is handed over.
+ */
+function run(entry: Held): void {
+  const { ref, element, callback } = entry;
+  if (callback === undefined || ref.current !== element || element[REF_SYM] !== ref) return;
+  entry.ran = true;
+  callback(element);
+}
+
+/**
+ * Ends a level that threw: each ref set inside it that still holds one of its elements, and whose
+ * callback was not handed it, goes back to what it held before — what its callback was last handed.
+ * Last set first, so a ref set twice inside the level unwinds to where it stood before it. One whose callback was handed its element is let go of
+ * as on any page: removing the element hands its callback `null`.
+ */
+export function dropCallbacks(mark: number): void {
+  while (waiting.length > 0 && waiting[waiting.length - 1].at >= mark) waiting.pop();
+  const dropped = held.splice(mark);
+  for (let i = dropped.length - 1; i >= 0; i--) {
+    const { ref, element, ran, before } = dropped[i];
+    if (ran || ref.current !== element) continue;
+    setCurrentOnly(ref, before);
+  }
+  end();
+}
+
+function end(): void {
+  levels.pop();
+  if (levels.length === 0) held.length = 0;
+}
 
 /**
  * An attribute record this file builds itself, from a page or from holes: with no prototype, so an
@@ -70,6 +189,8 @@ export function applyChangesOnAttributes(
   rawNextAttributes: NodeAttributes,
   onServer = false,
   built = false,
+  /** New to the page — built, or adopted from the server: its ref's callback waits for its children. */
+  fresh = built,
 ) {
   if (!("tagName" in enhancedNode)) return;
 
@@ -81,7 +202,7 @@ export function applyChangesOnAttributes(
   const nextAttributes = formatAttributes(rawNextAttributes);
   try {
     removePreviousFromenhancedNode(enhancedNode as EnhancedHTMLNode, previousAttributes, nextAttributes);
-    attachNextOnenhancedNode(enhancedNode as EnhancedHTMLNode, previousAttributes, nextAttributes, onServer);
+    attachNextOnenhancedNode(enhancedNode as EnhancedHTMLNode, previousAttributes, nextAttributes, onServer, fresh);
   } catch (error) {
     // A pass that throws halfway — a name the DOM refuses — leaves no record, and the next one reads the
     // page it left.
@@ -112,6 +233,7 @@ export function writeHoleAttributes(
   enhancedNode: ChildNode,
   rawNextAttributes: NodeAttributes,
   onServer = false,
+  fresh = false,
 ): void {
   if ((enhancedNode as Written)[WRITTEN] === undefined) {
     // Matched by the attribute each name writes: the page holds `readonly` where the hole says `readOnly`.
@@ -126,7 +248,7 @@ export function writeHoleAttributes(
     }
     (enhancedNode as Written)[WRITTEN] = written;
   }
-  applyChangesOnAttributes(enhancedNode, rawNextAttributes, onServer);
+  applyChangesOnAttributes(enhancedNode, rawNextAttributes, onServer, false, fresh);
 }
 
 /**
@@ -371,6 +493,7 @@ function attachNextOnenhancedNode(
   previousAttributes: NodeAttributes,
   nextAttributes: NodeAttributes,
   onServer: boolean,
+  fresh: boolean,
 ) {
   for (const name in nextAttributes) {
     if (!Object.hasOwn(nextAttributes, name)) continue;
@@ -406,7 +529,7 @@ function attachNextOnenhancedNode(
       changedInPlace(name, nextAttribute) ||
       formPropertyDiverged(enhancedNode, name, nextAttribute)
     ) {
-      setNextOnenhancedNode(enhancedNode, name, nextAttribute, onServer);
+      setNextOnenhancedNode(enhancedNode, name, nextAttribute, onServer, fresh);
     }
   }
 }
@@ -418,7 +541,13 @@ function attachNextOnenhancedNode(
  * than removing it. What would actually delete it is a discriminated value, which is a redesign of
  * how a vnode carries attributes.
  */
-function setNextOnenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, value: any, onServer: boolean) {
+function setNextOnenhancedNode(
+  enhancedNode: EnhancedHTMLNode,
+  name: string,
+  value: any,
+  onServer: boolean,
+  fresh = false,
+) {
   // Here rather than at vnode creation, because this is where the value is FINAL — anything that
   // was going to normalise it already has.
   if (__DEV__) checkBooleanAttribute(enhancedNode.nodeName, name, value);
@@ -447,7 +576,20 @@ function setNextOnenhancedNode(enhancedNode: EnhancedHTMLNode, name: string, val
     const previous = enhancedNode[REF_SYM];
     if (previous && previous !== value) previous.setCurrent(null);
     enhancedNode[REF_SYM] = value ?? undefined;
-    value?.setCurrent(enhancedNode);
+    if (fresh && levels.length > 0 && value instanceof Ref) {
+      if (value.current !== enhancedNode) {
+        const entry = {
+          ref: value,
+          element: enhancedNode,
+          before: value.current,
+          callback: setCurrentOnly(value, enhancedNode),
+          ran: false,
+          at: held.length,
+        };
+        held.push(entry);
+        waiting.push(entry);
+      }
+    } else value?.setCurrent(enhancedNode);
     return;
   }
 

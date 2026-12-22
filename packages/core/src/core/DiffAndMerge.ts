@@ -1,6 +1,6 @@
 import { enclosingBlock } from "./enclosingBlock";
 import { settleProps } from "../helpers/common";
-import { applyChangesOnAttributes } from "./Attribute";
+import { applyChangesOnAttributes, dropCallbacks, holdCallbacks, runCallbacks } from "./Attribute";
 import { applyBlock, blockOf, blockStateOf, markupOf, type BlockVNode } from "./block";
 import type {
   BaseComponent,
@@ -593,6 +593,17 @@ const NO_CHILDREN: readonly ChildNode[] = Object.freeze([]);
 type Placed = { [PLACED]?: ChildNode | readonly ChildNode[] };
 
 /**
+ * The record of an element's children written from outside this diff, as `appendBuiltChildren` writes it
+ * for one it built: by HYDRATION, for the children it adopted, and by a compiled element's text hole, for
+ * the text node it wrote into, when it turns to children. Without it the next pass reads the page, and a
+ * child some other code added since — a chart library's `<canvas>` in a `<div ref>` — is taken out as one
+ * the render no longer names.
+ */
+export function recordPlaced(parent: ChildNode, placed: readonly ChildNode[]): void {
+  (parent as Placed)[PLACED] = placed.length === 0 ? NO_CHILDREN : placed.length === 1 ? placed[0] : placed;
+}
+
+/**
  * The reorder for an element's own children, from the record the pass claimed from. Asked again here
  * whether it still holds: a `@destroyed` or a ref's callback that ran during the pass can take a child
  * out, and then the page is where the order is read.
@@ -658,6 +669,19 @@ function executeChangesOnStringNode(
   // inherited down the tree and survives the drain — see `createComponent`.
   const onServer = placeholderComponent?.[COMPONENT_RUNTIME]?.env === "server";
 
+  // The ref's callback of an element built here runs once its children are built — see `holdCallbacks`.
+  if (built && vnode.attributes?.ref != null) {
+    const mark = holdCallbacks();
+    try {
+      applyChangesOnAttributes(enhancedNode, vnode.attributes, onServer, built);
+      diffChildrenOf(enhancedNode, vnode.children, placeholderComponent, built);
+    } catch (error) {
+      dropCallbacks(mark);
+      throw error;
+    }
+    runCallbacks(mark);
+    return enhancedNode;
+  }
   applyChangesOnAttributes(enhancedNode, vnode.attributes, onServer, built);
   diffChildrenOf(enhancedNode, vnode.children, placeholderComponent, built);
   return enhancedNode;
@@ -1285,7 +1309,17 @@ function applyDiffWithRegions(
   // The fallback is reached on the render an element gains its FIRST region, and again on any render
   // after it momentarily owned none — the line below clears the record then. Both read the DOM, so
   // both have to leave a hosted block out of it: see `ownChildNodes`.
-  const previous = enhancedNode[CHILD_RECORD] ?? (ownChildNodes(enhancedNode) as unknown as RecordEntry[]);
+  //
+  // An element whose children were plain until now has their record (`PLACED`): claimed from, as the plain
+  // path claims from it, so a child some other code added is not read as one of this element's own.
+  const placed = (enhancedNode as Placed)[PLACED];
+  const previous =
+    enhancedNode[CHILD_RECORD] ??
+    ((placed !== undefined && stillPlaced(placed, enhancedNode)
+      ? Array.isArray(placed)
+        ? placed.slice()
+        : [placed]
+      : ownChildNodes(enhancedNode)) as unknown as RecordEntry[]);
 
   const unclaimed: (EnhancedChildNode | DONE)[] = [];
   const result = reconcileEntries(vnodeChildren, previous, undefined, placeholderComponent, enhancedNode, unclaimed);

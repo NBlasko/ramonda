@@ -42,7 +42,8 @@ Two things are deliberately off-limits here:
 ## `@mounted` — on the page
 
 Runs once the component's DOM is in the document. This is where you reach the real
-page: focus an input, measure an element, hand a node to a chart library.
+page: focus an input, measure an element, hand a node to a
+[chart library](/concepts/libraries).
 
 Children mount before their parent, so by the time a parent's `@mounted` runs, its
 children are already on the page.

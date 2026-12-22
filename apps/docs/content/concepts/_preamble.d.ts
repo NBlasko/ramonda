@@ -68,4 +68,11 @@ declare global {
   class Rounds extends Component<{ rounds: Round[] | undefined }> {
     render(): any;
   }
+
+  /** A chart library written for the plain DOM: it is handed an element and draws inside it. */
+  class LineChart {
+    constructor(host: HTMLElement);
+    draw(points: readonly number[]): void;
+    destroy(): void;
+  }
 }

@@ -30,13 +30,17 @@ import {
   COMPARED_WITH_THE_ELEMENT,
   applyChangesOnAttributes,
   changedInPlace,
+  dropCallbacks,
   dropServerOnly,
   forgetRecord,
+  holdCallbacks,
+  runCallbacksBefore,
   holdsARecord,
   record,
+  runCallbacks,
   writeHoleAttributes,
 } from "./Attribute";
-import { diffChildrenOf, holdsARegion } from "./DiffAndMerge";
+import { diffChildrenOf, holdsARegion, recordPlaced } from "./DiffAndMerge";
 import { nodeNameOf, normalizeChildren } from "../vdom/h";
 import { COMPONENT_RUNTIME } from "./runtime";
 import { checkTagNesting } from "../debug/domNesting";
@@ -371,7 +375,11 @@ export function writeChild(
     return;
   }
   if (!settle(state, siteIndex) && sameChildren(value, previous)) return;
-  if (text !== undefined) (state.texts as (Text | undefined)[])[siteIndex] = undefined;
+  if (text !== undefined) {
+    (state.texts as (Text | undefined)[])[siteIndex] = undefined;
+    // The text node was the element's one child of its own: the diff claims from it, not from the page.
+    if (text.parentNode === element) recordPlaced(element, [text]);
+  }
   diffChildrenOf(element, isText(value) ? [String(value)] : (value as unknown[]), owner, false);
   // Back to a lone text node: the next string goes straight into it again.
   if (isText(value) && loneText(element)) keepText(state, siteIndex, element.firstChild as Text);
@@ -456,6 +464,49 @@ function stampRoot(root: Element, vnode: BlockVNode, elements: Element[]): Block
   return state;
 }
 
+/** A block's element built from its template: the writer the build wrote for it, or the sites read in turn. */
+function buildBlock(
+  vnode: BlockVNode,
+  template: BlockVNode[typeof BLOCK]["template"],
+  values: unknown[],
+  owner: MaybeComponent,
+  onServer: boolean,
+): Element {
+  const root = document.importNode(rootOf(template), true);
+  const sites = template.sites;
+  const elements: Element[] = new Array(sites.length);
+  const state = stampRoot(root, vnode, elements);
+  const writer = template.writer;
+  if (writer !== undefined) {
+    writer.create(root, values, state, onServer, owner);
+    state.written = true;
+    return root;
+  }
+  for (let i = 0; i < sites.length; i++) {
+    const site = sites[i];
+    const element = resolve(root, site.path);
+    elements[i] = element;
+    runCallbacksBefore(element);
+    if (site.svg) (element as unknown as Record<symbol, unknown>)[IS_SVG] = true;
+    if (site.d !== undefined) applyChangesOnAttributes(element, attributesOf(site, values), onServer, true);
+    if (site.h !== undefined) {
+      const value = values[site.h];
+      const text = element.lastChild as Text;
+      // A string or a number goes into the text node the template holds; anything else is children,
+      // built into an element that holds nothing once that node is gone.
+      if (isText(value)) {
+        text.nodeValue = String(value);
+        keepText(state, i, text);
+      } else {
+        element.removeChild(text);
+        diffChildrenOf(element, value as unknown[], owner, true);
+      }
+    }
+    if (site.k !== undefined) diffChildrenOf(element, values[site.k] as unknown[], owner, true);
+  }
+  return root;
+}
+
 /** Builds or updates the element for a block vnode. `existing` is a node `areSimilarNodes` matched. */
 export function applyBlock(vnode: BlockVNode, existing: Element | undefined, owner: MaybeComponent): Element {
   const { template, values } = vnode[BLOCK];
@@ -464,37 +515,17 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
 
   if (existing === undefined || known === undefined || known.template !== template) {
     if (__DEV__) checkTemplateNesting(template);
-    const root = document.importNode(rootOf(template), true);
-    const sites = template.sites;
-    const elements: Element[] = new Array(sites.length);
-    const state = stampRoot(root, vnode, elements);
-    const writer = template.writer;
-    if (writer !== undefined) {
-      writer.create(root, values, state, onServer, owner);
-      state.written = true;
-      return root;
+    // Each of its refs' callbacks runs once its element's children are built — see `holdCallbacks` in
+    // Attribute.ts.
+    const mark = holdCallbacks(true);
+    let root: Element;
+    try {
+      root = buildBlock(vnode, template, values, owner, onServer);
+    } catch (error) {
+      dropCallbacks(mark);
+      throw error;
     }
-    for (let i = 0; i < sites.length; i++) {
-      const site = sites[i];
-      const element = resolve(root, site.path);
-      elements[i] = element;
-      if (site.svg) (element as unknown as Record<symbol, unknown>)[IS_SVG] = true;
-      if (site.d !== undefined) applyChangesOnAttributes(element, attributesOf(site, values), onServer, true);
-      if (site.h !== undefined) {
-        const value = values[site.h];
-        const text = element.lastChild as Text;
-        // A string or a number goes into the text node the template holds; anything else is children,
-        // built into an element that holds nothing once that node is gone.
-        if (isText(value)) {
-          text.nodeValue = String(value);
-          keepText(state, i, text);
-        } else {
-          element.removeChild(text);
-          diffChildrenOf(element, value as unknown[], owner, true);
-        }
-      }
-      if (site.k !== undefined) diffChildrenOf(element, values[site.k] as unknown[], owner, true);
-    }
+    runCallbacks(mark);
     return root;
   }
 
@@ -639,6 +670,7 @@ export function adoptBlock(
   for (let i = 0; i < sites.length; i++) {
     const site = sites[i];
     const element = elements[i];
+    runCallbacksBefore(element);
     if (site.svg) (element as unknown as Record<symbol, unknown>)[IS_SVG] = true;
     if (site.d !== undefined) adopt.attributes(element, attributesOf(site, values));
     if (site.h !== undefined) {
@@ -726,6 +758,7 @@ export function buildChild(
   value: unknown,
   owner: MaybeComponent,
 ): void {
+  runCallbacksBefore(element);
   const text = element.lastChild as Text;
   if (isText(value)) {
     text.nodeValue = String(value);
@@ -738,6 +771,7 @@ export function buildChild(
 
 /** A children hole (`k`) built. */
 export function buildChildren(element: Element, value: unknown, owner: MaybeComponent): void {
+  runCallbacksBefore(element);
   diffChildrenOf(element, value as unknown[], owner, true);
 }
 
@@ -750,6 +784,7 @@ export function writeChildren(element: Element, value: unknown, previous: unknow
 export function buildRuled(state: BlockState, siteIndex: number, values: unknown[], onServer: boolean): void {
   const site = state.template.sites[siteIndex];
   const element = state.elements[siteIndex];
+  runCallbacksBefore(element);
   if (site.svg) (element as unknown as Record<symbol, unknown>)[IS_SVG] = true;
   applyChangesOnAttributes(element, attributesOf(site, values), onServer, true);
 }

@@ -1,6 +1,6 @@
 ---
 title: Core concepts
-description: What a component is, where a value lives, and when the page catches up — the eleven pages that cover Ramonda's whole model.
+description: What a component is, where a value lives, and when the page catches up — the twelve pages that cover Ramonda's whole model.
 section: Core concepts
 order: 19
 ---
@@ -37,6 +37,8 @@ anything else up.
 ## Reaching the page itself
 
 - **[Refs](/concepts/refs)** — the real element, to focus, measure, or hand to a library.
+- **[A library that is not Ramonda](/concepts/libraries)** — a chart, a map or an editor that draws
+  inside an element of its own.
 
 ## Next
 
