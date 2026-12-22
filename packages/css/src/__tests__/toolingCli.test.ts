@@ -180,7 +180,7 @@ describe("format", () => {
 
     expect(out).toContain("color: currentColor;");
     expect(out).toContain("background-color: Canvas;");
-    expect(out).toContain("border-color: canvas;");
+    expect(out).toContain("border-color: Canvas;");
     expect(out).toContain("display: flex;");
     expect(out).toContain("&:hover {");
     expect(out).toContain("@media (min-width: 40rem) {");

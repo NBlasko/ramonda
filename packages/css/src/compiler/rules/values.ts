@@ -17,7 +17,7 @@ import { splitOf, tokensOf } from "../split";
 import { holdsVar } from "../holdsVar";
 import { valueMatchesGrammar } from "../validateValue";
 import { ENGINE_OPEN } from "../keywords.engine.generated";
-import { propertyName } from "../normalise";
+import { printedOf, propertyName } from "../normalise";
 import { type Declaration, type ValuePart, textOnly, textPartsOf } from "../ast";
 import { urlsIn, withoutQuery } from "../urlsIn";
 import { wordSet } from "../wordSet";
@@ -309,12 +309,14 @@ export function unknownValue(item: Declaration, findings: Finding[]): void {
    */
   if (miscased.length === 0 || findings.length > before) return;
   const [first] = miscased;
+  // The printed spelling where the specification has one — what the formatter writes (review round 5).
+  const meantOf = (word: string) => printedOf(item.property).get(word.toLowerCase()) ?? word.toLowerCase();
   findings.push({
     rule: "non-canonical-spelling",
     at: first.at,
     length: first.text.length,
     message:
-      `\`${first.text}\` is written \`${first.text.toLowerCase()}\`. CSS reads either, but a keyword is ` +
+      `\`${first.text}\` is written \`${meantOf(first.text)}\`. CSS reads either, but a keyword is ` +
       `taken in lower case, or as the specification prints it. \`ramonda-css format\` fixes it.`,
   });
 }

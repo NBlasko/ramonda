@@ -861,7 +861,9 @@ function declarations(sources: ReadonlyMap<string, string>): (finding: Finding) 
      * a nested rule holds, so the brace earns nothing the semicolon does not already give.
      */
     for (let index = 0; index < finding.column - 1 && index < line.length; index++) {
-      if (line[index] === ";") start = index + 1;
+      // A block's own `@@` opens a key too: two one-line blocks on a line, neither with a `;`,
+      // shared one, and a typo in the first hid a type error in the second (review round 5).
+      if (line[index] === ";" || (line[index] === "@" && line[index + 1] === "@")) start = index + 1;
     }
     return `${finding.file}:${finding.line}:${start}`;
   };

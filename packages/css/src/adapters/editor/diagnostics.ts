@@ -92,7 +92,8 @@ export function withoutRepeats(
     let start = 0;
     for (let index = 0; index < at && index < text.length; index++) {
       const code = text.charCodeAt(index);
-      if (code === 59 || code === 10) start = index + 1;
+      // And a block's own `@@`, as in `check.ts`: two blocks on a line share no key (review round 5).
+      if (code === 59 || code === 10 || (code === 64 && text.charCodeAt(index + 1) === 64)) start = index + 1;
     }
     return start;
   };

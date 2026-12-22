@@ -106,7 +106,9 @@ describe("a colour written out, where the project said variables only", () => {
   ])("a colour reference in another spelling is said once, in %s", (_what, css, written) => {
     const [only, ...rest] = messagesWith(css, ONLY);
     expect(rest).toEqual([]);
-    expect(only).toContain(`\`${written}\` is written \`${written.toLowerCase()}\``);
+    // The printed spelling where there is one: `CurrentColor` is `currentColor` (review round 5).
+    const meant = written.toLowerCase() === "currentcolor" ? "currentColor" : written.toLowerCase();
+    expect(only).toContain(`\`${written}\` is written \`${meant}\``);
   });
 
   /** With no space at a comma, the word is still read — and a colour beside it is its own fault. */
@@ -149,6 +151,15 @@ describe("a colour written out, where the project said variables only", () => {
    * A spelling the rules take, the list does not hold exactly, and the type — which holds the list
    * as written — refuses: the list's to refuse, so the build agrees with the editor (review round 3).
    */
+  /** And a third spelling is told the printed one, which the list holds — not a loop (review round 5). */
+  test("a third spelling of a listed printed keyword is told the printed one", () => {
+    const listed: Config = { properties: { "text-rendering": { values: ["optimizeLegibility"] } } };
+    const said = messagesWith("  text-rendering: OPTIMIZELEGIBILITY;", listed);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("is written `optimizeLegibility`");
+    expect(rulesWith("  text-rendering: optimizeLegibility;", listed)).toEqual([]);
+  });
+
   test("a taken spelling the list does not hold exactly is refused by the list", () => {
     const listed: Config = { properties: { "text-rendering": { values: ["optimizelegibility"] } } };
     expect(rulesWith("  text-rendering: optimizeLegibility;", listed)).toEqual(["value-not-allowed"]);

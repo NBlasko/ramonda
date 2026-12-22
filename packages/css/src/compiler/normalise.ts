@@ -381,12 +381,30 @@ export const writtenValue: (property: string, value: string) => string = remembe
 /** The CSS-wide keywords, which every property takes and no `KEYWORDS` row lists. */
 export const CSS_WIDE: ReadonlySet<string> = new Set(["inherit", "initial", "unset", "revert", "revert-layer"]);
 
+const PRINTED = new Map<string, ReadonlyMap<string, string>>();
+
+/** A property's spellings as the specification prints them, keyed by their lower case — see `SPELLED`. */
+export function printedOf(property: string): ReadonlyMap<string, string> {
+  let found = PRINTED.get(property);
+  if (found === undefined) {
+    found = new Map(
+      (SPELLED[property] ?? "")
+        .split(" ")
+        .filter(Boolean)
+        .map((one) => [one.toLowerCase(), one]),
+    );
+    PRINTED.set(property, found);
+  }
+  return found;
+}
+
 function foldKeywords(property: string, value: string, keepPrinted: boolean): string {
   if (property.startsWith("--")) return value;
   const accepted = KEYWORDS[propertyName(property)];
   if (accepted === undefined) return value;
   const keywords = wordSet(accepted);
-  const printed = keepPrinted ? wordSet(SPELLED[propertyName(property)] ?? "") : undefined;
+  /** The property's printed spellings by their lower case: `optimizelegibility` -> `optimizeLegibility`. */
+  const printed = keepPrinted ? printedOf(propertyName(property)) : undefined;
   // The CSS-wide keywords are every property's, and in no row: `position: Inherit` is reported, so it
   // is folded here too, or the fix the report names does nothing (review round 3).
   const known = (word: string) => keywords.has(word) || CSS_WIDE.has(word);
@@ -399,8 +417,10 @@ function foldKeywords(property: string, value: string, keepPrinted: boolean): st
   /** A run of identifier characters, folded only if the fold names a keyword this property has. */
   const flush = () => {
     const lowered = word.toLowerCase();
-    const fold = depth === 0 && quote === "" && word !== lowered && known(lowered) && !printed?.has(word);
-    out += fold ? lowered : word;
+    // A third spelling goes to the printed one where there is one, so a closed list or a slot type
+    // holding `optimizeLegibility` is what it lands on (review round 5); to lower case otherwise.
+    const fold = depth === 0 && quote === "" && known(lowered);
+    out += !fold ? word : printed === undefined ? lowered : (printed.get(lowered) ?? lowered);
     word = "";
   };
 
@@ -421,7 +441,8 @@ function foldKeywords(property: string, value: string, keepPrinted: boolean): st
       index = stop - 1;
       continue;
     }
-    if (/[A-Za-z-]/.test(character)) {
+    // Digits too, as the rule's word scanner reads them: `Preserve-3D` is one word (review round 5).
+    if (/[\w-]/.test(character)) {
       word += character;
       continue;
     }

@@ -901,10 +901,11 @@ describe("what the rule reports, the formatter writes", () => {
    * 2026-12-21). The type is asked in `check.test.ts`; here, that lower case is what it writes.
    */
   test.each([
-    // A THIRD spelling: the printed one stays as written (review round 4).
-    ["text-rendering: OptimizeLegibility;", "optimizelegibility"],
-    ["pointer-events: VisibleFill;", "visiblefill"],
-  ])("%s is lowered", (written, lowered) => {
+    // A THIRD spelling goes to the printed one (review rounds 4 and 5).
+    ["text-rendering: OptimizeLegibility;", "optimizeLegibility"],
+    ["pointer-events: VisibleFill;", "visibleFill"],
+    ["display: FLEX;", "flex"],
+  ])("%s is folded", (written, lowered) => {
     expect(formatText(`const a = @@(\n  ${written}\n);\n`, FILE, asIs)).toContain(lowered);
   });
 
@@ -979,6 +980,23 @@ describe("what the rule reports, the formatter writes", () => {
     ["const a = @@( /* a: b */ display: Flex );\n", "const a = @@( /* a: b */ display: flex );\n"],
   ])("%s keeps what is taken and fixes the rest", (written, fixed) => {
     expect(formatText(written, FILE, asIs)).toBe(fixed);
+  });
+
+  /**
+   * A keyword with a digit is one word, as the rule reads it; and a third spelling of one the
+   * specification prints goes to the PRINTED spelling, so a list holding it is where it lands
+   * (review round 5).
+   */
+  test("a third spelling lands where the rules and a list holding the printed one agree", () => {
+    const once = formatText(
+      "const a = @@(\n  transform-style: Preserve-3D;\n  text-rendering: OPTIMIZELEGIBILITY;\n  border-color: CANVAS;\n);\n",
+      FILE,
+      asIs,
+    );
+    expect(once).toBe(
+      "const a = @@(\n  transform-style: preserve-3d;\n  text-rendering: optimizeLegibility;\n  border-color: Canvas;\n);\n",
+    );
+    expect(checkSource(once, FILE)).toEqual([]);
   });
 
   /** The Prettier plugin's path, `relaidInside`, fixes a block's opening line as `relaid` does (review round 4). */

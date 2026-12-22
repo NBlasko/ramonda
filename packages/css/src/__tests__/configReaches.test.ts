@@ -399,6 +399,18 @@ describe("a kind this project takes only from variables", () => {
     expect(said.some((one) => one.includes("not assignable to type 'string'"))).toBe(true);
   });
 
+  /** The editor's key starts at a block's `@@` too, as the command's does (review round 5). */
+  test("a type error in a second block on the line keeps its own report", () => {
+    const { reported } = editorWith(
+      "{}",
+      `declare function Card(p: { a?: string; tone?: import("@ramonda/css/properties").CssBlock<{ color?: "blue" }> }): JSX.Element;\n` +
+        `const a = <Card a={@@( display: flx )} tone={@@( color: red )} />;\n`,
+    );
+    const said = reported();
+    expect(said.some((one) => one.includes("`display` does not accept `flx`"))).toBe(true);
+    expect(said.some((one) => one.includes('"red"'))).toBe(true);
+  });
+
   /**
    * The compiler's *did you mean* goes only for the word the rule spoke about: on the same line, a
    * misspelt prop is a different fault and its TS2820 stays (review round 1).

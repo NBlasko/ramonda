@@ -162,12 +162,13 @@ describe("a project that is not", () => {
     expect(check({ "Card.tsx": `export const a = @@( ${declaration} );\n` }).findings).toEqual([]);
   });
 
-  test("and a third spelling is said once, with the lower case", () => {
+  test("and a third spelling is said once, with the printed spelling", () => {
     const [only, ...rest] = check({
       "Card.tsx": "export const a = @@( text-rendering: OptimizeLegibility; );\n",
     }).findings;
     expect(rest).toEqual([]);
-    expect(only.message).toContain("`OptimizeLegibility` is written `optimizelegibility`");
+    // The printed spelling, which the formatter writes (review round 5).
+    expect(only.message).toContain("`OptimizeLegibility` is written `optimizeLegibility`");
   });
 
   /**
@@ -201,6 +202,19 @@ describe("a project that is not", () => {
   ])("%s is said once", (declaration, rule) => {
     const report = check({ "Card.tsx": `export const a = @@( ${declaration} );\n` });
     expect(report.findings.map((one) => String(one.code))).toEqual([rule]);
+  });
+
+  /** Two one-line blocks on a line share no key: a typo in one hid a type error in the other (review round 5). */
+  test("a type error in a second block on the line is kept beside a typo in the first", () => {
+    const report = check({
+      "Card.tsx":
+        `import type { CssBlock } from "@ramonda/css/properties";\n` +
+        `export function Card(props: { a?: string; tone?: CssBlock<{ color?: "blue" }> }) { return <div className={props.a}>x</div>; }\n` +
+        `export const b = <Card a={@@( display: flx )} tone={@@( color: red )} />;\n`,
+    });
+    const codes = report.findings.filter((one) => one.line === 3).map((one) => String(one.code));
+    expect(codes).toContain("unknown-value");
+    expect(codes).toContain("2322");
   });
 
   test("two files each report their own", () => {
