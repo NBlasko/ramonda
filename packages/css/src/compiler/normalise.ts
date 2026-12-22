@@ -435,6 +435,16 @@ function foldKeywords(property: string, value: string, keepPrinted: boolean): st
       if (character === quote) quote = "";
       continue;
     }
+    // A token path is a NAME, and its case is the config's: `$brand.White` must not become
+    // `$brand.white`, a token that does not exist (review round 8).
+    if (character === "$" && value[index + 1] !== "(") {
+      flush();
+      let stop = index + 1;
+      while (stop < value.length && /[\w.$-]/.test(value[stop])) stop++;
+      out += value.slice(index, stop);
+      index = stop - 1;
+      continue;
+    }
     // A comment is the author's note, copied through whole like a string (review round 3).
     if (character === "/" && value[index + 1] === "*") {
       flush();

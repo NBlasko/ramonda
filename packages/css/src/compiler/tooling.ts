@@ -367,10 +367,10 @@ function relaid(
   const body = lines.slice(1, -1).join(newline);
 
   return [
-    inlineCanonical(lines[0]),
+    inlineCanonical(lines[0], openingEnds(lines)),
     ...layout(body, inner, step, expression),
     // The closing line may hold a declaration too — `  position: Absolute )` (review round 7).
-    outer + fragmentCanonical(lines[lines.length - 1].trim(), false),
+    outer + closingCanonical(lines[lines.length - 1].trim()),
   ].join(newline);
 }
 
@@ -382,11 +382,31 @@ function relaid(
  * `layout` only ever saw the lines between, so what `non-canonical-spelling` reported on these was
  * never fixed by the formatter its message names (review, 2026-12-21).
  */
-function inlineCanonical(line: string): string {
+function inlineCanonical(line: string, whole = false): string {
   const open = /@@[\w-]*\(/.exec(line);
   if (open === null) return line;
   const from = open.index + open[0].length;
-  return line.slice(0, from) + fragmentCanonical(line.slice(from), true);
+  return line.slice(0, from) + fragmentCanonical(line.slice(from), !whole);
+}
+
+/**
+ * Whether a block's opening line ends where its last declaration does: the next line closes the
+ * block, or starts a declaration or a rule of its own. Then the opening line's last piece is whole —
+ * `@@( display: Flex\n);` was never fixed (review round 8). A next line that continues a value is
+ * the other case, and the piece is left.
+ */
+function openingEnds(lines: readonly string[]): boolean {
+  const next = (lines[1] ?? "").trim();
+  return lines.length === 2 || /^([-\w]+\s*:|[&@})])/.test(next);
+}
+
+/**
+ * A block's closing line, canonicalised only when it STARTS a declaration — `position: Absolute )`.
+ * One that continues the line above, `? Flex : Block )`, is the rest of a value and is left: read as
+ * a declaration of its own, `? Flex` was taken for a property (review round 8).
+ */
+function closingCanonical(line: string): string {
+  return /^[-\w]+\s*:/.test(line) ? fragmentCanonical(line, false) : line;
 }
 
 /**
@@ -478,8 +498,8 @@ export function relaidInside(block: string, step: string): string {
   // The opening line as `relaid` writes it, so the two formatters agree on one block (review round 4).
   if (lines.length === 1) return inlineCanonical(block);
   const body = lines.slice(1, -1).join("\n");
-  const last = fragmentCanonical(lines[lines.length - 1].trim(), false);
-  return [inlineCanonical(lines[0]), ...layout(body, step, step, undefined), last].join("\n");
+  const last = closingCanonical(lines[lines.length - 1].trim());
+  return [inlineCanonical(lines[0], openingEnds(lines)), ...layout(body, step, step, undefined), last].join("\n");
 }
 
 /**

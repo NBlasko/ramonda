@@ -1015,6 +1015,23 @@ describe("what the rule reports, the formatter writes", () => {
     expect(formatText(written, FILE, asIs)).toContain(fixed);
   });
 
+  /**
+   * A token path is a name, and is left (review round 8); a two-line block's opening line is whole;
+   * and a closing line that continues the value above is not read as a declaration of its own.
+   */
+  test.each([
+    ["const a = @@( color: $brand.White );\n", "const a = @@( color: $brand.White );\n"],
+    ["const a = @@( display: Flex\n);\n", "const a = @@( display: flex\n);\n"],
+  ])("%s is formatted to the one it means", (written, fixed) => {
+    expect(formatText(written, FILE, asIs)).toBe(fixed);
+  });
+
+  test("a closing line that continues a value keeps its words and its colon", () => {
+    expect(formatText("const a = @@(\n  display: $(c)\n    ? Flex : Block );\n", FILE, asIs)).toContain(
+      "? Flex : Block );",
+    );
+  });
+
   /** The Prettier plugin's path, `relaidInside`, fixes a block's opening line as `relaid` does (review round 4). */
   test.each([
     ["@@( display: Flex )", "@@( display: flex )"],
