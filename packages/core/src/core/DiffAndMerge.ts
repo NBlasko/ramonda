@@ -10,6 +10,7 @@ import {
   stopLettingGo,
 } from "./Attribute";
 import { applyBlock, blockOf, blockStateOf, markupOf, type BlockVNode } from "./block";
+import { checkStillPlaced } from "../debug/takenOut";
 import type {
   BaseComponent,
   ComponentChild,
@@ -300,6 +301,7 @@ export function refreshComponentRegion(component: BaseComponent): void {
    */
   const before: ChildNode[] = [];
   flattenEntries(region.entries, before);
+  if (__DEV__) checkStillPlaced(parent, before, component);
 
   /**
    * And the anchor comes from that same reading, BEFORE anything is unmounted, because the answer is
@@ -842,6 +844,9 @@ function applyDiffOnChildren(
    */
   const record = (owner as Placed)[PLACED];
   const previousOrder = record !== undefined && stillPlaced(record, owner) ? record : undefined;
+  if (__DEV__ && record !== undefined && previousOrder === undefined) {
+    checkStillPlaced(owner, record, placeholderComponent);
+  }
   const cloneChildren: (EnhancedChildNode | DONE)[] =
     previousOrder === undefined
       ? ownChildNodes(enhancedNode)
@@ -1294,6 +1299,16 @@ function findIndexOfSlot(
  * `disposeRegions`, the previous-region map — asks only that one question. Two of them would be two
  * walks over the same tree answering it twice.
  */
+/** Development only: whether a node the element's record names was taken out by other code — RMD068. */
+function checkRecord(element: EnhancedChildNode, placed: Placed[typeof PLACED], owner: MaybeComponent): void {
+  const record = element[CHILD_RECORD];
+  if (record !== undefined) {
+    const nodes: ChildNode[] = [];
+    flattenEntries(record, nodes);
+    checkStillPlaced(element, nodes, owner);
+  } else if (placed !== undefined) checkStillPlaced(element, placed, owner);
+}
+
 export function isRegion(entry: RecordEntry): entry is ListRegion | ComponentRegion {
   return (entry as ListRegion).owner !== undefined;
 }
@@ -1321,6 +1336,7 @@ function applyDiffWithRegions(
   // An element whose children were plain until now has their record (`PLACED`): claimed from, as the plain
   // path claims from it, so a child some other code added is not read as one of this element's own.
   const placed = (enhancedNode as Placed)[PLACED];
+  if (__DEV__) checkRecord(enhancedNode, placed, placeholderComponent);
   const previous =
     enhancedNode[CHILD_RECORD] ??
     ((placed !== undefined && stillPlaced(placed, enhancedNode)

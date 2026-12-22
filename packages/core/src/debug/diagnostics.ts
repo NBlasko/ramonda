@@ -100,7 +100,8 @@ export type DiagnosticCode =
   | "RMD063"
   | "RMD065"
   | "RMD066"
-  | "RMD067";
+  | "RMD067"
+  | "RMD068";
 interface DiagnosticSpec {
   /**
    * The rule, and it is about the OUTCOME rather than how bad the code looks:
@@ -476,6 +477,12 @@ export const SPECS: Record<DiagnosticCode, DiagnosticSpec> = {
     severity: "error",
     title: "A list row without a key",
     fix: "Give the element a row callback returns a `key` computed from the item: `list(this.todos, this.row)` with `row(todo: Todo) { return <li key={todo.id}>{todo.title}</li>; }`, and `key={tag}` for a list of strings — a string or a number, never the item itself: any other key throws the same — an object reads as one key for every row, `[object Object]`. The key is how a row finds its node again when the array is a new one — a refetch, a `JSON.parse`, a `.map()` over a response — so its input, focus and component state stay with it. Two rows with one key each still get a node of their own, and RMD002 says so. `ramonda-check` reports a row without a key before it runs, as `row-without-a-key`.",
+  },
+  RMD068: {
+    // A warning: the page goes on, and only the element that lost the node stops following its render.
+    severity: "warning",
+    title: "A node the render placed was taken out by other code",
+    fix: "Code other than the render took out a node the render placed — a library handed the element writing `innerHTML`, `textContent` written on it, a `@destroyed` or a ref's callback removing a child. The render goes on as if the node were there, so what the element shows stops following it: an update may be written into the node that is gone, or the node put back and the library's own nodes taken out. Hand a library an element with no children of its own — `<div ref={this.host} />` — and it has nothing to take out: Ramonda writes the element, the library its insides. A node that should go is taken out by the render: state that says so, read in `render()`.",
   },
   RMD060: {
     // error: nothing renders. The component's output is a promise, so the diff is handed an object

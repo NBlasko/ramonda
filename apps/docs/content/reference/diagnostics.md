@@ -2160,3 +2160,36 @@ any other value throws as a missing key does — the item itself, `key={item}`, 
 The throw is the row's, as a throw from its callback is: in a list already on the page, the row
 shows what it showed, and the other rows are drawn on the owner's next render. [`ramonda-check`](/reference/check) reports the
 same row from the source, as `row-without-a-key`.
+
+## RMD068 — A node the render placed was taken out by other code
+
+```tsx
+render() {
+  return (
+    <div ref={this.host}>
+      <p>{this.count}</p> {/* ✗ the library's innerHTML takes it out */}
+    </div>
+  );
+}
+```
+
+```tsx
+render() {
+  return <div ref={this.host} />; // ✓ the element's insides are the library's
+}
+```
+
+A node the render placed is no longer where it put it, and the render did not take it out — a
+library handed the element wrote `innerHTML`, code wrote `textContent`, a `@destroyed` or a ref's
+callback removed a child. The render goes on as if the node were there, so what the element shows
+stops following it: an update may go into the node that is gone, or the node may be put back and
+the library's own nodes taken out.
+
+Hand a library an element with no children of its own, as
+[A library that is not Ramonda](/concepts/libraries) shows: Ramonda writes the element, the library
+its insides. A node that should go is taken out by the render — state that says so, read in
+`render()`.
+
+A text node replaced by text — a form's reset of an `<output>`, `document.title` set — is not
+reported: the next render writes into the replacement, and nothing is lost. Checked in development
+only.
