@@ -1,10 +1,10 @@
 /** Rules the project's own `properties` in `ramonda.css.ts` switch on: hardcoded values, units, words, shorthands. */
 
-import { KEYWORDS, PRIMITIVE, SHORTHANDS, UNIT_TYPE } from "../keywords.generated";
+import { KEYWORDS, PRIMITIVE, SHORTHANDS, SPELLED, UNIT_TYPE } from "../keywords.generated";
 import { type PropertyRules } from "../../config/config";
 import { COLOUR_REFERENCES } from "../../config/colourReferences";
 import { type Named, NARROW, hardcodedFor, ruleFor, tokensOnlyKinds } from "../../config/codegen";
-import { propertyName } from "../normalise";
+import { printedOf, propertyName } from "../normalise";
 import { wordSet } from "../wordSet";
 import { SHAPES } from "../shapes.generated";
 import { holdsVar, misplacedWord } from "../split";
@@ -24,27 +24,6 @@ export const COLOUR_WORDS = new Set(
  * build runs these rules and no TypeScript, and an exact comparison served `color: Red` (2026-12-21).
  */
 const isColourWord = (text: string): boolean => COLOUR_WORDS.has(text.toLowerCase());
-
-/**
- * The spelling the type takes, when `word` is a colour REFERENCE written another way — `Transparent`,
- * `CurrentColor` — and nothing otherwise.
- *
- * The type takes the references only as `COLOUR_REFERENCES` spells them and says "did you mean
- * `transparent`" to the rest. The rules are all the build has, so they say the same; before, a
- * shorthand took `TRANSPARENT` while a longhand refused `Transparent` (decided 2026-12-21).
- */
-function referenceSpelledOtherwise(word: string): string | undefined {
-  if (COLOUR_REFERENCES.includes(word)) return undefined;
-  return COLOUR_REFERENCES.filter((one) => one.toLowerCase() === word.toLowerCase()).at(-1);
-}
-
-/**
- * What a colour reference in another spelling is told. Its first words are what the editor and the
- * command match a compiler's `TS2820` against — see `spellingSaid` in `rules/index.ts`.
- */
-export const referenceMessage = (written: string, meant: string): string =>
-  `\`${written}\` is written \`${meant}\` in this project. CSS reads either, but the check keeps one ` +
-  `spelling of the colour references: \`${COLOUR_REFERENCES.join("`, `")}\`.`;
 
 /** The functions that produce a colour — `rgb()`, `oklch()`, `color-mix()`. */
 const COLOUR_CALL = /(?<![\w-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\s*\(/i;
@@ -78,7 +57,6 @@ export function literalNotAllowed(
 
   for (const item of declarationsIn(block)) {
     const property = propertyName(item.property);
-    if (!property.startsWith("--") && referenceSpelling(item, property, rules, findings)) continue;
     // A property whose grammar SAYS it takes a colour is the types' to refuse — see above.
     if (PRIMITIVE[property] === "color") continue;
     // One that does not accept a colour at all has nothing here to find.
@@ -112,62 +90,6 @@ export function literalNotAllowed(
       break;
     }
   }
-}
-
-/** A value cut at its top-level commas, each piece with where it starts. */
-function layersOf(text: string, start: number): { piece: string; at: number }[] {
-  const layers: { piece: string; at: number }[] = [];
-  let depth = 0;
-  let from = 0;
-  for (let index = 0; index <= text.length; index++) {
-    const char = text[index];
-    if (char === "(") depth++;
-    else if (char === ")") depth--;
-    else if (index === text.length || (char === "," && depth === 0)) {
-      layers.push({ piece: text.slice(from, index), at: start + from });
-      from = index + 1;
-    }
-  }
-  return layers;
-}
-
-/**
- * A colour reference in a spelling the type does not take, on any property that takes a colour —
- * see {@link referenceSpelledOtherwise}. Whether it reported, so the walk for a colour written out
- * does not speak about the same declaration too.
- */
-function referenceSpelling(
-  item: ReturnType<typeof declarationsIn>[number],
-  property: string,
-  rules: PropertyRules | undefined,
-  findings: Finding[],
-): boolean {
-  if (PRIMITIVE[property] !== "color" && !wordSet(KEYWORDS[property] ?? "").has("rebeccapurple")) return false;
-  // Exempted the way a colour written out is — by its own name, or for its kind (review round 1).
-  if ((rules?.[property as keyof PropertyRules] as { hardcoded?: boolean } | undefined)?.hardcoded === true)
-    return false;
-  // A colour longhand by its kind too; a composite has no kind, so only its name can exempt it.
-  if (PRIMITIVE[property] === "color" && hardcodedFor(rules, property, "color") !== false) return false;
-  // A whole value, never a word inside one: `url(icons/Transparent.png)` names a file (review round 1).
-  for (const value of topLevelValues(item.value)) {
-    if (value.text === undefined || value.at === undefined) continue;
-    // A value may hold layers — `0 0 2px Transparent, 0 0 1px red`, or `Transparent,0 0 1px red` with
-    // no space — and the comma is no part of the word (review rounds 2 and 3).
-    // At depth 0 only: a comma inside a call — `linear-gradient(to right,Transparent,red)` — is the
-    // call's, and the words in it are the call's too (review round 4).
-    for (const { piece, at } of layersOf(value.text, value.at)) {
-      const meant = referenceSpelledOtherwise(piece);
-      if (meant === undefined) continue;
-      findings.push({
-        rule: "hardcoded-not-allowed",
-        at,
-        length: piece.length,
-        message: referenceMessage(piece, meant),
-      });
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -460,6 +382,23 @@ export function valueNotAllowed(block: Block, rules: PropertyRules | undefined, 
     if (written.startsWith('"') || written.startsWith("'")) continue;
     // Both spellings, because a block is CSS: `z-index: 5` arrives as the string `"5"`.
     if (values.some((one) => String(one) === written)) continue;
+    /**
+     * A keyword in a THIRD spelling of a listed one: its spelling is `non-canonical-spelling`'s to say,
+     * and "add `Absolute` to `values`" named a spelling the rules refuse (review round 2). Only a third
+     * one: lower case and the printed spelling are taken, so one the list does not hold exactly is the
+     * list's to refuse — as the type, which holds the list as written, does (review round 3).
+     */
+    const lowered = written.toLowerCase();
+    // Of a KEYWORD: `10PX` under `values: ["10px"]` is no keyword, and no other rule speaks (review round 6).
+    const third =
+      KEYWORDS[property] !== undefined &&
+      (wordSet(KEYWORDS[property]).has(lowered) || GLOBAL.has(lowered)) &&
+      written !== lowered &&
+      !wordSet(SPELLED[property] ?? "").has(written) &&
+      // Where the spelling fix LANDS — the printed spelling, or lower case — must be on the list, or
+      // following it ends in this rule anyway; then the list speaks, naming its own (review round 7).
+      values.some((one) => String(one) === (printedOf(property).get(lowered) ?? lowered));
+    if (third) continue;
 
     findings.push({
       rule: "value-not-allowed",

@@ -119,7 +119,7 @@ export default {
         `export const a = <div className={@@( background-color: Transparent; )}>x</div>;\n`,
       );
 
-      expect(output).toContain("is written `transparent` in this project");
+      expect(output).toContain("`Transparent` is written `transparent`");
       expect(output).not.toContain("Did you mean");
     });
 

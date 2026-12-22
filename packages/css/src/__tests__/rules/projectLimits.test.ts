@@ -81,7 +81,9 @@ describe("a colour written out, where the project said variables only", () => {
 
   /**
    * CSS keywords ignore case, so `Red` is `red` — and the build, which runs these rules and no
-   * TypeScript, compared the word exactly and served `color: Red` (decided 2026-12-21).
+   * TypeScript, compared the word exactly and served `color: Red` (decided 2026-12-21). Its case is
+   * a fault too, and the inner one: a colour that may not be written out has no spelling to fix, so
+   * `outermost` keeps the limit (review round 2).
    */
   test.each([
     ["a longhand", "  color: Red;"],
@@ -92,21 +94,93 @@ describe("a colour written out, where the project said variables only", () => {
   });
 
   /**
-   * And the two colour REFERENCES are taken in the spellings the type takes, and no other: the type
-   * refuses `Transparent` with "did you mean `transparent`", so the rules — all the build has — say
-   * the same, rather than let a shorthand carry what a longhand cannot (decided 2026-12-21).
+   * And a colour REFERENCE in another spelling is a keyword in another case, nothing more: it was a
+   * check of its own here until 2026-12-21, and is the one every keyword gets now — see
+   * `unknownValue`. Not a colour written out, so it is said once, whatever the project's limits.
    */
   test.each([
-    ["a shorthand", "  border: 1px solid TRANSPARENT;", "transparent"],
-    ["a longhand", "  background-color: Transparent;", "transparent"],
-    ["currentColor misspelt", "  border-left: 4px solid CurrentColor;", "currentColor"],
-    ["a layer before a comma", "  box-shadow: 0 0 2px Transparent, 0 0 1px currentColor;", "transparent"],
-    ["a layer before a comma with no space", "  box-shadow: 0 0 2px Transparent,0 0 1px red;", "transparent"],
-    ["a layer after a comma with no space", "  box-shadow: 0 0 1px red ,Transparent 0 0 2px;", "transparent"],
-  ])("a colour reference in another spelling is refused, in %s", (_what, css, meant) => {
+    ["a shorthand", "  border: 1px solid TRANSPARENT;", "TRANSPARENT"],
+    ["a longhand", "  background-color: Transparent;", "Transparent"],
+    ["currentColor misspelt", "  border-left: 4px solid CurrentColor;", "CurrentColor"],
+    ["a layer before a comma", "  box-shadow: 0 0 2px Transparent, 0 0 1px currentColor;", "Transparent"],
+  ])("a colour reference in another spelling is said once, in %s", (_what, css, written) => {
     const [only, ...rest] = messagesWith(css, ONLY);
     expect(rest).toEqual([]);
-    expect(only).toContain(`\`${meant}\``);
+    // The printed spelling where there is one: `CurrentColor` is `currentColor` (review round 5).
+    const meant = written.toLowerCase() === "currentcolor" ? "currentColor" : written.toLowerCase();
+    expect(only).toContain(`\`${written}\` is written \`${meant}\``);
+  });
+
+  /** With no space at a comma, the word is still read — and a colour beside it is its own fault. */
+  test.each([
+    ["before a comma", "  box-shadow: 0 0 2px Transparent,0 0 1px red;"],
+    ["after a comma", "  box-shadow: 0 0 1px red ,Transparent 0 0 2px;"],
+  ])("a layer %s with no space is read for its spelling", (_what, css) => {
+    // With no limit, so the colour beside it is no fault and the spelling is the only one.
+    expect(rulesWith(css, {})).toEqual(["non-canonical-spelling"]);
+  });
+
+  /**
+   * Under a closed `values` list, the list is the outermost question: `statik` is told the list, not
+   * "did you mean `static`", which the list refuses; and `Absolute` IS on it, so only its spelling is
+   * said — not "add `Absolute` to `values`" (review round 2).
+   */
+  test.each([
+    ["  position: statik;", ["value-not-allowed"]],
+    ["  position: Fixed;", ["value-not-allowed"]],
+    ["  position: Absolute;", ["non-canonical-spelling"]],
+    ["  position: absolute;", []],
+  ])("under a closed list, %s", (css, expected) => {
+    const listed: Config = { properties: { position: { values: ["absolute", "relative"] } } };
+    expect(rulesWith(css, listed)).toEqual(expected);
+  });
+
+  /**
+   * A rule switched off hides nothing it nests over, and a word's own fault is dropped only when
+   * the outer finding is about that word: `2rem autto` is a unit and a typo (review round 4).
+   */
+  test("a typo beside a refused unit is reported, with the unit rule on or off", () => {
+    const units: Config = { properties: { "<length>": { units: ["px"] } } };
+    expect(rulesWith("  margin: 2rem autto;", units)).toEqual(["unit-not-allowed", "unknown-value"]);
+    expect(rulesWith("  margin: 2rem autto;", { ...units, rules: { "unit-not-allowed": "off" } })).toEqual([
+      "unknown-value",
+    ]);
+  });
+
+  /**
+   * A spelling the rules take, the list does not hold exactly, and the type — which holds the list
+   * as written — refuses: the list's to refuse, so the build agrees with the editor (review round 3).
+   */
+  /** And a third spelling is told the printed one, which the list holds — not a loop (review round 5). */
+  test("a third spelling of a listed printed keyword is told the printed one", () => {
+    const listed: Config = { properties: { "text-rendering": { values: ["optimizeLegibility"] } } };
+    const said = messagesWith("  text-rendering: OPTIMIZELEGIBILITY;", listed);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("is written `optimizeLegibility`");
+    expect(rulesWith("  text-rendering: optimizeLegibility;", listed)).toEqual([]);
+  });
+
+  /** Only a KEYWORD's case is skipped: `10PX` is no keyword, and no other rule would speak (review round 6). */
+  test("a listed value that is not a keyword is matched exactly", () => {
+    const listed: Config = { properties: { width: { values: ["10px", "auto"] } } };
+    expect(rulesWith("  width: 10PX;", listed)).toEqual(["value-not-allowed"]);
+    expect(rulesWith("  width: AUTO;", listed)).toEqual(["non-canonical-spelling"]);
+  });
+
+  /**
+   * Where the spelling fix lands must be on the list: `OPTIMIZELEGIBILITY` would be told
+   * `optimizeLegibility`, which a list holding `optimizelegibility` refuses — so the list speaks,
+   * naming its own (review round 7).
+   */
+  test("a third spelling whose fix the list does not hold is the list's to refuse", () => {
+    const listed: Config = { properties: { "text-rendering": { values: ["optimizelegibility"] } } };
+    expect(rulesWith("  text-rendering: OPTIMIZELEGIBILITY;", listed)).toEqual(["value-not-allowed"]);
+  });
+
+  test("a taken spelling the list does not hold exactly is refused by the list", () => {
+    const listed: Config = { properties: { "text-rendering": { values: ["optimizelegibility"] } } };
+    expect(rulesWith("  text-rendering: optimizeLegibility;", listed)).toEqual(["value-not-allowed"]);
+    expect(rulesWith("  text-rendering: optimizelegibility;", listed)).toEqual([]);
   });
 
   /** A custom property holds anything, so only the exact colour word is one: `Highlight` is a name (review round 2). */
@@ -115,10 +189,14 @@ describe("a colour written out, where the project said variables only", () => {
     expect(rulesWith("  --own: red;", ONLY)).toEqual(["hardcoded-not-allowed"]);
   });
 
-  /** A property exempted by name is exempted from this too: the author asked for it (review round 1). */
-  test("a property exempted by name takes any spelling", () => {
+  /**
+   * An exemption from the LIMIT is not one from the spelling: `hardcoded: true` lets a colour be
+   * written out, and says nothing about its case (2026-12-21; it exempted both before).
+   */
+  test("a property exempted by name is still read for its spelling", () => {
     const exempt: Config = { properties: { "<color>": { hardcoded: false }, border: { hardcoded: true } } };
-    expect(rulesWith("  border: 1px solid TRANSPARENT;", exempt)).toEqual([]);
+    expect(rulesWith("  border: 1px solid TRANSPARENT;", exempt)).toEqual(["non-canonical-spelling"]);
+    expect(rulesWith("  border: 1px solid red;", exempt)).toEqual([]);
   });
 
   /** A word inside a call is the call's, whatever the commas look like (review round 4). `red` there is refused as a colour. */

@@ -86,27 +86,31 @@ describe("the two generated lists, which are not the same list", () => {
   /**
    * `PROPERTIES` is every name CSS defines; `KEYWORDS` holds only the ones whose VALUES these rules
    * may judge. Asked in review whether one could be derived from the other, and the answer is no —
-   * measured: 275 names are in the first and not the second.
+   * measured: 202 names are in the first and not the second (2026-12-21; 275 before the union-typed joined).
    */
   test("the name list is longer than the value table, on purpose", () => {
     expect(PROPERTIES.length).toBeGreaterThan(Object.keys(KEYWORDS).length);
   });
 
   /**
-   * The case that decides it, and it is this rule's headline. `flex-direction`'s values are the
-   * types' to report, so it is absent from the value table — and it must be in the name list, or
-   * `flex-dirction` could never be suggested.
+   * The case that decides it, and it is this rule's headline: `flex-dirction` must be suggested from
+   * the name list, whatever the value table holds.
    */
-  test("a property the types own is absent from the values and present in the names", () => {
-    expect(KEYWORDS["flex-direction"]).toBeUndefined();
+  test("a property's name is suggested from the names", () => {
     expect(PROPERTIES).toContain("flex-direction");
     expect(messages("  flex-dirction: row;")[0]).toContain("flex-direction");
   });
 
-  test("and a value the types already report is not reported again", () => {
-    // `position` is one of the 123 with a real union, so `statik` is `TS2820` with its own suggestion.
-    expect(KEYWORDS.position).toBeUndefined();
-    expect(rules("  position: statik;")).toEqual([]);
+  /**
+   * **A value the types refuse is the rules' to refuse too**, decided 2026-12-21. Left to the types,
+   * `npm run dev` served `position: statik` without a word: the build runs no TypeScript, and a
+   * browser drops the declaration. The editor and the command drop the compiler's own word about it.
+   */
+  test("a property typed as a union has its values, and a word it does not take is reported", () => {
+    expect(KEYWORDS.position?.split(" ")).toContain("static");
+    expect(KEYWORDS["flex-direction"]?.split(" ")).toContain("column");
+    expect(rules("  position: statik;")).toEqual(["unknown-value"]);
+    expect(rules("  text-align: centre;")).toEqual(["unknown-value"]);
   });
 });
 

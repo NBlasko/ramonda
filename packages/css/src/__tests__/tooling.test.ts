@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { cpuTime } from "./cpuTime";
 import { checkSource } from "../compiler/source";
-import { placehold } from "../compiler/tooling";
+import { placehold, relaidInside } from "../compiler/tooling";
 import { formatText } from "../adapters/tooling";
 import prettier from "prettier";
 import { transform } from "../compiler/transform";
@@ -839,6 +839,12 @@ describe("what the rule reports, the formatter writes", () => {
     "background-image: NONE;",
     "text-transform: UPPERCASE;",
   ];
+  /**
+   * The keyword VALUES, which are reported again since 2026-12-21: the types refuse `Absolute` on the
+   * properties typed as a union, and one spelling everywhere is what makes the build agree. A
+   * selector's or an at-rule's case stays the formatter's alone — no type spells those.
+   */
+  const keywordValues = spellings.filter((one) => !one.startsWith("&") && !one.startsWith("@"));
 
   /**
    * Every one of them formats to something the checker is silent about. That claim is unchanged.
@@ -850,18 +856,22 @@ describe("what the rule reports, the formatter writes", () => {
   });
 
   /**
-   * What is still REPORTED is a difference of more than case — see `onlyCase`, pass 3.
+   * What is REPORTED: a difference of more than case — see `onlyCase`, pass 3 — and a keyword value
+   * in another case.
    *
-   * `2N + 1` is not spelled `2n+1`, which is a real difference and stays a finding. Everything else
-   * in the list above differs only in case and is the formatter's alone now.
+   * `2N + 1` is not spelled `2n+1`, which is a real difference and stays a finding. A selector or an
+   * at-rule that differs only in case is the formatter's alone.
    */
-  test.each(["&:NTH-CHILD(2N + 1) { gap: 8px; }"])("%s is reported, and formatting settles it", (written) => {
-    const source = `const a = @@(\n  ${written}\n);\n`;
+  test.each(["&:NTH-CHILD(2N + 1) { gap: 8px; }", ...keywordValues])(
+    "%s is reported, and formatting settles it",
+    (written) => {
+      const source = `const a = @@(\n  ${written}\n);\n`;
 
-    const before = checkSource(source, FILE).filter((one) => one.rule === "non-canonical-spelling");
-    expect(before.length, `nothing reported ${written}`).toBeGreaterThan(0);
-    expect(checkSource(formatText(source, FILE, asIs), FILE)).toEqual([]);
-  });
+      const before = checkSource(source, FILE).filter((one) => one.rule === "non-canonical-spelling");
+      expect(before.length, `nothing reported ${written}`).toBeGreaterThan(0);
+      expect(checkSource(formatText(source, FILE, asIs), FILE)).toEqual([]);
+    },
+  );
 
   /**
    * **And the case-only ones are rewritten WITHOUT being reported**, which is the user's own
@@ -872,15 +882,162 @@ describe("what the rule reports, the formatter writes", () => {
    * text still changes.
    */
   /** A filter that matched nothing would register no cases at all — see `test.each([])`. */
+  const caseOnly = spellings.filter((one) => !one.includes("2N") && !keywordValues.includes(one));
   test("the filter leaves something to rewrite", () => {
-    expect(spellings.filter((one) => !one.includes("2N")).length).toBeGreaterThan(0);
+    expect(keywordValues.length).toBeGreaterThan(0);
+    expect(caseOnly.length).toBeGreaterThan(0);
   });
 
-  test.each(spellings.filter((one) => !one.includes("2N")))("%s is rewritten and never reported", (written) => {
+  test.each(caseOnly)("%s is rewritten and never reported", (written) => {
     const source = `const a = @@(\n  ${written}\n);\n`;
 
     expect(checkSource(source, FILE).filter((one) => one.rule === "non-canonical-spelling")).toEqual([]);
     expect(formatText(source, FILE, asIs)).not.toContain(written);
+  });
+
+  /**
+   * The formatter lowers a keyword in a third spelling, and lower case is taken on the properties
+   * typed as a union too — measured before the fix, it was formatted into a type error (review,
+   * 2026-12-21). The type is asked in `check.test.ts`; here, that lower case is what it writes.
+   */
+  test.each([
+    // A THIRD spelling goes to the printed one (review rounds 4 and 5).
+    ["text-rendering: OptimizeLegibility;", "optimizeLegibility"],
+    ["pointer-events: VisibleFill;", "visibleFill"],
+    ["display: FLEX;", "flex"],
+  ])("%s is folded", (written, lowered) => {
+    expect(formatText(`const a = @@(\n  ${written}\n);\n`, FILE, asIs)).toContain(lowered);
+  });
+
+  /**
+   * A block's OPENING line is fixed too — a one-line block, and the first line of one that goes on.
+   * `layout` saw only the lines between, so the report's "`ramonda-css format` fixes it" was false
+   * there (review round 2). The JSX around the block is not touched.
+   */
+  test.each([
+    [
+      "const a = <div className={@@( display: Flex )}>x</div>;\n",
+      "const a = <div className={@@( display: flex )}>x</div>;\n",
+    ],
+    ["const a = @@( &:hover { display: Flex } );\n", "const a = @@( &:hover { display: flex } );\n"],
+    [
+      "const a = <div className={@@( color: RED; )} style={{a: 1}}>x</div>;\n",
+      "const a = <div className={@@( color: red; )} style={{a: 1}}>x</div>;\n",
+    ],
+    ["const a = @@( display: Flex;\n  gap: 1px;\n);\n", "const a = @@( display: flex;\n  gap: 1px;\n);\n"],
+  ])("%s is fixed where it stands", (written, fixed) => {
+    const once = formatText(written, FILE, asIs);
+    expect(once).toBe(fixed);
+    // Only the spelling: a block's last `;` missing is `missing-semicolon`, a fault of its own.
+    expect(checkSource(once, FILE).filter((one) => one.rule === "non-canonical-spelling")).toEqual([]);
+  });
+
+  /**
+   * Every place the rule reports a keyword's case, the formatter fixes it — and touches nothing else
+   * (review round 3): a `$` in the author's string, a comment's words and its `;` and apostrophe, a
+   * CSS-wide keyword, a choice's branches, a value match's arms and a block match's declarations.
+   */
+  test.each([
+    ['const a = @@( content: "$$" );\n', 'const a = @@( content: "$$" );\n'],
+    ['const a = @@( content: "a$&b"; display: Flex );\n', 'const a = @@( content: "a$&b"; display: flex );\n'],
+    ["const a = @@(\n  position: Inherit;\n);\n", "const a = @@(\n  position: inherit;\n);\n"],
+    ["const a = @@( display: Flex /* it's */ );\n", "const a = @@( display: flex /* it's */ );\n"],
+    ["const a = @@( display: flex; /* a; color: Red */ );\n", "const a = @@( display: flex; /* a; color: Red */ );\n"],
+    [
+      "const a = @@(\n  color: red;\n  display: block /* Grid Later */\n);\n",
+      "const a = @@(\n  color: red;\n  display: block /* Grid Later */\n);\n",
+    ],
+    ["const a = @@(\n  display: $(c) ? Flex : Grid;\n);\n", "const a = @@(\n  display: $(c) ? flex : grid;\n);\n"],
+    ["const a = @@( display: $(c) ? Flex : Grid; );\n", "const a = @@( display: $(c) ? flex : grid; );\n"],
+    [
+      "const a = @@(\n  display: match $(v) {\n    a => Flex;\n    b => Grid;\n  };\n);\n",
+      "const a = @@(\n  display: match $(v) {\n    a => flex;\n    b => grid;\n  };\n);\n",
+    ],
+    [
+      "const a = @@(\n  match $(v) {\n    a => ( display: Flex; &:hover { color: RED; } );\n  }\n);\n",
+      "const a = @@(\n  match $(v) {\n    a => ( display: flex; &:hover { color: red; } );\n  }\n);\n",
+    ],
+  ])("%s is fixed, and nothing else is touched", (written, fixed) => {
+    const once = formatText(written, FILE, asIs);
+    expect(once).toBe(fixed);
+    expect(checkSource(once, FILE).filter((one) => one.rule === "non-canonical-spelling")).toEqual([]);
+  });
+
+  /**
+   * The spec's printed spellings stay as written: the rules take them, and a closed list or a
+   * slot's type may hold only them — lowered, the formatter wrote a fault (review round 4). A third
+   * spelling still goes to lower case. A one-line value match and a comment's `:` are fixed too.
+   */
+  test.each([
+    [
+      "const a = @@(\n  text-rendering: optimizeLegibility;\n  color: currentColor;\n  background-color: Canvas;\n  position: Absolute;\n);\n",
+      "const a = @@(\n  text-rendering: optimizeLegibility;\n  color: currentColor;\n  background-color: Canvas;\n  position: absolute;\n);\n",
+    ],
+    [
+      "const a = @@( display: match $(v) { a => Flex; b => grid; } );\n",
+      "const a = @@( display: match $(v) { a => flex; b => grid; } );\n",
+    ],
+    ["const a = @@( /* a: b */ display: Flex );\n", "const a = @@( /* a: b */ display: flex );\n"],
+  ])("%s keeps what is taken and fixes the rest", (written, fixed) => {
+    expect(formatText(written, FILE, asIs)).toBe(fixed);
+  });
+
+  /**
+   * A keyword with a digit is one word, as the rule reads it; and a third spelling of one the
+   * specification prints goes to the PRINTED spelling, so a list holding it is where it lands
+   * (review round 5).
+   */
+  test("a third spelling lands where the rules and a list holding the printed one agree", () => {
+    const once = formatText(
+      "const a = @@(\n  transform-style: Preserve-3D;\n  text-rendering: OPTIMIZELEGIBILITY;\n  border-color: CANVAS;\n);\n",
+      FILE,
+      asIs,
+    );
+    expect(once).toBe(
+      "const a = @@(\n  transform-style: preserve-3d;\n  text-rendering: optimizeLegibility;\n  border-color: Canvas;\n);\n",
+    );
+    expect(checkSource(once, FILE)).toEqual([]);
+  });
+
+  /** Both taken spellings are left as written — the formatter folds only a third (review round 6). */
+  test.each([
+    "const a = @@(\n  color: currentcolor;\n  background-color: canvas;\n  text-rendering: optimizelegibility;\n);\n",
+    "const a = @@(\n  color: currentColor;\n  background-color: Canvas;\n  text-rendering: optimizeLegibility;\n);\n",
+  ])("%s is left as written", (written) => {
+    expect(formatText(written, FILE, asIs)).toBe(written);
+  });
+
+  /** A declaration on a block's CLOSING line, and a match whose head starts with a comment (review round 7). */
+  test.each([
+    ["const a = @@(\n  color: red;\n  position: Absolute )\n", "position: absolute )"],
+    ["const a = @@( /* tone */ display: match $(v) { a => Flex; } );\n", "a => flex;"],
+  ])("%s is fixed", (written, fixed) => {
+    expect(formatText(written, FILE, asIs)).toContain(fixed);
+  });
+
+  /**
+   * A token path is a name, and is left (review round 8); a two-line block's opening line is whole;
+   * and a closing line that continues the value above is not read as a declaration of its own.
+   */
+  test.each([
+    ["const a = @@( color: $brand.White );\n", "const a = @@( color: $brand.White );\n"],
+    ["const a = @@( display: Flex\n);\n", "const a = @@( display: flex\n);\n"],
+  ])("%s is formatted to the one it means", (written, fixed) => {
+    expect(formatText(written, FILE, asIs)).toBe(fixed);
+  });
+
+  test("a closing line that continues a value keeps its words and its colon", () => {
+    expect(formatText("const a = @@(\n  display: $(c)\n    ? Flex : Block );\n", FILE, asIs)).toContain(
+      "? Flex : Block );",
+    );
+  });
+
+  /** The Prettier plugin's path, `relaidInside`, fixes a block's opening line as `relaid` does (review round 4). */
+  test.each([
+    ["@@( display: Flex )", "@@( display: flex )"],
+    ["@@( display: Flex;\n  gap: 1px;\n)", "@@( display: flex;\n  gap: 1px;\n)"],
+  ])("%s is fixed by the Prettier path too", (written, fixed) => {
+    expect(relaidInside(written, "  ")).toBe(fixed);
   });
 
   /** And formatting twice is formatting once, which is what makes it safe to run on save. */

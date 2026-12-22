@@ -216,6 +216,9 @@ export function allowListIsAnInterface(
 /** The rules that judge a VALUE — what an allow-list's literal is asked, and nothing structural. */
 const VALUE_RULES = new Set([
   "unknown-value",
+  // A keyword in a third spelling, `"Flex"`: the rule refuses it from a caller and the type refuses
+  // `flex`, so the slot takes nothing (review, 2026-12-21).
+  "non-canonical-spelling",
   "unknown-unit",
   "too-many-values",
   "word-out-of-its-longhand",

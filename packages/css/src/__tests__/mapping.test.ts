@@ -13,6 +13,8 @@ const check = (card: string) => {
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "src", "jsx.d.ts"), JSX);
   writeFileSync(join(root, "src", "Card.tsx"), card);
+  // The rule is off, so the compiler's TS2820 is the only report — see the note on `SHAPES`.
+  writeFileSync(join(root, "ramonda.css.ts"), `export default { rules: { "unknown-value": "off" } };\n`);
   writeFileSync(
     join(root, "tsconfig.json"),
     JSON.stringify({
@@ -35,7 +37,9 @@ const check = (card: string) => {
 /**
  * The fault is marked `@@@`, and it is one only TYPESCRIPT catches — which is the whole point.
  *
- * `position` is union-typed, so `statik` is `TS2820` rather than any rule of ours. A rule works on
+ * `position` is union-typed, so `statik` is `TS2820` — and since 2026-12-21 `unknown-value` too, because
+ * the build runs no TypeScript and must say it itself. The rule is switched off here, which leaves
+ * the compiler's word as the only one, so the mapping is what is tested. A rule works on
  * the author's offsets directly and exercises no mapping at all: the first version of this used
  * `dsiplay`, and breaking `homeOf` on purpose left all twelve green. A test that cannot fail for the
  * reason it names is worth nothing, and this repository has been caught by that before.

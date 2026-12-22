@@ -2,7 +2,7 @@
 
 import { type BlockItem as AnyItem, type Declaration, type NestedRule as AnyRule, type ValuePart } from "../ast";
 import { CONDITION } from "../read";
-import { HOLE } from "../normalise";
+import { CSS_WIDE, HOLE } from "../normalise";
 import { PROPERTIES, STRING_ALLOWED } from "../keywords.generated";
 import { COLOUR_WORDS } from "./projectLimits";
 import { endOfCall, endOfString } from "./text";
@@ -72,7 +72,8 @@ export function asGroups(items: readonly AnyItem[]): BlockItem[] {
 }
 
 /** Accepted by every property, whatever else it accepts. */
-export const GLOBAL = new Set(["inherit", "initial", "unset", "revert", "revert-layer"]);
+// One list, read by the rules and by the folding that fixes what they report — see `normalise.ts`.
+export const GLOBAL: ReadonlySet<string> = CSS_WIDE;
 
 /** The same list as a set, for the "does this exist" question rather than the "what was meant" one. */
 export const KNOWN = new Set(PROPERTIES);

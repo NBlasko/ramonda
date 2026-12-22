@@ -122,7 +122,8 @@ describe("ramonda-mcp", () => {
     expect(await ask("static")).toMatchObject({ ok: true, findings: [] });
     const faulty = await ask("statik");
     expect(faulty.ok).toBe(false);
-    expect(faulty.findings.map((one) => `${one.code}:${one.line}`)).toEqual(["TS2820:2"]);
+    // The rule's word, and once: the compiler's TS2820 about the same word is dropped (2026-12-21).
+    expect(faulty.findings.map((one) => `${one.code}:${one.line}`)).toEqual(["unknown-value:2"]);
   });
 
   /** A check that could not run must not read as one that passed. */

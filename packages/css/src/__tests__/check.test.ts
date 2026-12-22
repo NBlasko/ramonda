@@ -133,8 +133,100 @@ describe("a project that is not", () => {
 
     expect(report.findings.map((f) => f.line)).toEqual([3, 4, 6]);
     expect(report.findings[0].message).toContain("Did you mean `display`?");
-    expect(report.findings[1].message).toContain(`Did you mean '"static"'?`);
+    // The rule's word now, and once: the build has no TypeScript to say it (2026-12-21).
+    expect(report.findings[1].message).toContain("Did you mean `static`?");
     expect(report.findings[2].message).toContain("Did you mean `color`?");
+  });
+
+  /** The command keeps a type error after a block, on its line — see `blockSpans` (review, 2026-12-21). */
+  test("a type error after a block on its line is kept beside the rule's", () => {
+    const report = check({
+      "Card.tsx": `declare const n: number;\nexport const a = <div className={@@( display: flx )} id={n}>x</div>;\n`,
+    });
+    expect(report.findings.map((one) => String(one.code)).sort()).toEqual(["2322", "unknown-value"]);
+  });
+
+  /**
+   * A keyword the specification prints with capitals is taken in lower case too, by the TYPE as by
+   * the rules — the union held only `optimizeLegibility`, so the formatter's and the rule's lower
+   * case were a type error (review, 2026-12-21).
+   */
+  test.each([
+    "text-rendering: optimizeLegibility;",
+    "text-rendering: optimizelegibility;",
+    "pointer-events: visibleFill;",
+    "pointer-events: visiblefill;",
+    "shape-rendering: crispedges;",
+    "color-interpolation-filters: linearrgb;",
+  ])("%s is clean in the command", (declaration) => {
+    expect(check({ "Card.tsx": `export const a = @@( ${declaration} );\n` }).findings).toEqual([]);
+  });
+
+  test("and a third spelling is said once, with the printed spelling", () => {
+    const [only, ...rest] = check({
+      "Card.tsx": "export const a = @@( text-rendering: OptimizeLegibility; );\n",
+    }).findings;
+    expect(rest).toEqual([]);
+    // The printed spelling, which the formatter writes (review round 5).
+    expect(only.message).toContain("`OptimizeLegibility` is written `optimizeLegibility`");
+  });
+
+  /**
+   * A value the ENGINES take and `mdn-data`'s grammar does not, on a property typed as a union:
+   * `invalid-value` reads that grammar, so it must leave these to the union (review, 2026-12-21).
+   */
+  test.each([
+    "overflow-x: overlay;",
+    "writing-mode: tb;",
+    "word-wrap: anywhere;",
+    "text-align-last: match-parent;",
+    "image-rendering: optimizeSpeed;",
+  ])("%s, which the engines take, is clean", (declaration) => {
+    expect(check({ "Card.tsx": `export const a = @@( ${declaration} );\n` }).findings).toEqual([]);
+  });
+
+  /** Every key-based filter, not only the last: a hole refused beside a type error after the block (review round 2). */
+  test("a type error after a block with a refused hole is kept", () => {
+    const report = check({
+      "Card.tsx":
+        "declare const n: number;\ndeclare const w: string;\n" +
+        "export const a = <div className={@@( position: $(w) )} id={n}>x</div>;\n",
+    });
+    expect(report.findings.map((one) => String(one.code)).sort()).toEqual(["2322", "hole-not-allowed"]);
+  });
+
+  /** The flag is no part of the word: the compiler's literal carries it, ours names the word (review round 2). */
+  test.each([
+    ["position: statik !important;", "unknown-value"],
+    ["position: Absolute !important;", "non-canonical-spelling"],
+  ])("%s is said once", (declaration, rule) => {
+    const report = check({ "Card.tsx": `export const a = @@( ${declaration} );\n` });
+    expect(report.findings.map((one) => String(one.code))).toEqual([rule]);
+  });
+
+  /** Two one-line blocks on a line share no key: a typo in one hid a type error in the other (review round 5). */
+  test("a type error in a second block on the line is kept beside a typo in the first", () => {
+    const report = check({
+      "Card.tsx":
+        `import type { CssBlock } from "@ramonda/css/properties";\n` +
+        `export function Card(props: { a?: string; tone?: CssBlock<{ color?: "blue" }> }) { return <div className={props.a}>x</div>; }\n` +
+        `export const b = <Card a={@@( display: flx )} tone={@@( color: red )} />;\n`,
+    });
+    const codes = report.findings.filter((one) => one.line === 3).map((one) => String(one.code));
+    expect(codes).toContain("unknown-value");
+    expect(codes).toContain("2322");
+  });
+
+  /** A slot's word about the PROPERTY stays beside a rule's about the value (review round 7). */
+  test("a property the slot does not take is reported beside a typo in its value", () => {
+    const report = check({
+      "Card.tsx":
+        `import type { CssBlock } from "@ramonda/css/properties";\n` +
+        `export function Card(props: { tone?: CssBlock<{ color?: "blue" }> }) { return <div>x</div>; }\n` +
+        `export const b = <Card tone={@@( display: flx; )} />;\n`,
+    });
+    const codes = report.findings.filter((one) => one.line === 3).map((one) => String(one.code));
+    expect(codes.sort()).toEqual(["2353", "unknown-value"]);
   });
 
   test("two files each report their own", () => {
@@ -1358,9 +1450,10 @@ describe("a refusal, and the files that read anyway", () => {
   test("and a fault only the types see, in another file, is reported", () => {
     const said = check({
       ...files,
-      "Typed.tsx": "export const fourth = @@(\n  position: absolutex;\n);\n",
+      // A fault outside any block: `position: absolutex` is a rule's to report now (2026-12-21).
+      "Typed.tsx": 'export const fourth = @@(\n  color: red;\n);\nexport const n: number = "x";\n',
     }).findings.filter((one) => one.file.includes("Typed.tsx"));
-    expect(said.map((one) => one.code)).toEqual([2820]);
+    expect(said.map((one) => one.code)).toEqual([2322]);
   });
 
   /** A file that IMPORTS from the refused one is not blamed for what the refusal left behind. */

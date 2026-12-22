@@ -2,10 +2,12 @@ import { existsSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import ts from "typescript";
 import { CssBlockError } from "../compiler/errors";
-import { REPLACED_CODES, SPEAKS_OVER_TYPES, spellingSaid } from "../compiler/rules";
+import { REPLACED_CODES, SPEAKS_OVER_TYPES, VALUE_ONLY, spellingSaid } from "../compiler/rules";
 import { Sheet, containerMessageFor, messageFor } from "../compiler/sheet";
 import { type Ignored, ignoredIn, isIgnored } from "../compiler/ignore";
 import { checkedSource } from "../compiler/source";
+import { blockSpans, insideBlock } from "../compiler/blockSpans";
+import { type Span } from "../compiler/read";
 import { positionOf } from "../compiler/errors";
 import { ConfigError, knownOutside, configReader, environmentOf } from "../config/config";
 import { findConfig } from "../config/config";
@@ -722,6 +724,13 @@ function inOrder(css: readonly Finding[], types: readonly Finding[], sources: Re
   const literalRefused = new Set(
     css.filter((finding) => (SPEAKS_OVER_TYPES as readonly string[]).includes(String(finding.code))).map(where),
   );
+  /** The same, without the rules about a value alone — for the compiler's word about a PROPERTY. */
+  const propertyRefused = new Set(
+    css
+      .filter((finding) => (SPEAKS_OVER_TYPES as readonly string[]).includes(String(finding.code)))
+      .filter((finding) => !(VALUE_ONLY as readonly string[]).includes(String(finding.code)))
+      .map(where),
+  );
 
   /**
    * A DECLARATION whose hole is refused outright, so nothing the compiler says about it is kept.
@@ -755,9 +764,28 @@ function inOrder(css: readonly Finding[], types: readonly Finding[], sources: Re
     css.filter((finding) => finding.code === "allow-list-is-an-interface").map((finding) => at(finding)),
   );
 
+  const spansOf = new Map<string, readonly Span[]>();
+  const inBlock = (finding: Finding): boolean => {
+    const text = sources.get(finding.file);
+    if (text === undefined) return false;
+    let spans = spansOf.get(finding.file);
+    if (spans === undefined) {
+      spans = blockSpans(text);
+      spansOf.set(finding.file, spans);
+    }
+    const lines = text.split("\n");
+    let offset = 0;
+    for (let index = 0; index < finding.line - 1 && index < lines.length; index++) offset += lines[index].length + 1;
+    return insideBlock(spans, offset + finding.column - 1);
+  };
+
   const kept = types.filter((finding) => {
-    if (holeNotAllowed.has(where(finding))) return false;
+    // By CHARACTER, and on a type argument that is no block's: before the guard below.
     if (finding.code === 2344 && interfaceRefused.has(at(finding))) return false;
+    // Only a diagnostic inside a block can be one a rule said — every key below is the text back to
+    // the last `;`, which a block with none shares with the JSX after it. See `blockSpans`.
+    if (!inBlock(finding)) return true;
+    if (holeNotAllowed.has(where(finding))) return false;
     if (finding.code === 2353 && said.has(at(finding))) return false;
     if (finding.code === 2322 && finding.message.startsWith("Type 'CssValue' is not assignable")) {
       return !holeRefused.has(where(finding));
@@ -777,11 +805,11 @@ function inOrder(css: readonly Finding[], types: readonly Finding[], sources: Re
     if (
       typeof finding.code === "number" &&
       REPLACED_CODES.includes(finding.code) &&
-      literalRefused.has(where(finding))
+      (finding.code === 2322 ? literalRefused : propertyRefused).has(where(finding))
     ) {
       return false;
     }
-    // A colour reference in another spelling: the compiler's *did you mean* about the same word.
+    // A word of ours the compiler also refused — another spelling, or one not taken: its *did you mean*.
     // Only a TS2820 gathers ours: asked for every finding, it was theirs × ours (review round 4).
     if (
       finding.code === 2820 &&
@@ -840,7 +868,9 @@ function declarations(sources: ReadonlyMap<string, string>): (finding: Finding) 
      * a nested rule holds, so the brace earns nothing the semicolon does not already give.
      */
     for (let index = 0; index < finding.column - 1 && index < line.length; index++) {
-      if (line[index] === ";") start = index + 1;
+      // A block's own `@@` opens a key too: two one-line blocks on a line, neither with a `;`,
+      // shared one, and a typo in the first hid a type error in the second (review round 5).
+      if (line[index] === ";" || (line[index] === "@" && line[index + 1] === "@")) start = index + 1;
     }
     return `${finding.file}:${finding.line}:${start}`;
   };
