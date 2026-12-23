@@ -50,10 +50,8 @@ export function literalNotAllowed(
   tokens: ReadonlyMap<string, Named> | undefined = undefined,
   isPackage = false,
 ): void {
-  const kinds = tokensOnlyKinds(rules);
-  if (kinds.length === 0) return;
+  if (rules === undefined) return;
   dimensionNotAllowed(block, rules, findings, tokens, isPackage);
-  if (!kinds.includes("color")) return;
 
   for (const item of declarationsIn(block)) {
     const property = propertyName(item.property);
@@ -61,16 +59,7 @@ export function literalNotAllowed(
     if (PRIMITIVE[property] === "color") continue;
     // One that does not accept a colour at all has nothing here to find.
     if (!wordSet(KEYWORDS[property] ?? "").has("rebeccapurple")) continue;
-    /**
-     * Exempted by its own name, which is the thing the top-level list could not express.
-     *
-     * Asked of the property rather than of the kind, because a composite property HAS no kind —
-     * `border` is a width, a style and a colour at once, so `"<color>"` never reaches it and only
-     * `border: { hardcoded: true }` can speak for it.
-     */
-    if ((rules?.[property as keyof PropertyRules] as { hardcoded?: boolean } | undefined)?.hardcoded === true) {
-      continue;
-    }
+    if (!coloursLocked(rules, property)) continue;
 
     for (const part of item.value) {
       if (part.kind !== "text" || part.at === undefined) continue;
@@ -90,6 +79,22 @@ export function literalNotAllowed(
       break;
     }
   }
+}
+
+/**
+ * Whether a composite property's colours come from tokens: its own name first, then `"<color>"`,
+ * then `"*"`.
+ *
+ * Asked of the property rather than of the kind, because a composite property HAS no kind —
+ * `border` is a width, a style and a colour at once, so `"<color>"` never reaches it in
+ * `hardcodedFor`, and only `border: { hardcoded: true }` can exempt it. `"<color>"` still reaches it
+ * here, as it always did. The name and `"*"` did not, and the build served `border: 1px solid red`
+ * under `border: { hardcoded: false }` (2026-12-23).
+ */
+function coloursLocked(rules: PropertyRules, property: string): boolean {
+  const said = (selector: string) =>
+    (rules[selector as keyof PropertyRules] as { hardcoded?: boolean } | undefined)?.hardcoded;
+  return (said(property) ?? said("<color>") ?? said("*")) === false;
 }
 
 /**

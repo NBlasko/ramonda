@@ -362,6 +362,37 @@ describe("a literal where the project said that kind comes from variables", () =
     expect(under("<length>", decl)).toEqual([]);
   });
 
+  /**
+   * The property's own name and `"*"` hold a value to tokens as the kind does. The TYPE refused all
+   * four of the first rows under both, and the rules returned early: they asked only for a kind
+   * selector, so the build served every one (2026-12-23).
+   */
+  test.each([
+    ["padding-left", "padding-left: 8px"],
+    ["*", "padding-left: 8px"],
+    ["color", "color: red"],
+    ["*", "color: red"],
+    ["*", "z-index: 2"],
+    ["*", "transition-duration: 200ms"],
+    ["border", "border: 1px solid red"],
+    ["*", "border: 1px solid red"],
+    ["background", "background: red"],
+  ])("`%s` holds `%s` to tokens too", (selector, decl) => {
+    expect(under(selector, decl)).toEqual(["hardcoded-not-allowed"]);
+  });
+
+  test.each([
+    [{ "*": { hardcoded: false }, border: { hardcoded: true } }, "border: 1px solid red"],
+    [{ "*": { hardcoded: false }, "<color>": { hardcoded: true } }, "border: 1px solid red"],
+    [{ "*": { hardcoded: false }, color: { hardcoded: true } }, "color: red"],
+    [{ "*": { hardcoded: false } }, "width: auto"],
+  ])("and the narrower selector still frees it: %j, %s", (properties, decl) => {
+    const found = checkBlock(readBlock(`@@(\n  ${decl};\n)`, 2, "C.tsx").block, {
+      config: { tokens: VARIABLES, properties },
+    });
+    expect(found.map((one) => one.rule)).toEqual([]);
+  });
+
   test("a hole holds no literal this rule can read", () => {
     expect(under("<length>", "padding-left: $(gap)")).toEqual(["hole-not-allowed"]);
   });

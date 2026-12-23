@@ -2,7 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { type AppToken, type Groups, type NeededToken, namesIn } from "./codegen";
 import { isTokenDeclaration, type TokenDeclaration } from "./declared";
 import { KINDS } from "./declared";
-import { PRIMITIVE, PROPERTIES, UNIT_TYPE } from "../compiler/keywords.generated";
+import { KEYWORDS, PRIMITIVE, PROPERTIES, UNIT_TYPE } from "../compiler/keywords.generated";
+import { CSS_WIDE, printedOf } from "../compiler/normalise";
+import { wordSet } from "../compiler/wordSet";
 import type { Kind } from "../runtime/token";
 import type { CssArity, CssNumeric, CssProperties, CssShorthand } from "../properties.generated";
 import type { CssUnit, CssUnitFamily } from "../units.generated";
@@ -849,6 +851,20 @@ function settings(key: string, entry: unknown, refuse: (says: string) => never):
               `would be refused.`,
           );
         }
+        /**
+         * A keyword in a THIRD spelling: `values: ["Absolute"]` on `position`. The type took it, the
+         * use site's `non-canonical-spelling` refused it, and the fix, `absolute`, was then refused
+         * by the list — no spelling of it could be written (review round 8 of #279).
+         */
+        if (typeof one === "string") {
+          const meant = keywordSpelling(key, one);
+          if (meant !== undefined) {
+            refuse(
+              `lists ${describe(one)} in \`${at}\`, and the keyword is written ${JSON.stringify(meant)}. ` +
+                `A use site in another spelling is refused, so this one could never be written.`,
+            );
+          }
+        }
       }
     }
 
@@ -860,6 +876,20 @@ function settings(key: string, entry: unknown, refuse: (says: string) => never):
       refuse(`sets \`${at}\` to ${describe(value)}. It is how many values go in: 1, 2, 3 or 4.`);
     }
   }
+}
+
+/**
+ * The spelling a keyword is taken in, when `written` is one of the property's keywords in any OTHER
+ * spelling — lower case, or as the specification prints it. Undefined for a taken spelling or for a
+ * value that is not a keyword. The same two spellings `non-canonical-spelling` takes at a use site.
+ */
+function keywordSpelling(property: string, written: string): string | undefined {
+  const lower = written.toLowerCase();
+  if (lower === written) return undefined;
+  if (!CSS_WIDE.has(lower) && !wordSet(KEYWORDS[property] ?? "").has(lower)) return undefined;
+  const printed = printedOf(property).get(lower);
+  if (written === printed) return undefined;
+  return printed ?? lower;
 }
 
 function validate(config: Record<string, unknown>, path: string): void {

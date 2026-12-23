@@ -517,6 +517,25 @@ describe("the project's config", () => {
        */
       ["a quoted number on a numeric property", `{ properties: { "z-index": { values: ["1", "10"] } } }`, /z-index/],
       ["the same on `flex-grow`", `{ properties: { "flex-grow": { values: [1, "2"] } } }`, /flex-grow/],
+      /**
+       * A keyword in a third spelling, which left no spelling a use site could write: the list took
+       * only `Absolute`, and `non-canonical-spelling` refused it (review round 8 of #279).
+       */
+      [
+        "a keyword in a third spelling",
+        `{ properties: { position: { values: ["Absolute", "relative"] } } }`,
+        /is written "absolute"/,
+      ],
+      [
+        "a printed keyword in a third spelling",
+        `{ properties: { color: { values: ["CANVAS"] } } }`,
+        /is written "Canvas"/,
+      ],
+      [
+        "a CSS-wide keyword in a third spelling",
+        `{ properties: { position: { values: ["Inherit"] } } }`,
+        /is written "inherit"/,
+      ],
       ["values as an object", `{ properties: { "z-index": { values: { a: 1 } } } }`, /values/],
       ["values holding something that is neither", `{ properties: { "z-index": { values: [1, true] } } }`, /values/],
       ["shorthand as a word", `{ properties: { "padding": { shorthand: "no" } } }`, /shorthand/],
@@ -554,6 +573,12 @@ describe("the project's config", () => {
         "the sweep, a kind and a property at once",
         `{ properties: { "*": { shorthand: false }, "<length>": { arity: 1 }, "z-index": { values: [1] } } }`,
       ],
+      ["a keyword in lower case", `{ properties: { position: { values: ["absolute"] } } }`],
+      [
+        "a keyword as the specification prints it, and in lower case",
+        `{ properties: { color: { values: ["Canvas", "currentcolor"] } } }`,
+      ],
+      ["a word that is not a keyword, in any case", `{ properties: { "font-family": { values: ["Inter"] } } }`],
     ])("%s is accepted", (_what, body) => {
       expect(refused(body)).not.toThrow();
     });
