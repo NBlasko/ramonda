@@ -10,6 +10,8 @@ import {
   runCallbacks,
   writeHoleAttributes,
   letGoOfRefsIn,
+  startLettingGo,
+  stopLettingGo,
 } from "../core/Attribute";
 import { adoptBlock, blockOf, type BlockMiss, type BlockVNode } from "../core/block";
 import { generateRenderOutput } from "../helpers/generateRenderOutput";
@@ -813,10 +815,16 @@ function dropBlock(open: Comment, walk: HydrationWalk): void {
   const inside: ChildNode[] = [];
   const close = skipToClose(open.nextSibling as EnhancedChildNode | null, inside);
   walk.cursor = nextOf((close ?? open) as unknown as EnhancedChildNode);
-  for (const node of inside) {
-    // A ref on an element adopted here goes back to an element still holding it, or to `null`.
-    letGoOfRefsIn(node);
-    node.remove();
+  // One teardown: a ref on an element adopted here goes back to an element still holding it, or to `null`,
+  // once every node here let go of it — never to one of them.
+  startLettingGo();
+  try {
+    for (const node of inside) {
+      letGoOfRefsIn(node);
+      node.remove();
+    }
+  } finally {
+    stopLettingGo();
   }
   close?.remove();
   open.remove();

@@ -1520,3 +1520,100 @@ describe("a ref on an element an adoption that threw took out", () => {
     container.remove();
   });
 });
+
+describe("a shared ref, when other code took one of its elements out", () => {
+  test("goes to an element still in the document, never to the one taken out", async () => {
+    const ref = createRef<HTMLElement>();
+    const host = createRef<HTMLElement>();
+    class App extends Component {
+      @state last = true;
+      render() {
+        return (
+          <main>
+            <p ref={ref}>kept</p>
+            <div ref={host}>
+              <i ref={ref}>taken</i>
+            </div>
+            {this.last ? <b ref={ref}>last</b> : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(ref.current?.textContent).toBe("last");
+    // A library empties the `<div>` it was given.
+    (host.current as HTMLElement).innerHTML = "";
+    app.instance.last = false;
+    await app.settle();
+    // Without the compiler the render puts the `<i>` back, and it holds the ref again; with it, the `<i>` stays
+    // out. Either way the ref holds an element in the document.
+    expect(ref.current?.isConnected).toBe(true);
+  });
+});
+
+describe("a `<Select>` or `<TextArea>` given a `null` ref", () => {
+  test("builds, as an element given one does", async () => {
+    class App extends Component {
+      render() {
+        return (
+          <Select ref={null as never} value="a">
+            <option value="a">a</option>
+          </Select>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(app.container.querySelector("select")?.value).toBe("a");
+  });
+});
+
+describe("a shared ref a server render's failed pass let go of", () => {
+  // Without the compiler the error is caught as the `<canvas>` is built, and the `<i>` stays until the guard's
+  // next render: a `@mounted` of this commit reads it, as it should.
+  test.runIf(COMPILED)("goes back to the element that held it before the pass", async () => {
+    const ref = createRef<HTMLElement>();
+    let read: string | null | undefined;
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={ref} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    class Page extends Component {
+      @mounted({ env: "shared" })
+      look() {
+        read = ref.current === null ? null : ref.current.nodeName;
+      }
+      render() {
+        return (
+          <main>
+            <b ref={ref} />
+            <Guard />
+          </main>
+        );
+      }
+    }
+    await renderToString(<Page />);
+    expect(read).toBe("B");
+  });
+});
