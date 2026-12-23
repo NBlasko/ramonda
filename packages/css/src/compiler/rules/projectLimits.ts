@@ -64,7 +64,10 @@ export function literalNotAllowed(
     for (const part of item.value) {
       if (part.kind !== "text" || part.at === undefined) continue;
 
-      const found = HEX.exec(part.text) ?? COLOUR_CALL.exec(part.text) ?? namedColour(part.text);
+      // A string and a `url()` hold a name, not a colour: `url("/img/red.png")` (review round 3).
+      // Blanked rather than cut, so every offset still points into the source.
+      const text = part.text.replace(/"[^"]*"?|'[^']*'?|\burl\([^)]*\)?/gi, (hit) => " ".repeat(hit.length));
+      const found = HEX.exec(text) ?? COLOUR_CALL.exec(text) ?? namedColour(text);
       if (found === null) continue;
 
       findings.push({
@@ -155,6 +158,10 @@ function dimensionNotAllowed(
      * Reported against EVERY forbidden kind at once, since nothing here says which was meant. A kind
      * is forbidden by its own selector, or by `"*"` — which locked `padding-left: 8px` and left
      * `--gap: 8px` open, the strictest setting the weakest here (review round 1).
+     *
+     * **Boundary:** a lock by a property's NAME, `color: { hardcoded: false }`, holds that property
+     * only, so `--own: red; color: var(--own)` passes it. `var()` is the escape CSS provides, the type
+     * draws the same line, and a project that means every colour says `"<color>"` (review round 3).
      */
     if (property.startsWith("--")) {
       const locked = (kind: string) => kindLocked(rules, property, kind);
