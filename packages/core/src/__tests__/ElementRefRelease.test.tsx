@@ -1332,3 +1332,191 @@ describe("a ref target on an element a server render that threw built", () => {
     expect(handed).toEqual(["I", null]);
   });
 });
+
+describe("a ref a pass that threw let go of", () => {
+  test("is read by a @mounted of the same commit as the element still holding it", async () => {
+    const shared = createRef<HTMLElement>();
+    const read: (string | null)[] = [];
+    class Reader extends Component {
+      @mounted
+      look() {
+        read.push(shared.current === null ? null : shared.current.nodeName);
+      }
+      render() {
+        return <p>failed</p>;
+      }
+    }
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={shared} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <Reader /> : <Fails />;
+      }
+    }
+    class App extends Component {
+      @state shown = false;
+      render() {
+        return (
+          <main>
+            <b ref={shared} />
+            {this.shown ? <Guard /> : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.shown = true;
+    await app.settle();
+    expect(read).toEqual(["B"]);
+  });
+
+  test("goes to an element around it whose callback still waits, and tells that callback once", async () => {
+    const told: (string | null)[] = [];
+    const shared = createRef<HTMLElement>((node) => told.push(node === null ? null : node.nodeName));
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <b ref={shared} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    class Late extends Component {
+      render() {
+        return (
+          <section ref={shared}>
+            <Guard />
+          </section>
+        );
+      }
+    }
+    const app = await getDOM(<Late />);
+    await app.settle();
+    expect(app.container.textContent).toBe("failed");
+    expect(shared.current?.nodeName).toBe("SECTION");
+    expect(told).toEqual(["B", "SECTION"]);
+  });
+
+  // A compiled block lets go of what it built as it throws. Without the compiler, a render that throws with no
+  // `@catchError` above it takes nothing out — TODO, as on main.
+  test.runIf(COMPILED)("with no @catchError above it, is told `null` as the update fails", async () => {
+    const told: (string | null)[] = [];
+    let app: { on: boolean } | undefined;
+    class App extends Component {
+      @state on = false;
+      self = (app = this);
+      chart = createRef<HTMLElement>((node) => told.push(node === null ? null : node.nodeName));
+      bad = createRef<HTMLElement>((node) => {
+        if (node !== null) throw new Error("the library failed to start");
+      });
+      render() {
+        return (
+          <div>
+            {this.on ? (
+              <section>
+                <canvas ref={this.chart} />
+                <b ref={this.bad} />
+              </section>
+            ) : null}
+          </div>
+        );
+      }
+    }
+    const container = document.createElement("div");
+    bootstrap(<App />, container);
+    flushSync();
+    (app as { on: boolean }).on = true;
+    expect(() => flushSync()).toThrow("the library failed to start");
+    expect(told).toEqual(["CANVAS", null]);
+    unmount(container);
+  });
+});
+
+describe("a ref on an element an adoption that threw took out", () => {
+  test("goes back to the element still holding it", async () => {
+    let armed = false;
+    const ref = createRef<HTMLElement>();
+    class Grandchild extends Component {
+      render() {
+        if (armed) throw new Error("the grandchild failed");
+        return <em />;
+      }
+    }
+    class Child extends Component {
+      render() {
+        return (
+          <section>
+            <i ref={ref} />
+            <Grandchild />
+          </section>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Child />;
+      }
+    }
+    class App extends Component {
+      render() {
+        return (
+          <main>
+            <b ref={ref} />
+            <Guard />
+          </main>
+        );
+      }
+    }
+    const html = await renderToString(<App />);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = html;
+    armed = true;
+    hydrateRoot(<App />, container);
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(container.textContent).toBe("failed");
+    expect(ref.current).toBe(container.querySelector("b"));
+    container.remove();
+  });
+});

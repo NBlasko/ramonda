@@ -9,6 +9,7 @@ import {
   holdCallbacks,
   runCallbacks,
   writeHoleAttributes,
+  letGoOfRefsIn,
 } from "../core/Attribute";
 import { adoptBlock, blockOf, type BlockMiss, type BlockVNode } from "../core/block";
 import { generateRenderOutput } from "../helpers/generateRenderOutput";
@@ -812,7 +813,11 @@ function dropBlock(open: Comment, walk: HydrationWalk): void {
   const inside: ChildNode[] = [];
   const close = skipToClose(open.nextSibling as EnhancedChildNode | null, inside);
   walk.cursor = nextOf((close ?? open) as unknown as EnhancedChildNode);
-  for (const node of inside) node.remove();
+  for (const node of inside) {
+    // A ref on an element adopted here goes back to an element still holding it, or to `null`.
+    letGoOfRefsIn(node);
+    node.remove();
+  }
   close?.remove();
   open.remove();
 }

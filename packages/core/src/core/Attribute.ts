@@ -139,57 +139,100 @@ function outsideThePass(code: () => void): void {
 
 /**
  * Ends a level that threw: each element it set a ref on is thrown away with it, and lets go of that ref
- * at once — no element still on the page hands its ref to it. Last set first, so a ref set twice inside
- * the level unwinds to where it stood before it.
+ * at once — no element still on the page hands its ref to it. A ref one of them held holds, from now on,
+ * the element still holding it, or `null`: what a `@mounted` of this commit reads.
  *
  * No callback is called here: one runs while another error is on its way out, and that error is the one
- * to keep. So a ref whose callback was not handed the element goes back to what it held before — what its
- * callback was last handed. One whose callback WAS handed it is told who holds it now once the commit is
- * over (`settleRefs`), as a removed element's ref is.
+ * to keep. Each callback is told once the commit is over (`settleRefs`), if what it was last handed — the
+ * element, or what the ref held before, if the callback had not run — is not what the ref holds then.
  */
 export function dropCallbacks(mark: number): void {
   while (waiting.length > 0 && waiting[waiting.length - 1].at >= mark) waiting.pop();
   const dropped = held.splice(mark);
+  // For each ref one of these elements held: what its callback was last handed, and the element. Last set
+  // first, so a ref set twice inside the level unwinds to what its callback was handed before it.
+  const lastTold = new Map<RefHolder, { told: unknown; element: EnhancedHTMLNode }>();
   for (let i = dropped.length - 1; i >= 0; i--) {
     const { ref, element, ran, before } = dropped[i];
+    // A caller's ref a `<Select>` hands this element on goes with it.
+    const given = forwarded.get(element);
+    if (given !== undefined) {
+      forwarded.delete(element);
+      leaves(given, element);
+      if (currentOf(given) === element) lastTold.set(given, { told: element, element });
+    }
     if (element[REF_SYM] !== ref) continue;
     element[REF_SYM] = undefined;
     leaves(ref, element);
     if (currentOf(ref) !== element) continue;
-    if (!ran) setCurrentOnly(ref as Ref<unknown>, before);
-    settleLater(ref, element);
+    const told = ran ? element : before;
+    quietly(ref, told);
+    lastTold.set(ref, { told, element });
+  }
+  for (const [ref, { told, element }] of lastTold) {
+    const now = holderOf(ref);
+    quietly(ref, now);
+    // One whose callback waits in a level still open is told when that level ends (`run`).
+    if (now !== null && waiting.some((entry) => entry.ref === ref && entry.element === now)) continue;
+    if (now !== told) settleLater({ ref, element, told, quiet: now });
   }
   end();
 }
 
-/**
- * Refs a level that threw let go of, each with the element it held, to be handed to the element holding them
- * once the commit is over.
- */
-const unsettled: { ref: RefHolder; element: EnhancedHTMLNode }[] = [];
-
-/** `ref` is handed to the element holding it once the commit is over — see `settleRefs`. */
-function settleLater(ref: RefHolder, element: EnhancedHTMLNode): void {
-  if (unsettled.length === 0) queueAfterCommit(settleRefs);
-  unsettled.push({ ref, element });
+/** Sets what `ref` holds without telling its callback. */
+function quietly(ref: RefHolder, element: unknown): void {
+  if (ref instanceof Ref) setCurrentOnly(ref, element);
+  else handedTo.set(ref, element as EnhancedHTMLNode | null);
 }
 
 /**
- * Hands each ref a level that threw let go of to the element holding it now — or `null` — and runs its
- * callback for it, if what it holds is not already that. A ref the commit gave to an element since is that
- * element's, and is left as it is.
+ * Refs a level that threw let go of, each with the element it held, what its callback was last handed, and
+ * what it holds since — to be told once the commit is over.
+ */
+type Unsettled = { ref: RefHolder; element: EnhancedHTMLNode; told: unknown; quiet: unknown };
+const unsettled: Unsettled[] = [];
+
+/** `ref`'s callback is told what it holds once the commit is over — see `settleRefs`. */
+function settleLater(entry: Unsettled): void {
+  if (unsettled.length === 0) queueAfterCommit(settleRefs);
+  unsettled.push(entry);
+}
+
+/**
+ * Tells each ref a level that threw let go of what it holds now: the element holding it, or `null` — if its
+ * callback was last handed anything else. A ref the commit gave to an element since is that element's, and
+ * its callback was told then.
  *
  * The commit is over, and its components' errors are handled: a callback that throws here is reported as
  * an uncaught error is (`reportUncaught`), and stops none of the others.
  */
 function settleRefs(): void {
-  for (const { ref, element } of unsettled.splice(0)) {
+  for (const { ref, element, told, quiet } of unsettled.splice(0)) {
+    if (currentOf(ref) !== quiet) continue;
     try {
-      handOver(ref);
+      const now = holderOf(ref);
+      if (now === told) quietly(ref, now);
+      else if (ref instanceof Ref) tellCurrent(ref, now);
+      else hand(ref, now);
     } catch (error) {
       reportUncaught(error, builtOnServer.has(element));
     }
   }
+}
+
+/** Lets go of every ref an element in `root` holds, `root` included: they are taken out of the page by hand. */
+export function letGoOfRefsIn(root: Node): void {
+  startLettingGo();
+  try {
+    releaseRefsIn(root);
+  } finally {
+    stopLettingGo();
+  }
+}
+
+function releaseRefsIn(node: Node): void {
+  for (let child = node.firstChild; child !== null; child = child.nextSibling) releaseRefsIn(child);
+  if ((node as EnhancedHTMLNode)[REF_SYM] !== undefined) letGoOfRef(node as EnhancedHTMLNode);
 }
 
 /** What an element keeps of its ref: a `Ref`, or any `RefTarget`. */

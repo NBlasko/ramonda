@@ -9,6 +9,7 @@ import { runWatchProps } from "../helpers/watchProps";
 import { OWNED_PROPS_WALKS, PROPS_WALK, type OwnsItsProps } from "../helpers/constants";
 import { notifyComponentUpdate } from "../debug/devtoolsBridge";
 import {
+  flushAfterCommit,
   flushPostCommit,
   flushUpdated,
   hasPendingPostCommit,
@@ -352,6 +353,11 @@ function processTask() {
       // that writes state schedules another build, which the `while` picks up.
       flushUpdated();
     } while (taskQueue.length > 0 || hasPendingUpdated());
+  } catch (error) {
+    // A render with no `@catchError` above it threw out of the drain: what its commit queued for its end — a
+    // ref a failed pass let go of, told who holds it — still runs, now rather than with some later commit.
+    if (outer) flushAfterCommit();
+    throw error;
   } finally {
     // A `finally`, because the drain can leave through a throw: a render with no
     // `ErrorBoundary` above it rethrows out of `errorHandler`, straight through
