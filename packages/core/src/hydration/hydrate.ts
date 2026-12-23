@@ -312,7 +312,7 @@ function hydrateElement(
     const miss: BlockMiss = { expected: `<${vnodeName(vnode)}>`, found: cursor };
     // Each of its refs' callbacks runs once its element's children are adopted — see `holdCallbacks` in
     // Attribute.ts.
-    const mark = holdCallbacks(true);
+    const mark = holdCallbacks(true, placeholder);
     let adopted: boolean;
     try {
       adopted = adoptBlock(
@@ -362,7 +362,7 @@ function hydrateElement(
     adoptElement(vnode, placeholder, cursor);
     return nextOf(cursor);
   }
-  const mark = holdCallbacks();
+  const mark = holdCallbacks(false, placeholder);
   try {
     adoptElement(vnode, placeholder, cursor);
   } catch (error) {

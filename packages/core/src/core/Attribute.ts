@@ -72,12 +72,16 @@ const held: Held[] = [];
 /** Those whose callback has not run, the innermost element last. */
 const waiting: Held[] = [];
 /** Each level open: where it started in `held`, and whether it is a block's. */
-const levels: { mark: number; block: boolean }[] = [];
+const levels: { mark: number; block: boolean; owner: MaybeComponent }[] = [];
 
-/** Starts a level; hand the answer to `runCallbacks`, or to `dropCallbacks` if the level threw. */
-export function holdCallbacks(block = false): number {
+/**
+ * Starts a level; hand the answer to `runCallbacks`, or to `dropCallbacks` if the level threw. `owner` is the
+ * component whose render builds the element: a callback the level's failure hands an answer, and that
+ * throws, goes to it.
+ */
+export function holdCallbacks(block: boolean, owner: MaybeComponent): number {
   const mark = held.length;
-  levels.push({ mark, block });
+  levels.push({ mark, block, owner });
   return mark;
 }
 
@@ -150,6 +154,7 @@ function outsideThePass(code: () => void): void {
 export function dropCallbacks(mark: number): void {
   while (waiting.length > 0 && waiting[waiting.length - 1].at >= mark) waiting.pop();
   const dropped = held.splice(mark);
+  const owner = levels[levels.length - 1]?.owner ?? rendering;
   // For each ref one of these elements held: what its callback was last handed, and the element. Last set
   // first, so a ref set twice inside the level unwinds to what its callback was handed before it.
   const lastTold = new Map<RefHolder, { element: EnhancedHTMLNode; back: unknown }>();
@@ -176,7 +181,7 @@ export function dropCallbacks(mark: number): void {
     quietly(ref, now);
     // One whose callback waits in a level still open is told when that level ends (`run`).
     if (now !== null && waiting.some((entry) => entry.ref === ref && entry.element === now)) continue;
-    if (now !== handedLast(ref)) settleLater({ ref, element, quiet: now });
+    if (now !== handedLast(ref)) settleLater({ ref, element, quiet: now, owner });
   }
   end();
 }
@@ -196,7 +201,7 @@ function quietly(ref: RefHolder, element: unknown): void {
  * Refs a level that threw let go of, each with the element it held, what its callback was last handed, and
  * what it holds since — to be told once the commit is over.
  */
-type Unsettled = { ref: RefHolder; element: EnhancedHTMLNode; quiet: unknown };
+type Unsettled = { ref: RefHolder; element: EnhancedHTMLNode; quiet: unknown; owner: MaybeComponent };
 const unsettled: Unsettled[] = [];
 
 /** `ref`'s callback is told what it holds once the commit is over — see `settleRefs`. */
@@ -214,13 +219,13 @@ function settleLater(entry: Unsettled): void {
  * an uncaught error is (`reportUncaught`), and stops none of the others.
  */
 function settleRefs(): void {
-  for (const { ref, element, quiet } of unsettled.splice(0)) {
+  for (const { ref, element, quiet, owner } of unsettled.splice(0)) {
     if (currentOf(ref) !== quiet) continue;
     try {
       const now = holderOf(ref);
       hand(ref, now);
     } catch (error) {
-      reportUncaught(error, builtOnServer.has(element));
+      deliver(error, owner, builtOnServer.has(element));
     }
   }
 }
@@ -505,19 +510,22 @@ function failedInTeardown(error: unknown, element: EnhancedHTMLNode, owner = ren
 
 /** Hands each teardown failure to its component's `errorHandler`; one no component takes is reported. */
 function deliverTeardownFailures(): void {
-  for (const { error, owner: took, server } of failures.splice(0)) {
-    // A component the commit destroyed since takes nothing: the one around it still on the page does.
-    let owner = took;
-    while (owner !== undefined && owner[COMPONENT_RUNTIME].isDestroyed) owner = owner[COMPONENT_RUNTIME].parent;
-    if (owner === undefined) {
-      reportUncaught(error, server);
-      continue;
-    }
-    try {
-      errorHandler(error, owner);
-    } catch (unhandled) {
-      reportUncaught(unhandled, server);
-    }
+  for (const { error, owner, server } of failures.splice(0)) deliver(error, owner, server);
+}
+
+/** Hands a ref callback's error to `took`'s `errorHandler` once the commit is over; with no component, reports it. */
+function deliver(error: unknown, took: MaybeComponent, server: boolean): void {
+  // A component the commit destroyed since takes nothing: the one around it still on the page does.
+  let owner = took;
+  while (owner !== undefined && owner[COMPONENT_RUNTIME].isDestroyed) owner = owner[COMPONENT_RUNTIME].parent;
+  if (owner === undefined) {
+    reportUncaught(error, server);
+    return;
+  }
+  try {
+    errorHandler(error, owner);
+  } catch (unhandled) {
+    reportUncaught(unhandled, server);
   }
 }
 

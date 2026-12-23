@@ -683,7 +683,7 @@ function executeChangesOnStringNode(
 
   // The ref's callback of an element built here runs once its children are built — see `holdCallbacks`.
   if (built && vnode.attributes?.ref != null) {
-    const mark = holdCallbacks();
+    const mark = holdCallbacks(false, placeholderComponent);
     try {
       applyChangesOnAttributes(enhancedNode, vnode.attributes, onServer, built);
       diffChildrenOf(enhancedNode, vnode.children, placeholderComponent, built);

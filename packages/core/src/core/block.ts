@@ -518,7 +518,7 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
     if (__DEV__) checkTemplateNesting(template);
     // Each of its refs' callbacks runs once its element's children are built — see `holdCallbacks` in
     // Attribute.ts.
-    const mark = holdCallbacks(true);
+    const mark = holdCallbacks(true, owner);
     let root: Element;
     try {
       root = buildBlock(vnode, template, values, owner, onServer);

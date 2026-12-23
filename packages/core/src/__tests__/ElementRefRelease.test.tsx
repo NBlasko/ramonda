@@ -1853,3 +1853,48 @@ describe("a ref's callback that throws as a render of a child takes its element 
     expect(caught).toEqual(["Chart"]);
   });
 });
+
+describe("a ref's callback a render that threw hands `null`, when it throws", () => {
+  test("goes to the `@catchError` around that render", async () => {
+    const caught: string[] = [];
+    const r = createRef<HTMLElement>((node) => {
+      if (node === null) throw new Error("the ref failed");
+    });
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={r} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(error: unknown): boolean {
+        caught.push((error as Error).message);
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    class App extends Component {
+      @state shown = false;
+      render() {
+        return <main>{this.shown ? <Guard /> : null}</main>;
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.shown = true;
+    await app.settle();
+    expect(caught).toContain("the ref failed");
+  });
+});
