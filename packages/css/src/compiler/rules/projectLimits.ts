@@ -105,7 +105,7 @@ function coloursLocked(rules: PropertyRules, property: string): boolean {
  * property's own name, the last one said winning. A kind with no token kind, `1fr` or `10hz`, is
  * never held: no token could be written instead (review round 2).
  */
-function kindLocked(rules: PropertyRules | undefined, property: string, kind: string): boolean {
+export function kindLocked(rules: PropertyRules | undefined, property: string, kind: string): boolean {
   if (rules === undefined || NARROW[kind] === undefined) return false;
   const selectors = Object.keys(NARROW)
     .filter((one) => NARROW[one].kinds.includes(kind as never) && !(kind === "length" && one === "percentage"))

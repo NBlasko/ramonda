@@ -552,6 +552,16 @@ describe("the project's config", () => {
         /is written "opacity, transform"/,
       ],
       [
+        "a keyword of a property-name property",
+        `{ properties: { "will-change": { values: ["Auto"] } } }`,
+        /is written "auto"/,
+      ],
+      [
+        "a call in a third spelling, which the formatter folds",
+        `{ properties: { width: { values: ["Fit-Content(10px)"] } } }`,
+        /is written "fit-content\(10px\)"/,
+      ],
+      [
         "a keyword in a third spelling on a kind",
         `{ properties: { "<color>": { values: ["Red"] } } }`,
         /is written "red"/,

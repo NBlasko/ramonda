@@ -16,6 +16,7 @@ import {
 import { type Regions } from "./regions";
 import { COLOUR_REFERENCES } from "../../config/colourReferences";
 import { hardcodedFor } from "../../config/codegen";
+import { COLOUR_WORDS, kindLocked } from "../../compiler/rules/projectLimits";
 import type ts from "typescript";
 
 /**
@@ -148,11 +149,13 @@ export function valueWords(property: string, config: Config): readonly string[] 
    * anybody wrote, and the CSS-wide keywords below are not values either.
    */
   // Asked of the property, by the walk the rule takes: its own name, then the kind, then `"*"`.
-  // Asking only the kind selectors offered 210 colours under `color: { hardcoded: false }` (2026-12-23).
-  const literal =
-    PRIMITIVE[property] === "color" && hardcodedFor(config.properties, property, "color") === false
-      ? (word: string) => COLOUR_REFERENCES.includes(word)
-      : () => true;
+  // Asking only the kind selectors offered 210 colours under `color: { hardcoded: false }`, and a
+  // composite — `border: 1px solid ` — offered them under any selector (2026-12-23, review round 4).
+  const colours =
+    PRIMITIVE[property] === "color"
+      ? hardcodedFor(config.properties, property, "color") === false
+      : (own ?? "").split(" ").includes("rebeccapurple") && kindLocked(config.properties, property, "color");
+  const literal = colours ? (word: string) => !COLOUR_WORDS.has(word) || COLOUR_REFERENCES.includes(word) : () => true;
 
   return [
     ...(own === undefined ? [] : own.split(" ").filter(Boolean).filter(literal)),

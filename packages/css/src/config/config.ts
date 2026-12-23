@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { type AppToken, type Groups, type NeededToken, kindsOf, namesIn } from "./codegen";
 import { isTokenDeclaration, type TokenDeclaration } from "./declared";
 import { KINDS } from "./declared";
-import { KEYWORDS, PRIMITIVE, PROPERTIES, PROPERTY_NAMED, UNIT_TYPE } from "../compiler/keywords.generated";
-import { CSS_WIDE, printedOf } from "../compiler/normalise";
+import { PRIMITIVE, PROPERTIES, PROPERTY_NAMED, UNIT_TYPE } from "../compiler/keywords.generated";
+import { writtenValue } from "../compiler/normalise";
 import { wordSet } from "../compiler/wordSet";
 import type { Kind } from "../runtime/token";
 import type { CssArity, CssNumeric, CssProperties, CssShorthand } from "../properties.generated";
@@ -879,40 +879,36 @@ function settings(key: string, entry: unknown, refuse: (says: string) => never):
 }
 
 /**
- * The spelling a value is taken in, when one of its words is a keyword of the property in any
- * OTHER spelling — lower case, or as the specification prints it. Undefined when every word is taken
- * as written, or is no keyword. The same two spellings `non-canonical-spelling` takes at a use site.
+ * The spelling a value is taken in, when it is written in another — `"Absolute"` on `position`.
+ * Undefined when it is taken as written.
  *
- * Asked word by word, since `"Hidden Auto"` on `overflow` locked a use site out as surely as one
- * word did; of a property NAME where the value is one (`transition-property: Opacity`); and, on a
- * `"<kind>"` selector, of every property that kind reaches (review round 1).
+ * Asked of `writtenValue`, the formatter's own fold: what `ramonda-css format` would turn a use site
+ * into is what a list must hold, or the formatted use site is refused by the list. A reader of its
+ * own here was chased for three review rounds — by commas, strings, calls and prefixes — that the
+ * fold already answers. On a `"<kind>"` selector, asked of every property the kind reaches.
+ *
+ * A property NAME as the value (`transition-property`, `will-change`) is read case-sensitively at a
+ * use site and is not folded, so it is asked here word by word: `"Opacity"` and `"Auto"` locked a
+ * use site out the same way.
  */
 function keywordSpelling(key: string, written: string): string | undefined {
   const kind = /^<(.+)>$/.exec(key)?.[1];
   const reached = kind === undefined ? [key] : PROPERTIES.filter((property) => kindsOf(property).includes(kind));
-  let changed = false;
-  // Words as a use site reads them: a comma parts them, and a string or a call is nobody's keyword.
-  const words = (written.match(/"[^"]*"?|'[^']*'?|\([^)]*\)?|[^\s,"'()]+|[\s\S]/g) ?? []).map((word) => {
-    if (!/^[\w-]+$/.test(word)) return word;
-    const meant = reached.map((property) => wordSpelling(property, word)).find((one) => one !== undefined);
-    if (meant === undefined) return word;
-    changed = true;
-    return meant;
-  });
-  return changed ? words.join("") : undefined;
+  for (const property of reached) {
+    const meant = namedSpelling(property, writtenValue(property, written));
+    if (meant !== written) return meant;
+  }
+  return undefined;
 }
 
-function wordSpelling(property: string, word: string): string | undefined {
-  const lower = word.toLowerCase();
-  if (lower === word) return undefined;
-  const taken =
-    CSS_WIDE.has(lower) ||
-    wordSet(KEYWORDS[property] ?? "").has(lower) ||
-    (PROPERTY_NAMED[property] !== undefined && PROPERTY_NAMES.has(lower));
-  if (!taken) return undefined;
-  const printed = printedOf(property).get(lower);
-  if (word === printed) return undefined;
-  return printed ?? lower;
+function namedSpelling(property: string, value: string): string {
+  const own = PROPERTY_NAMED[property];
+  if (own === undefined) return value;
+  const words = wordSet(own);
+  return value.replace(/(?<![\w-])[A-Za-z][\w-]*/g, (word) => {
+    const lower = word.toLowerCase();
+    return lower !== word && (PROPERTY_NAMES.has(lower) || words.has(lower)) ? lower : word;
+  });
 }
 
 function validate(config: Record<string, unknown>, path: string): void {

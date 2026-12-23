@@ -25,6 +25,16 @@ describe("colour words offered under `hardcoded: false`", () => {
     expect(offers({ "<color>": { hardcoded: false }, color: { hardcoded: true } })).toContain("red");
   });
 
+  test.each([
+    [{ "*": { hardcoded: false } }],
+    [{ border: { hardcoded: false } }],
+    [{ "<color>": { hardcoded: false } }],
+  ])("on a composite, %j hides the colours and keeps the rest", (properties) => {
+    const offered = valueWords("border", { properties } as Config) ?? [];
+    expect(offered).not.toContain("red");
+    expect(offered).toContain("solid");
+  });
+
   test("a kind that is not a colour hides no keyword", () => {
     expect(valueWords("width", { properties: { "*": { hardcoded: false } } } as Config)).toContain("auto");
   });
