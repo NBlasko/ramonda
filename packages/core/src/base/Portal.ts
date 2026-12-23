@@ -227,8 +227,8 @@ export class Portal extends Hook<PortalProps> {
     }
 
     claimed.add(open);
-    this.region.hydrate(this.props.children, target, open);
     this.renderIn(target);
+    this.region.hydrate(this.props.children, target, open);
   }
 
   /**
@@ -288,9 +288,10 @@ export class Portal extends Hook<PortalProps> {
       // after the ones already there, in the order they joined.
       // Opened even when the reconcile throws — the block is back on the page whatever it built — and
       // the reconcile's error is the one that goes on: it is the real failure.
+      // On its page before the pass moves the block there: a teardown inside it asks.
+      this.renderIn(target);
       try {
         this.region.reconcile(this.props.children, target);
-        this.renderIn(target);
         this.reconciledTo = target;
         this.reconciledChildren = this.props.children;
       } catch (error) {

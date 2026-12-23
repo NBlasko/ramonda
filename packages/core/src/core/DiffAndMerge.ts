@@ -8,7 +8,7 @@ import {
   runCallbacks,
   startLettingGo,
   stopLettingGo,
-  mountedIn,
+  appMountedIn,
   renderingFor,
 } from "./Attribute";
 import { applyBlock, blockOf, blockStateOf, markupOf, type BlockVNode } from "./block";
@@ -124,7 +124,7 @@ export function diffAndMerge(
  * `bootstrap`, `renderToString` and the test harness all enter here.
  */
 export function mountRoot(vnode: ComponentChild, container: ChildNode): void {
-  mountedIn(container);
+  appMountedIn(container);
   // One teardown, as a drain's — see `rerenderRoot`.
   startLettingGo();
   try {

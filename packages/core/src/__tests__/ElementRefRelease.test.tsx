@@ -2742,3 +2742,101 @@ describe("a shared ref on an element of a portal", () => {
     expect(r.current?.getAttribute("data-from")).toBe("kept");
   });
 });
+
+describe("a shared ref a portal's own refresh lets go of", () => {
+  test("is handed over once, to the row still holding it", async () => {
+    const told: (string | null)[] = [];
+    const r = createRef<HTMLElement>((node) => told.push(node === null ? null : (node.textContent as string)));
+    const more = new State(true);
+    const away = document.createElement("ul");
+    class Page extends Component {
+      @state rows = [{ t: "r0" }, { t: "r1" }, { t: "r2" }];
+      portal = this.use(Portal, () => ({
+        children: list(this.rows, (row) =>
+          row.t === "r0" || more.get() ? (
+            <li key={row.t} ref={r}>
+              {row.t}
+            </li>
+          ) : (
+            <span key={row.t} />
+          ),
+        ),
+        target: away,
+      }));
+      render() {
+        return <div>owner</div>;
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    await app.settle();
+    expect(told[told.length - 1]).toBe("r2");
+    told.length = 0;
+    more.set(false);
+    await app.settle();
+    expect(told).toEqual(["r0"]);
+  });
+});
+
+describe("an app's container off the document, once the app is unmounted", () => {
+  test("is no longer a page", () => {
+    const r = createRef<HTMLElement>();
+    let second: { shown: boolean } | undefined;
+    class One extends Component {
+      render() {
+        return <b ref={r} />;
+      }
+    }
+    class Two extends Component {
+      @state shown = true;
+      self = (second = this);
+      render() {
+        return <main>{this.shown ? <i ref={r} /> : null}</main>;
+      }
+    }
+    const reused = document.createElement("div");
+    bootstrap(<One />, reused);
+    flushSync();
+    unmount(reused);
+    // The same container, mounted again in the document, and then taken out of it.
+    document.body.append(reused);
+    bootstrap(<One />, reused);
+    const other = document.createElement("div");
+    document.body.append(other);
+    bootstrap(<Two />, other);
+    flushSync();
+    expect(r.current?.nodeName).toBe("I");
+    reused.remove();
+    (second as { shown: boolean }).shown = false;
+    flushSync();
+    expect(r.current).toBe(null);
+    unmount(other);
+    other.remove();
+  });
+});
+
+describe("a shared ref on an element of a portal whose block comes back off the document", () => {
+  test("goes to it when the pass that brings it back removes the other holder", async () => {
+    const r = createRef<HTMLElement>();
+    const away = document.createElement("div");
+    class App extends Component {
+      @state there = true;
+      @state two = true;
+      portal = this.use(Portal, () => ({
+        children: [<b key="a" ref={r} />, this.two ? <i key="b" ref={r} /> : null],
+        target: this.there ? away : (undefined as never),
+      }));
+      render() {
+        return <main />;
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(r.current?.nodeName).toBe("I");
+    app.instance.there = false;
+    await app.settle();
+    app.instance.there = true;
+    app.instance.two = false;
+    await app.settle();
+    expect(r.current?.nodeName).toBe("B");
+  });
+});

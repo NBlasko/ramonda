@@ -427,8 +427,9 @@ function holderOf(ref: RefHolder, going: EnhancedHTMLNode): EnhancedHTMLNode | n
 
 /**
  * On the page: in the document, being built by a pass still open — to be put there — or inside a container
- * off the document that an app is mounted in, or a portal renders into, now (`mountedIn`). A container
- * taken out of the document with its app still in it is not a page.
+ * that was off the document when an app was mounted in it, until it is unmounted, or that a portal renders
+ * into off the document, while it does (`mountedIn`). A container the page takes out of the document with
+ * its app still in it is not a page.
  */
 function onThePage(element: EnhancedHTMLNode): boolean {
   if (element.isConnected || held.some((entry) => entry.element === element)) return true;
@@ -448,6 +449,19 @@ export function mountedIn(container: Node): boolean {
   if (container.isConnected) return false;
   appRoots.set(container, (appRoots.get(container) ?? 0) + 1);
   return true;
+}
+
+/** Containers an app mounted in, counted as a page by `mountedIn` — see `appMountedIn`. */
+const appCounted = new WeakSet<Node>();
+
+/** An app is mounted in `container` — once, however often it is mounted there again — until `appLeft`. */
+export function appMountedIn(container: Node): void {
+  if (!appCounted.has(container) && mountedIn(container)) appCounted.add(container);
+}
+
+/** The app in `container` is unmounted: what `appMountedIn` counted is taken back. */
+export function appLeft(container: Node): void {
+  if (appCounted.delete(container)) leftFrom(container);
 }
 
 /** What `mountedIn` started is over: the app is unmounted, or the portal renders elsewhere. */

@@ -12,7 +12,7 @@ import {
 import { addTaskToQueue } from "./Task";
 import { rendersOnServer } from "./renderEnv";
 import { queuePostCommit } from "./commit";
-import { renderingFor } from "./Attribute";
+import { renderingFor, startLettingGo, stopLettingGo } from "./Attribute";
 import { hydrateLevel, isSplitRemainder, type HydrationWalk } from "../hydration/hydrate";
 import { reportBlockLengthMismatch } from "../debug/hydrationMismatch";
 import { atTopLevel, type ListHost } from "../helpers/listEngine";
@@ -266,11 +266,17 @@ export class ChildrenRegion {
     // What this pass takes out is its owner's: a ref's callback that throws as it goes goes to it — the
     // pass may run after the commit, outside any drain.
     const before = renderingFor(this.owner);
+    // One teardown, as a drain's: a shared ref this pass lets go of is handed over once it is over.
+    startLettingGo();
     try {
       this.reconcileWith(children, parent);
+    } catch (error) {
+      stopLettingGo(true);
+      throw error;
     } finally {
       renderingFor(before);
     }
+    stopLettingGo();
   }
 
   private reconcileWith(children: unknown, parent: ChildNode): void {
