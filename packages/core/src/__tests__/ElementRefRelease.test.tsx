@@ -1308,3 +1308,27 @@ describe("a ref target on an element an adoption that threw took", () => {
     expect(handed).toEqual(["I", null]);
   });
 });
+
+describe("a ref target on an element a server render that threw built", () => {
+  // A compiled block lets go of what it built as it throws. Without the compiler, a render that throws with no
+  // `@catchError` above it takes nothing out — TODO, as on main.
+  test.runIf(COMPILED)("is handed `null` before the render's promise settles", async () => {
+    const handed: (string | null)[] = [];
+    const target: RefTarget<HTMLElement> = { setCurrent: (node) => handed.push(node === null ? null : node.nodeName) };
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={target} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    await expect(renderToString(<Fails />)).rejects.toThrow("the chart failed");
+    expect(handed).toEqual(["I", null]);
+  });
+});

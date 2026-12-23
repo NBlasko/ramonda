@@ -10,7 +10,7 @@ import { blockCloseOf } from "../core/DiffAndMerge";
 import { componentOpen, componentClose } from "../core/componentMarker";
 import { anchorId, isCloseAnchor, isOpenAnchor } from "../core/childrenRegion";
 import { collectPortalTargets, portalTargetContainers, resetPortalTargets } from "../base/portalTarget";
-import { flushPostCommit } from "../core/commit";
+import { flushAfterCommit, flushPostCommit } from "../core/commit";
 import { resetHeadRegistry, rootAttributes } from "../base/Head";
 import {
   createServerWork,
@@ -323,6 +323,11 @@ export async function renderToString(vnode: ComponentChild, opts?: RenderPageOpt
     // write state, and those updates must be drained before serializing — which
     // is exactly what flushTaskQueue below is for.
     flushPostCommit();
+  } catch (error) {
+    // What the failed render queued for the end of its commit runs now, in its own request — never in the
+    // next one's.
+    flushAfterCommit();
+    throw error;
   } finally {
     setRenderEnv("client");
     setServerWorkCollector(undefined);

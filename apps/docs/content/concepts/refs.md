@@ -122,9 +122,9 @@ One ref can be on several elements — in one component or in several. `current`
 took it last, and the callback is handed each element as it takes the ref. When the element holding it
 is removed, or given another ref, the ref goes to the element that took it last of those still holding
 it, and the callback is handed that element; with none, `current` is `null` and the callback is handed
-`null`. A removal hands it over once everything removed with it is gone, so the callback is never handed
-an element on its way out. A render that leaves every element holding the ref it held hands the callback
-nothing.
+`null`. It is handed over once the update is over, when everything the update removes is gone, so the
+callback is never handed an element on its way out; until then `current` reads `null`. A render that
+leaves every element holding the ref it held hands the callback nothing.
 
 A callback that throws as its element is removed stops nothing else being removed: the error goes to the
 component whose render removed it, once the update is over, and on to its `@catchError`.

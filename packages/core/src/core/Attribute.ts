@@ -427,8 +427,10 @@ export function stopLettingGo(): void {
       if (now !== null && ref instanceof Ref && waiting.some((entry) => entry.ref === ref && entry.element === now)) {
         setCurrentOnly(ref, now);
       } else if (now !== element) {
-        if (ref instanceof Ref) tellCurrent(ref, now);
-        else hand(ref, now);
+        if (ref instanceof Ref) {
+          if (levels.length === 0) tellCurrent(ref, now);
+          else outsideThePass(() => tellCurrent(ref, now));
+        } else hand(ref, now);
       }
     } catch (error) {
       failedInTeardown(error, element, owner);

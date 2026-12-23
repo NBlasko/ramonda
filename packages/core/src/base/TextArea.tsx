@@ -75,14 +75,16 @@ export class TextArea extends Component<TextAreaProps> {
   private x = createRef<HTMLTextAreaElement>();
 
   private g(node: HTMLTextAreaElement | null): void {
-    const element = node ?? this.x.current;
-    // A new element in place of the one it was on: that one no longer holds the caller's ref.
-    if (node !== null && this.x.current !== null && this.x.current !== node) forwardRef(this.x.current, undefined);
+    const previous = this.x.current;
+    const element = node ?? previous;
     this.x.current = node;
     const theirs = node === null ? undefined : this.props.ref;
     this.h = theirs;
     // Held as the element's own ref is: one the caller shares with another element goes back to it.
     if (element !== null) forwardRef(element, theirs);
+    // A new element in place of the one it was on: that one no longer holds the caller's ref — let go of
+    // after the new one took it, so the ref goes straight from one to the other.
+    if (node !== null && previous !== null && previous !== node) forwardRef(previous, undefined);
   }
 
   /**
