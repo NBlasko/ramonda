@@ -108,6 +108,8 @@ export class Select extends Component<SelectProps> {
    */
   private g(node: HTMLSelectElement | null): void {
     const element = node ?? this.x.current;
+    // A new element in place of the one it was on: that one no longer holds the caller's ref.
+    if (node !== null && this.x.current !== null && this.x.current !== node) forwardRef(this.x.current, undefined);
     this.x.current = node;
     const theirs = node === null ? undefined : this.props.ref;
     this.h = theirs;

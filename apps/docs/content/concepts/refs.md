@@ -127,7 +127,7 @@ an element on its way out. A render that leaves every element holding the ref it
 nothing.
 
 A callback that throws as its element is removed stops nothing else being removed: the error goes to the
-component whose render removed it, once that render is over, and on to its `@catchError`.
+component whose render removed it, once the update is over, and on to its `@catchError`.
 
 ## `Ref`, `RefTarget` and `RefCallback`
 

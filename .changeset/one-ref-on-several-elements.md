@@ -15,4 +15,4 @@ ref target — is handed `null`, or the element still holding it, once the commi
 as without it.
 
 A ref's callback that throws as its element is removed no longer stops the rest of the removal: the error
-goes to the component whose render removed the element, once that render is over.
+goes to the component whose render removed the element, once the update is over.

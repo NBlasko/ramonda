@@ -3,6 +3,7 @@ import { getDOM } from "../test/setup";
 import { Component, state, createRef, destroyed, catchError, mounted, bootstrap, unmount, Select } from "../index";
 import { flushSync } from "../testing";
 import { list } from "../base/list";
+import { COMPILED } from "../test/compiled";
 import type { RefTarget } from "../base/Ref";
 import { REF_SYM } from "../helpers/constants";
 import { renderToString } from "../hydration/ssr";
@@ -1073,5 +1074,90 @@ describe("a shared ref, whatever holds it", () => {
     app.instance.shown = false;
     await app.settle();
     expect(ref.current).toBe(null);
+  });
+});
+
+describe("a shared ref let go of in two places in one render", () => {
+  test("is handed over once, to the element still holding it", async () => {
+    const told: (string | null)[] = [];
+    const ref = createRef<HTMLElement>((node) => told.push(node === null ? null : (node.textContent as string)));
+    class App extends Component {
+      @state shown = true;
+      @state u = false;
+      render() {
+        return (
+          <main>
+            <p ref={ref}>kept</p>
+            <ul>{this.u ? <li ref={ref}>u</li> : null}</ul>
+            <ol>{this.shown ? <li ref={ref}>o</li> : null}</ol>
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    // Taken last by the `<li>` first on the page: taking them out in page order hands it to the other first.
+    app.instance.u = true;
+    await app.settle();
+    expect(told).toEqual(["kept", "o", "u"]);
+    app.instance.u = false;
+    app.instance.shown = false;
+    await app.settle();
+    expect(told).toEqual(["kept", "o", "u", "kept"]);
+  });
+
+  test("goes back to an element holding it whatever app code set its `current` to", async () => {
+    const ref = createRef<HTMLElement>();
+    class App extends Component {
+      @state a = true;
+      @state b = false;
+      @state c = false;
+      render() {
+        return (
+          <ul>
+            {this.a ? <li ref={ref}>a</li> : null}
+            {this.b ? <li ref={ref}>b</li> : null}
+            {this.c ? <li ref={ref}>c</li> : null}
+          </ul>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    ref.setCurrent(null);
+    app.instance.b = true;
+    await app.settle();
+    app.instance.c = true;
+    await app.settle();
+    app.instance.a = false;
+    await app.settle();
+    app.instance.c = false;
+    await app.settle();
+    expect(ref.current?.textContent).toBe("b");
+  });
+});
+
+describe("a ref target on an element a mount that threw built", () => {
+  // A compiled block lets go of what it built as it throws. Without the compiler, a mount that throws with no
+  // `@catchError` above it takes nothing out — TODO, as on main.
+  test.runIf(COMPILED)("is handed `null` once the mount fails", async () => {
+    const handed: (string | null)[] = [];
+    const target: RefTarget<HTMLElement> = { setCurrent: (node) => handed.push(node === null ? null : node.nodeName) };
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={target} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    const container = document.createElement("div");
+    expect(() => bootstrap(<Fails />, container)).toThrow("the chart failed");
+    expect(handed).toEqual(["I", null]);
   });
 });

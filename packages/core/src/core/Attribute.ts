@@ -1,4 +1,4 @@
-import type { EnhancedHTMLNode } from "../types/vdom";
+import type { EnhancedHTMLNode, MaybeComponent } from "../types/vdom";
 import {
   IS_SVG,
   KEY_SYM,
@@ -23,6 +23,7 @@ import {
 import { queueAfterCommit, queueBeforeTheMounts } from "./commit";
 import { Ref, setCurrentOnly, tellCurrent, type RefCallback, type RefTarget } from "../base/Ref";
 import { reportUncaught } from "../helpers/reportUncaught";
+import { errorHandler } from "./errorHandler";
 type NodeAttributes = Record<string, any>;
 
 /**
@@ -152,21 +153,24 @@ export function dropCallbacks(mark: number): void {
     const { ref, element, ran, before } = dropped[i];
     if (element[REF_SYM] !== ref) continue;
     element[REF_SYM] = undefined;
-    leaves(ref);
+    leaves(ref, element);
     if (currentOf(ref) !== element) continue;
     if (!ran) setCurrentOnly(ref as Ref<unknown>, before);
-    settleLater(ref);
+    settleLater(ref, element);
   }
   end();
 }
 
-/** Refs a level that threw let go of, to be handed to the element holding them once the commit is over. */
-const unsettled: RefHolder[] = [];
+/**
+ * Refs a level that threw let go of, each with the element it held, to be handed to the element holding them
+ * once the commit is over.
+ */
+const unsettled: { ref: RefHolder; element: EnhancedHTMLNode }[] = [];
 
 /** `ref` is handed to the element holding it once the commit is over — see `settleRefs`. */
-function settleLater(ref: RefHolder): void {
+function settleLater(ref: RefHolder, element: EnhancedHTMLNode): void {
   if (unsettled.length === 0) queueAfterCommit(settleRefs);
-  unsettled.push(ref);
+  unsettled.push({ ref, element });
 }
 
 /**
@@ -178,11 +182,11 @@ function settleLater(ref: RefHolder): void {
  * an uncaught error is (`reportUncaught`), and stops none of the others.
  */
 function settleRefs(): void {
-  for (const ref of unsettled.splice(0)) {
+  for (const { ref, element } of unsettled.splice(0)) {
     try {
       handOver(ref);
     } catch (error) {
-      reportUncaught(error);
+      reportUncaught(error, builtOnServer.has(element));
     }
   }
 }
@@ -224,6 +228,12 @@ type Sharing = { elements: EnhancedHTMLNode[]; holding: number };
 const sharedBy = new WeakMap<RefHolder, Sharing>();
 
 /**
+ * The element a ref on one element is on — whatever its `current` says: app code may have set that, and the
+ * element still holds the ref. A second element taking it starts its `Sharing`.
+ */
+const soleHolder = new WeakMap<RefHolder, EnhancedHTMLNode>();
+
+/**
  * A caller's ref a component hands its own element on — `<Select ref={mine}>`: the element keeps the
  * component's ref, and holds the caller's as well (`forwardRef`).
  */
@@ -245,22 +255,22 @@ function takes(ref: RefHolder, element: EnhancedHTMLNode): void {
     sharing.holding++;
     return;
   }
-  const other = currentOf(ref) as EnhancedHTMLNode | null;
-  if (
-    other !== element &&
-    typeof other === "object" &&
-    other !== null &&
-    holds(other, ref) &&
-    !builtOnServer.has(other)
-  ) {
+  const other = soleHolder.get(ref);
+  if (other !== undefined && other !== element && holds(other, ref)) {
+    soleHolder.delete(ref);
     sharedBy.set(ref, { elements: [other, element], holding: 2 });
+    return;
   }
+  soleHolder.set(ref, element);
 }
 
 /** `element`, which held `ref`, no longer does. */
-function leaves(ref: RefHolder): void {
+function leaves(ref: RefHolder, element: EnhancedHTMLNode): void {
   const sharing = sharedBy.get(ref);
-  if (sharing === undefined) return;
+  if (sharing === undefined) {
+    if (soleHolder.get(ref) === element) soleHolder.delete(ref);
+    return;
+  }
   if (--sharing.holding === 0) {
     sharedBy.delete(ref);
     return;
@@ -283,8 +293,8 @@ function leaves(ref: RefHolder): void {
 function holderOf(ref: RefHolder): EnhancedHTMLNode | null {
   const sharing = sharedBy.get(ref);
   if (sharing === undefined) {
-    const current = currentOf(ref) as EnhancedHTMLNode | null;
-    return typeof current === "object" && current !== null && holds(current, ref) ? current : null;
+    const sole = soleHolder.get(ref);
+    return sole !== undefined && holds(sole, ref) ? sole : null;
   }
   const { elements } = sharing;
   // Those at the end that let go are never asked for again.
@@ -301,9 +311,9 @@ function holderOf(ref: RefHolder): EnhancedHTMLNode | null {
  * the element that took it last of those still holding it, or to `null`, and its callback is told. One that
  * holds another element is left as it is: that element took it after this one.
  *
- * Taken out, the ref goes once the teardown is over (`startLettingGo`): every element going with this one
- * has let go of it by then, and the callback is told once, never of an element on its way out. Until then a
- * shared ref reads `null`.
+ * Taken out, or let go of in a drain's renders, the ref goes once the teardown is over (`startLettingGo`):
+ * every element going with this one has let go of it by then, and the callback is told once, never of an
+ * element on its way out. Until then a shared ref reads `null`.
  */
 export function letGoOfRef(element: EnhancedHTMLNode): void {
   const ref = element[REF_SYM];
@@ -335,7 +345,7 @@ export function forwardRef(target: Element, given: RefTarget<never> | undefined)
 /** `element`, which held `ref`, no longer does — see `letGoOfRef`. */
 function letGo(ref: RefHolder, element: EnhancedHTMLNode): void {
   const shared = sharedBy.has(ref);
-  leaves(ref);
+  leaves(ref, element);
   if (currentOf(ref) !== element) return;
   if (tearingDown === 0) {
     handOver(ref);
@@ -347,53 +357,62 @@ function letGo(ref: RefHolder, element: EnhancedHTMLNode): void {
     try {
       handOver(ref);
     } catch (error) {
-      failedInTeardown(error);
+      failedInTeardown(error, element);
     }
     return;
   }
   if (ref instanceof Ref) setCurrentOnly(ref, null);
   else if (!("current" in ref)) handedTo.set(ref, null);
   // A ref target with a `current` of its own is told nothing until the teardown is over.
-  toldOf.push({ ref, element, quiet: currentOf(ref) });
+  toldOf.push({ ref, element, quiet: currentOf(ref), owner: rendering });
 }
 
 /** Teardowns open: a shared ref one lets go of is handed over when the outermost ends. */
 let tearingDown = 0;
 /**
- * Shared refs let go of in the teardown, each with the element its callback was last told of, and what it
- * holds until the teardown is over — one that holds anything else was taken since.
+ * Shared refs let go of in the teardown, each with the element its callback was last told of, what it holds
+ * until the teardown is over — one that holds anything else was taken since — and the component whose
+ * render let go of it.
  */
-const toldOf: { ref: RefHolder; element: EnhancedHTMLNode; quiet: unknown }[] = [];
-/** The first error a ref's callback threw in a teardown, until the render that took its element out ends. */
-let teardownFailed: { error: unknown } | undefined;
+const toldOf: { ref: RefHolder; element: EnhancedHTMLNode; quiet: unknown; owner: MaybeComponent }[] = [];
+/** What a ref's callback threw in a teardown: with the component whose render took its element out, if any. */
+type Failure = { error: unknown; owner: MaybeComponent; server: boolean };
+const failures: Failure[] = [];
+
+/** The component whose render the drain runs now (`renderingFor`): a teardown failure is its. */
+let rendering: MaybeComponent;
+
+/** The drain renders `component` — or none — from now on. Answers the one it rendered before. */
+export function renderingFor(component: MaybeComponent): MaybeComponent {
+  const before = rendering;
+  rendering = component;
+  return before;
+}
 
 /**
  * A ref's callback threw in a teardown. The teardown goes on — every node it lets go of is let go of, and
- * taken out — and the error is thrown once the render that took the element out is over, to that component
- * (`takeTeardownFailure`), so a `@catchError` above it is told. With no render to take it — a root unmounted —
- * it is reported as an uncaught error is, once the commit is over. One thrown after the first in the same
- * render is reported at once: it is most often a consequence of the first.
+ * taken out — and once the commit is over it goes to the component whose render took the element out
+ * (`deliverTeardownFailures`), so a `@catchError` above it is told. With no render — a root unmounted — it
+ * is reported as an uncaught error is.
  */
-function failedInTeardown(error: unknown): void {
-  if (teardownFailed !== undefined) {
-    reportUncaught(error);
-    return;
+function failedInTeardown(error: unknown, element: EnhancedHTMLNode, owner = rendering): void {
+  if (failures.length === 0) queueAfterCommit(deliverTeardownFailures);
+  failures.push({ error, owner, server: builtOnServer.has(element) });
+}
+
+/** Hands each teardown failure to its component's `errorHandler`; one no component takes is reported. */
+function deliverTeardownFailures(): void {
+  for (const { error, owner, server } of failures.splice(0)) {
+    if (owner === undefined) {
+      reportUncaught(error, server);
+      continue;
+    }
+    try {
+      errorHandler(error, owner);
+    } catch (unhandled) {
+      reportUncaught(unhandled, server);
+    }
   }
-  teardownFailed = { error };
-  queueAfterCommit(reportTeardownFailure);
-}
-
-/** The error a ref's callback threw in a teardown since this was last asked, for the render to throw. */
-export function takeTeardownFailure(): { error: unknown } | undefined {
-  const failed = teardownFailed;
-  teardownFailed = undefined;
-  return failed;
-}
-
-/** Reports a failure no render took — see `failedInTeardown`. */
-export function reportTeardownFailure(): void {
-  const failed = takeTeardownFailure();
-  if (failed !== undefined) reportUncaught(failed.error);
 }
 
 /** A teardown starts: nodes are let go of until `stopLettingGo`. */
@@ -405,11 +424,14 @@ export function startLettingGo(): void {
  * A teardown ends. The outermost hands each shared ref it let go of to the element holding it now, or to
  * `null`, and tells its callback; a ref an element took since is that element's. A callback that throws
  * stops neither the teardown nor another callback (`failedInTeardown`).
+ *
+ * A drain holds one teardown open across all its renders, so a ref two of them let go of is handed over
+ * once, when they are all over.
  */
 export function stopLettingGo(): void {
   if (--tearingDown > 0) return;
   // Taken first: a callback may start and end a teardown of its own, which hands over only what it let go of.
-  for (const { ref, element, quiet } of toldOf.splice(0)) {
+  for (const { ref, element, quiet, owner } of toldOf.splice(0)) {
     if (currentOf(ref) !== quiet) continue;
     try {
       const now = holderOf(ref);
@@ -420,7 +442,7 @@ export function stopLettingGo(): void {
         else hand(ref, now);
       }
     } catch (error) {
-      failedInTeardown(error);
+      failedInTeardown(error, element, owner);
     }
   }
 }

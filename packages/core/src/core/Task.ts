@@ -1,7 +1,7 @@
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
-import { reportTeardownFailure, takeTeardownFailure } from "./Attribute";
+import { renderingFor, startLettingGo, stopLettingGo } from "./Attribute";
 import { errorHandler } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
@@ -338,7 +338,14 @@ function processTask() {
     // the diff, the DOM and the post-commit flush, which is the part that hurts.
     if (__DEV__) beginCommit();
     do {
-      drainBuilds();
+      // One teardown across the renders: a ref two of them let go of is handed over once, after both — and
+      // an error its callback throws goes to the component whose render let go of it, once the commit is over.
+      startLettingGo();
+      try {
+        drainBuilds();
+      } finally {
+        stopLettingGo();
+      }
       flushPostCommit();
       // After the mounts and effects this commit queued, and in its own phase — see
       // `flushUpdated` for why the order has to be the opposite of theirs. A body
@@ -393,9 +400,8 @@ function processTask() {
           );
         }
 
+        const before = renderingFor(component);
         try {
-          // One a teardown before this render left — a mount, an adoption — has no render to go to.
-          reportTeardownFailure();
           /**
            * Timed only while the profiler is recording, and the bracket is the one the catch already
            * needs — so when it is off this costs a boolean test, and when it is on it costs the two
@@ -409,13 +415,10 @@ function processTask() {
           } else {
             updateBuild(component);
           }
-          // A ref's callback that threw as this render took its element out — see `stopLettingGo`.
-          const failed = takeTeardownFailure();
-          if (failed !== undefined) throw failed.error;
         } catch (e) {
-          // One this render left as it threw is reported: the render's own error goes on to the component.
-          reportTeardownFailure();
           errorHandler(e, component);
+        } finally {
+          renderingFor(before);
         }
       }
 
