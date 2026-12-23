@@ -16,7 +16,7 @@ import {
 import { type Regions } from "./regions";
 import { COLOUR_REFERENCES } from "../../config/colourReferences";
 import { hardcodedFor } from "../../config/codegen";
-import { COLOUR_WORDS, kindLocked } from "../../compiler/rules/projectLimits";
+import { COLOUR_CALL, COLOUR_WORDS, kindLocked } from "../../compiler/rules/projectLimits";
 import type ts from "typescript";
 
 /**
@@ -155,7 +155,10 @@ export function valueWords(property: string, config: Config): readonly string[] 
     PRIMITIVE[property] === "color"
       ? hardcodedFor(config.properties, property, "color") === false
       : (own ?? "").split(" ").includes("rebeccapurple") && kindLocked(config.properties, property, "color");
-  const literal = colours ? (word: string) => !COLOUR_WORDS.has(word) || COLOUR_REFERENCES.includes(word) : () => true;
+  // A colour written out is a word or a call, and the rule refuses both (review round 5).
+  const literal = colours
+    ? (word: string) => COLOUR_REFERENCES.includes(word) || (!COLOUR_WORDS.has(word) && !COLOUR_CALL.test(word))
+    : () => true;
 
   return [
     ...(own === undefined ? [] : own.split(" ").filter(Boolean).filter(literal)),

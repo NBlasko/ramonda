@@ -26,7 +26,7 @@ export const COLOUR_WORDS = new Set(
 const isColourWord = (text: string): boolean => COLOUR_WORDS.has(text.toLowerCase());
 
 /** The functions that produce a colour — `rgb()`, `oklch()`, `color-mix()`. */
-const COLOUR_CALL = /(?<![\w-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\s*\(/i;
+export const COLOUR_CALL = /(?<![\w-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\s*\(/i;
 
 /** A hex colour, in every length CSS allows. */
 const HEX = /#[0-9a-fA-F]{3,8}(?![\w-])/;

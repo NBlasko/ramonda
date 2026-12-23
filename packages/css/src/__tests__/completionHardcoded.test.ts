@@ -18,6 +18,8 @@ describe("colour words offered under `hardcoded: false`", () => {
     [{ "*": { hardcoded: false } }],
   ])("%j offers no colour written out, and still the reference", (properties) => {
     expect(offers(properties)).not.toContain("red");
+    expect(offers(properties)).not.toContain("rgb()");
+    expect(offers(properties)).not.toContain("light-dark()");
     expect(offers(properties)).toContain("currentcolor");
   });
 
@@ -32,6 +34,7 @@ describe("colour words offered under `hardcoded: false`", () => {
   ])("on a composite, %j hides the colours and keeps the rest", (properties) => {
     const offered = valueWords("border", { properties } as Config) ?? [];
     expect(offered).not.toContain("red");
+    expect(offered).not.toContain("oklch()");
     expect(offered).toContain("solid");
   });
 
