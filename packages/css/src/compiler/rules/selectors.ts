@@ -1177,10 +1177,9 @@ function malformedSelector(rule: NestedRule, findings: Finding[]): void {
         return;
       }
       // A flag after the value is `i` or `s` and nothing else — `[a="b" ix]` drops the rule.
-      // An unquoted value holds no `=`, so each `=` tried costs only the word after it: with `=` in
-      // it, a run of them cost its length squared (check-regex-time.mjs). Not anchored at the first
-      // `=`: an escaped `\=` in the name, or a stray `c=d` before the flag, still finds it (review round 1).
-      const flag = /=\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"'\]=]+)\s+([^\s\]]+)\s*$/.exec(
+      // Not linear on a run of `=`, and left so: a linear form changed what it reports twice
+      // (`c=d ix`, `b= ix`), and its input is one attribute selector (check-regex-time.mjs DECIDED).
+      const flag = /=\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"'\]]+)\s+([^\s\]]+)\s*$/.exec(
         text.slice(opened + 1, index),
       );
       if (flag !== null && !/^[is]$/i.test(flag[1])) {

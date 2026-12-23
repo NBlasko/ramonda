@@ -915,6 +915,7 @@ describe("a selector's own selectors and flags", () => {
     ["after a stray name=value", '  &[data-state="open" c=d ix] { color: red; }'],
     ["after an escaped `=` in the name", '  &[data\\=state="open" ix] { color: red; }'],
     ["after a value holding `=`", "  &[data-state=a=b ix] { color: red; }"],
+    ["after a value ending in `=`", "  &[data-x=b= ix] { color: red; }"],
   ])("%s is reported", (_what, css) => {
     expect(rules(css)).toContain("malformed-selector");
   });

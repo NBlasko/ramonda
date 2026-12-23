@@ -86,6 +86,8 @@ const DECIDED = {
     "a route the app declared, with each `:param` a `[\\\\w-]+` between literal segments, anchored; its input is one URL path",
   'packages/router/src/match.ts RegExp(`^${parts.join("[\\\\w-]+")}$`)':
     "a route the app declared, its parts escaped and joined by `[\\\\w-]+`, anchored; its input is one URL path",
+  "packages/css/src/compiler/rules/selectors.ts =\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^\\s\"'\\]]+)\\s+([^\\s\\]]+)\\s*$":
+    "its input is the text of ONE attribute selector, between `[` and `]`; two linear forms each changed what it reports (review rounds 1 and 2 of this gate)",
   "packages/check/src/analyze.ts (?:\\/\\/|\\/\\*).*?ramonda-check-ignore\\b:?(.*)$":
     "it runs only on a line that holds `ramonda-check-ignore`, a comment somebody wrote to excuse a report; 125 ms at 20,000 `/`",
 };
