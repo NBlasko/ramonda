@@ -81,6 +81,21 @@ export default {
       expect(output).not.toContain("TS2322");
     });
 
+    /** By the property's name and by `"*"` too, once, by the rule — the build served both (2026-12-23). */
+    test.each(["color", "*"])("`%s: { hardcoded: false }` refuses `color: red` once, by the rule", (selector) => {
+      const config = `import { kind } from "@ramonda/css/config";
+export default {
+  tokens: { $brand: kind("color", { main: "#10b981" }) },
+  properties: { ${JSON.stringify(selector)}: { hardcoded: false } },
+};
+`;
+      const output = withBoth(config, `export const a = <div className={@@( color: red; )}>x</div>;\n`);
+
+      expect(output).toMatch(/1 problem\(s\)/);
+      expect(output).toContain("hardcoded-not-allowed");
+      expect(output).not.toContain("TS2322");
+    });
+
     /** And the build alone — which runs no TypeScript at all — still catches it. */
     test("the rules alone catch it, which is all the build ever runs", () => {
       const source = `<div className={@@(\n  padding-left: 8px;\n)}>x</div>`;

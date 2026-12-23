@@ -362,6 +362,58 @@ describe("a literal where the project said that kind comes from variables", () =
     expect(under("<length>", decl)).toEqual([]);
   });
 
+  /**
+   * The property's own name and `"*"` hold a value to tokens as the kind does. The TYPE refused all
+   * four of the first rows under both, and the rules returned early: they asked only for a kind
+   * selector, so the build served every one (2026-12-23).
+   */
+  test.each([
+    ["padding-left", "padding-left: 8px"],
+    ["*", "padding-left: 8px"],
+    ["color", "color: red"],
+    ["*", "color: red"],
+    ["*", "z-index: 2"],
+    ["*", "transition-duration: 200ms"],
+    ["border", "border: 1px solid red"],
+    ["*", "border: 1px solid red"],
+    ["background", "background: red"],
+    ["*", "--gap: 8px"],
+    ["*", "--own: red"],
+    ["*", 'background: url("a(b).png") red'],
+  ])("`%s` holds `%s` to tokens too", (selector, decl) => {
+    expect(under(selector, decl)).toEqual(["hardcoded-not-allowed"]);
+  });
+
+  test.each([
+    [{ "*": { hardcoded: false }, border: { hardcoded: true } }, "border: 1px solid red"],
+    [{ "*": { hardcoded: false }, "<color>": { hardcoded: true } }, "border: 1px solid red"],
+    [{ "*": { hardcoded: false }, color: { hardcoded: true } }, "color: red"],
+    [{ "*": { hardcoded: false } }, "width: auto"],
+    [{ "*": { hardcoded: false }, "<length>": { hardcoded: true } }, "--gap: 8px"],
+    [{ "*": { hardcoded: false } }, "--n: 3"],
+    [{ "*": { hardcoded: false }, "<length-percentage>": { hardcoded: true } }, "--gap: 8px"],
+    [{ "*": { hardcoded: false } }, "--cols: 1fr"],
+    [{ "*": { hardcoded: false } }, "--pitch: 10hz"],
+    [{ "*": { hardcoded: false } }, 'background: url("/img/red.png") no-repeat'],
+    [{ "<color>": { hardcoded: false } }, "background: url(/img/red.png) no-repeat"],
+  ])("and the narrower selector still frees it: %j, %s", (properties, decl) => {
+    const found = checkBlock(readBlock(`@@(\n  ${decl};\n)`, 2, "C.tsx").block, {
+      config: { tokens: VARIABLES, properties },
+    });
+    expect(found.map((one) => one.rule)).toEqual([]);
+  });
+
+  /** A descriptor takes neither `var()` nor a token, so there is nothing else it could be. */
+  test("a `@@font-face` descriptor is not held to tokens", () => {
+    const source = "const a = @@font-face(\n  font-family: X;\n  font-weight: 400;\n  src: url(a.woff2);\n);\n";
+    const [site] = findBlocks(source);
+    const found = checkBlock(readBlock(source, site.open, "C.tsx").block, {
+      at: site.at,
+      config: { tokens: VARIABLES, properties: { "*": { hardcoded: false } } },
+    });
+    expect(found.map((one) => one.rule)).not.toContain("hardcoded-not-allowed");
+  });
+
   test("a hole holds no literal this rule can read", () => {
     expect(under("<length>", "padding-left: $(gap)")).toEqual(["hole-not-allowed"]);
   });

@@ -3,7 +3,7 @@
 import { KEYWORDS, PRIMITIVE, SHORTHANDS, SPELLED, UNIT_TYPE } from "../keywords.generated";
 import { type PropertyRules } from "../../config/config";
 import { COLOUR_REFERENCES } from "../../config/colourReferences";
-import { type Named, NARROW, hardcodedFor, ruleFor, tokensOnlyKinds } from "../../config/codegen";
+import { type Named, NARROW, hardcodedFor, ruleFor } from "../../config/codegen";
 import { printedOf, propertyName } from "../normalise";
 import { wordSet } from "../wordSet";
 import { SHAPES } from "../shapes.generated";
@@ -26,7 +26,7 @@ export const COLOUR_WORDS = new Set(
 const isColourWord = (text: string): boolean => COLOUR_WORDS.has(text.toLowerCase());
 
 /** The functions that produce a colour — `rgb()`, `oklch()`, `color-mix()`. */
-const COLOUR_CALL = /(?<![\w-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\s*\(/i;
+export const COLOUR_CALL = /(?<![\w-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\s*\(/i;
 
 /** A hex colour, in every length CSS allows. */
 const HEX = /#[0-9a-fA-F]{3,8}(?![\w-])/;
@@ -50,10 +50,8 @@ export function literalNotAllowed(
   tokens: ReadonlyMap<string, Named> | undefined = undefined,
   isPackage = false,
 ): void {
-  const kinds = tokensOnlyKinds(rules);
-  if (kinds.length === 0) return;
+  if (rules === undefined) return;
   dimensionNotAllowed(block, rules, findings, tokens, isPackage);
-  if (!kinds.includes("color")) return;
 
   for (const item of declarationsIn(block)) {
     const property = propertyName(item.property);
@@ -61,21 +59,18 @@ export function literalNotAllowed(
     if (PRIMITIVE[property] === "color") continue;
     // One that does not accept a colour at all has nothing here to find.
     if (!wordSet(KEYWORDS[property] ?? "").has("rebeccapurple")) continue;
-    /**
-     * Exempted by its own name, which is the thing the top-level list could not express.
-     *
-     * Asked of the property rather than of the kind, because a composite property HAS no kind —
-     * `border` is a width, a style and a colour at once, so `"<color>"` never reaches it and only
-     * `border: { hardcoded: true }` can speak for it.
-     */
-    if ((rules?.[property as keyof PropertyRules] as { hardcoded?: boolean } | undefined)?.hardcoded === true) {
-      continue;
-    }
+    if (!coloursLocked(rules, property)) continue;
 
     for (const part of item.value) {
       if (part.kind !== "text" || part.at === undefined) continue;
 
-      const found = HEX.exec(part.text) ?? COLOUR_CALL.exec(part.text) ?? namedColour(part.text);
+      // A string and a `url()` hold a name, not a colour: `url("/img/red.png")` (review round 3).
+      // Blanked rather than cut, so every offset still points into the source. A quoted url is one
+      // unit, `)` in its name included (review round 6).
+      const text = part.text.replace(/\burl\((?:"[^"]*"|'[^']*'|[^)"'])*\)?|"[^"]*"|'[^']*'/gi, (hit) =>
+        " ".repeat(hit.length),
+      );
+      const found = HEX.exec(text) ?? COLOUR_CALL.exec(text) ?? namedColour(text);
       if (found === null) continue;
 
       findings.push({
@@ -90,6 +85,41 @@ export function literalNotAllowed(
       break;
     }
   }
+}
+
+/**
+ * Whether a composite property's colours come from tokens: its own name first, then `"<color>"`,
+ * then `"*"`.
+ *
+ * Asked of the property rather than of the kind, because a composite property HAS no kind —
+ * `border` is a width, a style and a colour at once, so `"<color>"` never reaches it in
+ * `hardcodedFor`, and only `border: { hardcoded: true }` can exempt it. `"<color>"` still reaches it
+ * here, as it always did. The name and `"*"` did not, and the build served `border: 1px solid red`
+ * under `border: { hardcoded: false }` (2026-12-23).
+ */
+function coloursLocked(rules: PropertyRules, property: string): boolean {
+  return kindLocked(rules, property, "color");
+}
+
+/**
+ * Whether a value of `kind` is held to tokens on `property`, for a property `hardcodedFor` cannot
+ * classify — a composite, or a custom property. The same walk: `"*"`, then every kind selector whose
+ * kind takes such a value (`<length>` and `<length-percentage>` both take `8px`), sorted, then the
+ * property's own name, the last one said winning. A kind with no token kind, `1fr` or `10hz`, is
+ * never held: no token could be written instead (review round 2).
+ */
+export function kindLocked(rules: PropertyRules | undefined, property: string, kind: string): boolean {
+  if (rules === undefined || NARROW[kind] === undefined) return false;
+  const selectors = Object.keys(NARROW)
+    .filter((one) => NARROW[one].kinds.includes(kind as never) && !(kind === "length" && one === "percentage"))
+    .sort()
+    .map((one) => `<${one}>`);
+  let decided: boolean | undefined;
+  for (const selector of ["*", ...selectors, property]) {
+    const said = (rules[selector as keyof PropertyRules] as { hardcoded?: boolean } | undefined)?.hardcoded;
+    if (said !== undefined) decided = said;
+  }
+  return decided === false;
 }
 
 /**
@@ -117,8 +147,6 @@ function dimensionNotAllowed(
   tokens: ReadonlyMap<string, Named> | undefined,
   isPackage: boolean,
 ): void {
-  const kinds = tokensOnlyKinds(rules);
-
   for (const item of declarationsIn(block)) {
     const property = propertyName(item.property);
 
@@ -130,21 +158,26 @@ function dimensionNotAllowed(
      * bare number is left alone and a quoted string never matches, because `topLevelValues` keeps
      * the quotes.
      *
-     * Reported against EVERY forbidden kind at once, since nothing here says which was meant.
+     * Reported against EVERY forbidden kind at once, since nothing here says which was meant. A kind
+     * is forbidden by its own selector, or by `"*"` — which locked `padding-left: 8px` and left
+     * `--gap: 8px` open, the strictest setting the weakest here (review round 1).
+     *
+     * **Boundary:** a lock by a property's NAME, `color: { hardcoded: false }`, holds that property
+     * only, so `--own: red; color: var(--own)` passes it. `var()` is the escape CSS provides, the type
+     * draws the same line, and a project that means every colour says `"<color>"` (review round 3).
      */
     if (property.startsWith("--")) {
+      const locked = (kind: string) => kindLocked(rules, property, kind);
       for (const value of topLevelValues(item.value)) {
         const text = value.text;
         if (text === undefined || value.at === undefined) continue;
 
         const unit = A_DIMENSION.exec(text)?.[2]?.toLowerCase();
         const family = unit === undefined ? undefined : UNIT_TYPE[unit];
-        const dimension = family !== undefined && kinds.includes(family) ? family : undefined;
+        const dimension = family !== undefined && locked(family) ? family : undefined;
         const colour =
           // Exact, not case-blind: a custom property holds anything, and `--area: Highlight` is a name (review round 2).
-          kinds.includes("color") && (HEX.test(text) || COLOUR_CALL.test(text) || COLOUR_WORDS.has(text))
-            ? "color"
-            : undefined;
+          locked("color") && (HEX.test(text) || COLOUR_CALL.test(text) || COLOUR_WORDS.has(text)) ? "color" : undefined;
         const found = colour ?? dimension;
         if (found === undefined || Number(text) === 0) continue;
 

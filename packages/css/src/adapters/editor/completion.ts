@@ -15,7 +15,8 @@ import {
 } from "../../compiler/keywords.generated";
 import { type Regions } from "./regions";
 import { COLOUR_REFERENCES } from "../../config/colourReferences";
-import { tokensOnlyKinds } from "../../config/codegen";
+import { hardcodedFor } from "../../config/codegen";
+import { COLOUR_CALL, COLOUR_WORDS, kindLocked } from "../../compiler/rules/projectLimits";
 import type ts from "typescript";
 
 /**
@@ -147,12 +148,17 @@ export function valueWords(property: string, config: Config): readonly string[] 
    * than by a second list: `currentcolor` is a reference to the inherited colour rather than one
    * anybody wrote, and the CSS-wide keywords below are not values either.
    */
-  const kinds = tokensOnlyKinds(config.properties);
-  const primitive = PRIMITIVE[property];
-  const literal =
-    primitive !== undefined && kinds.includes(primitive)
-      ? (word: string) => COLOUR_REFERENCES.includes(word)
-      : () => true;
+  // Asked of the property, by the walk the rule takes: its own name, then the kind, then `"*"`.
+  // Asking only the kind selectors offered 210 colours under `color: { hardcoded: false }`, and a
+  // composite — `border: 1px solid ` — offered them under any selector (2026-12-23, review round 4).
+  const colours =
+    PRIMITIVE[property] === "color"
+      ? hardcodedFor(config.properties, property, "color") === false
+      : (own ?? "").split(" ").includes("rebeccapurple") && kindLocked(config.properties, property, "color");
+  // A colour written out is a word or a call, and the rule refuses both (review round 5).
+  const literal = colours
+    ? (word: string) => COLOUR_REFERENCES.includes(word) || (!COLOUR_WORDS.has(word) && !COLOUR_CALL.test(word))
+    : () => true;
 
   return [
     ...(own === undefined ? [] : own.split(" ").filter(Boolean).filter(literal)),

@@ -466,7 +466,12 @@ export function checkBlock(written: AnyBlock, options: CheckOptions = {}): Findi
     // things about one line. So `hardcoded` stands aside on it, whichever of its paths reported.
     const before = findings.length;
     const tokens = config === undefined ? undefined : declaredByName(config);
-    literalNotAllowed(block, config?.properties, findings, tokens, config?.needs !== undefined);
+    // Not in `@@font-face` or `@@property`: a descriptor takes neither `var()` nor a token, so
+    // `font-weight: 400` there has nothing else it could be (review round 3). A frame of
+    // `@@keyframes` styles an element, and is held as one.
+    if (at !== "font-face" && at !== "property") {
+      literalNotAllowed(block, config?.properties, findings, tokens, config?.needs !== undefined);
+    }
     if (tokens !== undefined && tokens.size > 0 && findings.length > before) {
       const spans: [number, number][] = [];
       const collect = (items: readonly BlockItem[]): void => {
