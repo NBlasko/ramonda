@@ -129,18 +129,22 @@ export class Portal extends Hook<PortalProps> {
   private reconciledTo: Element | undefined;
   private reconciledChildren: unknown;
 
-  /** The target this portal renders into now, off the document or not — see `renderIn`. */
-  private renderingIn: Element | undefined;
+  /** Where this portal's block is now — its target, or the fragment it waits in — see `renderIn`. */
+  private renderingIn: Node | undefined;
+
+  /** Whether `renderingIn` was counted as a page off the document (`mountedIn`). */
+  private counted = false;
 
   /**
-   * This portal renders into `target` now, or nowhere: off the document, what it renders there is on its page
-   * while it does (`mountedIn`), and a block parked while it waits is not.
+   * This portal's block is in `place` now — its target, or the fragment it waits in while it has none — or,
+   * destroyed, nowhere. Wherever it is, it is on this portal's page while the portal lives (`mountedIn`), so
+   * a ref an element of it holds stays with it while it waits.
    */
-  private renderIn(target: Element | undefined): void {
-    if (target === this.renderingIn) return;
-    if (this.renderingIn !== undefined) leftFrom(this.renderingIn);
-    if (target !== undefined) mountedIn(target);
-    this.renderingIn = target;
+  private renderIn(place: Node | undefined): void {
+    if (place === this.renderingIn) return;
+    if (this.renderingIn !== undefined && this.counted) leftFrom(this.renderingIn);
+    this.counted = place !== undefined && mountedIn(place);
+    this.renderingIn = place;
   }
 
   /** Where the block waits while it has no target — see `leave`. */
@@ -320,13 +324,13 @@ export class Portal extends Hook<PortalProps> {
    */
   private leave(): void {
     this.reconciledTo = undefined;
-    this.renderIn(undefined);
     if (this.area?.placed) {
       // A fragment of the block's own document: one of this document would adopt every node of a
       // block that lives in an iframe, and adopt them back when it opens.
       const home = this.area.ownerDocument ?? document;
       if (this.waiting?.ownerDocument !== home) this.waiting = home.createDocumentFragment();
       this.area.park(this.waiting as unknown as ChildNode);
+      this.renderIn(this.waiting);
     }
     this.nesting.close();
   }

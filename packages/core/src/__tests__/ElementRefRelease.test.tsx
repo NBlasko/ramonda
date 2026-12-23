@@ -2439,3 +2439,306 @@ describe("a ref's callback that throws as a portal's own refresh takes its eleme
     expect(caught).toEqual(["the chart failed"]);
   });
 });
+
+describe("a ref target a failed pass let go of, read in the same commit", () => {
+  test("reads `null` in a `@mounted` of the commit the pass failed in", async () => {
+    let el: Element | null | undefined;
+    let read: Element | null | undefined = undefined;
+    const target: RefTarget<HTMLElement> = {
+      setCurrent: (node) => {
+        el = node;
+      },
+    };
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <input ref={target} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    class Reader extends Component {
+      @mounted
+      look() {
+        read = el;
+      }
+      render() {
+        return <i />;
+      }
+    }
+    class App extends Component {
+      @state shown = false;
+      render() {
+        return (
+          <main>
+            {this.shown ? <Guard /> : null}
+            {this.shown ? <Reader /> : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.shown = true;
+    await app.settle();
+    expect(read).toBe(null);
+  });
+});
+
+describe("a shared ref target, in a `@destroyed` of the update that removes its holder", () => {
+  test("reads `null`, never the element on its way out", async () => {
+    let el: Element | null | undefined;
+    let read: Element | null | undefined = undefined;
+    const target: RefTarget<HTMLElement> = {
+      setCurrent: (node) => {
+        el = node;
+      },
+    };
+    class Bye extends Component {
+      @destroyed
+      look() {
+        read = el;
+      }
+      render() {
+        return <em />;
+      }
+    }
+    class Holder extends Component {
+      render() {
+        return <i ref={target} />;
+      }
+    }
+    class App extends Component {
+      @state shown = true;
+      render() {
+        return (
+          <main>
+            <b ref={target} />
+            {this.shown ? <Holder /> : null}
+            {this.shown ? <Bye /> : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect((el as Element).nodeName).toBe("I");
+    app.instance.shown = false;
+    await app.settle();
+    expect(read).toBe(null);
+    expect((el as Element).nodeName).toBe("B");
+  });
+});
+
+describe("a shared ref a failed pass let go of, when a callback inside a new holder flushes", () => {
+  test("tells the new holder's callback once", async () => {
+    const told: (string | null)[] = [];
+    const r = createRef<HTMLElement>((node) => told.push(node === null ? null : node.nodeName));
+    let bump: { n: number } | undefined;
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={r} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    class Other extends Component {
+      @state n = 0;
+      self = (bump = this);
+      render() {
+        return <s>{this.n}</s>;
+      }
+    }
+    class Kid extends Component {
+      k = createRef<HTMLElement>((node) => {
+        if (node === null) return;
+        (bump as { n: number }).n++;
+        flushSync();
+      });
+      render() {
+        return <u ref={this.k} />;
+      }
+    }
+    class App extends Component {
+      @state shown = false;
+      render() {
+        return (
+          <main>
+            <Other />
+            {this.shown ? <Guard /> : null}
+            {this.shown ? (
+              <section ref={r}>
+                <Kid />
+              </section>
+            ) : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.shown = true;
+    await app.settle();
+    expect(told.filter((name) => name === "SECTION")).toHaveLength(1);
+  });
+});
+
+describe("a ref target a failed pass let go of", () => {
+  test("is handed `null` before that commit's `@mounted` reads it", async () => {
+    let el: Element | null | undefined;
+    let read: Element | null | undefined;
+    const target: RefTarget<HTMLElement> = {
+      setCurrent: (node) => {
+        el = node;
+      },
+    };
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <input ref={target} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Fallback extends Component {
+      @mounted
+      look() {
+        read = el;
+      }
+      render() {
+        return <p>failed</p>;
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <Fallback /> : <Fails />;
+      }
+    }
+    const app = await getDOM<Guard>(<Guard />);
+    await app.settle();
+    expect(read).toBe(null);
+  });
+});
+
+describe("a shared ref on an element of a portal", () => {
+  test("stays with it while its block waits for a target, and is there when the target returns", async () => {
+    const r = createRef<HTMLElement>();
+    const away = document.createElement("div");
+    class App extends Component {
+      @state there = true;
+      @state shown = false;
+      portal = this.use(Portal, () => ({
+        children: <input ref={r} data-from="portal" />,
+        target: this.there ? away : (undefined as never),
+      }));
+      render() {
+        return <main>{this.shown ? <input ref={r} data-from="page" /> : null}</main>;
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.shown = true;
+    await app.settle();
+    expect(r.current?.getAttribute("data-from")).toBe("page");
+    app.instance.there = false;
+    await app.settle();
+    app.instance.shown = false;
+    await app.settle();
+    expect(r.current?.getAttribute("data-from")).toBe("portal");
+    app.instance.there = true;
+    await app.settle();
+    expect(r.current?.getAttribute("data-from")).toBe("portal");
+    expect(r.current?.parentNode).toBe(away);
+  });
+
+  test("off the document, still counts when another portal that rendered into the same target goes", async () => {
+    const r = createRef<HTMLElement>();
+    const target = document.createElement("div");
+    document.body.append(target);
+    let second: { two: boolean } | undefined;
+    class First extends Component {
+      portal = this.use(Portal, () => ({ children: <b />, target }));
+      render() {
+        return <span />;
+      }
+    }
+    class Second extends Component {
+      @state two = true;
+      self = (second = this);
+      portal = this.use(Portal, () => ({
+        children: [<input key="a" ref={r} data-from="kept" />, this.two ? <input key="b" ref={r} /> : null],
+        target,
+      }));
+      render() {
+        return <span />;
+      }
+    }
+    class App extends Component {
+      @state first = true;
+      @state second = false;
+      render() {
+        return (
+          <main>
+            {this.first ? <First /> : null}
+            {this.second ? <Second /> : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    // The target leaves the document while the first portal renders into it; the second starts there after.
+    target.remove();
+    app.instance.second = true;
+    await app.settle();
+    app.instance.first = false;
+    await app.settle();
+    (second as { two: boolean }).two = false;
+    await app.settle();
+    expect(r.current?.getAttribute("data-from")).toBe("kept");
+  });
+});

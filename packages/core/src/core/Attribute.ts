@@ -177,6 +177,15 @@ export function dropCallbacks(mark: number): void {
   }
   for (const [ref, element] of lastTold) {
     const now = holderOf(ref, element);
+    if (!(ref instanceof Ref)) {
+      // A ref target has no `current` to set apart from telling it: it is handed what a `createRef` reads now.
+      try {
+        giveTo(ref, now);
+      } catch (error) {
+        failedInTeardown(error, element, owner);
+      }
+      continue;
+    }
     quietly(ref, now);
     // One whose callback waits in a level still open is told when that level ends (`run`).
     if (now !== null && waiting.some((entry) => entry.ref === ref && entry.element === now)) continue;
@@ -216,7 +225,7 @@ function settleRefs(): void {
   for (const { ref, element, quiet, owner } of unsettled.splice(0)) {
     if (currentOf(ref) !== quiet) continue;
     try {
-      hand(ref, holderOf(ref, element));
+      giveTo(ref, holderOf(ref, element));
     } catch (error) {
       deliver(error, owner, builtOnServer.has(element));
     }
@@ -433,9 +442,12 @@ const appRoots = new WeakMap<Node, number>();
 /**
  * An app is mounted in `container`, or a portal renders into it, until `leftFrom`: off the document, what is
  * built there is on its page. One in the document needs no record — it is on the page while it is there.
+ * Whether it was counted: only a count it added is to be taken back (`leftFrom`).
  */
-export function mountedIn(container: Node): void {
-  if (!container.isConnected) appRoots.set(container, (appRoots.get(container) ?? 0) + 1);
+export function mountedIn(container: Node): boolean {
+  if (container.isConnected) return false;
+  appRoots.set(container, (appRoots.get(container) ?? 0) + 1);
+  return true;
 }
 
 /** What `mountedIn` started is over: the app is unmounted, or the portal renders elsewhere. */
@@ -503,7 +515,15 @@ function letGo(ref: RefHolder, element: EnhancedHTMLNode): void {
     return;
   }
   if (ref instanceof Ref) setCurrentOnly(ref, null);
-  else handedTo.set(ref, null);
+  else {
+    // A ref target has no `current` to set apart from telling it: it is handed `null` now, as a `createRef`
+    // reads it, and the element holding it once the teardown is over.
+    try {
+      hand(ref, null);
+    } catch (error) {
+      failedInTeardown(error, element);
+    }
+  }
   toldOf.push({ ref, element, quiet: currentOf(ref), owner: rendering });
 }
 
@@ -607,10 +627,7 @@ export function stopLettingGo(failed = false): void {
   for (const { ref, element, quiet, owner } of toldOf.splice(0)) {
     if (currentOf(ref) !== quiet) continue;
     try {
-      const now = holderOf(ref, element);
-      if (now !== null && ref instanceof Ref && waiting.some((entry) => entry.ref === ref && entry.element === now)) {
-        setCurrentOnly(ref, now);
-      } else hand(ref, now);
+      giveTo(ref, holderOf(ref, element));
     } catch (error) {
       failedInTeardown(error, element, owner);
     }
@@ -624,7 +641,15 @@ export function stopLettingGo(failed = false): void {
  */
 function handOver(ref: RefHolder, going: EnhancedHTMLNode): void {
   const now = holderOf(ref, going);
-  if (currentOf(ref) === now) return;
+  if (currentOf(ref) !== now) giveTo(ref, now);
+}
+
+/**
+ * Every hand-over ends here. `now` is an element whose callback waits in a level still open: it is set
+ * without the callback, which runs for it when its children are done (`run`), and once. Anything else is
+ * handed, and its callback told — unless it was handed that last (`hand`).
+ */
+function giveTo(ref: RefHolder, now: EnhancedHTMLNode | null): void {
   if (now !== null && ref instanceof Ref && waiting.some((entry) => entry.ref === ref && entry.element === now)) {
     setCurrentOnly(ref, now);
   } else hand(ref, now);
