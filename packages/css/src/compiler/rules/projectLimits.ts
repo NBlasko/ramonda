@@ -3,7 +3,7 @@
 import { KEYWORDS, PRIMITIVE, SHORTHANDS, SPELLED, UNIT_TYPE } from "../keywords.generated";
 import { type PropertyRules } from "../../config/config";
 import { COLOUR_REFERENCES } from "../../config/colourReferences";
-import { type Named, NARROW, hardcodedFor, ruleFor, tokensOnlyKinds } from "../../config/codegen";
+import { type Named, NARROW, hardcodedFor, ruleFor } from "../../config/codegen";
 import { printedOf, propertyName } from "../normalise";
 import { wordSet } from "../wordSet";
 import { SHAPES } from "../shapes.generated";
@@ -92,9 +92,14 @@ export function literalNotAllowed(
  * under `border: { hardcoded: false }` (2026-12-23).
  */
 function coloursLocked(rules: PropertyRules, property: string): boolean {
+  return kindLocked(rules, property, "color");
+}
+
+/** Whether `kind` is held to tokens on `property`: its own name first, then `"<kind>"`, then `"*"`. */
+function kindLocked(rules: PropertyRules | undefined, property: string, kind: string): boolean {
   const said = (selector: string) =>
-    (rules[selector as keyof PropertyRules] as { hardcoded?: boolean } | undefined)?.hardcoded;
-  return (said(property) ?? said("<color>") ?? said("*")) === false;
+    (rules?.[selector as keyof PropertyRules] as { hardcoded?: boolean } | undefined)?.hardcoded;
+  return (said(property) ?? said(`<${kind}>`) ?? said("*")) === false;
 }
 
 /**
@@ -122,8 +127,6 @@ function dimensionNotAllowed(
   tokens: ReadonlyMap<string, Named> | undefined,
   isPackage: boolean,
 ): void {
-  const kinds = tokensOnlyKinds(rules);
-
   for (const item of declarationsIn(block)) {
     const property = propertyName(item.property);
 
@@ -135,21 +138,22 @@ function dimensionNotAllowed(
      * bare number is left alone and a quoted string never matches, because `topLevelValues` keeps
      * the quotes.
      *
-     * Reported against EVERY forbidden kind at once, since nothing here says which was meant.
+     * Reported against EVERY forbidden kind at once, since nothing here says which was meant. A kind
+     * is forbidden by its own selector, or by `"*"` — which locked `padding-left: 8px` and left
+     * `--gap: 8px` open, the strictest setting the weakest here (review round 1).
      */
     if (property.startsWith("--")) {
+      const locked = (kind: string) => kindLocked(rules, property, kind);
       for (const value of topLevelValues(item.value)) {
         const text = value.text;
         if (text === undefined || value.at === undefined) continue;
 
         const unit = A_DIMENSION.exec(text)?.[2]?.toLowerCase();
         const family = unit === undefined ? undefined : UNIT_TYPE[unit];
-        const dimension = family !== undefined && kinds.includes(family) ? family : undefined;
+        const dimension = family !== undefined && locked(family) ? family : undefined;
         const colour =
           // Exact, not case-blind: a custom property holds anything, and `--area: Highlight` is a name (review round 2).
-          kinds.includes("color") && (HEX.test(text) || COLOUR_CALL.test(text) || COLOUR_WORDS.has(text))
-            ? "color"
-            : undefined;
+          locked("color") && (HEX.test(text) || COLOUR_CALL.test(text) || COLOUR_WORDS.has(text)) ? "color" : undefined;
         const found = colour ?? dimension;
         if (found === undefined || Number(text) === 0) continue;
 

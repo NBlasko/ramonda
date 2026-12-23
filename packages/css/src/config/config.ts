@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { type AppToken, type Groups, type NeededToken, namesIn } from "./codegen";
+import { type AppToken, type Groups, type NeededToken, kindsOf, namesIn } from "./codegen";
 import { isTokenDeclaration, type TokenDeclaration } from "./declared";
 import { KINDS } from "./declared";
-import { KEYWORDS, PRIMITIVE, PROPERTIES, UNIT_TYPE } from "../compiler/keywords.generated";
+import { KEYWORDS, PRIMITIVE, PROPERTIES, PROPERTY_NAMED, UNIT_TYPE } from "../compiler/keywords.generated";
 import { CSS_WIDE, printedOf } from "../compiler/normalise";
 import { wordSet } from "../compiler/wordSet";
 import type { Kind } from "../runtime/token";
@@ -879,16 +879,37 @@ function settings(key: string, entry: unknown, refuse: (says: string) => never):
 }
 
 /**
- * The spelling a keyword is taken in, when `written` is one of the property's keywords in any OTHER
- * spelling — lower case, or as the specification prints it. Undefined for a taken spelling or for a
- * value that is not a keyword. The same two spellings `non-canonical-spelling` takes at a use site.
+ * The spelling a value is taken in, when one of its words is a keyword of the property in any
+ * OTHER spelling — lower case, or as the specification prints it. Undefined when every word is taken
+ * as written, or is no keyword. The same two spellings `non-canonical-spelling` takes at a use site.
+ *
+ * Asked word by word, since `"Hidden Auto"` on `overflow` locked a use site out as surely as one
+ * word did; of a property NAME where the value is one (`transition-property: Opacity`); and, on a
+ * `"<kind>"` selector, of every property that kind reaches (review round 1).
  */
-function keywordSpelling(property: string, written: string): string | undefined {
-  const lower = written.toLowerCase();
-  if (lower === written) return undefined;
-  if (!CSS_WIDE.has(lower) && !wordSet(KEYWORDS[property] ?? "").has(lower)) return undefined;
+function keywordSpelling(key: string, written: string): string | undefined {
+  const kind = /^<(.+)>$/.exec(key)?.[1];
+  const reached = kind === undefined ? [key] : PROPERTIES.filter((property) => kindsOf(property).includes(kind));
+  let changed = false;
+  const words = written.split(/(\s+)/).map((word) => {
+    const meant = reached.map((property) => wordSpelling(property, word)).find((one) => one !== undefined);
+    if (meant === undefined) return word;
+    changed = true;
+    return meant;
+  });
+  return changed ? words.join("") : undefined;
+}
+
+function wordSpelling(property: string, word: string): string | undefined {
+  const lower = word.toLowerCase();
+  if (lower === word) return undefined;
+  const taken =
+    CSS_WIDE.has(lower) ||
+    wordSet(KEYWORDS[property] ?? "").has(lower) ||
+    (PROPERTY_NAMED[property] !== undefined && PROPERTY_NAMES.has(lower));
+  if (!taken) return undefined;
   const printed = printedOf(property).get(lower);
-  if (written === printed) return undefined;
+  if (word === printed) return undefined;
   return printed ?? lower;
 }
 

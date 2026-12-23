@@ -536,6 +536,21 @@ describe("the project's config", () => {
         `{ properties: { position: { values: ["Inherit"] } } }`,
         /is written "inherit"/,
       ],
+      [
+        "a value of two words, one in a third spelling",
+        `{ properties: { overflow: { values: ["hidden Auto"] } } }`,
+        /is written "hidden auto"/,
+      ],
+      [
+        "a property name in a third spelling",
+        `{ properties: { "transition-property": { values: ["Opacity"] } } }`,
+        /is written "opacity"/,
+      ],
+      [
+        "a keyword in a third spelling on a kind",
+        `{ properties: { "<color>": { values: ["Red"] } } }`,
+        /is written "red"/,
+      ],
       ["values as an object", `{ properties: { "z-index": { values: { a: 1 } } } }`, /values/],
       ["values holding something that is neither", `{ properties: { "z-index": { values: [1, true] } } }`, /values/],
       ["shorthand as a word", `{ properties: { "padding": { shorthand: "no" } } }`, /shorthand/],
@@ -579,6 +594,7 @@ describe("the project's config", () => {
         `{ properties: { color: { values: ["Canvas", "currentcolor"] } } }`,
       ],
       ["a word that is not a keyword, in any case", `{ properties: { "font-family": { values: ["Inter"] } } }`],
+      ["a printed keyword on a kind", `{ properties: { "<color>": { values: ["Canvas", "red"] } } }`],
     ])("%s is accepted", (_what, body) => {
       expect(refused(body)).not.toThrow();
     });

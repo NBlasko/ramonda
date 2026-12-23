@@ -377,6 +377,8 @@ describe("a literal where the project said that kind comes from variables", () =
     ["border", "border: 1px solid red"],
     ["*", "border: 1px solid red"],
     ["background", "background: red"],
+    ["*", "--gap: 8px"],
+    ["*", "--own: red"],
   ])("`%s` holds `%s` to tokens too", (selector, decl) => {
     expect(under(selector, decl)).toEqual(["hardcoded-not-allowed"]);
   });
@@ -386,6 +388,8 @@ describe("a literal where the project said that kind comes from variables", () =
     [{ "*": { hardcoded: false }, "<color>": { hardcoded: true } }, "border: 1px solid red"],
     [{ "*": { hardcoded: false }, color: { hardcoded: true } }, "color: red"],
     [{ "*": { hardcoded: false } }, "width: auto"],
+    [{ "*": { hardcoded: false }, "<length>": { hardcoded: true } }, "--gap: 8px"],
+    [{ "*": { hardcoded: false } }, "--n: 3"],
   ])("and the narrower selector still frees it: %j, %s", (properties, decl) => {
     const found = checkBlock(readBlock(`@@(\n  ${decl};\n)`, 2, "C.tsx").block, {
       config: { tokens: VARIABLES, properties },

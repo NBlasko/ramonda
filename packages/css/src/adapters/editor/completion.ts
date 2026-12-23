@@ -15,7 +15,7 @@ import {
 } from "../../compiler/keywords.generated";
 import { type Regions } from "./regions";
 import { COLOUR_REFERENCES } from "../../config/colourReferences";
-import { tokensOnlyKinds } from "../../config/codegen";
+import { hardcodedFor } from "../../config/codegen";
 import type ts from "typescript";
 
 /**
@@ -147,10 +147,10 @@ export function valueWords(property: string, config: Config): readonly string[] 
    * than by a second list: `currentcolor` is a reference to the inherited colour rather than one
    * anybody wrote, and the CSS-wide keywords below are not values either.
    */
-  const kinds = tokensOnlyKinds(config.properties);
-  const primitive = PRIMITIVE[property];
+  // Asked of the property, by the walk the rule takes: its own name, then the kind, then `"*"`.
+  // Asking only the kind selectors offered 210 colours under `color: { hardcoded: false }` (2026-12-23).
   const literal =
-    primitive !== undefined && kinds.includes(primitive)
+    PRIMITIVE[property] === "color" && hardcodedFor(config.properties, property, "color") === false
       ? (word: string) => COLOUR_REFERENCES.includes(word)
       : () => true;
 
