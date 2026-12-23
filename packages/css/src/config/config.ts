@@ -1,8 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { type AppToken, type Groups, type NeededToken, namesIn } from "./codegen";
+import { type AppToken, type Groups, type NeededToken, kindsOf, namesIn } from "./codegen";
 import { isTokenDeclaration, type TokenDeclaration } from "./declared";
 import { KINDS } from "./declared";
-import { PRIMITIVE, PROPERTIES, UNIT_TYPE } from "../compiler/keywords.generated";
+import { PRIMITIVE, PROPERTIES, PROPERTY_NAMED, UNIT_TYPE } from "../compiler/keywords.generated";
+import { writtenValue } from "../compiler/normalise";
+import { wordSet } from "../compiler/wordSet";
 import type { Kind } from "../runtime/token";
 import type { CssArity, CssNumeric, CssProperties, CssShorthand } from "../properties.generated";
 import type { CssUnit, CssUnitFamily } from "../units.generated";
@@ -849,6 +851,20 @@ function settings(key: string, entry: unknown, refuse: (says: string) => never):
               `would be refused.`,
           );
         }
+        /**
+         * A keyword in a THIRD spelling: `values: ["Absolute"]` on `position`. The type took it, the
+         * use site's `non-canonical-spelling` refused it, and the fix, `absolute`, was then refused
+         * by the list — no spelling of it could be written (review round 8 of #279).
+         */
+        if (typeof one === "string") {
+          const meant = keywordSpelling(key, one);
+          if (meant !== undefined) {
+            refuse(
+              `lists ${describe(one)} in \`${at}\`, and the keyword is written ${JSON.stringify(meant)}. ` +
+                `A use site in another spelling is refused, so this one could never be written.`,
+            );
+          }
+        }
       }
     }
 
@@ -860,6 +876,39 @@ function settings(key: string, entry: unknown, refuse: (says: string) => never):
       refuse(`sets \`${at}\` to ${describe(value)}. It is how many values go in: 1, 2, 3 or 4.`);
     }
   }
+}
+
+/**
+ * The spelling a value is taken in, when it is written in another — `"Absolute"` on `position`.
+ * Undefined when it is taken as written.
+ *
+ * Asked of `writtenValue`, the formatter's own fold: what `ramonda-css format` would turn a use site
+ * into is what a list must hold, or the formatted use site is refused by the list. A reader of its
+ * own here was chased for three review rounds — by commas, strings, calls and prefixes — that the
+ * fold already answers. On a `"<kind>"` selector, asked of every property the kind reaches.
+ *
+ * A property NAME as the value (`transition-property`, `will-change`) is read case-sensitively at a
+ * use site and is not folded, so it is asked here word by word: `"Opacity"` and `"Auto"` locked a
+ * use site out the same way.
+ */
+function keywordSpelling(key: string, written: string): string | undefined {
+  const kind = /^<(.+)>$/.exec(key)?.[1];
+  const reached = kind === undefined ? [key] : PROPERTIES.filter((property) => kindsOf(property).includes(kind));
+  for (const property of reached) {
+    const meant = namedSpelling(property, writtenValue(property, written));
+    if (meant !== written) return meant;
+  }
+  return undefined;
+}
+
+function namedSpelling(property: string, value: string): string {
+  const own = PROPERTY_NAMED[property];
+  if (own === undefined) return value;
+  const words = wordSet(own);
+  return value.replace(/(?<![\w-])[A-Za-z][\w-]*/g, (word) => {
+    const lower = word.toLowerCase();
+    return lower !== word && (PROPERTY_NAMES.has(lower) || words.has(lower)) ? lower : word;
+  });
 }
 
 function validate(config: Record<string, unknown>, path: string): void {

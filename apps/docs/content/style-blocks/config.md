@@ -134,10 +134,11 @@ Three things it lets through: a bare `0`, which needs no unit and is nobody's ha
 (`0px` is refused); `var()`, which is the escape CSS itself provides; and a word no palette holds —
 `currentcolor` (or `currentColor`), which is the inherited colour; `transparent`, which is no colour
 at all; and CSS's own `inherit`, `initial`, `unset` and `revert`. A project that takes colours from
-its tokens is not asking for a `$color.clear`. The three colour words are taken spelled as here: CSS
-reads `Transparent` too, but one spelling is what the check keeps, so `Transparent` is refused with
-the spelling to write. A named colour is a colour in any case on a property that takes one — `color: Red` is refused like
-`color: red`. A custom property is read exactly, because its value may be a name: `--area: Highlight`.
+its tokens is not asking for a `$color.clear`. Each of these is a keyword, so its case follows
+[one spelling](/style-blocks/checking#one-spelling): `Transparent` is refused with the spelling to
+write. A named colour is a colour in any case on a property that takes one — `color: Red` is refused
+like `color: red`. A custom property is read exactly, because its value may be a name:
+`--area: Highlight`.
 
 `em` is not one of them. It is a length like `px` and `rem`, so where lengths come from tokens, or a
 property takes only some units, an `em` is refused like any other.

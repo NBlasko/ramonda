@@ -1,4 +1,4 @@
-import { canonicalDeclaration, canonicalPrelude, collapse } from "./normalise";
+import { canonicalDeclaration, canonicalPrelude, collapse, writtenValue } from "./normalise";
 import { MATCH, closingHole, opensCode, readBlock } from "./read";
 import { findBlocks, mayHoldABlock } from "./scan";
 
@@ -222,7 +222,9 @@ function restore(
      * may have written the file back with the other ending.
      */
     const stands = block.held.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\r?\n/g, "\\r?\\n");
-    const placeholder = new RegExp(block.wrap ? `[\\w:$-]+=\\{${stands}\\}` : stands);
+    // The attribute name from its first character only: tried from every one, a long word in the
+    // file cost its length squared, per block (627 ms at 20,000, review round 1 of the regex gate).
+    const placeholder = new RegExp(block.wrap ? `(?<![\\w:$-])[\\w:$-]+=\\{${stands}\\}` : stands);
     const found = placeholder.exec(out);
     /**
      * A placeholder the formatter moved, rewrote or deleted. There is no correct output to fall
@@ -361,12 +363,131 @@ function relaid(
   // file with no newline at all falls back to the block's, because there the formatter said nothing.
   const newline = chosen ?? (block.includes("\r\n") ? "\r\n" : "\n");
   const lines = block.split(/\r?\n/);
-  if (lines.length === 1) return block;
+  if (lines.length === 1) return inlineCanonical(block);
 
   const step = inner.slice(outer.length);
   const body = lines.slice(1, -1).join(newline);
 
-  return [lines[0], ...layout(body, inner, step, expression), outer + lines[lines.length - 1].trim()].join(newline);
+  return [
+    inlineCanonical(lines[0], openingEnds(lines)),
+    ...layout(body, inner, step, expression),
+    // The closing line may hold a declaration too — `  position: Absolute )` (review round 7).
+    outer + closingCanonical(lines[lines.length - 1].trim()),
+  ].join(newline);
+}
+
+/**
+ * The declarations on a block's OPENING line, canonicalised where they stand: a one-line block,
+ * `@@( display: Flex )`, and the first line of one that goes on, `@@( display: Flex;`. Nothing else
+ * about the line is touched — it is laid out as the author wrote it.
+ *
+ * `layout` only ever saw the lines between, so what `non-canonical-spelling` reported on these was
+ * never fixed by the formatter its message names (review, 2026-12-21).
+ */
+function inlineCanonical(line: string, whole = false): string {
+  const open = /@@[\w-]*\(/.exec(line);
+  if (open === null) return line;
+  const from = open.index + open[0].length;
+  return line.slice(0, from) + fragmentCanonical(line.slice(from), !whole);
+}
+
+/**
+ * Whether a block's opening line ends where its last declaration does: the next line closes the
+ * block, or starts a declaration or a rule of its own. Then the opening line's last piece is whole —
+ * `@@( display: Flex\n);` was never fixed (review round 8). A next line that continues a value is
+ * the other case, and the piece is left.
+ */
+function openingEnds(lines: readonly string[]): boolean {
+  const next = (lines[1] ?? "").trim();
+  return lines.length === 2 || /^([-\w]+\s*:|[&@})])/.test(next);
+}
+
+/**
+ * A block's closing line, canonicalised only when it STARTS a declaration — `position: Absolute )`.
+ * One that continues the line above, `? Flex : Block )`, is the rest of a value and is left: read as
+ * a declaration of its own, `? Flex` was taken for a property (review round 8).
+ */
+function closingCanonical(line: string): string {
+  return /^[-\w]+\s*:/.test(line) ? fragmentCanonical(line, false) : line;
+}
+
+/**
+ * A piece of CSS with each declaration in it canonicalised and every other byte kept: the text of
+ * a declaration is what stands before a top-level `;` or `}` — or the block's own `)`, after which
+ * nothing is CSS and the rest comes back whole. Text before a `{` is a selector and is left.
+ *
+ * A string and a comment are stepped over whole, so a `;` or a quote inside one ends nothing
+ * (review round 3); `canonicalValue` leaves both, and every word inside a parenthesis or a hole, as
+ * they are. `cut`: whether the text's last piece may be a declaration cut off by a line break —
+ * the end of an opening line — which is left as written.
+ */
+function fragmentCanonical(text: string, cut: boolean): string {
+  let out = "";
+  let piece = "";
+  let depth = 0;
+  const settle = () => {
+    const trimmed = piece.trim();
+    if (trimmed === "") out += piece;
+    else {
+      const at = piece.indexOf(trimmed);
+      // Sliced, not `replace`: a `$` in the new text is a replacement pattern there (review round 3).
+      out += piece.slice(0, at) + canonicalDeclaration(trimmed) + piece.slice(at + trimmed.length);
+    }
+    piece = "";
+  };
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (character === '"' || character === "'") {
+      const stop = endOfString(text, index);
+      piece += text.slice(index, stop);
+      index = stop - 1;
+      continue;
+    }
+    if (character === "/" && text[index + 1] === "*") {
+      const end = text.indexOf("*/", index + 2);
+      const stop = end === -1 ? text.length : end + 2;
+      piece += text.slice(index, stop);
+      index = stop - 1;
+      continue;
+    }
+    if (character === "(") depth++;
+    else if (character === ")" && depth > 0) depth--;
+    else if (depth === 0 && character === ")") {
+      // The block's own close: nothing after it is CSS.
+      settle();
+      return out + text.slice(index);
+    } else if (depth === 0 && (character === ";" || character === "}")) {
+      settle();
+      out += character;
+      continue;
+    } else if (depth === 0 && character === "{") {
+      /**
+       * A value match on one line — `display: match $(v) { a => Flex; }` — whose arms are values of
+       * its property, folded as `armsIn` folds them; read as a selector, they were left (review
+       * round 4). Any other `{` opens a rule, and the text before it is a selector, left as written.
+       */
+      const close = OPENS_A_MATCH.test(piece) ? closingBrace(text, index) : -1;
+      if (close !== -1) {
+        // Comments out first: `/* tone */ display: match …` names `display` (review round 7).
+        const head = piece.replace(/\/\*[\s\S]*?\*\//g, "");
+        const property = head.slice(0, head.indexOf(":")).trim();
+        const arms = text.slice(index + 1, close - 1).replace(/(=>)([^;]*)/g, (_whole, arrow, value) => {
+          return arrow + writtenValue(property, value);
+        });
+        out += piece + character + arms + "}";
+        piece = "";
+        index = close - 1;
+        continue;
+      }
+      out += piece + character;
+      piece = "";
+      continue;
+    }
+    piece += character;
+  }
+  if (cut) return out + piece;
+  settle();
+  return out;
 }
 
 /**
@@ -376,9 +497,11 @@ function relaid(
  */
 export function relaidInside(block: string, step: string): string {
   const lines = block.split(/\r?\n/);
-  if (lines.length === 1) return block;
+  // The opening line as `relaid` writes it, so the two formatters agree on one block (review round 4).
+  if (lines.length === 1) return inlineCanonical(block);
   const body = lines.slice(1, -1).join("\n");
-  return [lines[0], ...layout(body, step, step, undefined), lines[lines.length - 1].trim()].join("\n");
+  const last = closingCanonical(lines[lines.length - 1].trim());
+  return [inlineCanonical(lines[0], openingEnds(lines)), ...layout(body, step, step, undefined), last].join("\n");
 }
 
 /**
@@ -419,6 +542,16 @@ function layout(body: string, indent: string, step: string, expression: Placehol
     if (text === "") return;
     out.push(indent + step.repeat(depth) + text);
     emitted = true;
+  };
+
+  /**
+   * The last declaration of a block or of a nested rule, which has no `;` to be canonicalised at —
+   * `@@( display: Flex )`. What `non-canonical-spelling` reports, this fixes there too (review,
+   * 2026-12-21); a text with no top-level `:` comes back from `canonicalDeclaration` unchanged.
+   */
+  const emitLast = (): void => {
+    if (line.trim() !== "") line = canonicalDeclaration(line.trim());
+    emit();
   };
 
   /** A blank line the author wrote, kept once however many they wrote. */
@@ -485,7 +618,9 @@ function layout(body: string, indent: string, step: string, expression: Placehol
       const head = tightenedMatchHead(line.trim(), expression);
 
       out.push(indent + step.repeat(depth) + `${head} {`);
-      for (const arm of armsIn(body.slice(index + 1, stop))) {
+      // Comments out of the head first, or `/* tone */ display` names no property (review round 7).
+      const bare = head.replace(/\/\*[\s\S]*?\*\//g, "");
+      for (const arm of armsIn(body.slice(index + 1, stop), bare.slice(0, bare.indexOf(":")).trim())) {
         out.push(indent + step.repeat(depth + 1) + arm);
       }
 
@@ -576,7 +711,7 @@ function layout(body: string, indent: string, step: string, expression: Placehol
     }
 
     if (parens === 0 && code === 125 /* } */) {
-      emit();
+      emitLast();
       depth = Math.max(0, depth - 1);
       out.push(indent + step.repeat(depth) + "}");
       // A comment after the brace on its line belongs to it — `} /* x */ else {` stays one line.
@@ -590,7 +725,8 @@ function layout(body: string, indent: string, step: string, expression: Placehol
        * DECLARATION is written the one way it may be written, so what `non-canonical-spelling`
        * reports is exactly what this fixes.
        */
-      const choice = choiceLines(line.trim());
+      // Canonical first, so a choice's branches are folded like any value (review round 3).
+      const choice = choiceLines(canonicalDeclaration(line.trim()));
       if (choice !== undefined) {
         for (const one of choice) out.push(indent + step.repeat(depth) + one);
         line = "";
@@ -627,7 +763,7 @@ function layout(body: string, indent: string, step: string, expression: Placehol
     line += String.fromCharCode(code);
   }
 
-  emit();
+  emitLast();
   // A trailing blank line would put an empty one before the closing paren, which nobody wrote.
   while (out.length > 0 && out[out.length - 1] === "") out.pop();
   return out;
@@ -661,7 +797,7 @@ function tightenedMatchHead(line: string, expression: PlaceholdOptions["expressi
  * and `rgb(0 0 0 / 50%);` does not end in the middle of itself. An arm with no `;` is the last one
  * written without a trailing semicolon, which the reader accepts and which comes back with one.
  */
-function armsIn(body: string): string[] {
+function armsIn(body: string, property: string): string[] {
   const arms: string[] = [];
   let current = "";
   let parens = 0;
@@ -697,7 +833,8 @@ function armsIn(body: string): string[] {
 
   const widest = split.reduce((width, one) => Math.max(width, one.key.length), 0);
   return split.map(({ key, value }) =>
-    value === "" ? `${key};` : `${key.padEnd(widest)} => ${canonicalDeclaration(`x:${value}`).slice(2)};`,
+    // The match's own property, so its keywords fold — `x` had none (review round 3).
+    value === "" ? `${key};` : `${key.padEnd(widest)} => ${writtenValue(property, ` ${value}`).trim()};`,
   );
 }
 
@@ -869,9 +1006,14 @@ function blockArmsIn(body: string): string[] {
       .map((piece) => piece.trim())
       .filter((piece) => piece !== "")
       .map((piece) => {
-        if (piece.includes("{") || onlyComments(piece)) return piece;
+        if (onlyComments(piece)) return piece;
+        // A nested rule inside an arm: its declarations folded where they stand (review round 3).
+        if (piece.includes("{")) return fragmentCanonical(piece, false);
         const colon = splitTop(piece, 58 /* : */);
-        return colon.length < 2 ? `${piece};` : `${colon[0].trim()}: ${valueLaid(colon.slice(1).join(":"))};`;
+        const property = colon[0].trim();
+        return colon.length < 2
+          ? `${piece};`
+          : `${property}: ${writtenValue(property, ` ${valueLaid(colon.slice(1).join(":"))}`).trim()};`;
       });
     return { key: one.slice(0, at).trim(), inside, note };
   });

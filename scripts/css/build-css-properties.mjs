@@ -620,8 +620,19 @@ const NUMERIC = new Set([
 /** Valid wherever a number is, and named by no property's grammar. See `numeric` in {@link scan}. */
 const MATHS = ["calc", "clamp", "min", "max", "round", "abs"];
 
+/**
+ * Property -> the keywords its grammar prints with capitals — `currentColor`, `ButtonText`,
+ * `optimizeLegibility` — as printed. A keyword is taken in lower case or in this spelling, and in no
+ * other: see `unknownValue` (2026-12-21). Per property, because one global list took `Menu` — a
+ * system colour — on `-moz-window-shadow`, whose `menu` is an ordinary keyword and whose type
+ * refuses the capital (review round 2).
+ */
+const spelledRows = [];
+
 function scan(name, from) {
   const words = new Set();
+  /** The capitalised spellings among `words`, as the grammar prints them — see `spelledRows`. */
+  const spelled = new Set();
   /**
    * The FUNCTION names the grammar reaches — `translate`, `linear-gradient`, `repeat`.
    *
@@ -710,6 +721,7 @@ function scan(name, from) {
      */
     for (const match of rest.matchAll(/(?<![\w-])([a-zA-Z][a-zA-Z0-9-]*)(?![\w-]*\()/g)) {
       words.add(match[1].toLowerCase());
+      if (/[A-Z]/.test(match[1])) spelled.add(match[1]);
     }
     // The function names on their own, for the completion table only — see `calls` above.
     for (const match of rest.matchAll(/(?<![\w-])([a-z][a-zA-Z0-9-]*)\s*\(/g)) calls.add(match[1]);
@@ -717,7 +729,7 @@ function scan(name, from) {
 
   walk(from ?? properties[name].syntax, 0);
   if (numeric) for (const one of MATHS) calls.add(one);
-  return { words: [...words].sort(), calls: [...calls].sort(), free, stringy };
+  return { words: [...words].sort(), calls: [...calls].sort(), spelled: [...spelled].sort(), free, stringy };
 }
 
 /**
@@ -1120,7 +1132,14 @@ const rows = [];
  * Every bare word the `<color>` grammar reaches, computed once and read from two places: the type
  * this emits for a colour property, and `values.generated.ts`. One sweep, so they cannot disagree.
  */
-const colourKeywords = scan("color").words;
+const colourScan = scan("color");
+const colourKeywords = colourScan.words;
+/**
+ * The colour words a TYPE takes: lower case and the spellings the specification prints —
+ * `currentColor`, `ButtonText` — which the rules take too. With lower case alone, `color:
+ * currentColor` under a config was TS2820 while the build served it (review round 7).
+ */
+const colourTyped = [...colourKeywords, ...colourScan.spelled];
 
 const keywordRows = [];
 /**
@@ -1168,7 +1187,16 @@ for (const name of named) {
    * engines. See `build-engine-keywords.mjs`, whose output this merges.
    */
   const grammar = ENGINE_OPEN.has(name) ? undefined : keywordsOf(properties[name].syntax);
-  const keywords = grammar === undefined ? undefined : [...new Set([...grammar, ...(ENGINE_KEYWORDS[name] ?? [])])];
+  /**
+   * A keyword the specification prints with capitals — `optimizeLegibility`, `visibleFill` — is
+   * taken in lower case too, as every keyword is: the formatter writes lower case and the rules
+   * suggest it, and a union that held only the printed spelling made both a type error (review,
+   * 2026-12-21). The printed one is the property's row in `SPELLED`.
+   */
+  const printed = grammar === undefined ? undefined : [...new Set([...grammar, ...(ENGINE_KEYWORDS[name] ?? [])])];
+  const capitals = (printed ?? []).filter((one) => /[A-Z]/.test(one)).sort();
+  if (capitals.length > 0) spelledRows.push(`  ${JSON.stringify(name)}: ${JSON.stringify(capitals.join(" "))},`);
+  const keywords = printed === undefined ? undefined : [...new Set(printed.flatMap((one) => [one, one.toLowerCase()]))];
   const key = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
   /**
    * A property whose grammar is keywords plus ONE primitive is RECORDED rather than narrowed here.
@@ -1192,11 +1220,22 @@ for (const name of named) {
   rows.push(`${documentation(name)}\n  ${key}: ${type};`);
 
   if (keywords !== undefined) {
-    // The types already report a bad value here, with a suggestion. The checker must not say it
-    // twice — measured, `position: statik` came back from both. Completion is the same: TypeScript
-    // offers a union's members itself, and offers them better — with `!important` and `var()` too.
+    /**
+     * The types report a bad value here, with a suggestion — and the RULES must too, because the
+     * build runs no TypeScript. Left to the types, `npm run dev` served `position: statik` and
+     * `text-align: centre` without a word, and a browser drops the declaration (2026-12-21). The
+     * editor and `ramonda-css check` drop the compiler's word about the same word instead — see
+     * `spellingSaid` — so it is still said once. Completion stays the types': TypeScript offers a
+     * union's members itself, and offers them better — with `!important` and `var()` too.
+     */
     unions++;
     unionTyped.push(JSON.stringify(name));
+    checkable++;
+    keywordRows.push(
+      `  ${JSON.stringify(name)}: ${JSON.stringify(
+        [...new Set(keywords.map((one) => one.toLowerCase()))].sort().join(" "),
+      )},`,
+    );
     continue;
   }
 
@@ -1229,6 +1268,8 @@ for (const name of named) {
    */
   checkable++;
   keywordRows.push(`  ${JSON.stringify(name)}: ${JSON.stringify(scanned.words.join(" "))},`);
+  if (scanned.spelled.length > 0)
+    spelledRows.push(`  ${JSON.stringify(name)}: ${JSON.stringify(scanned.spelled.join(" "))},`);
 }
 
 /**
@@ -1902,9 +1943,9 @@ ${descriptorInterfaces.join("\n\n")}
 const keywords = `// Generated by scripts/css/build-css-properties.mjs from mdn-data (CC0-1.0). Do not edit.
 //
 // ${checkable} properties whose values the CSS checker can judge: their grammar admits no arbitrary
-// identifier, and the TYPES do not already cover them with a union. The other ${named.length - checkable} are
-// absent on purpose — ${unions} are the types' to report, and the rest accept a name the author
-// invents, like a keyframes name or a font family.
+// identifier — ${unions} of them typed as a union as well, which the build cannot read. The other
+// ${named.length - checkable} are absent on purpose: they accept a name the author invents, like a
+// keyframes name or a font family.
 
 /**
  * Every property CSS defines, for the near-miss search.
@@ -1923,6 +1964,15 @@ export const PROPERTIES: readonly string[] = ${JSON.stringify(named)};
 /** Property -> the bare keywords its grammar reaches, space separated. */
 export const KEYWORDS: Readonly<Record<string, string>> = {
 ${keywordRows.join("\n")}
+};
+
+/**
+ * Property -> the keywords its grammar prints with capitals, as printed, space separated — taken
+ * beside the lower case spelling, and no third. \`currentColor\`, the \`<system-color>\` names,
+ * \`optimizeLegibility\`.
+ */
+export const SPELLED: Readonly<Record<string, string>> = {
+${spelledRows.join("\n")}
 };
 
 /**
@@ -2245,7 +2295,7 @@ const values = `// Generated by scripts/css/build-css-properties.mjs from mdn-da
  * This is the checker's own list, not a copy of it: both come from one sweep of \`mdn-data\`, so a
  * value the rule accepts in a block and a fallback the config accepts cannot disagree.
  */
-export type CssColorKeyword = ${colourKeywords.map((one) => JSON.stringify(one)).join(" | ")};
+export type CssColorKeyword = ${colourTyped.map((one) => JSON.stringify(one)).join(" | ")};
 
 /**
  * A colour, for the declaration that MAKES one rather than for the block — the same argument

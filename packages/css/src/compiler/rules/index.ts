@@ -466,7 +466,12 @@ export function checkBlock(written: AnyBlock, options: CheckOptions = {}): Findi
     // things about one line. So `hardcoded` stands aside on it, whichever of its paths reported.
     const before = findings.length;
     const tokens = config === undefined ? undefined : declaredByName(config);
-    literalNotAllowed(block, config?.properties, findings, tokens, config?.needs !== undefined);
+    // Not in `@@font-face` or `@@property`: a descriptor takes neither `var()` nor a token, so
+    // `font-weight: 400` there has nothing else it could be (review round 3). A frame of
+    // `@@keyframes` styles an element, and is held as one.
+    if (at !== "font-face" && at !== "property") {
+      literalNotAllowed(block, config?.properties, findings, tokens, config?.needs !== undefined);
+    }
     if (tokens !== undefined && tokens.size > 0 && findings.length > before) {
       const spans: [number, number][] = [];
       const collect = (items: readonly BlockItem[]): void => {
@@ -501,11 +506,11 @@ export function checkBlock(written: AnyBlock, options: CheckOptions = {}): Findi
       invalidValue(item, findings);
     }
   }
-  const once = outermost(block, findings);
-
+  // Switched off BEFORE the grouping: a rule that is off must not hide the one it nests over —
+  // `margin: 2rem autto` with `unit-not-allowed` off reported nothing (review round 4).
   const silenced = config?.rules;
-  const kept = silenced === undefined ? once : once.filter((one) => silenced[one.rule] !== "off");
-  return kept.sort((a, b) => a.at - b.at);
+  const live = silenced === undefined ? findings : findings.filter((one) => silenced[one.rule] !== "off");
+  return outermost(block, live).sort((a, b) => a.at - b.at);
 }
 
 /**
@@ -530,6 +535,14 @@ const NESTED: readonly RuleId[] = [
   // `hardcoded-not-allowed` is placed above `unit-not-allowed` to avoid.
   "value-not-allowed",
   "unit-not-allowed",
+  /**
+   * A word the property does not take, then its spelling — the last two questions, asked of the 157
+   * properties typed as a union too since 2026-12-21. Under a closed `values` list, `position:
+   * statik` was told both "takes only absolute, relative" and "did you mean `static`", which the
+   * list refuses (review round 2).
+   */
+  "unknown-value",
+  "non-canonical-spelling",
 ];
 
 /**
@@ -545,6 +558,9 @@ const NESTED: readonly RuleId[] = [
  * and a units list gives both *`2rem` is not one of the values* and *`rem` is a unit this project
  * does not use*, for one word — which is why `value-not-allowed` is among them.
  */
+/** The two NESTED rules about one WORD, rather than about the declaration. */
+const WORD_RULES: readonly RuleId[] = ["unknown-value", "non-canonical-spelling"];
+
 function outermost(block: Block, findings: readonly Finding[]): Finding[] {
   if (findings.length < 2) return [...findings];
 
@@ -561,7 +577,13 @@ function outermost(block: Block, findings: readonly Finding[]): Finding[] {
      * about one — measured, `padding: 2rem 3em` names both units, and collapsing them would fix
      * one and re-report the other on the next save.
      */
-    for (const one of here) if (one.rule !== keep.rule) dropped.add(one);
+    for (const one of here) {
+      if (one.rule === keep.rule) continue;
+      // A word's own fault goes only when the outer finding is about that word: `2rem autto` is
+      // a unit AND a typo, two faults (review round 4).
+      if (WORD_RULES.includes(one.rule) && !(keep.at < one.at + one.length && one.at < keep.at + keep.length)) continue;
+      dropped.add(one);
+    }
   }
   return findings.filter((one) => !dropped.has(one));
 }
@@ -587,6 +609,13 @@ function outermost(block: Block, findings: readonly Finding[]): Finding[] {
 export const SPEAKS_OVER_TYPES: readonly RuleId[] = [
   /** The whole value, said once: the compiler's `is not assignable` at the same place would be the second. */
   "invalid-value",
+  /**
+   * A word the property does not take — on the properties typed as a union too since 2026-12-21,
+   * so the compiler's `TS2322` beside it, `position: 5`, is the same fault. About the VALUE only:
+   * a slot's `TS2353`, *'display' does not exist in type*, is a different one and stays — see
+   * `VALUE_ONLY` (review round 7).
+   */
+  "unknown-value",
   "hardcoded-not-allowed",
   "unit-not-allowed",
   "value-not-allowed",
@@ -600,12 +629,23 @@ export const SPEAKS_OVER_TYPES: readonly RuleId[] = [
   "string-not-allowed",
 ];
 
+/**
+ * Of {@link SPEAKS_OVER_TYPES}, the rules about a declaration's VALUE alone, which speak over the
+ * compiler's `TS2322` (*is not assignable*) and not over its word about the PROPERTY — `TS2353`,
+ * `TS2561`. Read by both consumers.
+ */
+export const VALUE_ONLY: readonly RuleId[] = ["unknown-value"];
+
 /** The compiler codes those rules replace. See {@link SPEAKS_OVER_TYPES}. */
 export const REPLACED_CODES: readonly number[] = [2322, 2353, 2561];
 
 /**
  * Whether a compiler's `TS2820` — *is not assignable … Did you mean* — is about the very word a
- * colour reference finding of ours named, so the pair is one fault told twice (2026-12-21).
+ * finding of ours named, so the pair is one fault told twice (2026-12-21): a colour reference or a
+ * keyword in another case (`` `Transparent` is written `transparent` ``), or a word a property does
+ * not take (`` `position` does not accept `statik` ``), which the rules now say on the properties
+ * typed as a union too, because the build runs no TypeScript. Every one of those messages names the
+ * word between backticks, and that is what is matched.
  *
  * By the WORD and not by place alone: on the line `<Pick variant="Primary" className={@@(
  * background-color: Transparent; )} />` the two TS2820s share a declaration, and the one about
@@ -616,8 +656,21 @@ export const REPLACED_CODES: readonly number[] = [2322, 2353, 2561];
  */
 export function spellingSaid(code: number | string, message: string, ours: readonly string[]): boolean {
   if (code !== 2820) return false;
-  const literal = /^Type '"([^"]+)"' is not assignable/.exec(message)?.[1];
-  return literal !== undefined && ours.some((one) => one.includes(`\`${literal}\` is written \``));
+  // The flag is the literal's and not the word's: `statik !important` names `statik` (review round 2).
+  const literal = withoutImportant(/^Type '"([^"]+)"' is not assignable/.exec(message)?.[1]);
+  return literal !== undefined && ours.some((one) => one.includes(`\`${literal}\``));
+}
+
+/**
+ * `statik !important` → `statik`. By hand, not `/\s*!\s*important\s*$/i`: that took 622 ms on a
+ * run of spaces, trying the `\s*` from every one (check-regex-time.mjs).
+ */
+function withoutImportant(literal: string | undefined): string | undefined {
+  if (literal === undefined) return undefined;
+  let rest = literal.trimEnd();
+  if (!rest.toLowerCase().endsWith("important")) return literal;
+  rest = rest.slice(0, -"important".length).trimEnd();
+  return rest.endsWith("!") ? rest.slice(0, -1).trimEnd() : literal;
 }
 
 export const NAMED_BLOCKS = ["keyframes", "font-face", "property"] as const;

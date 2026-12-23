@@ -4968,7 +4968,11 @@ function staleIgnoresIn(source: ts.SourceFile, used: ReadonlySet<string>): Stale
   const lines = source.text.split("\n");
   let offset = 0;
   lines.forEach((text, index) => {
-    const found = /(?:\/\/|\/\*).*?ramonda-check-ignore\b:?(.*)$/.exec(text);
+    // Only a line that holds the directive is matched: the lazy `.*?` costs a long line of `/` its
+    // length squared, so a divider comment would cost every file it is in (check-regex-time.mjs).
+    const found = text.includes("ramonda-check-ignore")
+      ? /(?:\/\/|\/\*).*?ramonda-check-ignore\b:?(.*)$/.exec(text)
+      : null;
     const start = offset;
     offset += text.length + 1;
     if (found === null || used.has(`${source.fileName}:${index}`)) return;

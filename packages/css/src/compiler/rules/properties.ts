@@ -10,7 +10,9 @@ import { type Finding } from "./index";
 
 /**
  * Whether two spellings differ only in CASE — in which case nothing is reported, and the FORMATTER
- * is what settles it.
+ * is what settles it. For a property's name, a selector and an at-rule; a keyword VALUE is reported
+ * again since 2026-12-21, in one of two spellings, and `unknownValue` says why: the types refuse
+ * `position: Absolute`, the build did not, and the spellings the specification prints stay.
  *
  * Every rule is an error, so reporting case would fail the build on `color: currentColor` — the
  * spelling MDN documents and very nearly everybody writes — and on the forty `<system-color>`

@@ -519,7 +519,7 @@ interface AnyRule {
  * project saying *lengths* means lengths, and `NARROW` already writes down that a length-percentage
  * is one.
  */
-function kindsOf(property: string): readonly string[] {
+export function kindsOf(property: string): readonly string[] {
   return NARROW[PRIMITIVE[property] ?? ""]?.kinds ?? [];
 }
 

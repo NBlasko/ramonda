@@ -366,7 +366,76 @@ describe("a kind this project takes only from variables", () => {
     const { reported } = editorWith(ONLY, `const a = <div className={@@( ${declaration} )}>x</div>;\n`, VARIABLES);
     const said = reported();
     expect(said).toHaveLength(1);
-    expect(said[0]).toContain("`transparent`");
+    expect(said[0]).toContain("is written `transparent`");
+  });
+
+  /**
+   * And on the properties typed as a union, where the compiler refuses the word too — a keyword in
+   * another case, and a word the property does not take. The rules say both now, because the build
+   * runs no TypeScript, and the editor shows each once (2026-12-21).
+   */
+  test.each([
+    ["a keyword in another case", "position: Absolute;", "`Absolute` is written `absolute`"],
+    ["a word the property does not take", "position: statik;", "Did you mean `static`?"],
+    ["the same in another property", "text-align: centre;", "`text-align` does not accept `centre`"],
+    // The compiler's TS2322 here, not a TS2820, so it is the rule list that drops it, not the word.
+    ["a number where a keyword goes", "position: 5;", "`position`"],
+  ])("%s is said once, by the rule", (_what, declaration, words) => {
+    const { reported } = editorWith(ONLY, `const a = <div className={@@( ${declaration} )}>x</div>;\n`, VARIABLES);
+    const said = reported();
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(words);
+  });
+
+  /**
+   * A type error OUTSIDE the block stays, on the line of a block that a rule spoke about. A block
+   * with no trailing `;` shares its declaration key with the JSX after it, and measured, the
+   * compiler's word about `id={5}` was dropped behind `display: flx` (review, 2026-12-21).
+   */
+  test("a type error after the block, on its line, keeps its own report", () => {
+    const { reported } = editorWith(ONLY, `const a = <div className={@@( display: flx )} id={5}>x</div>;\n`, VARIABLES);
+    const said = reported();
+    expect(said.some((one) => one.includes("`display` does not accept `flx`"))).toBe(true);
+    expect(said.some((one) => one.includes("not assignable to type 'string'"))).toBe(true);
+  });
+
+  /**
+   * Under a config every colour property is narrowed, and the narrowed type takes the spellings the
+   * specification prints as the rules do — `currentColor` was TS2820 there (review round 7).
+   */
+  test.each(["color: currentColor;", "background-color: Canvas;", "border: 1px solid ButtonText;"])(
+    "%s is clean under a config",
+    (declaration) => {
+      const { reported } = editorWith(
+        `{ "<length>": { units: ["px"] } }`,
+        `const a = <div className={@@( ${declaration} )}>x</div>;\n`,
+      );
+      expect(reported()).toEqual([]);
+    },
+  );
+
+  /** The editor keeps a slot's word about the property beside the rule's about the value (review round 7). */
+  test("a property the slot does not take is reported beside a typo in its value", () => {
+    const { reported } = editorWith(
+      "{}",
+      `declare function Card(p: { tone?: import("@ramonda/css/properties").CssBlock<{ color?: "blue" }> }): JSX.Element;\n` +
+        `const a = <Card tone={@@( display: flx; )} />;\n`,
+    );
+    const said = reported();
+    expect(said.some((one) => one.includes("`display` does not accept `flx`"))).toBe(true);
+    expect(said.some((one) => one.includes("'display' does not exist"))).toBe(true);
+  });
+
+  /** The editor's key starts at a block's `@@` too, as the command's does (review round 5). */
+  test("a type error in a second block on the line keeps its own report", () => {
+    const { reported } = editorWith(
+      "{}",
+      `declare function Card(p: { a?: string; tone?: import("@ramonda/css/properties").CssBlock<{ color?: "blue" }> }): JSX.Element;\n` +
+        `const a = <Card a={@@( display: flx )} tone={@@( color: red )} />;\n`,
+    );
+    const said = reported();
+    expect(said.some((one) => one.includes("`display` does not accept `flx`"))).toBe(true);
+    expect(said.some((one) => one.includes('"red"'))).toBe(true);
   });
 
   /**
