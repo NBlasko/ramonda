@@ -250,6 +250,14 @@ function prefixesOf(source) {
       inClass = true;
       continue;
     }
+    // A group's opening syntax is no text: `(?:`, `(?=`, `(?!`, `(?<=`, `(?<!`, `(?<name>` —
+    // its `:` made `^(?:url)\(` try `:url(` and never get past the anchor (review round 3).
+    if (c === "(" && source[i + 1] === "?") {
+      end();
+      const opener = /^\(\?(?::|=|!|<=|<!|<[A-Za-z_$][\w$]*>)/.exec(source.slice(i, i + 40));
+      if (opener !== null) i += opener[0].length - 1;
+      continue;
+    }
     if ("()]{}|.^$".includes(c) || "?*+{".includes(source[i + 1] ?? "")) {
       end();
       if ("?*+".includes(c)) continue;
@@ -262,11 +270,34 @@ function prefixesOf(source) {
     word += c;
   }
   end();
+  // And the literal text it opens with, read through its groups: `url(` in `^(?:url)\(` — the words
+  // above stop at the `)` (review round 3).
+  let opening = "";
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === "^" || c === ")") continue;
+    if (c === "(") {
+      const opener = /^\(\?(?::|=|!|<=|<!|<[A-Za-z_$][\w$]*>)/.exec(source.slice(i, i + 40));
+      if (opener !== null) i += opener[0].length - 1;
+      continue;
+    }
+    if ("?*+{".includes(source[i + (c === "\\" ? 2 : 1)] ?? "")) break;
+    if (c === "\\") {
+      const next = source[i + 1] ?? "";
+      if (!/[^0-9a-zA-Z]/.test(next)) break;
+      opening += next;
+      i++;
+      continue;
+    }
+    if ("[]|.$".includes(c)) break;
+    opening += c;
+  }
+
   // And each punctuation character it names, which may open it alone: `(` in `[(]\s*\s*\)`.
   const marks = alphabet(source)
     .filter((c) => /[^\w\s]/.test(c))
     .slice(0, 8);
-  return [...new Set(["", "\u0007", ...[...words].slice(0, 8), ...marks])];
+  return [...new Set(["", "\u0007", opening, ...[...words].slice(0, 8), ...marks])];
 }
 
 /** The attacks for one pattern, each as the parts it is made of, for the report. */
@@ -287,7 +318,7 @@ function attacks(source) {
  * Times one pattern on every attack; the slowest, in ms, and the attack it took. A `g` pattern is
  * run to its last match, as `replace` and `matchAll` run it; any other, once, as `test` does.
  */
-function timeOne({ source, flags }) {
+function timeOne({ source, flags }, tick = () => {}) {
   let pattern;
   try {
     pattern = new RegExp(source, flags.replace(/y/g, ""));
@@ -297,6 +328,7 @@ function timeOne({ source, flags }) {
   const all = pattern.global;
   let worst = { ms: 0 };
   for (const { prefix, unit } of attacks(source)) {
+    tick();
     const input = prefix + unit.repeat(Math.ceil(LENGTH / unit.length)) + "\u0007";
     const start = performance.now();
     if (all) {
@@ -315,7 +347,9 @@ function timeOne({ source, flags }) {
 if (!isMainThread) {
   for (const [index, one] of workerData.patterns.entries()) {
     parentPort.postMessage({ index, started: true });
-    parentPort.postMessage({ index, ...timeOne(one) });
+    // A beat per attack, so the watchdog times ONE match, not the sum of a pattern's thousand
+    // (review round 3): a linear pattern with a large alphabet took over 3 s in total.
+    parentPort.postMessage({ index, ...timeOne(one, () => parentPort.postMessage({ index, started: true })) });
   }
   parentPort.postMessage({ done: true });
 } else {
@@ -368,6 +402,7 @@ async function main() {
     patterns.push({ source: "^\\s+|\\s+$", flags: "", line: 3, file: "planted/trim.ts" });
     patterns.push({ source: "^(?:bold|wavy)\\s+\\s+x", flags: "", line: 4, file: "planted/group.ts" });
     patterns.push({ source: "[(]\\s*\\s*\\)", flags: "", line: 5, file: "planted/class.ts" });
+    patterns.push({ source: "^(?:url)\\(\\s*\\s*x", flags: "", line: 6, file: "planted/opener.ts" });
   }
 
   const started = performance.now();
@@ -397,8 +432,8 @@ async function main() {
 
   if (selftest === "planted") {
     const planted = slow.filter((one) => one.file.startsWith("planted/"));
-    if (planted.length === 5) caughtIt("regex-time", selftest, planted, (one) => `${one.file} /${one.source}/`);
-    console.error(`[regex-time] SELFTEST=planted caught ${planted.length} of the 5 planted patterns.`);
+    if (planted.length === 6) caughtIt("regex-time", selftest, planted, (one) => `${one.file} /${one.source}/`);
+    console.error(`[regex-time] SELFTEST=planted caught ${planted.length} of the 6 planted patterns.`);
     process.exit(1);
   }
 
