@@ -2219,3 +2219,62 @@ describe("a ref's callback that throws as a failed adoption takes its element ou
     unmount(container);
   });
 });
+
+describe("a shared ref a failed pass let go of, beside an element the same pass built", () => {
+  test("is read by a `@mounted` of that commit as the element built", async () => {
+    const r = createRef<HTMLElement>();
+    let read: string | null | undefined;
+    class Child extends Component {
+      @state failed = false;
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? (
+          <em />
+        ) : (
+          <p ref={r}>
+            <canvas ref={this.chart} />
+          </p>
+        );
+      }
+    }
+    class Reader extends Component {
+      @mounted
+      look() {
+        read = r.current === null ? null : r.current.nodeName;
+      }
+      render() {
+        return <i />;
+      }
+    }
+    class Panel extends Component {
+      render() {
+        return (
+          <div>
+            <span ref={r} />
+            <Child />
+            <Reader />
+          </div>
+        );
+      }
+    }
+    class App extends Component {
+      @state shown = false;
+      render() {
+        return <main>{this.shown ? <Panel /> : null}</main>;
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.shown = true;
+    await app.settle();
+    expect(read).toBe("SPAN");
+    expect(r.current?.nodeName).toBe("SPAN");
+  });
+});
