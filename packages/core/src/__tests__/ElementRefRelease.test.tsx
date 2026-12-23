@@ -2037,3 +2037,61 @@ describe("a shared ref `rerenderRoot` lets go of", () => {
     unmount(container);
   });
 });
+
+describe("a ref made in a module, across server requests", () => {
+  test("never goes to an element an earlier request built", async () => {
+    const r = createRef<HTMLElement>();
+    class Earlier extends Component {
+      render() {
+        return <b ref={r} />;
+      }
+    }
+    class Later extends Component {
+      @state shown = true;
+      @mounted({ env: "shared" })
+      drop() {
+        this.shown = false;
+      }
+      render() {
+        return <main>{this.shown ? <i ref={r} /> : null}</main>;
+      }
+    }
+    await renderToString(<Earlier />);
+    await renderToString(<Later />);
+    expect(r.current).toBe(null);
+  });
+
+  test("never goes to a `<Select>` an earlier request built", async () => {
+    const r = createRef<HTMLSelectElement>();
+    class Earlier extends Component {
+      render() {
+        return (
+          <Select ref={r} value="a">
+            <option value="a">a</option>
+          </Select>
+        );
+      }
+    }
+    class Later extends Component {
+      @state shown = true;
+      @mounted({ env: "shared" })
+      drop() {
+        this.shown = false;
+      }
+      render() {
+        return (
+          <main>
+            {this.shown ? (
+              <Select ref={r} value="b">
+                <option value="b">b</option>
+              </Select>
+            ) : null}
+          </main>
+        );
+      }
+    }
+    await renderToString(<Earlier />);
+    await renderToString(<Later />);
+    expect(r.current).toBe(null);
+  });
+});

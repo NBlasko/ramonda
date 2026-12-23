@@ -369,6 +369,23 @@ function leaves(ref: RefHolder, element: EnhancedHTMLNode): void {
 }
 
 /**
+ * A server render is over: the elements in `root` no longer count as holding their refs. Nothing on that page
+ * hands a ref over again, and a ref that outlives the request — one made in a module — keeps none of its
+ * elements. What each ref holds is left as it is.
+ */
+export function forgetHoldersIn(root: Node): void {
+  for (let child = root.firstChild; child !== null; child = child.nextSibling) forgetHoldersIn(child);
+  const element = root as EnhancedHTMLNode;
+  const ref = element[REF_SYM];
+  if (ref !== undefined) leaves(ref, element);
+  const given = forwarded.get(element);
+  if (given !== undefined) {
+    forwarded.delete(element);
+    leaves(given, element);
+  }
+}
+
+/**
  * The element `ref` belongs to now that `going` let go of it: the one that took it last of those holding it
  * on the same page — built on the same side, the server or the browser, and on the page — or `null`. One
  * other code took out of the page (RMD068) still holds the ref, and is passed over; so is one a render on
