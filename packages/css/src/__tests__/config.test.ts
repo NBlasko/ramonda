@@ -547,6 +547,11 @@ describe("the project's config", () => {
         /is written "opacity"/,
       ],
       [
+        "a property name beside a comma",
+        `{ properties: { "transition-property": { values: ["opacity, Transform"] } } }`,
+        /is written "opacity, transform"/,
+      ],
+      [
         "a keyword in a third spelling on a kind",
         `{ properties: { "<color>": { values: ["Red"] } } }`,
         /is written "red"/,
@@ -594,6 +599,7 @@ describe("the project's config", () => {
         `{ properties: { color: { values: ["Canvas", "currentcolor"] } } }`,
       ],
       ["a word that is not a keyword, in any case", `{ properties: { "font-family": { values: ["Inter"] } } }`],
+      ["a keyword inside a string", `{ properties: { content: { values: ['"A None"'] } } }`],
       ["a printed keyword on a kind", `{ properties: { "<color>": { values: ["Canvas", "red"] } } }`],
     ])("%s is accepted", (_what, body) => {
       expect(refused(body)).not.toThrow();

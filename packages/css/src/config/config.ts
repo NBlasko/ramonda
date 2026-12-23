@@ -891,7 +891,9 @@ function keywordSpelling(key: string, written: string): string | undefined {
   const kind = /^<(.+)>$/.exec(key)?.[1];
   const reached = kind === undefined ? [key] : PROPERTIES.filter((property) => kindsOf(property).includes(kind));
   let changed = false;
-  const words = written.split(/(\s+)/).map((word) => {
+  // Words as a use site reads them: a comma parts them, and a string or a call is nobody's keyword.
+  const words = (written.match(/"[^"]*"?|'[^']*'?|\([^)]*\)?|[^\s,"'()]+|[\s\S]/g) ?? []).map((word) => {
+    if (!/^[\w-]+$/.test(word)) return word;
     const meant = reached.map((property) => wordSpelling(property, word)).find((one) => one !== undefined);
     if (meant === undefined) return word;
     changed = true;

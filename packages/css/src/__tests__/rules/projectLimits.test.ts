@@ -390,6 +390,9 @@ describe("a literal where the project said that kind comes from variables", () =
     [{ "*": { hardcoded: false } }, "width: auto"],
     [{ "*": { hardcoded: false }, "<length>": { hardcoded: true } }, "--gap: 8px"],
     [{ "*": { hardcoded: false } }, "--n: 3"],
+    [{ "*": { hardcoded: false }, "<length-percentage>": { hardcoded: true } }, "--gap: 8px"],
+    [{ "*": { hardcoded: false } }, "--cols: 1fr"],
+    [{ "*": { hardcoded: false } }, "--pitch: 10hz"],
   ])("and the narrower selector still frees it: %j, %s", (properties, decl) => {
     const found = checkBlock(readBlock(`@@(\n  ${decl};\n)`, 2, "C.tsx").block, {
       config: { tokens: VARIABLES, properties },

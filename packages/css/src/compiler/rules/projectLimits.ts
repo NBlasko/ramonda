@@ -95,11 +95,25 @@ function coloursLocked(rules: PropertyRules, property: string): boolean {
   return kindLocked(rules, property, "color");
 }
 
-/** Whether `kind` is held to tokens on `property`: its own name first, then `"<kind>"`, then `"*"`. */
+/**
+ * Whether a value of `kind` is held to tokens on `property`, for a property `hardcodedFor` cannot
+ * classify — a composite, or a custom property. The same walk: `"*"`, then every kind selector whose
+ * kind takes such a value (`<length>` and `<length-percentage>` both take `8px`), sorted, then the
+ * property's own name, the last one said winning. A kind with no token kind, `1fr` or `10hz`, is
+ * never held: no token could be written instead (review round 2).
+ */
 function kindLocked(rules: PropertyRules | undefined, property: string, kind: string): boolean {
-  const said = (selector: string) =>
-    (rules?.[selector as keyof PropertyRules] as { hardcoded?: boolean } | undefined)?.hardcoded;
-  return (said(property) ?? said(`<${kind}>`) ?? said("*")) === false;
+  if (rules === undefined || NARROW[kind] === undefined) return false;
+  const selectors = Object.keys(NARROW)
+    .filter((one) => NARROW[one].kinds.includes(kind as never) && !(kind === "length" && one === "percentage"))
+    .sort()
+    .map((one) => `<${one}>`);
+  let decided: boolean | undefined;
+  for (const selector of ["*", ...selectors, property]) {
+    const said = (rules[selector as keyof PropertyRules] as { hardcoded?: boolean } | undefined)?.hardcoded;
+    if (said !== undefined) decided = said;
+  }
+  return decided === false;
 }
 
 /**
