@@ -1617,3 +1617,158 @@ describe("a shared ref a server render's failed pass let go of", () => {
     expect(read).toBe("B");
   });
 });
+
+describe("a shared ref's callback, across one update", () => {
+  test("is never handed the same answer twice in a row", async () => {
+    const told: (string | null)[] = [];
+    const r = createRef<HTMLElement>((node) => told.push(node === null ? null : node.textContent || node.nodeName));
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={r} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    class App extends Component {
+      @state rows = true;
+      render() {
+        return (
+          <main>
+            <ul>
+              {this.rows ? <li ref={r}>x</li> : null}
+              {this.rows ? <li ref={r}>y</li> : null}
+            </ul>
+            {this.rows ? null : <Guard />}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.rows = false;
+    await app.settle();
+    expect(told).toEqual(["x", "y", null, "I", null]);
+  });
+});
+
+describe("a shared ref a failed pass let go of, when other code took an element holding it out", () => {
+  test("goes to the element still in the document", async () => {
+    const r = createRef<HTMLElement>();
+    const host = createRef<HTMLElement>();
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <em ref={r} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    let shown: { on: boolean } | undefined;
+    class Shows extends Component {
+      @state on = false;
+      self = (shown = this);
+      render() {
+        return <section>{this.on ? <Guard /> : null}</section>;
+      }
+    }
+    class App extends Component {
+      render() {
+        return (
+          <main>
+            <p ref={r}>kept</p>
+            <div ref={host}>
+              <i ref={r}>taken</i>
+            </div>
+            <Shows />
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    (host.current as HTMLElement).innerHTML = "";
+    (shown as { on: boolean }).on = true;
+    await app.settle();
+    expect(r.current?.textContent).toBe("kept");
+  });
+});
+
+describe("a shared ref let go of by a drain a ref's callback runs", () => {
+  test("is handed over by the time that drain returns", async () => {
+    const r = createRef<HTMLElement>();
+    let rows: { shown: boolean } | undefined;
+    let read: string | null | undefined;
+    class Rows extends Component {
+      @state shown = true;
+      self = (rows = this);
+      render() {
+        return (
+          <ul>
+            <li ref={r}>a</li>
+            {this.shown ? <li ref={r}>b</li> : null}
+          </ul>
+        );
+      }
+    }
+    class Late extends Component {
+      trigger = createRef<HTMLElement>((node) => {
+        if (node === null) return;
+        (rows as { shown: boolean }).shown = false;
+        flushSync();
+        read = r.current === null ? null : (r.current.textContent as string);
+      });
+      render() {
+        return <i ref={this.trigger} />;
+      }
+    }
+    class App extends Component {
+      @state late = false;
+      render() {
+        return (
+          <main>
+            <Rows />
+            {this.late ? <Late /> : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.late = true;
+    await app.settle();
+    expect(read).toBe("a");
+  });
+});

@@ -120,6 +120,7 @@ function run(entry: Held): void {
   const { ref, element, callback } = entry;
   if (callback === undefined || currentOf(ref) !== element || element[REF_SYM] !== ref) return;
   entry.ran = true;
+  lastHanded.set(ref, element);
   outsideThePass(() => callback(element));
 }
 
@@ -151,7 +152,7 @@ export function dropCallbacks(mark: number): void {
   const dropped = held.splice(mark);
   // For each ref one of these elements held: what its callback was last handed, and the element. Last set
   // first, so a ref set twice inside the level unwinds to what its callback was handed before it.
-  const lastTold = new Map<RefHolder, { told: unknown; element: EnhancedHTMLNode; back: unknown }>();
+  const lastTold = new Map<RefHolder, { element: EnhancedHTMLNode; back: unknown }>();
   for (let i = dropped.length - 1; i >= 0; i--) {
     const { ref, element, ran, before } = dropped[i];
     // A caller's ref a `<Select>` hands this element on goes with it.
@@ -159,24 +160,23 @@ export function dropCallbacks(mark: number): void {
     if (given !== undefined) {
       forwarded.delete(element);
       leaves(given, element);
-      if (currentOf(given) === element) lastTold.set(given, { told: element, element, back: null });
+      if (currentOf(given) === element) lastTold.set(given, { element, back: null });
     }
     if (element[REF_SYM] !== ref) continue;
     element[REF_SYM] = undefined;
     leaves(ref, element);
     if (currentOf(ref) !== element) continue;
-    const told = ran ? element : before;
-    quietly(ref, told);
-    lastTold.set(ref, { told, element, back: before });
+    quietly(ref, ran ? element : before);
+    lastTold.set(ref, { element, back: before });
   }
-  for (const [ref, { told, element, back }] of lastTold) {
+  for (const [ref, { element, back }] of lastTold) {
     // What the ref held before the level, if that still holds it — on the server, where no holder is
     // recorded, the only answer there is.
     const now = holderOf(ref) ?? (isHolder(back, ref) ? back : null);
     quietly(ref, now);
     // One whose callback waits in a level still open is told when that level ends (`run`).
     if (now !== null && waiting.some((entry) => entry.ref === ref && entry.element === now)) continue;
-    if (now !== told) settleLater({ ref, element, told, quiet: now });
+    if (now !== handedLast(ref)) settleLater({ ref, element, quiet: now });
   }
   end();
 }
@@ -196,7 +196,7 @@ function quietly(ref: RefHolder, element: unknown): void {
  * Refs a level that threw let go of, each with the element it held, what its callback was last handed, and
  * what it holds since — to be told once the commit is over.
  */
-type Unsettled = { ref: RefHolder; element: EnhancedHTMLNode; told: unknown; quiet: unknown };
+type Unsettled = { ref: RefHolder; element: EnhancedHTMLNode; quiet: unknown };
 const unsettled: Unsettled[] = [];
 
 /** `ref`'s callback is told what it holds once the commit is over — see `settleRefs`. */
@@ -214,13 +214,11 @@ function settleLater(entry: Unsettled): void {
  * an uncaught error is (`reportUncaught`), and stops none of the others.
  */
 function settleRefs(): void {
-  for (const { ref, element, told, quiet } of unsettled.splice(0)) {
+  for (const { ref, element, quiet } of unsettled.splice(0)) {
     if (currentOf(ref) !== quiet) continue;
     try {
       const now = holderOf(ref);
-      if (now === told) quietly(ref, now);
-      else if (ref instanceof Ref) tellCurrent(ref, now);
-      else hand(ref, now);
+      hand(ref, now);
     } catch (error) {
       reportUncaught(error, builtOnServer.has(element));
     }
@@ -281,11 +279,32 @@ function currentOf(ref: RefHolder): unknown {
   return ref instanceof Ref ? ref.current : (handedTo.get(ref) ?? null);
 }
 
-/** Hands `ref` `element`, and runs its callback. */
+/** Hands `ref` `element`, and runs its callback — unless it was handed that last. */
 function hand(ref: RefHolder, element: EnhancedHTMLNode | null): void {
-  if (!(ref instanceof Ref)) handedTo.set(ref, element);
+  if (handedLast(ref) === element) {
+    quietly(ref, element);
+    return;
+  }
+  lastHanded.set(ref, element);
+  if (ref instanceof Ref) {
+    if (levels.length === 0) tellCurrent(ref, element);
+    else outsideThePass(() => tellCurrent(ref, element));
+    return;
+  }
+  handedTo.set(ref, element);
   if (levels.length === 0) ref.setCurrent(element);
   else outsideThePass(() => ref.setCurrent(element));
+}
+
+/**
+ * What each ref's callback — a `RefTarget`'s `setCurrent` — was last handed, by the framework. Every hand-over
+ * asks it rather than what it saved when it began: a callback is never handed the same answer twice in a row,
+ * whatever else told it in between.
+ */
+const lastHanded = new WeakMap<RefHolder, unknown>();
+
+function handedLast(ref: RefHolder): unknown {
+  return lastHanded.has(ref) ? lastHanded.get(ref) : null;
 }
 
 /**
@@ -353,23 +372,25 @@ function leaves(ref: RefHolder, element: EnhancedHTMLNode): void {
 }
 
 /**
- * The element `ref` belongs to now: the one that took it last of those holding it, or `null`. Asked once for
- * each hand-over, never for each element let go of.
- *
- * `inDocument` when the element letting go of it was in the document: then so is the one it goes to, or a
- * pass still open is building it — one other code took out of the page (RMD068) still holds the ref, and is
- * passed over. A page built off the
- * document asks no such thing of its elements.
+ * The element `ref` belongs to now: the one that took it last of those holding it — of those in the document
+ * or being built first: one other code took out of the page (RMD068) still holds the ref, and is passed
+ * over. With none there, the last one holding it: a page built off the document has none in it. `null`
+ * with none at all. Asked once for each hand-over, never for each element let go of.
  */
-function holderOf(ref: RefHolder, inDocument = false): EnhancedHTMLNode | null {
+function holderOf(ref: RefHolder): EnhancedHTMLNode | null {
   const sharing = sharedBy.get(ref);
   if (sharing === undefined) {
     const sole = soleHolder.get(ref);
-    return sole !== undefined && holds(sole, ref) && (!inDocument || onThePage(sole)) ? sole : null;
+    return sole !== undefined && holds(sole, ref) ? sole : null;
   }
   let last: EnhancedHTMLNode | null = null;
-  for (const element of sharing) if (holds(element, ref) && (!inDocument || onThePage(element))) last = element;
-  return last;
+  let lastOnThePage: EnhancedHTMLNode | null = null;
+  for (const element of sharing) {
+    if (!holds(element, ref)) continue;
+    last = element;
+    if (onThePage(element)) lastOnThePage = element;
+  }
+  return lastOnThePage ?? last;
 }
 
 /** In the document, or being built by a pass still open — to be put there. */
@@ -418,16 +439,15 @@ function letGo(ref: RefHolder, element: EnhancedHTMLNode): void {
   const shared = sharedBy.has(ref);
   leaves(ref, element);
   if (currentOf(ref) !== element) return;
-  const inDocument = element.isConnected;
   if (tearingDown === 0) {
-    handOver(ref, inDocument);
+    handOver(ref);
     return;
   }
   if (!shared) {
     // On one element, it goes now — as a `@destroyed` further on reads it — and the walk goes on whatever
     // its callback does.
     try {
-      handOver(ref, inDocument);
+      handOver(ref);
     } catch (error) {
       failedInTeardown(error, element);
     }
@@ -435,7 +455,7 @@ function letGo(ref: RefHolder, element: EnhancedHTMLNode): void {
   }
   if (ref instanceof Ref) setCurrentOnly(ref, null);
   else handedTo.set(ref, null);
-  toldOf.push({ ref, element, quiet: currentOf(ref), owner: rendering, inDocument });
+  toldOf.push({ ref, element, quiet: currentOf(ref), owner: rendering });
 }
 
 /** Teardowns open: a shared ref one lets go of is handed over when the outermost ends. */
@@ -450,7 +470,6 @@ const toldOf: {
   element: EnhancedHTMLNode;
   quiet: unknown;
   owner: MaybeComponent;
-  inDocument: boolean;
 }[] = [];
 /** What a ref's callback threw in a teardown: with the component whose render took its element out, if any. */
 type Failure = { error: unknown; owner: MaybeComponent; server: boolean };
@@ -495,6 +514,22 @@ function deliverTeardownFailures(): void {
   }
 }
 
+/**
+ * A drain started inside another's teardown — `flushSync` from a ref's callback — sets the open teardowns aside:
+ * what it lets go of is handed over as it ends, and the outer teardown goes on once it is over.
+ */
+export function setTeardownsAside(): { depth: number; told: typeof toldOf } {
+  const aside = { depth: tearingDown, told: toldOf.splice(0) };
+  tearingDown = 0;
+  return aside;
+}
+
+/** The teardowns a drain set aside, open again — see `setTeardownsAside`. */
+export function takeTeardownsBack(aside: { depth: number; told: typeof toldOf }): void {
+  tearingDown = aside.depth;
+  toldOf.unshift(...aside.told);
+}
+
 /** A teardown starts: nodes are let go of until `stopLettingGo`. */
 export function startLettingGo(): void {
   tearingDown++;
@@ -511,18 +546,13 @@ export function startLettingGo(): void {
 export function stopLettingGo(): void {
   if (--tearingDown > 0) return;
   // Taken first: a callback may start and end a teardown of its own, which hands over only what it let go of.
-  for (const { ref, element, quiet, owner, inDocument } of toldOf.splice(0)) {
+  for (const { ref, element, quiet, owner } of toldOf.splice(0)) {
     if (currentOf(ref) !== quiet) continue;
     try {
-      const now = holderOf(ref, inDocument);
+      const now = holderOf(ref);
       if (now !== null && ref instanceof Ref && waiting.some((entry) => entry.ref === ref && entry.element === now)) {
         setCurrentOnly(ref, now);
-      } else if (now !== element) {
-        if (ref instanceof Ref) {
-          if (levels.length === 0) tellCurrent(ref, now);
-          else outsideThePass(() => tellCurrent(ref, now));
-        } else hand(ref, now);
-      }
+      } else hand(ref, now);
     } catch (error) {
       failedInTeardown(error, element, owner);
     }
@@ -534,8 +564,8 @@ export function stopLettingGo(): void {
  * already. Inside a pass still building, an element whose callback is waiting for its children is handed the
  * ref without the callback: the callback runs for it when its children are done (`run`), and once.
  */
-function handOver(ref: RefHolder, inDocument = false): void {
-  const now = holderOf(ref, inDocument);
+function handOver(ref: RefHolder): void {
+  const now = holderOf(ref);
   if (currentOf(ref) === now) return;
   if (now !== null && ref instanceof Ref && waiting.some((entry) => entry.ref === ref && entry.element === now)) {
     setCurrentOnly(ref, now);

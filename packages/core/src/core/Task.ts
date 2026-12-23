@@ -1,7 +1,7 @@
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
-import { renderingFor, startLettingGo, stopLettingGo } from "./Attribute";
+import { renderingFor, setTeardownsAside, startLettingGo, stopLettingGo, takeTeardownsBack } from "./Attribute";
 import { errorHandler } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
@@ -330,6 +330,8 @@ function processTask() {
   // effects would then reset both counters on every bounce and never be caught,
   // which is exactly what happened when effects first moved to the queue — the
   // RMD009 test was the only thing that noticed.
+  // A drain inside another's teardown hands over what it lets go of itself — see `setTeardownsAside`.
+  const aside = setTeardownsAside();
   try {
     // Inside the `try`, so the `finally` that clears it runs whatever throws — a DEV hook included —
     // and a drain that failed to start does not leave every field believing one is running.
@@ -366,6 +368,7 @@ function processTask() {
     // after. `processing` first: a DEV hook that throws below must not leave every
     // field believing a drain is running.
     if (outer) processing = false;
+    takeTeardownsBack(aside);
     if (__DEV__) {
       endCommit();
       // Cheap, gated ping — no-op unless the devtools is actively watching.
