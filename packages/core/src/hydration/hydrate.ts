@@ -119,9 +119,11 @@ export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void
       // does, and it belongs to whoever ENDS a level rather than to `hydrateLevel`, which is shared by
       // a list's recursion and must leave a tail for the outer level's next text child.
       walk.cursor = dropUnclaimedRemainders(walk.cursor);
-    } finally {
-      stopLettingGo();
+    } catch (error) {
+      stopLettingGo(true);
+      throw error;
     }
+    stopLettingGo();
   } catch (error) {
     // What the failed adoption queued for the end of its commit still runs: a ref it let go of is told — now,
     // unless a drain or a commit around this hydration owns that end.
@@ -839,9 +841,11 @@ function dropBlock(open: Comment, walk: HydrationWalk): void {
       letGoOfRefsIn(node);
       node.remove();
     }
-  } finally {
-    stopLettingGo();
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
   }
+  stopLettingGo();
   close?.remove();
   open.remove();
 }

@@ -6,7 +6,7 @@ import { created, destroyed, watchProp } from "./decorators";
 import { ChildrenRegion, isOpenAnchor } from "../core/childrenRegion";
 import { isPortalTarget, resolvePortalTarget, type PortalTarget } from "./portalTarget";
 import type { RamondaNode } from "../types/vdom";
-import { mountedIn } from "../core/Attribute";
+import { leftFrom, mountedIn } from "../core/Attribute";
 
 export interface PortalProps {
   /**
@@ -129,6 +129,20 @@ export class Portal extends Hook<PortalProps> {
   private reconciledTo: Element | undefined;
   private reconciledChildren: unknown;
 
+  /** The target this portal renders into now, off the document or not — see `renderIn`. */
+  private renderingIn: Element | undefined;
+
+  /**
+   * This portal renders into `target` now, or nowhere: off the document, what it renders there is on its page
+   * while it does (`mountedIn`), and a block parked while it waits is not.
+   */
+  private renderIn(target: Element | undefined): void {
+    if (target === this.renderingIn) return;
+    if (this.renderingIn !== undefined) leftFrom(this.renderingIn);
+    if (target !== undefined) mountedIn(target);
+    this.renderingIn = target;
+  }
+
   /** Where the block waits while it has no target — see `leave`. */
   private waiting: DocumentFragment | undefined;
 
@@ -139,11 +153,7 @@ export class Portal extends Hook<PortalProps> {
   private get element(): Element | undefined {
     const target = this.props.target;
     if (!target) return undefined;
-    if (!isPortalTarget(target)) {
-      // What it renders there is on its page, in the document or not — see `mountedIn`.
-      mountedIn(target);
-      return target;
-    }
+    if (!isPortalTarget(target)) return target;
 
     if (this.resolvedFrom === target && this.resolvedTo !== undefined) return this.resolvedTo;
 
@@ -152,7 +162,6 @@ export class Portal extends Hook<PortalProps> {
     const onServer = ownerRuntime(this).env === "server";
     this.resolvedFrom = target;
     this.resolvedTo = resolvePortalTarget(target, onServer);
-    if (this.resolvedTo !== undefined) mountedIn(this.resolvedTo);
     return this.resolvedTo;
   }
 
@@ -215,6 +224,7 @@ export class Portal extends Hook<PortalProps> {
 
     claimed.add(open);
     this.region.hydrate(this.props.children, target, open);
+    this.renderIn(target);
   }
 
   /**
@@ -241,6 +251,7 @@ export class Portal extends Hook<PortalProps> {
   @destroyed
   clear(): void {
     this.nesting.detach();
+    this.renderIn(undefined);
     // Unmounts the block, releases the list regions' scopes, and takes the anchor
     // out. No flush here: a portal clearing itself is part of a larger teardown,
     // whose enclosing flush drains commit-level work once.
@@ -275,6 +286,7 @@ export class Portal extends Hook<PortalProps> {
       // the reconcile's error is the one that goes on: it is the real failure.
       try {
         this.region.reconcile(this.props.children, target);
+        this.renderIn(target);
         this.reconciledTo = target;
         this.reconciledChildren = this.props.children;
       } catch (error) {
@@ -308,14 +320,12 @@ export class Portal extends Hook<PortalProps> {
    */
   private leave(): void {
     this.reconciledTo = undefined;
+    this.renderIn(undefined);
     if (this.area?.placed) {
       // A fragment of the block's own document: one of this document would adopt every node of a
       // block that lives in an iframe, and adopt them back when it opens.
       const home = this.area.ownerDocument ?? document;
-      if (this.waiting?.ownerDocument !== home) {
-        this.waiting = home.createDocumentFragment();
-        mountedIn(this.waiting);
-      }
+      if (this.waiting?.ownerDocument !== home) this.waiting = home.createDocumentFragment();
       this.area.park(this.waiting as unknown as ChildNode);
     }
     this.nesting.close();

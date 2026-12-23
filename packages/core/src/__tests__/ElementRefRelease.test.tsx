@@ -1,5 +1,6 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
-import { getDOM } from "../test/setup";
+import { getDOM, getDOMOnServer } from "../test/setup";
+import { State } from "../reactivity/State";
 import { Component, state, createRef, destroyed, catchError, mounted, bootstrap, unmount, Select } from "../index";
 import { flushSync } from "../testing";
 import { list } from "../base/list";
@@ -2276,5 +2277,165 @@ describe("a shared ref a failed pass let go of, beside an element the same pass 
     await app.settle();
     expect(read).toBe("SPAN");
     expect(r.current?.nodeName).toBe("SPAN");
+  });
+});
+
+describe("a shared ref on an element of an app whose container was taken out of the document", () => {
+  test("goes to `null`, never to that element", () => {
+    const r = createRef<HTMLElement>();
+    let second: { shown: boolean } | undefined;
+    class One extends Component {
+      render() {
+        return <b ref={r} />;
+      }
+    }
+    class Two extends Component {
+      @state shown = true;
+      self = (second = this);
+      render() {
+        return <main>{this.shown ? <i ref={r} /> : null}</main>;
+      }
+    }
+    const first = document.createElement("div");
+    const other = document.createElement("div");
+    document.body.append(first, other);
+    bootstrap(<One />, first);
+    bootstrap(<Two />, other);
+    flushSync();
+    expect(r.current?.nodeName).toBe("I");
+    // The page takes the first app's container away without unmounting it.
+    first.remove();
+    (second as { shown: boolean }).shown = false;
+    flushSync();
+    expect(r.current).toBe(null);
+    unmount(other);
+    other.remove();
+  });
+});
+
+describe("a ref made in a module, across two server renders with no request", () => {
+  test("never goes to an element the other render built", async () => {
+    const m = createRef<HTMLElement>();
+    class Earlier extends Component {
+      render() {
+        return <b ref={m} />;
+      }
+    }
+    class Later extends Component {
+      @state shown = true;
+      @mounted({ env: "shared" })
+      drop() {
+        this.shown = false;
+      }
+      render() {
+        return <main>{this.shown ? <i ref={m} /> : null}</main>;
+      }
+    }
+    const first = await getDOMOnServer(<Earlier />);
+    await first.settle();
+    const second = await getDOMOnServer(<Later />);
+    await second.settle();
+    expect(m.current).toBe(null);
+  });
+});
+
+describe("a shared ref a drain that fails lets go of", () => {
+  test("is not handed over while the error is on its way out", async () => {
+    const told: (string | null)[] = [];
+    const s = createRef<HTMLElement>((node) => told.push(node === null ? null : (node.textContent as string)));
+    let rows: { two: boolean } | undefined;
+    let bomb: { armed: boolean } | undefined;
+    let atCatch: (string | null)[] | undefined;
+    class Rows extends Component {
+      @state two = true;
+      self = (rows = this);
+      render() {
+        return (
+          <ul>
+            <li ref={s}>a</li>
+            {this.two ? <li ref={s}>b</li> : null}
+          </ul>
+        );
+      }
+    }
+    class Bomb extends Component {
+      @state armed = false;
+      self = (bomb = this);
+      render() {
+        if (this.armed) throw new Error("the page failed");
+        return <p />;
+      }
+    }
+    class Trigger extends Component {
+      t = createRef<HTMLElement>((node) => {
+        if (node === null) return;
+        // The drain takes the last one queued first: `Rows` renders, then `Bomb` throws.
+        (bomb as { armed: boolean }).armed = true;
+        (rows as { two: boolean }).two = false;
+        try {
+          flushSync();
+        } catch {
+          atCatch = told.slice();
+        }
+      });
+      render() {
+        return <em ref={this.t} />;
+      }
+    }
+    class App extends Component {
+      @state late = false;
+      render() {
+        return (
+          <main>
+            <Rows />
+            <Bomb />
+            {this.late ? <Trigger /> : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(told).toEqual(["a", "b"]);
+    app.instance.late = true;
+    try {
+      await app.settle();
+    } catch {
+      // The page's own failure.
+    }
+    expect(atCatch).toEqual(["a", "b"]);
+  });
+});
+
+describe("a ref's callback that throws as a portal's own refresh takes its element out", () => {
+  test("goes to the `@catchError` of the component that renders the portal", async () => {
+    const caught: string[] = [];
+    const shown = new State(true);
+    const away = document.createElement("ul");
+    const chart = createRef<HTMLCanvasElement>((node) => {
+      if (node === null) throw new Error("the chart failed");
+    });
+    class Page extends Component {
+      @state rows = [{ t: "x" }];
+      portal = this.use(Portal, () => ({
+        children: list(this.rows, (row) => <li key={row.t}>{shown.get() ? <canvas ref={chart} /> : null}</li>),
+        target: away,
+      }));
+      @catchError
+      mine(error: unknown): boolean {
+        caught.push((error as Error).message);
+        return true;
+      }
+      render() {
+        return <div>owner</div>;
+      }
+    }
+    const app = await getDOM<Page>(<Page />);
+    await app.settle();
+    expect(away.querySelector("canvas")).not.toBe(null);
+    shown.set(false);
+    await app.settle();
+    expect(away.querySelector("canvas")).toBe(null);
+    expect(caught).toEqual(["the chart failed"]);
   });
 });

@@ -12,6 +12,7 @@ import {
 import { addTaskToQueue } from "./Task";
 import { rendersOnServer } from "./renderEnv";
 import { queuePostCommit } from "./commit";
+import { renderingFor } from "./Attribute";
 import { hydrateLevel, isSplitRemainder, type HydrationWalk } from "../hydration/hydrate";
 import { reportBlockLengthMismatch } from "../debug/hydrationMismatch";
 import { atTopLevel, type ListHost } from "../helpers/listEngine";
@@ -262,6 +263,17 @@ export class ChildrenRegion {
   /** Brings the block into line with `children`, inside `parent`. */
   reconcile(children: unknown, parent: ChildNode): void {
     if (this.disposed) return;
+    // What this pass takes out is its owner's: a ref's callback that throws as it goes goes to it — the
+    // pass may run after the commit, outside any drain.
+    const before = renderingFor(this.owner);
+    try {
+      this.reconcileWith(children, parent);
+    } finally {
+      renderingFor(before);
+    }
+  }
+
+  private reconcileWith(children: unknown, parent: ChildNode): void {
     this.waiting = false;
     this.children = children;
     this.place(parent);

@@ -9,6 +9,7 @@ import {
   startLettingGo,
   stopLettingGo,
   mountedIn,
+  renderingFor,
 } from "./Attribute";
 import { applyBlock, blockOf, blockStateOf, markupOf, type BlockVNode } from "./block";
 import { checkStillPlaced } from "../debug/takenOut";
@@ -128,9 +129,11 @@ export function mountRoot(vnode: ComponentChild, container: ChildNode): void {
   startLettingGo();
   try {
     mountRootIn(vnode, container);
-  } finally {
-    stopLettingGo();
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
   }
+  stopLettingGo();
 }
 
 function mountRootIn(vnode: ComponentChild, container: ChildNode): void {
@@ -278,9 +281,11 @@ export function rerenderRoot(vnode: ComponentChild, container: ChildNode): void 
   startLettingGo();
   try {
     rerenderRootIn(vnode, container);
-  } finally {
-    stopLettingGo();
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
   }
+  stopLettingGo();
 }
 
 function rerenderRootIn(vnode: ComponentChild, container: ChildNode): void {
@@ -308,6 +313,16 @@ function rerenderRootIn(vnode: ComponentChild, container: ChildNode): void {
  * insertions land inside the block, and the previous order as the position map.
  */
 export function refreshComponentRegion(component: BaseComponent): void {
+  // What this render takes out is this component's: a ref's callback that throws as it goes goes to it.
+  const before = renderingFor(component);
+  try {
+    refreshRegionOf(component);
+  } finally {
+    renderingFor(before);
+  }
+}
+
+function refreshRegionOf(component: BaseComponent): void {
   const region = component[COMPONENT_RUNTIME].region;
   if (region === undefined) return;
   const parent = region.parent;
@@ -2709,9 +2724,11 @@ export function disposeRegions(entries: RecordEntry[]): void {
   startLettingGo();
   try {
     disposeEach(entries);
-  } finally {
-    stopLettingGo();
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
   }
+  stopLettingGo();
 }
 
 /** `disposeRegions`, inside one teardown: a ref's callback is told once all of it is let go of. */
@@ -2791,9 +2808,11 @@ export function unmountChildrenNodes(children: (EnhancedChildNode | DONE)[], flu
       unmountNodeInPlace(child);
       child.remove();
     }
-  } finally {
-    stopLettingGo();
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
   }
+  stopLettingGo();
 
   /**
    * Teardown is a commit too, and a STANDALONE one — unmounting a root, or a test
@@ -2840,9 +2859,11 @@ export function unmountNodeInPlace(node: EnhancedChildNode): void {
   startLettingGo();
   try {
     releaseNode(node);
-  } finally {
-    stopLettingGo();
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
   }
+  stopLettingGo();
 }
 
 /**

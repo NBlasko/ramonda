@@ -346,9 +346,11 @@ function processTask() {
       startLettingGo();
       try {
         drainBuilds();
-      } finally {
-        stopLettingGo();
+      } catch (error) {
+        stopLettingGo(true);
+        throw error;
       }
+      stopLettingGo();
       flushPostCommit();
       // After the mounts and effects this commit queued, and in its own phase — see
       // `flushUpdated` for why the order has to be the opposite of theirs. A body

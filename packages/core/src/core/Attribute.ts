@@ -228,9 +228,11 @@ export function letGoOfRefsIn(root: Node): void {
   startLettingGo();
   try {
     releaseRefsIn(root);
-  } finally {
-    stopLettingGo();
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
   }
+  stopLettingGo();
 }
 
 /**
@@ -306,36 +308,22 @@ function handedLast(ref: RefHolder): unknown {
 }
 
 /**
- * The elements one ref is on, in the order each took it — recorded from the moment a second element takes
- * a ref the first still holds, and dropped once one is left. A ref on one element at a time has none.
- *
- * So when the element that holds a shared ref lets go of it, the ref goes to the one that took it last of
- * those still holding it, wherever that element is: beside it, in another component, in one that did not
- * render.
- *
- * Kept in a `Set`, in the order each took the ref: an element that lets go is taken out of it at once — so
- * none is kept alive for the ref's sake, and letting go costs the same for a thousand rows sharing one ref
- * as for one.
+ * The elements holding one ref, in the order each took it: an element that lets go is taken out at once, and
+ * one that takes the ref again goes last. Each is held weakly — one other code took out of the page and
+ * dropped is never kept alive for the ref's sake, however long the ref lives.
  */
-type SharedBy = WeakMap<RefHolder, Set<EnhancedHTMLNode>>;
+type Holders = { order: Set<WeakRef<EnhancedHTMLNode>>; entry: WeakMap<EnhancedHTMLNode, WeakRef<EnhancedHTMLNode>> };
 
 /**
- * The element a ref on one element is on — whatever its `current` says: app code may have set that, and the
- * element still holds the ref. A second element taking it starts its set in `sharedBy`.
+ * Who holds each ref, on one page. The browser keeps one book. Each server render keeps its own
+ * (`serverBooks`): a ref goes only to an element of the same render, and a render's book goes with it — a
+ * ref made in a module keeps no element past the request, whether the render was served, dropped or threw.
  */
-type SoleHolder = WeakMap<RefHolder, EnhancedHTMLNode>;
+type Book = WeakMap<RefHolder, Holders>;
 
-/**
- * Who holds each ref, on one page: `sharedBy` and `soleHolder`. The browser keeps one book. Each server
- * render keeps its own (`serverBooks`): a ref goes only to an element of the same render, and a render's
- * book goes with it — a ref made in a module keeps no element past the request, whether the render was
- * served, dropped or threw.
- */
-type Book = { sharedBy: SharedBy; soleHolder: SoleHolder };
+const browserBook: Book = new WeakMap();
 
-const browserBook: Book = { sharedBy: new WeakMap(), soleHolder: new WeakMap() };
-
-/** Each server render's book, by the render (its `ServerWork`). */
+/** Each server render's book, by the render — see `builtByServer`. */
 const serverBooks = new WeakMap<object, Book>();
 
 /** The book of the server render that built each element — see `Book`. */
@@ -346,15 +334,18 @@ function book(element: EnhancedHTMLNode): Book {
 }
 
 /**
- * `element` is built on the server, by the render `owner` belongs to — or, with no component, the render
- * running now. One built with neither shares a book with every other such element.
+ * `element` is built on the server, by the render `owner` belongs to: its `ServerWork`, the collector of the
+ * render running now, or the root component of `owner` — never a key the whole process shares. With none of
+ * these, the element keeps a book of its own.
  */
 function builtByServer(element: EnhancedHTMLNode, owner: MaybeComponent): void {
   builtOnServer.add(element);
-  const render: object = owner?.[COMPONENT_RUNTIME].serverWork ?? getServerWorkCollector() ?? serverBooks;
+  let root = owner;
+  while (root?.[COMPONENT_RUNTIME].parent !== undefined) root = root[COMPONENT_RUNTIME].parent;
+  const render: object = owner?.[COMPONENT_RUNTIME].serverWork ?? getServerWorkCollector() ?? root ?? element;
   let kept = serverBooks.get(render);
   if (kept === undefined) {
-    kept = { sharedBy: new WeakMap(), soleHolder: new WeakMap() };
+    kept = new WeakMap();
     serverBooks.set(render, kept);
   }
   bookOf.set(element, kept);
@@ -376,34 +367,34 @@ function holds(element: EnhancedHTMLNode, ref: RefHolder): boolean {
 
 /** `element` takes `ref`, which it did not hold. Called before the ref is handed it. */
 function takes(ref: RefHolder, element: EnhancedHTMLNode): void {
-  const { sharedBy, soleHolder } = book(element);
-  const sharing = sharedBy.get(ref);
-  if (sharing !== undefined) {
-    // Not in it: an element that let go was taken out of it, so one that takes the ref again goes last.
-    sharing.add(element);
-    return;
+  const kept = book(element);
+  let holders = kept.get(ref);
+  if (holders === undefined) {
+    holders = { order: new Set(), entry: new WeakMap() };
+    kept.set(ref, holders);
   }
-  const other = soleHolder.get(ref);
-  if (other !== undefined && other !== element && holds(other, ref)) {
-    soleHolder.delete(ref);
-    sharedBy.set(ref, new Set([other, element]));
-    return;
-  }
-  soleHolder.set(ref, element);
+  const old = holders.entry.get(element);
+  if (old !== undefined) holders.order.delete(old);
+  const entry = new WeakRef(element);
+  holders.order.add(entry);
+  holders.entry.set(element, entry);
 }
 
-/** `element`, which held `ref`, no longer does: nothing keeps it for the ref's sake. */
+/** `element`, which held `ref`, no longer does. */
 function leaves(ref: RefHolder, element: EnhancedHTMLNode): void {
-  const { sharedBy, soleHolder } = book(element);
-  const sharing = sharedBy.get(ref);
-  if (sharing === undefined) {
-    if (soleHolder.get(ref) === element) soleHolder.delete(ref);
-    return;
-  }
-  sharing.delete(element);
-  if (sharing.size > 1) return;
-  sharedBy.delete(ref);
-  for (const left of sharing) soleHolder.set(ref, left);
+  const kept = book(element);
+  const holders = kept.get(ref);
+  const entry = holders?.entry.get(element);
+  if (holders === undefined || entry === undefined) return;
+  holders.order.delete(entry);
+  holders.entry.delete(element);
+  if (holders.order.size === 0) kept.delete(ref);
+}
+
+/** Whether `ref` is on more elements than `element` in its book. */
+function sharedBeyond(ref: RefHolder, element: EnhancedHTMLNode): boolean {
+  const holders = book(element).get(ref);
+  return holders !== undefined && holders.order.size > 1;
 }
 
 /**
@@ -413,20 +404,22 @@ function leaves(ref: RefHolder, element: EnhancedHTMLNode): void {
  * the other side built. Asked once for each hand-over, never for each element let go of.
  */
 function holderOf(ref: RefHolder, going: EnhancedHTMLNode): EnhancedHTMLNode | null {
-  const { sharedBy, soleHolder } = book(going);
-  const sharing = sharedBy.get(ref);
-  if (sharing === undefined) {
-    const sole = soleHolder.get(ref);
-    return sole !== undefined && holds(sole, ref) && onThePage(sole) ? sole : null;
-  }
+  const holders = book(going).get(ref);
+  if (holders === undefined) return null;
   let last: EnhancedHTMLNode | null = null;
-  for (const element of sharing) if (holds(element, ref) && onThePage(element)) last = element;
+  for (const entry of holders.order) {
+    const element = entry.deref();
+    // One collected since: nothing holds it.
+    if (element === undefined) holders.order.delete(entry);
+    else if (holds(element, ref) && onThePage(element)) last = element;
+  }
   return last;
 }
 
 /**
  * On the page: in the document, being built by a pass still open — to be put there — or inside a container
- * an app was mounted in, or a portal renders into, off the document (`mountedIn`).
+ * off the document that an app is mounted in, or a portal renders into, now (`mountedIn`). A container
+ * taken out of the document with its app still in it is not a page.
  */
 function onThePage(element: EnhancedHTMLNode): boolean {
   if (element.isConnected || held.some((entry) => entry.element === element)) return true;
@@ -434,15 +427,23 @@ function onThePage(element: EnhancedHTMLNode): boolean {
   return false;
 }
 
-/** The containers apps were mounted in, and portals render into — see `mountedIn`. */
-const appRoots = new WeakSet<Node>();
+/** The containers off the document an app is mounted in, or a portal renders into: how many, for each. */
+const appRoots = new WeakMap<Node, number>();
 
 /**
- * An app is mounted in `container`, or a portal renders into it: what is built there is on its page, in the
- * document or not.
+ * An app is mounted in `container`, or a portal renders into it, until `leftFrom`: off the document, what is
+ * built there is on its page. One in the document needs no record — it is on the page while it is there.
  */
 export function mountedIn(container: Node): void {
-  appRoots.add(container);
+  if (!container.isConnected) appRoots.set(container, (appRoots.get(container) ?? 0) + 1);
+}
+
+/** What `mountedIn` started is over: the app is unmounted, or the portal renders elsewhere. */
+export function leftFrom(container: Node): void {
+  const count = appRoots.get(container);
+  if (count === undefined) return;
+  if (count > 1) appRoots.set(container, count - 1);
+  else appRoots.delete(container);
 }
 
 /**
@@ -470,7 +471,8 @@ export function forwardRef(target: Element, given: RefTarget<never> | undefined)
   const element = target as EnhancedHTMLNode;
   const ref = (given ?? undefined) as RefHolder | undefined;
   const previous = forwarded.get(element);
-  if (previous === ref && (ref === undefined || currentOf(ref) === element)) return;
+  // One it holds already is not taken again: an element that took the ref since keeps it.
+  if (previous === ref) return;
   if (previous !== undefined) {
     forwarded.delete(element);
     letGo(previous, element);
@@ -483,7 +485,7 @@ export function forwardRef(target: Element, given: RefTarget<never> | undefined)
 
 /** `element`, which held `ref`, no longer does — see `letGoOfRef`. */
 function letGo(ref: RefHolder, element: EnhancedHTMLNode): void {
-  const shared = book(element).sharedBy.has(ref);
+  const shared = sharedBeyond(ref, element);
   leaves(ref, element);
   if (currentOf(ref) !== element) return;
   if (tearingDown === 0) {
@@ -591,10 +593,16 @@ export function startLettingGo(): void {
  * stops neither the teardown nor another callback (`failedInTeardown`).
  *
  * A drain holds one teardown open across all its renders, so a ref two of them let go of is handed over
- * once, when they are all over.
+ * once, when they are all over. `failed` when an error ends it: see below.
  */
-export function stopLettingGo(): void {
+export function stopLettingGo(failed = false): void {
   if (--tearingDown > 0) return;
+  // Ended by an error on its way out: no callback runs while it unwinds. Each ref goes once the commit is
+  // over, as one a failed pass let go of does (`settleRefs`).
+  if (failed) {
+    for (const entry of toldOf.splice(0)) settleLater(entry);
+    return;
+  }
   // Taken first: a callback may start and end a teardown of its own, which hands over only what it let go of.
   for (const { ref, element, quiet, owner } of toldOf.splice(0)) {
     if (currentOf(ref) !== quiet) continue;
