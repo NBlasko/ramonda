@@ -222,7 +222,9 @@ function restore(
      * may have written the file back with the other ending.
      */
     const stands = block.held.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\r?\n/g, "\\r?\\n");
-    const placeholder = new RegExp(block.wrap ? `[\\w:$-]+=\\{${stands}\\}` : stands);
+    // The attribute name from its first character only: tried from every one, a long word in the
+    // file cost its length squared, per block (627 ms at 20,000, review round 1 of the regex gate).
+    const placeholder = new RegExp(block.wrap ? `(?<![\\w:$-])[\\w:$-]+=\\{${stands}\\}` : stands);
     const found = placeholder.exec(out);
     /**
      * A placeholder the formatter moved, rewrote or deleted. There is no correct output to fall

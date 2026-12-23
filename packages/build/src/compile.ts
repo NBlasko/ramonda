@@ -274,8 +274,10 @@ function cleanText(raw: string): string | undefined {
   let text = "";
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i];
-    if (i !== 0) line = line.replace(/^\s+/, "");
-    if (i !== lines.length - 1) line = line.replace(/\s+$/, "");
+    // `trimStart`/`trimEnd` strip exactly `\s`, in linear time: `/\s+$/` took 622 ms on a line of
+    // 20,000 spaces with a word after them (check-regex-time.mjs).
+    if (i !== 0) line = line.trimStart();
+    if (i !== lines.length - 1) line = line.trimEnd();
     if (line === "") continue;
     if (text !== "") text += " ";
     text += line;

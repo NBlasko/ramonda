@@ -31,7 +31,9 @@ import { textOnly } from "../ast";
  * `1e2px` is `100px`. Without it, both are reported, and `unknown-unit` says `e` is not a unit on
  * top of it.
  */
-const DIGITS = "[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?";
+// `\\d+(?:\\.\\d*)?` and not `\\d+\\.?\\d*`: the same numbers, `1.` included, but the second splits a run of
+// digits two ways and took 561 ms on 20,000 of them (check-regex-time.mjs).
+const DIGITS = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?";
 export const A_NUMBER = new RegExp(`^${DIGITS}$`);
 export const A_DIMENSION = new RegExp(`^(${DIGITS})([a-z%]+)$`, "i");
 const A_HEX = /^#[0-9a-f]{3,8}$/i;

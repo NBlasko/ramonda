@@ -657,8 +657,20 @@ export const REPLACED_CODES: readonly number[] = [2322, 2353, 2561];
 export function spellingSaid(code: number | string, message: string, ours: readonly string[]): boolean {
   if (code !== 2820) return false;
   // The flag is the literal's and not the word's: `statik !important` names `statik` (review round 2).
-  const literal = /^Type '"([^"]+)"' is not assignable/.exec(message)?.[1]?.replace(/\s*!\s*important\s*$/i, "");
+  const literal = withoutImportant(/^Type '"([^"]+)"' is not assignable/.exec(message)?.[1]);
   return literal !== undefined && ours.some((one) => one.includes(`\`${literal}\``));
+}
+
+/**
+ * `statik !important` → `statik`. By hand, not `/\s*!\s*important\s*$/i`: that took 622 ms on a
+ * run of spaces, trying the `\s*` from every one (check-regex-time.mjs).
+ */
+function withoutImportant(literal: string | undefined): string | undefined {
+  if (literal === undefined) return undefined;
+  let rest = literal.trimEnd();
+  if (!rest.toLowerCase().endsWith("important")) return literal;
+  rest = rest.slice(0, -"important".length).trimEnd();
+  return rest.endsWith("!") ? rest.slice(0, -1).trimEnd() : literal;
 }
 
 export const NAMED_BLOCKS = ["keyframes", "font-face", "property"] as const;
