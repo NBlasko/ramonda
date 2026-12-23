@@ -1573,7 +1573,8 @@ describe("a shared ref a server render's failed pass let go of", () => {
   // Without the compiler the error is caught as the `<canvas>` is built, and the `<i>` stays until the guard's
   // next render: a `@mounted` of this commit reads it, as it should.
   test.runIf(COMPILED)("goes back to the element that held it before the pass", async () => {
-    const ref = createRef<HTMLElement>();
+    const told: (string | null)[] = [];
+    const ref = createRef<HTMLElement>((node) => told.push(node === null ? null : node.nodeName));
     let read: string | null | undefined;
     class Fails extends Component {
       chart = createRef<HTMLCanvasElement>((node) => {
@@ -1615,6 +1616,9 @@ describe("a shared ref a server render's failed pass let go of", () => {
     }
     await renderToString(<Page />);
     expect(read).toBe("B");
+    // And it still holds the `<b>` once the commit is over: its callback was never handed `null`.
+    expect(ref.current?.nodeName).toBe("B");
+    expect(told).not.toContain(null);
   });
 });
 

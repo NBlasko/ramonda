@@ -177,7 +177,7 @@ export function dropCallbacks(mark: number): void {
   for (const [ref, { element, back }] of lastTold) {
     // What the ref held before the level, if that still holds it — on the server, where no holder is
     // recorded, the only answer there is.
-    const now = holderOf(ref) ?? (isHolder(back, ref) ? back : null);
+    const now = holderOf(ref) ?? builtHolder(back, ref, element);
     quietly(ref, now);
     // One whose callback waits in a level still open is told when that level ends (`run`).
     if (now !== null && waiting.some((entry) => entry.ref === ref && entry.element === now)) continue;
@@ -186,9 +186,15 @@ export function dropCallbacks(mark: number): void {
   end();
 }
 
-/** Whether `value` is an element that holds `ref`. */
-function isHolder(value: unknown, ref: RefHolder): value is EnhancedHTMLNode {
-  return typeof value === "object" && value !== null && holds(value as EnhancedHTMLNode, ref);
+/**
+ * In a server render's pass — `going` was built on the server — `earlier` if that same render built it and
+ * it still holds `ref`, or `null`: on the server, where no holder is recorded, what a ref held before is the
+ * only answer there is. A pass in the browser never goes back to an element a server render built.
+ */
+function builtHolder(earlier: unknown, ref: RefHolder, going: EnhancedHTMLNode): EnhancedHTMLNode | null {
+  if (!builtOnServer.has(going) || typeof earlier !== "object" || earlier === null) return null;
+  const element = earlier as EnhancedHTMLNode;
+  return builtOnServer.has(element) && holds(element, ref) ? element : null;
 }
 
 /** Sets what `ref` holds without telling its callback. */
@@ -222,8 +228,7 @@ function settleRefs(): void {
   for (const { ref, element, quiet, owner } of unsettled.splice(0)) {
     if (currentOf(ref) !== quiet) continue;
     try {
-      const now = holderOf(ref);
-      hand(ref, now);
+      hand(ref, holderOf(ref) ?? builtHolder(quiet, ref, element));
     } catch (error) {
       deliver(error, owner, builtOnServer.has(element));
     }
