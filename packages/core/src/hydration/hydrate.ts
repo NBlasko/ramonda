@@ -10,6 +10,7 @@ import {
   runCallbacks,
   writeHoleAttributes,
   letGoOfRefsIn,
+  mountedIn,
   startLettingGo,
   stopLettingGo,
 } from "../core/Attribute";
@@ -89,6 +90,7 @@ import type { Context } from "../types/commonTypes";
  * adjacent run arrives fused. See hydrateText.
  */
 export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void {
+  mountedIn(container);
   // Before anything renders: whatever the server EXPOSED travels on the root element, and the
   // tree may read it through `requestContext()` while hydrating. Installed even when the page
   // carries no blob, so a read returns nothing and reports (RMD025) instead of throwing.

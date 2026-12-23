@@ -372,30 +372,37 @@ function leaves(ref: RefHolder, element: EnhancedHTMLNode): void {
 }
 
 /**
- * The element `ref` belongs to now: the one that took it last of those holding it — of those in the document
- * or being built first: one other code took out of the page (RMD068) still holds the ref, and is passed
- * over. With none there, the last one holding it: a page built off the document has none in it. `null`
- * with none at all. Asked once for each hand-over, never for each element let go of.
+ * The element `ref` belongs to now: the one that took it last of those holding it and on the page, or
+ * `null`. One other code took out of the page (RMD068) still holds the ref, and is passed over. Asked once
+ * for each hand-over, never for each element let go of.
  */
 function holderOf(ref: RefHolder): EnhancedHTMLNode | null {
   const sharing = sharedBy.get(ref);
   if (sharing === undefined) {
     const sole = soleHolder.get(ref);
-    return sole !== undefined && holds(sole, ref) ? sole : null;
+    return sole !== undefined && holds(sole, ref) && onThePage(sole) ? sole : null;
   }
   let last: EnhancedHTMLNode | null = null;
-  let lastOnThePage: EnhancedHTMLNode | null = null;
-  for (const element of sharing) {
-    if (!holds(element, ref)) continue;
-    last = element;
-    if (onThePage(element)) lastOnThePage = element;
-  }
-  return lastOnThePage ?? last;
+  for (const element of sharing) if (holds(element, ref) && onThePage(element)) last = element;
+  return last;
 }
 
-/** In the document, or being built by a pass still open — to be put there. */
+/**
+ * On the page: in the document, being built by a pass still open — to be put there — or inside an app
+ * mounted off the document (`mountedIn`).
+ */
 function onThePage(element: EnhancedHTMLNode): boolean {
-  return element.isConnected || held.some((entry) => entry.element === element);
+  if (element.isConnected || held.some((entry) => entry.element === element)) return true;
+  for (let node: Node | null = element; node !== null; node = node.parentNode) if (appRoots.has(node)) return true;
+  return false;
+}
+
+/** The containers apps were mounted in — see `mountedIn`. */
+const appRoots = new WeakSet<Node>();
+
+/** An app is mounted in `container`: what it builds there is on its page, in the document or not. */
+export function mountedIn(container: Node): void {
+  appRoots.add(container);
 }
 
 /**

@@ -1772,3 +1772,84 @@ describe("a shared ref let go of by a drain a ref's callback runs", () => {
     expect(read).toBe("a");
   });
 });
+
+describe("a shared ref whose only other holder other code took out of the page", () => {
+  test("is told `null`, never handed the element taken out", async () => {
+    const r = createRef<HTMLElement>();
+    const host = createRef<HTMLElement>();
+    let y: { shown: boolean } | undefined;
+    class X extends Component {
+      render() {
+        return (
+          <div ref={host}>
+            <b ref={r}>taken</b>
+          </div>
+        );
+      }
+    }
+    class Y extends Component {
+      @state shown = true;
+      self = (y = this);
+      render() {
+        return <section>{this.shown ? <i ref={r}>last</i> : null}</section>;
+      }
+    }
+    class App extends Component {
+      render() {
+        return (
+          <main>
+            <X />
+            <Y />
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(r.current?.textContent).toBe("last");
+    // A library empties the `<div>` it was given.
+    (host.current as HTMLElement).innerHTML = "";
+    (y as { shown: boolean }).shown = false;
+    await app.settle();
+    expect(r.current).toBe(null);
+  });
+});
+
+describe("a ref's callback that throws as a render of a child takes its element out", () => {
+  test("is caught by that child's `@catchError`", async () => {
+    const caught: string[] = [];
+    class Chart extends Component<{ show: boolean }> {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node === null) throw new Error("the chart failed");
+      });
+      @catchError
+      mine(): boolean {
+        caught.push("Chart");
+        return true;
+      }
+      render() {
+        return <div>{this.props.show ? <canvas ref={this.chart} /> : null}</div>;
+      }
+    }
+    class App extends Component {
+      @state show = true;
+      @catchError
+      mine(): boolean {
+        caught.push("App");
+        return true;
+      }
+      render() {
+        return (
+          <main>
+            <Chart show={this.show} />
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.show = false;
+    await app.settle();
+    expect(caught).toEqual(["Chart"]);
+  });
+});

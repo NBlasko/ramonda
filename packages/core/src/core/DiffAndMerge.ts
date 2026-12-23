@@ -8,6 +8,7 @@ import {
   runCallbacks,
   startLettingGo,
   stopLettingGo,
+  mountedIn,
 } from "./Attribute";
 import { applyBlock, blockOf, blockStateOf, markupOf, type BlockVNode } from "./block";
 import { checkStillPlaced } from "../debug/takenOut";
@@ -122,6 +123,7 @@ export function diffAndMerge(
  * `bootstrap`, `renderToString` and the test harness all enter here.
  */
 export function mountRoot(vnode: ComponentChild, container: ChildNode): void {
+  mountedIn(container);
   const unclaimed: (EnhancedChildNode | DONE)[] = [];
   const result = atTopLevel(() => reconcileEntries([vnode], NO_ENTRIES, undefined, undefined, container, unclaimed));
   (container as EnhancedChildNode)[CHILD_RECORD] = result.entries;
