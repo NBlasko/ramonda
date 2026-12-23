@@ -11,6 +11,7 @@ import {
   writeHoleAttributes,
   letGoOfRefsIn,
   mountedIn,
+  renderingFor,
   startLettingGo,
   stopLettingGo,
 } from "../core/Attribute";
@@ -646,7 +647,13 @@ function adoptionFailed(
   placeholder: MaybeComponent,
   walk: HydrationWalk,
 ): undefined {
-  dropBlock(open, walk);
+  // A ref's callback that throws as the block goes goes where the adoption's own error goes.
+  const before = renderingFor(placeholder);
+  try {
+    dropBlock(open, walk);
+  } finally {
+    renderingFor(before);
+  }
 
   /**
    * The region is emptied, not merely abandoned. Its entries are the nodes just removed, and an

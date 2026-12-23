@@ -10,7 +10,6 @@ import { blockCloseOf } from "../core/DiffAndMerge";
 import { componentOpen, componentClose } from "../core/componentMarker";
 import { anchorId, isCloseAnchor, isOpenAnchor } from "../core/childrenRegion";
 import { collectPortalTargets, portalTargetContainers, resetPortalTargets } from "../base/portalTarget";
-import { forgetHoldersIn } from "../core/Attribute";
 import { flushAfterCommit, flushPostCommit } from "../core/commit";
 import { resetHeadRegistry, rootAttributes } from "../base/Head";
 import {
@@ -336,29 +335,23 @@ export async function renderToString(vnode: ComponentChild, opts?: RenderPageOpt
   }
 
   try {
-    try {
-      await drainServerWork(work);
-    } finally {
-      // Whether it drained or gave up: this render is over, so anything still in
-      // flight must not schedule renders into a tree that will never be served.
-      finishServerWork(work);
-    }
-
-    // A guard asked to send the request elsewhere. The markup built above is for the
-    // wrong URL, so it is discarded: throw instead of returning it, and let the
-    // server boundary translate that into a redirect response. See serverRedirect.ts.
-    if (work.redirect !== undefined) {
-      throw new ServerRedirect(work.redirect);
-    }
-
-    markComponents(container);
-    stampExposedRequest(container, requestScope);
-    return container.innerHTML;
+    await drainServerWork(work);
   } finally {
-    // The page is served or dropped: a ref made in a module keeps none of its elements into the next request.
-    forgetHoldersIn(container);
-    for (const target of portalTargetContainers()) forgetHoldersIn(target);
+    // Whether it drained or gave up: this render is over, so anything still in
+    // flight must not schedule renders into a tree that will never be served.
+    finishServerWork(work);
   }
+
+  // A guard asked to send the request elsewhere. The markup built above is for the
+  // wrong URL, so it is discarded: throw instead of returning it, and let the
+  // server boundary translate that into a redirect response. See serverRedirect.ts.
+  if (work.redirect !== undefined) {
+    throw new ServerRedirect(work.redirect);
+  }
+
+  markComponents(container);
+  stampExposedRequest(container, requestScope);
+  return container.innerHTML;
 }
 
 /**

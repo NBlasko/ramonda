@@ -25,6 +25,7 @@ import { Ref, setCurrentOnly, tellCurrent, type RefCallback, type RefTarget } fr
 import { reportUncaught } from "../helpers/reportUncaught";
 import { errorHandler } from "./errorHandler";
 import { COMPONENT_RUNTIME } from "./runtime";
+import { getServerWorkCollector } from "./serverWork";
 type NodeAttributes = Record<string, any>;
 
 /**
@@ -316,13 +317,48 @@ function handedLast(ref: RefHolder): unknown {
  * none is kept alive for the ref's sake, and letting go costs the same for a thousand rows sharing one ref
  * as for one.
  */
-const sharedBy = new WeakMap<RefHolder, Set<EnhancedHTMLNode>>();
+type SharedBy = WeakMap<RefHolder, Set<EnhancedHTMLNode>>;
 
 /**
  * The element a ref on one element is on — whatever its `current` says: app code may have set that, and the
  * element still holds the ref. A second element taking it starts its set in `sharedBy`.
  */
-const soleHolder = new WeakMap<RefHolder, EnhancedHTMLNode>();
+type SoleHolder = WeakMap<RefHolder, EnhancedHTMLNode>;
+
+/**
+ * Who holds each ref, on one page: `sharedBy` and `soleHolder`. The browser keeps one book. Each server
+ * render keeps its own (`serverBooks`): a ref goes only to an element of the same render, and a render's
+ * book goes with it — a ref made in a module keeps no element past the request, whether the render was
+ * served, dropped or threw.
+ */
+type Book = { sharedBy: SharedBy; soleHolder: SoleHolder };
+
+const browserBook: Book = { sharedBy: new WeakMap(), soleHolder: new WeakMap() };
+
+/** Each server render's book, by the render (its `ServerWork`). */
+const serverBooks = new WeakMap<object, Book>();
+
+/** The book of the server render that built each element — see `Book`. */
+const bookOf = new WeakMap<EnhancedHTMLNode, Book>();
+
+function book(element: EnhancedHTMLNode): Book {
+  return bookOf.get(element) ?? browserBook;
+}
+
+/**
+ * `element` is built on the server, by the render `owner` belongs to — or, with no component, the render
+ * running now. One built with neither shares a book with every other such element.
+ */
+function builtByServer(element: EnhancedHTMLNode, owner: MaybeComponent): void {
+  builtOnServer.add(element);
+  const render: object = owner?.[COMPONENT_RUNTIME].serverWork ?? getServerWorkCollector() ?? serverBooks;
+  let kept = serverBooks.get(render);
+  if (kept === undefined) {
+    kept = { sharedBy: new WeakMap(), soleHolder: new WeakMap() };
+    serverBooks.set(render, kept);
+  }
+  bookOf.set(element, kept);
+}
 
 /**
  * A caller's ref a component hands its own element on — `<Select ref={mine}>`: the element keeps the
@@ -340,6 +376,7 @@ function holds(element: EnhancedHTMLNode, ref: RefHolder): boolean {
 
 /** `element` takes `ref`, which it did not hold. Called before the ref is handed it. */
 function takes(ref: RefHolder, element: EnhancedHTMLNode): void {
+  const { sharedBy, soleHolder } = book(element);
   const sharing = sharedBy.get(ref);
   if (sharing !== undefined) {
     // Not in it: an element that let go was taken out of it, so one that takes the ref again goes last.
@@ -357,6 +394,7 @@ function takes(ref: RefHolder, element: EnhancedHTMLNode): void {
 
 /** `element`, which held `ref`, no longer does: nothing keeps it for the ref's sake. */
 function leaves(ref: RefHolder, element: EnhancedHTMLNode): void {
+  const { sharedBy, soleHolder } = book(element);
   const sharing = sharedBy.get(ref);
   if (sharing === undefined) {
     if (soleHolder.get(ref) === element) soleHolder.delete(ref);
@@ -369,42 +407,21 @@ function leaves(ref: RefHolder, element: EnhancedHTMLNode): void {
 }
 
 /**
- * A server render is over: the elements in `root` no longer count as holding their refs. Nothing on that page
- * hands a ref over again, and a ref that outlives the request — one made in a module — keeps none of its
- * elements. What each ref holds is left as it is.
- */
-export function forgetHoldersIn(root: Node): void {
-  for (let child = root.firstChild; child !== null; child = child.nextSibling) forgetHoldersIn(child);
-  const element = root as EnhancedHTMLNode;
-  const ref = element[REF_SYM];
-  if (ref !== undefined) leaves(ref, element);
-  const given = forwarded.get(element);
-  if (given !== undefined) {
-    forwarded.delete(element);
-    leaves(given, element);
-  }
-}
-
-/**
  * The element `ref` belongs to now that `going` let go of it: the one that took it last of those holding it
  * on the same page — built on the same side, the server or the browser, and on the page — or `null`. One
  * other code took out of the page (RMD068) still holds the ref, and is passed over; so is one a render on
  * the other side built. Asked once for each hand-over, never for each element let go of.
  */
 function holderOf(ref: RefHolder, going: EnhancedHTMLNode): EnhancedHTMLNode | null {
-  const server = builtOnServer.has(going);
+  const { sharedBy, soleHolder } = book(going);
   const sharing = sharedBy.get(ref);
   if (sharing === undefined) {
     const sole = soleHolder.get(ref);
-    return sole !== undefined && samePage(sole, ref, server) ? sole : null;
+    return sole !== undefined && holds(sole, ref) && onThePage(sole) ? sole : null;
   }
   let last: EnhancedHTMLNode | null = null;
-  for (const element of sharing) if (samePage(element, ref, server)) last = element;
+  for (const element of sharing) if (holds(element, ref) && onThePage(element)) last = element;
   return last;
-}
-
-function samePage(element: EnhancedHTMLNode, ref: RefHolder, server: boolean): boolean {
-  return holds(element, ref) && builtOnServer.has(element) === server && onThePage(element);
 }
 
 /**
@@ -466,7 +483,7 @@ export function forwardRef(target: Element, given: RefTarget<never> | undefined)
 
 /** `element`, which held `ref`, no longer does — see `letGoOfRef`. */
 function letGo(ref: RefHolder, element: EnhancedHTMLNode): void {
-  const shared = sharedBy.has(ref);
+  const shared = book(element).sharedBy.has(ref);
   leaves(ref, element);
   if (currentOf(ref) !== element) return;
   if (tearingDown === 0) {
@@ -1039,7 +1056,7 @@ function setNextOnenhancedNode(
     if (previous === (value ?? undefined)) return;
     if (previous !== undefined) letGoOfRef(enhancedNode);
     if (value == null) return;
-    if (onServer) builtOnServer.add(enhancedNode);
+    if (onServer) builtByServer(enhancedNode, levels[levels.length - 1]?.owner ?? rendering);
     takes(value, enhancedNode);
     enhancedNode[REF_SYM] = value;
     if (fresh && levels.length > 0 && !(value instanceof Ref)) {

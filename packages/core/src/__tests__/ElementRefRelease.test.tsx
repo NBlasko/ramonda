@@ -2095,3 +2095,127 @@ describe("a ref made in a module, across server requests", () => {
     expect(r.current).toBe(null);
   });
 });
+
+describe("a ref made in a module, across server requests that fail or overlap", () => {
+  class Later extends Component {
+    @state shown = true;
+    @mounted({ env: "shared" })
+    drop() {
+      this.shown = false;
+    }
+    render() {
+      return <main>{this.shown ? <i ref={moduleRef} /> : null}</main>;
+    }
+  }
+  const moduleRef = createRef<HTMLElement>();
+
+  test("never goes to an element a request that threw built", async () => {
+    class Broken extends Component {
+      render(): never {
+        throw new Error("the page failed");
+      }
+    }
+    await expect(
+      renderToString(
+        <main>
+          <input ref={moduleRef} />
+          <Broken />
+        </main>,
+      ),
+    ).rejects.toThrow("the page failed");
+    await renderToString(<Later />);
+    expect(moduleRef.current).toBe(null);
+  });
+
+  test("never goes to an element a request running at the same time built", async () => {
+    class Slow extends Component {
+      @mounted({ env: "shared" })
+      async wait() {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      render() {
+        return <b ref={moduleRef} />;
+      }
+    }
+    const slow = renderToString(<Slow />);
+    await renderToString(<Later />);
+    expect(moduleRef.current).toBe(null);
+    await slow;
+  });
+
+  test("never goes to an element a request running at the same time built in a later update", async () => {
+    class Slow extends Component {
+      @state shown = false;
+      @mounted({ env: "shared" })
+      async wait() {
+        this.shown = true;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      render() {
+        return <main>{this.shown ? <b ref={moduleRef} /> : null}</main>;
+      }
+    }
+    class Twice extends Component {
+      @state step = 0;
+      @mounted({ env: "shared" })
+      async go() {
+        this.step = 1;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        this.step = 2;
+      }
+      render() {
+        return <main>{this.step === 1 ? <i ref={moduleRef} /> : null}</main>;
+      }
+    }
+    const slow = renderToString(<Slow />);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    await renderToString(<Twice />);
+    expect(moduleRef.current).toBe(null);
+    await slow;
+  });
+});
+
+describe("a ref's callback that throws as a failed adoption takes its element out", () => {
+  test("goes to the `@catchError` the adoption's error goes to", async () => {
+    let armed = false;
+    const caught: string[] = [];
+    const lib = createRef<HTMLCanvasElement>((node) => {
+      if (armed && node === null) throw new Error("the library failed");
+    });
+    const bomb = createRef<HTMLElement>((node) => {
+      if (armed && node !== null) throw new Error("the adoption failed");
+    });
+    class Fails extends Component {
+      render() {
+        return (
+          <div>
+            <canvas ref={lib} />
+            <section>
+              <i ref={bomb} />
+            </section>
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(error: unknown): boolean {
+        caught.push((error as Error).message);
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : <Fails />;
+      }
+    }
+    const html = await renderToString(<Guard />);
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    armed = true;
+    hydrateRoot(<Guard />, container);
+    flushSync();
+    expect(caught).toContain("the library failed");
+    unmount(container);
+  });
+});
