@@ -42,7 +42,7 @@ import {
   type RowScope,
 } from "../helpers/listEngine";
 import { restoreComponentTree } from "./restore";
-import { queuePostCommit, flushPostCommit } from "../core/commit";
+import { queuePostCommit, flushPostCommit, flushAfterCommit } from "../core/commit";
 import { addTaskToQueue, walkOwnedProps } from "../core/Task";
 import { diagnose } from "../debug/diagnostics";
 import { reportFault } from "../debug/fault";
@@ -103,7 +103,14 @@ export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void
    * is where.
    */
   const walk: HydrationWalk = { cursor: container.firstChild as EnhancedChildNode | null, count: 0 };
-  const level = atTopLevel(() => hydrateLevel([vchild], undefined, container, walk));
+  let level: ReturnType<typeof hydrateLevel>;
+  try {
+    level = atTopLevel(() => hydrateLevel([vchild], undefined, container, walk));
+  } catch (error) {
+    // What the failed adoption queued for the end of its commit still runs: a ref it let go of is told.
+    flushAfterCommit();
+    throw error;
+  }
   // This level ends here, so a tail no child claimed is nobody's — the same sweep `hydrateChildren`
   // does, and it belongs to whoever ENDS a level rather than to `hydrateLevel`, which is shared by
   // a list's recursion and must leave a tail for the outer level's next text child.

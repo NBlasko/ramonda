@@ -24,6 +24,7 @@ import { queueAfterCommit, queueBeforeTheMounts } from "./commit";
 import { Ref, setCurrentOnly, tellCurrent, type RefCallback, type RefTarget } from "../base/Ref";
 import { reportUncaught } from "../helpers/reportUncaught";
 import { errorHandler } from "./errorHandler";
+import { COMPONENT_RUNTIME } from "./runtime";
 type NodeAttributes = Record<string, any>;
 
 /**
@@ -195,41 +196,41 @@ function settleRefs(): void {
 type RefHolder = NonNullable<EnhancedHTMLNode[typeof REF_SYM]>;
 
 /**
- * What a `RefTarget` with no `current` was last handed — it cannot say, and a let-go has to know whether the
- * element going is the one it holds: a new element may have taken it first, as when one replaces another.
+ * What a `RefTarget` that is not a `Ref` was last handed. Only `setCurrent` is its promise: a `current` it
+ * may have is its own, and need not say what it holds. A let-go has to know whether the element going is
+ * the one it holds — a new element may have taken it first, as when one replaces another.
  */
 const handedTo = new WeakMap<RefHolder, EnhancedHTMLNode | null>();
 
-/** The element `ref` holds: its `current`, or for a `RefTarget` with none, what it was last handed. */
+/** The element `ref` holds: a `Ref`'s `current`, or what any other `RefTarget` was last handed. */
 function currentOf(ref: RefHolder): unknown {
-  return "current" in ref ? ref.current : (handedTo.get(ref) ?? null);
+  return ref instanceof Ref ? ref.current : (handedTo.get(ref) ?? null);
 }
 
 /** Hands `ref` `element`, and runs its callback. */
 function hand(ref: RefHolder, element: EnhancedHTMLNode | null): void {
-  if (!("current" in ref)) handedTo.set(ref, element);
+  if (!(ref instanceof Ref)) handedTo.set(ref, element);
   if (levels.length === 0) ref.setCurrent(element);
   else outsideThePass(() => ref.setCurrent(element));
 }
 
 /**
  * The elements one ref is on, in the order each took it — recorded from the moment a second element takes
- * a ref the first still holds, and dropped once none does. A ref on one element at a time has none.
+ * a ref the first still holds, and dropped once one is left. A ref on one element at a time has none.
  *
  * So when the element that holds a shared ref lets go of it, the ref goes to the one that took it last of
  * those still holding it, wherever that element is: beside it, in another component, in one that did not
  * render.
  *
- * An element that lets go is not looked for: it is skipped when the ref is handed over, and dropped from the
- * end, and all at once when they are more than the elements holding it — so letting go costs the same for a
- * thousand rows sharing one ref as for one.
+ * Kept in a `Set`, in the order each took the ref: an element that lets go is taken out of it at once — so
+ * none is kept alive for the ref's sake, and letting go costs the same for a thousand rows sharing one ref
+ * as for one.
  */
-type Sharing = { elements: EnhancedHTMLNode[]; holding: number };
-const sharedBy = new WeakMap<RefHolder, Sharing>();
+const sharedBy = new WeakMap<RefHolder, Set<EnhancedHTMLNode>>();
 
 /**
  * The element a ref on one element is on — whatever its `current` says: app code may have set that, and the
- * element still holds the ref. A second element taking it starts its `Sharing`.
+ * element still holds the ref. A second element taking it starts its set in `sharedBy`.
  */
 const soleHolder = new WeakMap<RefHolder, EnhancedHTMLNode>();
 
@@ -251,59 +252,45 @@ function holds(element: EnhancedHTMLNode, ref: RefHolder): boolean {
 function takes(ref: RefHolder, element: EnhancedHTMLNode): void {
   const sharing = sharedBy.get(ref);
   if (sharing !== undefined) {
-    sharing.elements.push(element);
-    sharing.holding++;
+    // Not in it: an element that let go was taken out of it, so one that takes the ref again goes last.
+    sharing.add(element);
     return;
   }
   const other = soleHolder.get(ref);
   if (other !== undefined && other !== element && holds(other, ref)) {
     soleHolder.delete(ref);
-    sharedBy.set(ref, { elements: [other, element], holding: 2 });
+    sharedBy.set(ref, new Set([other, element]));
     return;
   }
   soleHolder.set(ref, element);
 }
 
-/** `element`, which held `ref`, no longer does. */
+/** `element`, which held `ref`, no longer does: nothing keeps it for the ref's sake. */
 function leaves(ref: RefHolder, element: EnhancedHTMLNode): void {
   const sharing = sharedBy.get(ref);
   if (sharing === undefined) {
     if (soleHolder.get(ref) === element) soleHolder.delete(ref);
     return;
   }
-  if (--sharing.holding === 0) {
-    sharedBy.delete(ref);
-    return;
-  }
-  const { elements } = sharing;
-  if (elements.length <= 2 * sharing.holding + 8) return;
-  // Kept in order; an element that let go and took the ref again is kept where it took it last.
-  const seen = new Set<EnhancedHTMLNode>();
-  const kept: EnhancedHTMLNode[] = [];
-  for (let i = elements.length - 1; i >= 0; i--) {
-    const element = elements[i];
-    if (!holds(element, ref) || seen.has(element)) continue;
-    seen.add(element);
-    kept.push(element);
-  }
-  sharing.elements = kept.reverse();
+  sharing.delete(element);
+  if (sharing.size > 1) return;
+  sharedBy.delete(ref);
+  for (const left of sharing) soleHolder.set(ref, left);
 }
 
-/** The element `ref` belongs to now: the one that took it last of those holding it, or `null`. */
+/**
+ * The element `ref` belongs to now: the one that took it last of those holding it, or `null`. Asked once for
+ * each hand-over, never for each element let go of.
+ */
 function holderOf(ref: RefHolder): EnhancedHTMLNode | null {
   const sharing = sharedBy.get(ref);
   if (sharing === undefined) {
     const sole = soleHolder.get(ref);
     return sole !== undefined && holds(sole, ref) ? sole : null;
   }
-  const { elements } = sharing;
-  // Those at the end that let go are never asked for again.
-  while (elements.length > 0 && !holds(elements[elements.length - 1], ref)) elements.pop();
-  for (let i = elements.length - 1; i >= 0; i--) {
-    const element = elements[i];
-    if (holds(element, ref)) return element;
-  }
-  return null;
+  let last: EnhancedHTMLNode | null = null;
+  for (const element of sharing) if (holds(element, ref)) last = element;
+  return last;
 }
 
 /**
@@ -362,8 +349,7 @@ function letGo(ref: RefHolder, element: EnhancedHTMLNode): void {
     return;
   }
   if (ref instanceof Ref) setCurrentOnly(ref, null);
-  else if (!("current" in ref)) handedTo.set(ref, null);
-  // A ref target with a `current` of its own is told nothing until the teardown is over.
+  else handedTo.set(ref, null);
   toldOf.push({ ref, element, quiet: currentOf(ref), owner: rendering });
 }
 
@@ -402,7 +388,10 @@ function failedInTeardown(error: unknown, element: EnhancedHTMLNode, owner = ren
 
 /** Hands each teardown failure to its component's `errorHandler`; one no component takes is reported. */
 function deliverTeardownFailures(): void {
-  for (const { error, owner, server } of failures.splice(0)) {
+  for (const { error, owner: took, server } of failures.splice(0)) {
+    // A component the commit destroyed since takes nothing: the one around it still on the page does.
+    let owner = took;
+    while (owner !== undefined && owner[COMPONENT_RUNTIME].isDestroyed) owner = owner[COMPONENT_RUNTIME].parent;
     if (owner === undefined) {
       reportUncaught(error, server);
       continue;

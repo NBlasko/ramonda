@@ -1161,3 +1161,150 @@ describe("a ref target on an element a mount that threw built", () => {
     expect(handed).toEqual(["I", null]);
   });
 });
+
+describe("a shared ref an element takes again", () => {
+  test("goes to it before an element that took it once, earlier", async () => {
+    const ref = createRef<HTMLElement>();
+    const other = createRef<HTMLElement>();
+    class App extends Component {
+      @state aHolds = true;
+      @state c = false;
+      render() {
+        return (
+          <ul>
+            <li ref={this.aHolds ? ref : other}>a</li>
+            <li ref={ref}>b</li>
+            {this.c ? <li ref={ref}>c</li> : null}
+          </ul>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    // `a` lets go of it and takes it again, after `b`; then `c` takes it.
+    app.instance.aHolds = false;
+    await app.settle();
+    app.instance.aHolds = true;
+    await app.settle();
+    app.instance.c = true;
+    await app.settle();
+    expect(ref.current?.textContent).toBe("c");
+    app.instance.c = false;
+    await app.settle();
+    expect(ref.current?.textContent).toBe("a");
+  });
+});
+
+describe("a ref target whose `current` is its own", () => {
+  test("is told `null` when its element is given another ref", async () => {
+    const handed: (string | null)[] = [];
+    const carousel = {
+      current: 0,
+      setCurrent(node: HTMLElement | null) {
+        handed.push(node === null ? null : node.nodeName);
+      },
+    };
+    const other = createRef<HTMLElement>();
+    class App extends Component {
+      @state mine = true;
+      render() {
+        return <div ref={this.mine ? carousel : other} />;
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    app.instance.mine = false;
+    await app.settle();
+    expect(handed).toEqual(["DIV", null]);
+  });
+});
+
+describe("an error a ref's callback throws as a component lets go of its element", () => {
+  test("goes to the component whose render let go of it, though a later part of the update takes it out", async () => {
+    let armed = false;
+    const chart = createRef<HTMLElement>((node) => {
+      if (armed && node === null) throw new Error("the chart failed to stop");
+    });
+    const caught: string[] = [];
+    let inner: { shown: boolean } | undefined;
+    let outer: { showInner: boolean; trigger: boolean } | undefined;
+    class Inner extends Component {
+      @state shown = true;
+      self = (inner = this);
+      @catchError
+      caught(error: unknown): boolean {
+        caught.push(`inner: ${(error as Error).message}`);
+        return true;
+      }
+      render() {
+        return <section>{this.shown ? <canvas ref={chart} /> : null}</section>;
+      }
+    }
+    class Trigger extends Component {
+      @mounted
+      start() {
+        (outer as { showInner: boolean }).showInner = false;
+      }
+      render() {
+        return <i />;
+      }
+    }
+    class Outer extends Component {
+      @state showInner = true;
+      @state trigger = false;
+      self = (outer = this);
+      @catchError
+      caught(error: unknown): boolean {
+        caught.push(`outer: ${(error as Error).message}`);
+        return true;
+      }
+      render() {
+        return (
+          <main>
+            {this.showInner ? <Inner /> : null}
+            {this.trigger ? <Trigger /> : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM(<Outer />);
+    await app.settle();
+    armed = true;
+    // The `<canvas>` goes in `Inner`'s render, and the error is `Inner`'s: it is handed on as that commit ends,
+    // before the render a `@mounted` of it schedules takes `Inner` out.
+    (inner as { shown: boolean }).shown = false;
+    (outer as { trigger: boolean }).trigger = true;
+    await app.settle();
+    expect(caught).toEqual(["inner: the chart failed to stop"]);
+  });
+});
+
+describe("a ref target on an element an adoption that threw took", () => {
+  // A compiled block lets go of what it adopted as it throws. Without the compiler, an adoption that throws with
+  // no `@catchError` above it takes nothing out — TODO, as on main.
+  test.runIf(COMPILED)("is handed `null` once the adoption fails", async () => {
+    let armed = false;
+    const handed: (string | null)[] = [];
+    const target: RefTarget<HTMLElement> = { setCurrent: (node) => handed.push(node === null ? null : node.nodeName) };
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (armed && node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={target} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    const html = await renderToString(<Fails />);
+    handed.length = 0;
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    armed = true;
+    expect(() => hydrateRoot(<Fails />, container)).toThrow("the chart failed");
+    expect(handed).toEqual(["I", null]);
+  });
+});
