@@ -6,6 +6,7 @@ import { created, destroyed, watchProp } from "./decorators";
 import { ChildrenRegion, isOpenAnchor } from "../core/childrenRegion";
 import { isPortalTarget, resolvePortalTarget, type PortalTarget } from "./portalTarget";
 import type { RamondaNode } from "../types/vdom";
+import { mountedIn } from "../core/Attribute";
 
 export interface PortalProps {
   /**
@@ -138,7 +139,11 @@ export class Portal extends Hook<PortalProps> {
   private get element(): Element | undefined {
     const target = this.props.target;
     if (!target) return undefined;
-    if (!isPortalTarget(target)) return target;
+    if (!isPortalTarget(target)) {
+      // What it renders there is on its page, in the document or not — see `mountedIn`.
+      mountedIn(target);
+      return target;
+    }
 
     if (this.resolvedFrom === target && this.resolvedTo !== undefined) return this.resolvedTo;
 
@@ -147,6 +152,7 @@ export class Portal extends Hook<PortalProps> {
     const onServer = ownerRuntime(this).env === "server";
     this.resolvedFrom = target;
     this.resolvedTo = resolvePortalTarget(target, onServer);
+    if (this.resolvedTo !== undefined) mountedIn(this.resolvedTo);
     return this.resolvedTo;
   }
 
@@ -306,7 +312,10 @@ export class Portal extends Hook<PortalProps> {
       // A fragment of the block's own document: one of this document would adopt every node of a
       // block that lives in an iframe, and adopt them back when it opens.
       const home = this.area.ownerDocument ?? document;
-      if (this.waiting?.ownerDocument !== home) this.waiting = home.createDocumentFragment();
+      if (this.waiting?.ownerDocument !== home) {
+        this.waiting = home.createDocumentFragment();
+        mountedIn(this.waiting);
+      }
       this.area.park(this.waiting as unknown as ChildNode);
     }
     this.nesting.close();

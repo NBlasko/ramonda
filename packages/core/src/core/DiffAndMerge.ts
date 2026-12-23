@@ -124,6 +124,16 @@ export function diffAndMerge(
  */
 export function mountRoot(vnode: ComponentChild, container: ChildNode): void {
   mountedIn(container);
+  // One teardown, as a drain's — see `rerenderRoot`.
+  startLettingGo();
+  try {
+    mountRootIn(vnode, container);
+  } finally {
+    stopLettingGo();
+  }
+}
+
+function mountRootIn(vnode: ComponentChild, container: ChildNode): void {
   const unclaimed: (EnhancedChildNode | DONE)[] = [];
   const result = atTopLevel(() => reconcileEntries([vnode], NO_ENTRIES, undefined, undefined, container, unclaimed));
   (container as EnhancedChildNode)[CHILD_RECORD] = result.entries;
@@ -264,6 +274,16 @@ export function componentsIn(node: Node): BaseComponent[] {
  * something a render produced, so there is no vnode for it — only the one entry inside it.
  */
 export function rerenderRoot(vnode: ComponentChild, container: ChildNode): void {
+  // One teardown, as a drain's: a shared ref this pass lets go of is handed over once it is over.
+  startLettingGo();
+  try {
+    rerenderRootIn(vnode, container);
+  } finally {
+    stopLettingGo();
+  }
+}
+
+function rerenderRootIn(vnode: ComponentChild, container: ChildNode): void {
   const node = container as EnhancedChildNode;
   const previous = node[CHILD_RECORD] ?? [];
   const unclaimed: (EnhancedChildNode | DONE)[] = [];

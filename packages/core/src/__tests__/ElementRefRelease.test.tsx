@@ -8,6 +8,9 @@ import type { RefTarget } from "../base/Ref";
 import { REF_SYM } from "../helpers/constants";
 import { renderToString } from "../hydration/ssr";
 import { hydrateRoot } from "../hydration/hydrate";
+import { Portal } from "../base/Portal";
+import { currentCommit } from "../core/commit";
+import { rerenderRoot } from "../testing";
 
 /**
  * An element whose `ref` prop goes away.
@@ -1900,5 +1903,137 @@ describe("a ref's callback a render that threw hands `null`, when it throws", ()
     app.instance.shown = true;
     await app.settle();
     expect(caught).toContain("the ref failed");
+  });
+});
+
+describe("a shared ref a server render's update lets go of", () => {
+  test("goes to the element the same render built that still holds it", async () => {
+    const told: (string | null)[] = [];
+    const r = createRef<HTMLElement>((node) => told.push(node === null ? null : node.nodeName));
+    class Page extends Component {
+      @state two = true;
+      @mounted({ env: "shared" })
+      drop() {
+        this.two = false;
+      }
+      render() {
+        return (
+          <main>
+            <b ref={r} />
+            {this.two ? <i ref={r} /> : null}
+          </main>
+        );
+      }
+    }
+    await renderToString(<Page />);
+    expect(r.current?.nodeName).toBe("B");
+    expect(told).toEqual(["B", "I", "B"]);
+  });
+});
+
+describe("a mount that throws inside another commit", () => {
+  test("leaves that commit's end to it", async () => {
+    const seen: number[] = [];
+    class Bad extends Component {
+      render(): never {
+        throw new Error("the widget failed");
+      }
+    }
+    class Host extends Component {
+      @mounted
+      start() {
+        try {
+          bootstrap(<Bad />, document.createElement("div"));
+        } catch {
+          // The widget's own failure; the page goes on.
+        }
+        seen.push(currentCommit());
+      }
+      render() {
+        return <div />;
+      }
+    }
+    class Later extends Component {
+      @mounted
+      look() {
+        seen.push(currentCommit());
+      }
+      render() {
+        return <p />;
+      }
+    }
+    class App extends Component {
+      render() {
+        return (
+          <main>
+            <Host />
+            <Later />
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toBe(seen[1]);
+  });
+});
+
+describe("a shared ref on an element a portal renders off the document", () => {
+  test("goes back to it when the other holder is removed", async () => {
+    const r = createRef<HTMLElement>();
+    const away = document.createElement("div");
+    class App extends Component {
+      @state shown = false;
+      portal = this.use(Portal, () => ({ children: <canvas ref={r} />, target: away }));
+      render() {
+        return <main>{this.shown ? <b ref={r} /> : null}</main>;
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    expect(r.current?.nodeName).toBe("CANVAS");
+    app.instance.shown = true;
+    await app.settle();
+    expect(r.current?.nodeName).toBe("B");
+    app.instance.shown = false;
+    await app.settle();
+    expect(r.current?.nodeName).toBe("CANVAS");
+  });
+});
+
+describe("a shared ref `rerenderRoot` lets go of", () => {
+  test("is handed over once, when the whole pass is over", async () => {
+    const told: (string | null)[] = [];
+    const r = createRef<HTMLElement>((node) => told.push(node === null ? null : node.nodeName));
+    class First extends Component {
+      render() {
+        return <i ref={r} />;
+      }
+    }
+    class Second extends Component {
+      render() {
+        return <p />;
+      }
+    }
+    const container = document.createElement("div");
+    bootstrap(
+      <main>
+        <b ref={r} />
+        <First />
+      </main>,
+      container,
+    );
+    flushSync();
+    expect(told).toEqual(["B", "I"]);
+    rerenderRoot(
+      <main>
+        <Second />
+      </main>,
+      container,
+    );
+    flushSync();
+    expect(told).toEqual(["B", "I", null]);
+    unmount(container);
   });
 });

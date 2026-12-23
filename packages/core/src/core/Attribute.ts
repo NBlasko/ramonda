@@ -157,7 +157,7 @@ export function dropCallbacks(mark: number): void {
   const owner = levels[levels.length - 1]?.owner ?? rendering;
   // For each ref one of these elements held: what its callback was last handed, and the element. Last set
   // first, so a ref set twice inside the level unwinds to what its callback was handed before it.
-  const lastTold = new Map<RefHolder, { element: EnhancedHTMLNode; back: unknown }>();
+  const lastTold = new Map<RefHolder, EnhancedHTMLNode>();
   for (let i = dropped.length - 1; i >= 0; i--) {
     const { ref, element, ran, before } = dropped[i];
     // A caller's ref a `<Select>` hands this element on goes with it.
@@ -165,36 +165,23 @@ export function dropCallbacks(mark: number): void {
     if (given !== undefined) {
       forwarded.delete(element);
       leaves(given, element);
-      if (currentOf(given) === element) lastTold.set(given, { element, back: null });
+      if (currentOf(given) === element) lastTold.set(given, element);
     }
     if (element[REF_SYM] !== ref) continue;
     element[REF_SYM] = undefined;
     leaves(ref, element);
     if (currentOf(ref) !== element) continue;
     quietly(ref, ran ? element : before);
-    lastTold.set(ref, { element, back: before });
+    lastTold.set(ref, element);
   }
-  for (const [ref, { element, back }] of lastTold) {
-    // What the ref held before the level, if that still holds it — on the server, where no holder is
-    // recorded, the only answer there is.
-    const now = holderOf(ref) ?? builtHolder(back, ref, element);
+  for (const [ref, element] of lastTold) {
+    const now = holderOf(ref, element);
     quietly(ref, now);
     // One whose callback waits in a level still open is told when that level ends (`run`).
     if (now !== null && waiting.some((entry) => entry.ref === ref && entry.element === now)) continue;
     if (now !== handedLast(ref)) settleLater({ ref, element, quiet: now, owner });
   }
   end();
-}
-
-/**
- * In a server render's pass — `going` was built on the server — `earlier` if that same render built it and
- * it still holds `ref`, or `null`: on the server, where no holder is recorded, what a ref held before is the
- * only answer there is. A pass in the browser never goes back to an element a server render built.
- */
-function builtHolder(earlier: unknown, ref: RefHolder, going: EnhancedHTMLNode): EnhancedHTMLNode | null {
-  if (!builtOnServer.has(going) || typeof earlier !== "object" || earlier === null) return null;
-  const element = earlier as EnhancedHTMLNode;
-  return builtOnServer.has(element) && holds(element, ref) ? element : null;
 }
 
 /** Sets what `ref` holds without telling its callback. */
@@ -228,7 +215,7 @@ function settleRefs(): void {
   for (const { ref, element, quiet, owner } of unsettled.splice(0)) {
     if (currentOf(ref) !== quiet) continue;
     try {
-      hand(ref, holderOf(ref) ?? builtHolder(quiet, ref, element));
+      hand(ref, holderOf(ref, element));
     } catch (error) {
       deliver(error, owner, builtOnServer.has(element));
     }
@@ -343,7 +330,7 @@ const soleHolder = new WeakMap<RefHolder, EnhancedHTMLNode>();
  */
 const forwarded = new WeakMap<EnhancedHTMLNode, RefHolder>();
 
-/** Elements a server render built: one is never on the page a browser shows, and holds a ref for none. */
+/** Elements a server render built: one is never on the page a browser shows, and a ref goes to none there. */
 const builtOnServer = new WeakSet<EnhancedHTMLNode>();
 
 /** Whether `element` holds `ref`: its own, or one a component hands it on. */
@@ -382,24 +369,30 @@ function leaves(ref: RefHolder, element: EnhancedHTMLNode): void {
 }
 
 /**
- * The element `ref` belongs to now: the one that took it last of those holding it and on the page, or
- * `null`. One other code took out of the page (RMD068) still holds the ref, and is passed over. Asked once
- * for each hand-over, never for each element let go of.
+ * The element `ref` belongs to now that `going` let go of it: the one that took it last of those holding it
+ * on the same page — built on the same side, the server or the browser, and on the page — or `null`. One
+ * other code took out of the page (RMD068) still holds the ref, and is passed over; so is one a render on
+ * the other side built. Asked once for each hand-over, never for each element let go of.
  */
-function holderOf(ref: RefHolder): EnhancedHTMLNode | null {
+function holderOf(ref: RefHolder, going: EnhancedHTMLNode): EnhancedHTMLNode | null {
+  const server = builtOnServer.has(going);
   const sharing = sharedBy.get(ref);
   if (sharing === undefined) {
     const sole = soleHolder.get(ref);
-    return sole !== undefined && holds(sole, ref) && onThePage(sole) ? sole : null;
+    return sole !== undefined && samePage(sole, ref, server) ? sole : null;
   }
   let last: EnhancedHTMLNode | null = null;
-  for (const element of sharing) if (holds(element, ref) && onThePage(element)) last = element;
+  for (const element of sharing) if (samePage(element, ref, server)) last = element;
   return last;
 }
 
+function samePage(element: EnhancedHTMLNode, ref: RefHolder, server: boolean): boolean {
+  return holds(element, ref) && builtOnServer.has(element) === server && onThePage(element);
+}
+
 /**
- * On the page: in the document, being built by a pass still open — to be put there — or inside an app
- * mounted off the document (`mountedIn`).
+ * On the page: in the document, being built by a pass still open — to be put there — or inside a container
+ * an app was mounted in, or a portal renders into, off the document (`mountedIn`).
  */
 function onThePage(element: EnhancedHTMLNode): boolean {
   if (element.isConnected || held.some((entry) => entry.element === element)) return true;
@@ -407,10 +400,13 @@ function onThePage(element: EnhancedHTMLNode): boolean {
   return false;
 }
 
-/** The containers apps were mounted in — see `mountedIn`. */
+/** The containers apps were mounted in, and portals render into — see `mountedIn`. */
 const appRoots = new WeakSet<Node>();
 
-/** An app is mounted in `container`: what it builds there is on its page, in the document or not. */
+/**
+ * An app is mounted in `container`, or a portal renders into it: what is built there is on its page, in the
+ * document or not.
+ */
 export function mountedIn(container: Node): void {
   appRoots.add(container);
 }
@@ -446,7 +442,7 @@ export function forwardRef(target: Element, given: RefTarget<never> | undefined)
     letGo(previous, element);
   }
   if (ref === undefined) return;
-  if (!builtOnServer.has(element)) takes(ref, element);
+  takes(ref, element);
   forwarded.set(element, ref);
   hand(ref, element);
 }
@@ -457,14 +453,14 @@ function letGo(ref: RefHolder, element: EnhancedHTMLNode): void {
   leaves(ref, element);
   if (currentOf(ref) !== element) return;
   if (tearingDown === 0) {
-    handOver(ref);
+    handOver(ref, element);
     return;
   }
   if (!shared) {
     // On one element, it goes now — as a `@destroyed` further on reads it — and the walk goes on whatever
     // its callback does.
     try {
-      handOver(ref);
+      handOver(ref, element);
     } catch (error) {
       failedInTeardown(error, element);
     }
@@ -569,7 +565,7 @@ export function stopLettingGo(): void {
   for (const { ref, element, quiet, owner } of toldOf.splice(0)) {
     if (currentOf(ref) !== quiet) continue;
     try {
-      const now = holderOf(ref);
+      const now = holderOf(ref, element);
       if (now !== null && ref instanceof Ref && waiting.some((entry) => entry.ref === ref && entry.element === now)) {
         setCurrentOnly(ref, now);
       } else hand(ref, now);
@@ -584,8 +580,8 @@ export function stopLettingGo(): void {
  * already. Inside a pass still building, an element whose callback is waiting for its children is handed the
  * ref without the callback: the callback runs for it when its children are done (`run`), and once.
  */
-function handOver(ref: RefHolder): void {
-  const now = holderOf(ref);
+function handOver(ref: RefHolder, going: EnhancedHTMLNode): void {
+  const now = holderOf(ref, going);
   if (currentOf(ref) === now) return;
   if (now !== null && ref instanceof Ref && waiting.some((entry) => entry.ref === ref && entry.element === now)) {
     setCurrentOnly(ref, now);
@@ -1027,7 +1023,7 @@ function setNextOnenhancedNode(
     if (previous !== undefined) letGoOfRef(enhancedNode);
     if (value == null) return;
     if (onServer) builtOnServer.add(enhancedNode);
-    else takes(value, enhancedNode);
+    takes(value, enhancedNode);
     enhancedNode[REF_SYM] = value;
     if (fresh && levels.length > 0 && !(value instanceof Ref)) {
       // Recorded, then handed at once: a level that throws — its `setCurrent` too — lets go of it as of any

@@ -47,7 +47,7 @@ import {
 } from "../helpers/listEngine";
 import { restoreComponentTree } from "./restore";
 import { queuePostCommit, flushPostCommit, flushAfterCommit } from "../core/commit";
-import { addTaskToQueue, walkOwnedProps } from "../core/Task";
+import { addTaskToQueue, drainingNow, walkOwnedProps } from "../core/Task";
 import { diagnose } from "../debug/diagnostics";
 import { reportFault } from "../debug/fault";
 import { isThenable } from "../core/serverWork";
@@ -110,16 +110,23 @@ export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void
   const walk: HydrationWalk = { cursor: container.firstChild as EnhancedChildNode | null, count: 0 };
   let level: ReturnType<typeof hydrateLevel>;
   try {
-    level = atTopLevel(() => hydrateLevel([vchild], undefined, container, walk));
+    // One teardown, as a drain's: a shared ref an adoption lets go of is handed over once it is over.
+    startLettingGo();
+    try {
+      level = atTopLevel(() => hydrateLevel([vchild], undefined, container, walk));
+      // This level ends here, so a tail no child claimed is nobody's — the same sweep `hydrateChildren`
+      // does, and it belongs to whoever ENDS a level rather than to `hydrateLevel`, which is shared by
+      // a list's recursion and must leave a tail for the outer level's next text child.
+      walk.cursor = dropUnclaimedRemainders(walk.cursor);
+    } finally {
+      stopLettingGo();
+    }
   } catch (error) {
-    // What the failed adoption queued for the end of its commit still runs: a ref it let go of is told.
-    flushAfterCommit();
+    // What the failed adoption queued for the end of its commit still runs: a ref it let go of is told — now,
+    // unless a drain or a commit around this hydration owns that end.
+    if (!drainingNow()) flushAfterCommit();
     throw error;
   }
-  // This level ends here, so a tail no child claimed is nobody's — the same sweep `hydrateChildren`
-  // does, and it belongs to whoever ENDS a level rather than to `hydrateLevel`, which is shared by
-  // a list's recursion and must leave a tail for the outer level's next text child.
-  walk.cursor = dropUnclaimedRemainders(walk.cursor);
   if (level.hasRegion) (container as EnhancedChildNode)[CHILD_RECORD] = level.entries;
   flushPostCommit();
 }

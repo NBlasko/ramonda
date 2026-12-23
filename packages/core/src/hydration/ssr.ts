@@ -3,7 +3,7 @@ import type { ComponentRegion, EnhancedChildNode, RecordEntry } from "../types/v
 import { ServerRedirect } from "./serverRedirect";
 import { escapeText } from "./escape";
 import { setRenderEnv } from "../core/renderEnv";
-import { flushTaskQueue } from "../core/Task";
+import { drainingNow, flushTaskQueue } from "../core/Task";
 import { serializeComponentToBlob } from "./serialize";
 import { PORTAL_ATTR, REQUEST_ATTR, CHILD_RECORD } from "../helpers/constants";
 import { blockCloseOf } from "../core/DiffAndMerge";
@@ -326,7 +326,7 @@ export async function renderToString(vnode: ComponentChild, opts?: RenderPageOpt
   } catch (error) {
     // What the failed render queued for the end of its commit runs now, in its own request — never in the
     // next one's.
-    flushAfterCommit();
+    if (!drainingNow()) flushAfterCommit();
     throw error;
   } finally {
     setRenderEnv("client");

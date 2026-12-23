@@ -1,6 +1,7 @@
 import type { ComponentChild, EnhancedChildNode } from "./types/vdom";
 import { mountRoot, releaseChildRecord, unmountChildrenNodes } from "./core/DiffAndMerge";
 import { flushAfterCommit, flushPostCommit } from "./core/commit";
+import { drainingNow } from "./core/Task";
 import { ramondaLog } from "./debug/logger";
 import { initDevtoolsBridge, setInspectRoot, notifyComponentUpdate } from "./debug/devtoolsBridge";
 import { installTimerGuard } from "./debug/timerGuard";
@@ -237,8 +238,9 @@ export function bootstrap(rootComponent: ComponentChild, element: HTMLElement) {
     if (__DEV__) {
       ramondaLog("error", "App crashed", e);
     }
-    // What the failed mount queued for the end of its commit still runs: a ref it let go of is told.
-    flushAfterCommit();
+    // What the failed mount queued for the end of its commit still runs: a ref it let go of is told — now,
+    // unless a drain or a commit around this mount owns that end.
+    if (!drainingNow()) flushAfterCommit();
     throw e;
   }
 }
