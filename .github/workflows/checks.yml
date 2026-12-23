@@ -540,6 +540,15 @@ jobs:
       # `??` or `||` fallback were fixed by grepping for those operators, and the twenty-nine with
       # no fallback at all matched neither. A grep for the operators cannot find a site that has
       # none; a grep for the READ can.
+      # Every regex in the framework's source, timed on long inputs built from the characters it
+      # names. A new pattern that takes the square of its input's length reached a branch twice,
+      # written in a review fix, and only CodeQL saw it; this sees it in the gate. Measured: 470
+      # patterns in about 6 s.
+      - name: Refuse a regex that is slow on a long input
+        run: |
+          SELFTEST=planted node scripts/check-regex-time.mjs
+          node scripts/check-regex-time.mjs
+
       - name: Refuse a bare constructor.name in a message
         run: |
           SELFTEST=bare node scripts/check-nameless-class.mjs

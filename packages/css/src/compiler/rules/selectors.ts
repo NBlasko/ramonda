@@ -686,7 +686,11 @@ export function supportsNeverTrue(block: Block, findings: Finding[]): void {
       const words = value
         .replace(/#[\da-f]+/gi, "")
         .replace(/(?:\d*\.)?\d+(?:[eE][+-]?\d+)?[a-z%]*/gi, "")
-        .replace(/([a-z-][\w-]*)\(/gi, (whole, call: string) => (KNOWN_CALLS.has(call.toLowerCase()) ? "(" : whole));
+        // From a word's first character only: tried from every letter, a long word with no `(`
+        // cost its length squared (check-regex-time.mjs).
+        .replace(/(?<![\w-])([a-z-][\w-]*)\(/gi, (whole, call: string) =>
+          KNOWN_CALLS.has(call.toLowerCase()) ? "(" : whole,
+        );
       if (!spoke && !/[a-z]/i.test(words) && valueMatchesGrammar(lowered, value) === false) {
         say(valueAt, value.length, `\`${value}\` is not a value \`${name}\` takes.`);
         spoke = true;
@@ -1173,7 +1177,9 @@ function malformedSelector(rule: NestedRule, findings: Finding[]): void {
         return;
       }
       // A flag after the value is `i` or `s` and nothing else — `[a="b" ix]` drops the rule.
-      const flag = /=\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"'\]]+)\s+([^\s\]]+)\s*$/.exec(
+      // From the FIRST `=`, which is the operator — a name holds none. Tried from every `=`, a run
+      // of them cost its length squared (check-regex-time.mjs).
+      const flag = /^[^=]*=\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"'\]]+)\s+([^\s\]]+)\s*$/.exec(
         text.slice(opened + 1, index),
       );
       if (flag !== null && !/^[is]$/i.test(flag[1])) {
