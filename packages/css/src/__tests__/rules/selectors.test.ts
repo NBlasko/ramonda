@@ -911,6 +911,10 @@ describe("a selector's own selectors and flags", () => {
   test.each([
     ["a flag that is not i or s", '  &[data-state="open" ix] { color: red; }'],
     ["after an unquoted value", "  &[data-state=open x] { color: red; }"],
+    // Both were found from the LAST `=` before the flag, and must still be (review round 1).
+    ["after a stray name=value", '  &[data-state="open" c=d ix] { color: red; }'],
+    ["after an escaped `=` in the name", '  &[data\\=state="open" ix] { color: red; }'],
+    ["after a value holding `=`", "  &[data-state=a=b ix] { color: red; }"],
   ])("%s is reported", (_what, css) => {
     expect(rules(css)).toContain("malformed-selector");
   });

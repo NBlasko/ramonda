@@ -68,6 +68,24 @@ const DECIDED = {
   "packages/css/src/adapters/tools.ts ([^./\\\\]+)(\\.[cm]?[jt]sx?)$": "its input is one file path (audit 2026-10-08)",
   "packages/css/src/compiler/rules/selectors.ts [a-zA-Z][\\w-]*$":
     "its input is sliced to the 64 characters before a `(`",
+  'packages/check/src/analyze.ts RegExp(`^${route.replace(/:\\w+/g, "[\\\\w-]+")}$`)':
+    "a route path with each `:param` turned into `[\\\\w-]+` between literal segments, anchored at both ends; its input is one URL path",
+  "packages/css/src/compiler/classify.ts RegExp(`(^|[^-\\\\w])${escaped}([^-\\\\w]|$)`)":
+    "an escaped literal word between two one-character guards; its input is a property's syntax from the generated tables",
+  "packages/css/src/compiler/names.ts RegExp(`${HOLE}(\\\\d+)${HOLE}`)":
+    "`HOLE` is the compiler's own marker character, so the digits sit between two literals",
+  "packages/css/src/compiler/read.ts RegExp(`^\\\\s*${escaped}\\\\s*${HOLE}(\\\\d+)${HOLE}\\\\s*$`)":
+    "anchored, with an escaped literal between each `\\\\s*`, so no two of them can take the same spaces",
+  "packages/css/src/compiler/tooling.ts RegExp(block.wrap ? `(?<![\\\\w:$-])[\\\\w:$-]+=\\\\{${stands}\\\\}` : stands)":
+    "an escaped placeholder this file emitted, after an attribute name matched from its first character only",
+  "packages/css/src/compiler/tooling.ts RegExp(`:\\\\s*${MATCH}\\\\s*\\\\$\\\\([\\\\s\\\\S]*\\\\)\\\\s*$`)":
+    "it starts only at `:` followed by the `match` keyword, and its input is one line of a block",
+  "packages/css/src/compiler/tooling.ts RegExp(`^${MATCH}\\\\s*\\\\$\\\\(`)":
+    "anchored at the `match` keyword, with one `\\\\s*` between literals",
+  'packages/router/src/match.ts RegExp("^" + pattern.replace(/:\\w+/g, "([\\\\w-]+)") + "$")':
+    "a route the app declared, with each `:param` a `[\\\\w-]+` between literal segments, anchored; its input is one URL path",
+  'packages/router/src/match.ts RegExp(`^${parts.join("[\\\\w-]+")}$`)':
+    "a route the app declared, its parts escaped and joined by `[\\\\w-]+`, anchored; its input is one URL path",
   "packages/check/src/analyze.ts (?:\\/\\/|\\/\\*).*?ramonda-check-ignore\\b:?(.*)$":
     "it runs only on a line that holds `ramonda-check-ignore`, a comment somebody wrote to excuse a report; 125 ms at 20,000 `/`",
 };
@@ -93,7 +111,15 @@ function sourceFiles(dir) {
   return out;
 }
 
-/** Every pattern in one file, with its line, as `{ source, flags }`. */
+/**
+ * Every pattern in one file, with its line, as `{ source, flags }`.
+ *
+ * A `RegExp` built from a template is read too: each substitution that names a module constant
+ * holding a string, or a template of them, is replaced by its text — `DIGITS`, `MATCH`, `HOLE`. One
+ * that cannot be read that way (an escaped author's word, a route) is returned as `unread`, and must
+ * be listed in `DECIDED` with the reason, so a pattern the gate cannot see is never passed in
+ * silence (review round 1).
+ */
 function patternsIn(ts, file) {
   const text = readFileSync(file, "utf8");
   const tree = ts.createSourceFile(
@@ -103,6 +129,29 @@ function patternsIn(ts, file) {
     false,
     file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
+  const constants = new Map();
+  for (const statement of tree.statements) {
+    if (!ts.isVariableStatement(statement) || (statement.declarationList.flags & ts.NodeFlags.Const) === 0) continue;
+    for (const one of statement.declarationList.declarations) {
+      if (ts.isIdentifier(one.name) && one.initializer !== undefined) constants.set(one.name.text, one.initializer);
+    }
+  }
+  const textOf = (node, depth = 0) => {
+    if (depth > 10) return undefined;
+    while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) node = node.expression;
+    if (ts.isStringLiteralLike(node)) return node.text;
+    if (ts.isTemplateExpression(node)) {
+      let out = node.head.text;
+      for (const span of node.templateSpans) {
+        const part = textOf(span.expression, depth + 1);
+        if (part === undefined) return undefined;
+        out += part + span.literal.text;
+      }
+      return out;
+    }
+    if (ts.isIdentifier(node) && constants.has(node.text)) return textOf(constants.get(node.text), depth + 1);
+    return undefined;
+  };
   const found = [];
   const at = (node) => tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
   const visit = (node) => {
@@ -114,12 +163,13 @@ function patternsIn(ts, file) {
       (ts.isNewExpression(node) || ts.isCallExpression(node)) &&
       ts.isIdentifier(node.expression) &&
       node.expression.text === "RegExp" &&
-      node.arguments?.[0] !== undefined &&
-      ts.isStringLiteralLike(node.arguments[0])
+      node.arguments?.[0] !== undefined
     ) {
-      const flags =
-        node.arguments[1] !== undefined && ts.isStringLiteralLike(node.arguments[1]) ? node.arguments[1].text : "";
-      found.push({ source: node.arguments[0].text, flags, line: at(node) });
+      const source = textOf(node.arguments[0]);
+      const flags = node.arguments[1] === undefined ? "" : (textOf(node.arguments[1]) ?? "");
+      if (source === undefined)
+        found.push({ unread: true, source: node.arguments[0].getText(tree), flags, line: at(node) });
+      else found.push({ source, flags, line: at(node) });
     }
     ts.forEachChild(node, visit);
   };
@@ -129,11 +179,13 @@ function patternsIn(ts, file) {
 
 /**
  * The characters an attack is built from: what the pattern names, and one of each class it uses.
- * Escapes are read as the character they stand for; a character class's ranges add both ends.
+ * Escapes are read as the character they stand for. Inside `[…]` every character is literal, so
+ * `[(]` adds `(` (review round 1).
  */
 function alphabet(source) {
   const chars = new Set();
   const classes = { d: "1", D: "a", w: "a", W: "!", s: " \t\u00a0\n", S: "a", b: "", B: "" };
+  let inClass = false;
   for (let i = 0; i < source.length; i++) {
     const c = source[i];
     if (c === "\\") {
@@ -148,9 +200,14 @@ function alphabet(source) {
         chars.add(String.fromCharCode(Number.parseInt(source.slice(i + 1, i + 3), 16)));
         i += 2;
       } else if (/[^0-9a-zA-Z]/.test(next)) chars.add(next);
+    } else if (inClass) {
+      if (c === "]") inClass = false;
+      else if (c !== "^" || source[i - 1] !== "[") chars.add(c);
+    } else if (c === "[") {
+      inClass = true;
     } else if (c === ".") {
       chars.add("a");
-    } else if (!"()[]{}|?*+^$".includes(c) || c === "-") {
+    } else if (!"()]{}|?*+^$".includes(c)) {
       chars.add(c);
     }
   }
@@ -159,65 +216,98 @@ function alphabet(source) {
   return [...chars].filter((c) => c !== "");
 }
 
-/** The literal text a pattern starts with, so an attack can get past it: `url(`, `<script`. */
-function leadingLiteral(source) {
-  let out = "";
+/**
+ * What an attack may start with, so it gets past a pattern's opening: nothing, a character nothing
+ * expects (so a branch that matches at once at the start cannot end the test — `^\s+|\s+$`), and
+ * every literal word the pattern holds (`url(`, `bold` in `^(?:bold|wavy)`), and each punctuation
+ * character it names (review round 1).
+ */
+function prefixesOf(source) {
+  const words = new Set();
+  let word = "";
+  let inClass = false;
+  const end = () => {
+    if (word.length >= 2) words.add(word);
+    word = "";
+  };
   for (let i = 0; i < source.length; i++) {
     const c = source[i];
-    if (c === "^") continue;
     if (c === "\\") {
       const next = source[i + 1] ?? "";
-      if (/[^0-9a-zA-Z]/.test(next)) {
-        out += next;
-        i++;
-        continue;
-      }
-      break;
+      i++;
+      if (!inClass && /[^0-9a-zA-Z]/.test(next) && !"?*+{".includes(source[i + 1] ?? "")) word += next;
+      else end();
+      continue;
     }
-    if ("()[]{}|?*+.$".includes(c)) break;
-    // A quantifier after this character makes it optional or repeated: leave it out of the prefix.
-    if ("?*+{".includes(source[i + 1] ?? "")) break;
-    out += c;
+    if (inClass) {
+      if (c === "]") inClass = false;
+      continue;
+    }
+    if (c === "[") {
+      end();
+      inClass = true;
+      continue;
+    }
+    if ("()]{}|.^$".includes(c) || "?*+{".includes(source[i + 1] ?? "")) {
+      end();
+      if ("?*+".includes(c)) continue;
+      continue;
+    }
+    if ("?*+".includes(c)) {
+      end();
+      continue;
+    }
+    word += c;
+  }
+  end();
+  // And each punctuation character it names, which may open it alone: `(` in `[(]\s*\s*\)`.
+  const marks = alphabet(source)
+    .filter((c) => /[^\w\s]/.test(c))
+    .slice(0, 8);
+  return [...new Set(["", "\u0007", ...[...words].slice(0, 8), ...marks])];
+}
+
+/** The attacks for one pattern, each as the parts it is made of, for the report. */
+function attacks(source) {
+  const chars = alphabet(source);
+  const prefixes = prefixesOf(source);
+  const out = [];
+  for (const prefix of prefixes) for (const unit of chars) out.push({ prefix, unit });
+  // Pairs cost the square of the alphabet, so they are tried after the two plain openings only.
+  const paired = chars.slice(0, 16);
+  for (const prefix of prefixes.slice(0, 2)) {
+    for (const a of paired) for (const b of paired) if (a < b) out.push({ prefix, unit: a + b });
   }
   return out;
 }
 
-/** The attacks for one pattern. */
-function attacks(source) {
-  const chars = alphabet(source).slice(0, 24);
-  const prefixes = [...new Set(["", leadingLiteral(source)])];
-  const runs = [];
-  for (const c of chars) runs.push(c.repeat(LENGTH));
-  for (const a of chars) for (const b of chars) if (a < b) runs.push((a + b).repeat(LENGTH / 2));
-  const out = [];
-  for (const prefix of prefixes) for (const run of runs) out.push(prefix + run + "\u0007");
-  return out;
-}
-
-/** Times one pattern on every attack; the slowest, in ms, and the attack it took. */
+/**
+ * Times one pattern on every attack; the slowest, in ms, and the attack it took. A `g` pattern is
+ * run to its last match, as `replace` and `matchAll` run it; any other, once, as `test` does.
+ */
 function timeOne({ source, flags }) {
   let pattern;
   try {
-    pattern = new RegExp(source, flags.replace(/[gy]/g, ""));
+    pattern = new RegExp(source, flags.replace(/y/g, ""));
   } catch {
     return { ms: 0 };
   }
+  const all = pattern.global;
   let worst = { ms: 0 };
-  for (const input of attacks(source)) {
+  for (const { prefix, unit } of attacks(source)) {
+    const input = prefix + unit.repeat(Math.ceil(LENGTH / unit.length)) + "\u0007";
     const start = performance.now();
-    pattern.test(input);
+    if (all) {
+      pattern.lastIndex = 0;
+      input.replace(pattern, "");
+    } else {
+      pattern.test(input);
+    }
     const ms = performance.now() - start;
-    if (ms > worst.ms) worst = { ms, attack: describeAttack(input) };
+    if (ms > worst.ms) worst = { ms, attack: `${JSON.stringify(prefix)} + ${JSON.stringify(unit)} repeated` };
     if (ms > LIMIT_MS) break;
   }
   return worst;
-}
-
-function describeAttack(input) {
-  const body = input.slice(0, -1);
-  const unit = body.slice(-2);
-  const prefix = body.slice(0, body.length % 2 === 0 && body.startsWith(unit) ? 0 : body.indexOf(unit));
-  return `${JSON.stringify(prefix)} + ${JSON.stringify(unit[0] === unit[1] ? unit[0] : unit)} repeated`;
 }
 
 if (!isMainThread) {
@@ -271,6 +361,11 @@ async function main() {
   if (selftest === "planted") {
     patterns.push({ source: "(a+)+$", flags: "", line: 1, file: "planted/exponential.ts" });
     patterns.push({ source: "\\d+\\.?\\d*x", flags: "", line: 2, file: "planted/quadratic.ts" });
+    // The three shapes round 1 of its review got past it: a branch that matches at once at the
+    // start, an opening group, and a character named only inside a class.
+    patterns.push({ source: "^\\s+|\\s+$", flags: "", line: 3, file: "planted/trim.ts" });
+    patterns.push({ source: "^(?:bold|wavy)\\s+\\s+x", flags: "", line: 4, file: "planted/group.ts" });
+    patterns.push({ source: "[(]\\s*\\s*\\)", flags: "", line: 5, file: "planted/class.ts" });
   }
 
   const started = performance.now();
@@ -279,10 +374,17 @@ async function main() {
   while (from < patterns.length) from = await runFrom(patterns, from, results);
 
   const slow = [];
+  const unread = [];
   const decidedSeen = new Set();
   for (const [index, one] of patterns.entries()) {
     const key = `${one.file} ${one.source}`;
     const result = results[index] ?? { ms: 0 };
+    if (one.unread) {
+      const unreadKey = `${one.file} RegExp(${one.source})`;
+      if (DECIDED[unreadKey] !== undefined) decidedSeen.add(unreadKey);
+      else unread.push(one);
+      continue;
+    }
     if (DECIDED[key] !== undefined) {
       decidedSeen.add(key);
       continue;
@@ -293,13 +395,18 @@ async function main() {
 
   if (selftest === "planted") {
     const planted = slow.filter((one) => one.file.startsWith("planted/"));
-    if (planted.length === 2) caughtIt("regex-time", selftest, planted, (one) => `${one.file} /${one.source}/`);
-    console.error(`[regex-time] SELFTEST=planted caught ${planted.length} of the 2 planted patterns.`);
+    if (planted.length === 5) caughtIt("regex-time", selftest, planted, (one) => `${one.file} /${one.source}/`);
+    console.error(`[regex-time] SELFTEST=planted caught ${planted.length} of the 5 planted patterns.`);
     process.exit(1);
   }
 
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
-  if (slow.length > 0 || stale.length > 0) {
+  if (slow.length > 0 || stale.length > 0 || unread.length > 0) {
+    for (const one of unread) {
+      console.error(
+        `[regex-time] ${one.file}:${one.line} RegExp(${one.source}) — its source is not text this check can read. List it in DECIDED as "${one.file} RegExp(${one.source})", with why its input is never long.`,
+      );
+    }
     for (const one of slow) {
       const ms = Number.isFinite(one.ms) ? `${one.ms.toFixed(0)} ms` : "never answered";
       console.error(

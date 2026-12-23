@@ -177,7 +177,9 @@ export function proveNeeds(pkg: Config, pkgConfig: string, app: Config, appConfi
  * boundary rather than a fault).
  */
 /** Every module specifier a file names — `from`, `import`, `import(`, `require(` — and nothing else. */
-const SPECIFIER = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']([^"'\n]+)["']/g;
+// `\s*(?:\(\s*)?` and not `\s*\(?\s*`: with no `(`, two `\s*` split a run of spaces every way, 624 ms
+// on 20,000 (check-regex-time.mjs).
+const SPECIFIER = /(?:\bfrom|\bimport|\brequire)\s*(?:\(\s*)?["']([^"'\n]+)["']/g;
 
 /**
  * Whether a file imports the generated module in `folder` — an absolute path — so its package is
