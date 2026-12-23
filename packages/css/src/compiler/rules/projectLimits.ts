@@ -65,8 +65,11 @@ export function literalNotAllowed(
       if (part.kind !== "text" || part.at === undefined) continue;
 
       // A string and a `url()` hold a name, not a colour: `url("/img/red.png")` (review round 3).
-      // Blanked rather than cut, so every offset still points into the source.
-      const text = part.text.replace(/"[^"]*"?|'[^']*'?|\burl\([^)]*\)?/gi, (hit) => " ".repeat(hit.length));
+      // Blanked rather than cut, so every offset still points into the source. A quoted url is one
+      // unit, `)` in its name included (review round 6).
+      const text = part.text.replace(/\burl\((?:"[^"]*"|'[^']*'|[^)"'])*\)?|"[^"]*"|'[^']*'/gi, (hit) =>
+        " ".repeat(hit.length),
+      );
       const found = HEX.exec(text) ?? COLOUR_CALL.exec(text) ?? namedColour(text);
       if (found === null) continue;
 

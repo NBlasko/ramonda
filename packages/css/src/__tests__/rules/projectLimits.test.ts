@@ -379,6 +379,7 @@ describe("a literal where the project said that kind comes from variables", () =
     ["background", "background: red"],
     ["*", "--gap: 8px"],
     ["*", "--own: red"],
+    ["*", 'background: url("a(b).png") red'],
   ])("`%s` holds `%s` to tokens too", (selector, decl) => {
     expect(under(selector, decl)).toEqual(["hardcoded-not-allowed"]);
   });
