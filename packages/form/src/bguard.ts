@@ -111,8 +111,9 @@ const INPUT_TYPES: Record<string, HtmlConstraints["type"]> = {
  */
 export function htmlConstraints<S extends StandardSchemaV1>(schema: S): (path: string | Path) => HtmlConstraints {
   // Rendered once. `dialect: null` because nothing here reads `$schema`, and it would be the only
-  // key in the document that is not about a field.
-  const root = toJSONSchema(schema as never, { dialect: null });
+  // key in the document that is not about a field. `vendorKeywords` marks every `date()`, which is
+  // the only way to tell one from text checked as a date-time — see `constraintsAt`.
+  const root = toJSONSchema(schema as never, { dialect: null, vendorKeywords: true });
   const cache = new Map<string, HtmlConstraints>();
 
   return (path) => {
@@ -195,7 +196,15 @@ function read(node: JSONSchema, required: boolean): HtmlConstraints {
 
   if (typeof node.format === "string") {
     const type = INPUT_TYPES[node.format];
-    if (type !== undefined) out.type = type;
+    /**
+     * `datetime-local` only for a `date()`, which the form hands the control's day and time as a
+     * `Date`. TEXT checked as a date-time, `string().custom(isValidDateTime())`, has the same
+     * `format`, and the control's own value, `2026-12-23T10:00`, has no seconds and no zone: the
+     * schema refuses every value the control can produce (measured, bguard 0.16). bguard marks a
+     * `date()` with `x-bguard-type` when asked, so that field gets no type and stays a text input.
+     */
+    const isText = type === "datetime-local" && node["x-bguard-type"] !== "date";
+    if (type !== undefined && !isText) out.type = type;
   }
 
   return out;

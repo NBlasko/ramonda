@@ -9,14 +9,25 @@ import type { ElementContext, ElementRule } from "./rule";
 
 /**
  * A list hands back the chosen option's `value` as text, and no control picks a number or a day from one.
- * The advice was `z.coerce.number()`, and it did not clear the report (bug list #23, measured with bguard
- * 0.10 and Zod 4.6): `coerceNumber()` and `z.coerce.number()` take `unknown`, so the field has no
- * `.inputValue`, and `number()` is reported again. Text in the schema passes in every library. The
- * runtime's `RMF005` gives the same advice.
+ * So the field holds text, and the schema turns it into a number or a day on submit.
+ *
+ * A bare `coerceNumber()` or `z.coerce.number()` does not do it (bug list #23): its input is `unknown`,
+ * so the field has no `.inputValue`. Naming the input does — `coerceNumber<string>()` from bguard 0.16,
+ * and `z.string().min(1).pipe(z.coerce.number())` in Zod 4.6 (both measured 2026-12-23: the field holds text, and the
+ * submit hands a number). The `min(1)` matters: a required Select's placeholder hands back `""`, which
+ * `z.coerce.number()` turns into 0 and submits; bguard's coercion refuses it as NaN. The runtime's
+ * `RMF005` gives the same advice.
+ *
+ * A day is not coerced. `coerceDate` and `z.coerce.date` read `2026-12-23` as UTC midnight, which is the
+ * 22nd in New York (measured, bguard 0.16), where the form's own `type="date"` builds a local day.
+ * Nor is an option left empty: a `Select` hands back `""`, which bguard's coercion refuses as NaN and
+ * Zod's turns into 0 (measured), where `string().optional()` takes it.
  */
 const CHOICE_AS_TEXT =
-  "hold the choice as text in the schema — `string()` in bguard, `z.string()` in Zod — and turn it into " +
-  "a number or a date where it is used";
+  "hold the choice as text and let the schema turn it on submit — a required number with " +
+  "`coerceNumber<string>()` in bguard or `z.string().min(1).pipe(z.coerce.number())` in Zod, which refuse an empty " +
+  "option where a bare Zod coercion makes it 0; an option left empty, and a day, stay text and the app " +
+  'converts them, because an optional coercion refuses `""` and a coercion reads `2026-12-23` as midnight UTC';
 const isAChoice = (control: string): boolean => control === "<Select>" || control === '<input type="radio">';
 
 /**

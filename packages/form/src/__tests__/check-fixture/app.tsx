@@ -1,4 +1,4 @@
-import { Component } from "@ramonda/core";
+import { Component, Select } from "@ramonda/core";
 import { Form, type StandardSchemaV1 } from "@ramonda/form";
 import { htmlConstraints } from "@ramonda/form/bguard";
 
@@ -12,11 +12,22 @@ declare const notAForm: { reset(): void; onclick: (() => void) | null };
 declare const maybeNumber: "number" | undefined;
 declare const schema: StandardSchemaV1<{ age: number; born: Date; name: string }>;
 const html = htmlConstraints(schema);
+/**
+ * A number chosen from a list, as RMF005 and the check advise: text in, a number out. Both
+ * `coerceNumber<string>()` (bguard 0.16) and `z.string().min(1).pipe(z.coerce.number())` (Zod 4.6)
+ * have this input and output — measured with `tsc`, 2026-12-24.
+ */
+declare const choice: StandardSchemaV1<{ qty: string }, { qty: number }>;
 
 export class Signup extends Component {
   private f = this.use(Form<typeof schema>, () => ({
     schema,
     defaultValues: { age: 30, born: new Date(2000, 0, 1), name: "" },
+    onSubmit: () => {},
+  }));
+  private g = this.use(Form<typeof choice>, () => ({
+    schema: choice,
+    defaultValues: { qty: "1" },
     onSubmit: () => {},
   }));
 
@@ -68,6 +79,16 @@ export class Signup extends Component {
         <input type="range" aria-label="name on a slider" value={name.$.inputValue} oninput={name.$.oninput} />
         <input type={maybeEmail} aria-label="name, its type left off or email" value={name.$.inputValue} />
         <input type={maybeNumber} aria-label="age, its type left off or number" value={age.$.inputValue} />
+        <Select aria-label="age in a select" value={age.$.inputValue} oninput={age.$.oninput}>
+          <option value="1">1</option>
+        </Select>
+        <Select
+          aria-label="qty, the advice followed"
+          value={this.g.fields.qty.$.inputValue}
+          oninput={this.g.fields.qty.$.oninput}
+        >
+          <option value="1">1</option>
+        </Select>
       </form>
     );
   }
