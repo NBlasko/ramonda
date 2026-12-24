@@ -1,9 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -234,11 +236,25 @@ describe("a file bigger than a pipe", () => {
      * is read, and the parent's 132KB write then fails with `EPIPE` — which is a fixture that cannot
      * see the fault rather than a fault.
      */
-    const out = execFileSync(process.execPath, [BIN, "format", "--stdin-file-path=src/Big.tsx"], {
-      cwd: PACKAGE,
-      input: text,
-      encoding: "utf8",
-    });
+    /**
+     * The text from a FILE, not `input`: through `input`, a text past 64KB hangs about one run in
+     * fifty on macOS, for good — this test once held a local gate for 6.5 hours. See `throughAFile`.
+     */
+    const at = mkdtempSync(join(tmpdir(), "ramonda-css-big-"));
+    writeFileSync(join(at, "Big.tsx"), text);
+    const stdin = openSync(join(at, "Big.tsx"), "r");
+    let out: string;
+    try {
+      out = execFileSync(process.execPath, [BIN, "format", "--stdin-file-path=src/Big.tsx"], {
+        cwd: PACKAGE,
+        stdio: [stdin, "pipe", "pipe"],
+        encoding: "utf8",
+        timeout: 60_000,
+      });
+    } finally {
+      closeSync(stdin);
+      rmSync(at, { recursive: true, force: true });
+    }
 
     expect(text.length).toBeGreaterThan(65536);
     expect(out.length).toBeGreaterThan(65536);

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, copyFileSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { type Reported, type Tool, readReport } from "./tooling";
@@ -19,8 +19,8 @@ import { type Reported, type Tool, readReport } from "./tooling";
  * **93 rules** and reported the same findings as for a file inside it. `biome` takes the text on
  * stdin with `--stdin-file-path` and answers with the project's own `lineWidth` and indentation.
  *
- * So neither half has to touch the author's file to get the project's own settings: the formatter
- * never writes a temp file at all, and the linter's temp file is read with the project's rules.
+ * So neither half has to touch the author's file to get the project's own settings: the formatter's
+ * text goes to stdin, and the linter's temp file is read with the project's rules.
  */
 
 /**
@@ -45,6 +45,43 @@ import { type Reported, type Tool, readReport } from "./tooling";
  */
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
+/**
+ * How long a tool may take before it is stopped. A tool that never answers must fail, not hang the
+ * editor or a CI run: this file's own stdin once held a test for 6.5 hours (see `throughAFile`).
+ * Measured, biome formats a 132KB file in about 30 ms; a minute is far past any real file.
+ */
+export const TIME_LIMIT_MS = 60_000;
+
+/** The tool's own words, or that it was stopped — never a stack trace of ours. */
+function failure(tool: Tool, error: unknown, limit: number): ToolFailed {
+  const failed = error as { code?: string; stderr?: string; stdout?: string };
+  if (failed.code === "ETIMEDOUT")
+    return new ToolFailed(`${tool.command} did not answer in ${limit} ms and was stopped.`);
+  return new ToolFailed(`${failed.stderr ?? ""}${failed.stdout ?? ""}`.trim() || String(error));
+}
+
+/**
+ * The text a tool reads on stdin, handed over as a FILE rather than written down a socket.
+ *
+ * **`execFileSync(…, { input })` can hang for good, on macOS, once the text is past 64KB.** Measured
+ * on Node 24.13 with biome 2.5, the same 132KB text, 100 runs each: through `input`, 1–2 runs hung
+ * (the parent waiting in its event loop, biome blocked reading a stdin that never ended) and the rest
+ * took ~330 ms; from a file, 0 hung and each took ~30 ms. At 65KB and below, 0 of 100 hung. A shell
+ * pipe and an async `spawn` hung 0 times too, so it is the synchronous writer, not biome.
+ */
+function throughAFile<T>(text: string, run: (stdin: number) => T): T {
+  const directory = mkdtempSync(join(tmpdir(), "ramonda-css-stdin-"));
+  const path = join(directory, "stdin");
+  writeFileSync(path, text);
+  const stdin = openSync(path, "r");
+  try {
+    return run(stdin);
+  } finally {
+    closeSync(stdin);
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 export class ToolFailed extends Error {
   constructor(message: string) {
     super(message);
@@ -64,25 +101,26 @@ export class ToolFailed extends Error {
  * silence: *"The content was not formatted because the path is ignored"*, the text handed back
  * unchanged, and a `--check` that passed having done nothing.
  */
-export function biomeFormatter(tool: Tool, cwd: string): (text: string, path: string) => string {
-  return (text, path) => {
-    try {
-      return execFileSync(tool.command, [...tool.args, "format", `--stdin-file-path=${asIfNamed(path)}`], {
-        cwd,
-        input: text,
-        encoding: "utf8",
-        maxBuffer: MAX_OUTPUT,
-      });
-    } catch (error) {
-      /**
-       * The formatter's own words, not a stack trace of ours: a formatter can fail for reasons that
-       * have nothing to do with this — a config it cannot read, a version that is not installed —
-       * and a wrapper answering with its own call stack would hide the only useful sentence.
-       */
-      const failed = error as { stderr?: string; stdout?: string };
-      throw new ToolFailed(`${failed.stderr ?? ""}${failed.stdout ?? ""}`.trim() || String(error));
-    }
-  };
+export function biomeFormatter(tool: Tool, cwd: string, limit = TIME_LIMIT_MS): (text: string, path: string) => string {
+  return (text, path) =>
+    throughAFile(text, (stdin) => {
+      try {
+        return execFileSync(tool.command, [...tool.args, "format", `--stdin-file-path=${asIfNamed(path)}`], {
+          cwd,
+          stdio: [stdin, "pipe", "pipe"],
+          encoding: "utf8",
+          maxBuffer: MAX_OUTPUT,
+          timeout: limit,
+        });
+      } catch (error) {
+        /**
+         * The formatter's own words, not a stack trace of ours: a formatter can fail for reasons that
+         * have nothing to do with this — a config it cannot read, a version that is not installed —
+         * and a wrapper answering with its own call stack would hide the only useful sentence.
+         */
+        throw failure(tool, error, limit);
+      }
+    });
 }
 
 /**
@@ -119,15 +157,16 @@ export function oxlintLinter(tool: Tool, cwd: string): (path: string) => Reporte
           cwd,
           encoding: "utf8",
           maxBuffer: MAX_OUTPUT,
+          timeout: TIME_LIMIT_MS,
         }),
       );
     } catch (error) {
-      const failed = error as { stdout?: string; stderr?: string };
+      const failed = error as { stdout?: string; code?: string };
       const said = failed.stdout ?? "";
       // A report is what a non-zero exit means when there is one in the output. Anything else is the
       // tool failing, and a failure that answered "no findings" is a file that lints clean.
-      if (said.includes("{")) return readReport(said);
-      throw new ToolFailed(`${failed.stderr ?? ""}${said}`.trim() || String(error));
+      if (failed.code !== "ETIMEDOUT" && said.includes("{")) return readReport(said);
+      throw failure(tool, error, TIME_LIMIT_MS);
     }
   };
 }
@@ -174,12 +213,12 @@ function biomeReport(tool: Tool, cwd: string, path: string): Reported[] {
     said = execFileSync(
       tool.command,
       [...tool.args, "lint", "--vcs-use-ignore-file=false", "--reporter=json", "--max-diagnostics=none", path],
-      { cwd, encoding: "utf8", maxBuffer: MAX_OUTPUT, stdio: ["ignore", "pipe", "pipe"] },
+      { cwd, encoding: "utf8", maxBuffer: MAX_OUTPUT, stdio: ["ignore", "pipe", "pipe"], timeout: TIME_LIMIT_MS },
     );
   } catch (error) {
-    const failed = error as { stdout?: string; stderr?: string };
+    const failed = error as { stdout?: string; code?: string };
     said = failed.stdout ?? "";
-    if (!said.includes("{")) throw new ToolFailed(`${failed.stderr ?? ""}${said}`.trim() || String(error));
+    if (failed.code === "ETIMEDOUT" || !said.includes("{")) throw failure(tool, error, TIME_LIMIT_MS);
   }
 
   let report: { diagnostics?: BiomeDiagnostic[] };
