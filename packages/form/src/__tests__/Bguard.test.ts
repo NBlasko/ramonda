@@ -1,4 +1,4 @@
-import { object, string, number, array } from "bguard";
+import { object, string, number, array, date } from "bguard";
 import { email } from "bguard/string/email";
 import { minLength } from "bguard/string/minLength";
 import { maxLength } from "bguard/string/maxLength";
@@ -6,6 +6,9 @@ import { regExp } from "bguard/string/regExp";
 import { uuid } from "bguard/string/uuid";
 import { validUrl } from "bguard/string/validUrl";
 import { isValidDate } from "bguard/string/isValidDate";
+import { isValidDateTime } from "bguard/string/isValidDateTime";
+import { isValidTime } from "bguard/string/isValidTime";
+import { coerceDate } from "bguard/coerce/date";
 import { min } from "bguard/number/min";
 import { max } from "bguard/number/max";
 import { minExcluded } from "bguard/number/minExcluded";
@@ -62,6 +65,30 @@ describe("htmlConstraints", () => {
     expect(html("email").type).toBe("email");
     expect(html("homepage").type).toBe("url");
     expect(html("born").type).toBe("date");
+  });
+
+  /**
+   * The two share `format: "date-time"`. `datetime-local` hands `2026-12-23T10:00`, which
+   * `isValidDateTime` refuses — so text given that type could never be valid. A `date()` is handed
+   * a `Date` by the form, and keeps it.
+   */
+  test("gives `datetime-local` to a date, and not to text checked as a date-time", () => {
+    const schema = object({ at: date(), coerced: coerceDate(), written: string().custom(isValidDateTime()) });
+    const only = htmlConstraints(schema);
+
+    expect(only("at").type).toBe("datetime-local");
+    expect(only("coerced").type).toBe("datetime-local");
+    expect(only("written")).toEqual({ required: true });
+  });
+
+  /**
+   * bguard writes `isValidTime` as a `pattern`, not `format: "time"`, so no `type="time"`. The
+   * pattern asks for seconds, which a `type="time"` control leaves off — so it is not one anyway.
+   */
+  test("gives a time checked by `isValidTime` its pattern and no type", () => {
+    const only = htmlConstraints(object({ t: string().custom(isValidTime()) }));
+    expect(only("t").type).toBeUndefined();
+    expect(only("t").pattern).toMatch(/:\[0-5\]\\d:\[0-5\]\\d/);
   });
 
   test("leaves a format with no input type alone", () => {

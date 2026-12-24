@@ -38,6 +38,8 @@ test("the check reads a number, a day and text off the form's real types", () =>
     [lineOf("born, a day and time in a day"), "daytime"],
     [lineOf("name on a slider"), "text"],
     [lineOf("age, its type left off or number"), "number"],
+    // A number in a list is reported; one held as text, as the report advises, is not (bug list #23).
+    [lineOf("age in a select"), "number"],
   ]);
 
   // In a project with strict null checks: a type a form fits, its handler `(() => void) | null`.

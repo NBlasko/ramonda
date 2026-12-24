@@ -48,9 +48,9 @@ describe("what the report tells the author", () => {
       .join("\n");
 
   /**
-   * Bug list #23: the advice was `z.coerce.number()`, which does not clear the report — measured with
-   * bguard 0.10: `coerceNumber()` takes `unknown`, so the field has no `.inputValue` at all, and
-   * `number()` is reported again. Text in the schema is what passes, in every library.
+   * Bug list #23: a bare `z.coerce.number()` does not clear the report — its input is `unknown`, so the
+   * field has no `.inputValue`. The input named does: `coerceNumber<string>()` (bguard 0.16),
+   * `z.string().min(1).pipe(z.coerce.number())` (Zod 4.6), whose `min(1)` refuses a placeholder's `""`, measured 2026-12-23.
    */
   test("a number or a day chosen from a list is told to hold the choice as text; an input, its type", () => {
     const told = (kind: "number" | "day", control: string) =>
@@ -60,9 +60,15 @@ describe("what the report tells the author", () => {
         .join("\n");
     for (const control of ["<Select>", '<input type="radio">']) {
       for (const kind of ["number", "day"] as const) {
-        expect(told(kind, control), `${kind} in ${control}`).toContain("`z.string()`");
-        expect(told(kind, control), `${kind} in ${control}`).toContain("`string()`");
-        expect(told(kind, control), `${kind} in ${control}`).not.toMatch(/coerce|<input type="(number|date)">/);
+        expect(told(kind, control), `${kind} in ${control}`).toContain("`coerceNumber<string>()`");
+        expect(told(kind, control), `${kind} in ${control}`).toContain("`z.string().min(1).pipe(z.coerce.number())`");
+        // Never the bare form, which is the advice that did not work.
+        expect(told(kind, control), `${kind} in ${control}`).not.toMatch(
+          /`(z\.)?coerce\.?\w*\(\)`|<input type="(number|date)">/i,
+        );
+        // A coerced day is a UTC day: the 22nd in New York for `2026-12-23`.
+        expect(told(kind, control), `${kind} in ${control}`).not.toMatch(/coerce\.?date/i);
+        expect(told(kind, control), `${kind} in ${control}`).toContain("an option left empty, and a day, stay text");
       }
     }
     expect(line("<input>")).toContain('<input type="number">');

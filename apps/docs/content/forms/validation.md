@@ -179,10 +179,10 @@ export const inSerbian = (issue: FieldIssue): string =>
 Then `form.fields.confirm.$.issues.map(inSerbian)` in place of `errors`.
 
 **What reaches `issues` depends on the validator.** A field gets an issue as the schema hands it
-over through Standard Schema. bguard 0.10.0 hands over the `message` and the `path` only, and its
-messages in its default language — so a built-in assertion such as `minLength` arrives as an English
-sentence with no key. Write the rules whose messages you translate with `addIssue` and a key of your
-own, as above: bguard uses that key as the message, and it is what `inSerbian` looks up.
+over through Standard Schema. bguard 0.16 hands over a `code` for each built-in assertion beside its
+English message — `minLength` arrives as `s:minLength`, with what it `expected` — so a translation
+maps that code: add `"s:minLength": "Prekratko"` to `SR` and `inSerbian` finds it. A rule of your own
+has no built-in code, so give it one with `addIssue`, as above.
 
 ## A schema that changes
 
