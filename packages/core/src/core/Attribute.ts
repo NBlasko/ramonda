@@ -21,7 +21,7 @@ import {
   showsTheModel,
 } from "./field";
 import { queueAfterCommit, queueBeforeTheMounts } from "./commit";
-import { Ref, setCurrentOnly, tellCurrent, type RefCallback, type RefTarget } from "../base/Ref";
+import { markTold, Ref, setCurrentOnly, tellCurrent, toldLast, type RefCallback, type RefTarget } from "../base/Ref";
 import { reportUncaught } from "../helpers/reportUncaught";
 import { errorHandler } from "./errorHandler";
 import { COMPONENT_RUNTIME } from "./runtime";
@@ -125,7 +125,7 @@ function run(entry: Held): void {
   const { ref, element, callback } = entry;
   if (callback === undefined || currentOf(ref) !== element || element[REF_SYM] !== ref) return;
   entry.ran = true;
-  lastHanded.set(ref, element);
+  markTold(ref, element);
   outsideThePass(() => callback(element));
 }
 
@@ -294,7 +294,7 @@ function hand(ref: RefHolder, element: EnhancedHTMLNode | null): void {
     quietly(ref, element);
     return;
   }
-  lastHanded.set(ref, element);
+  markTold(ref, element);
   if (ref instanceof Ref) {
     if (levels.length === 0) tellCurrent(ref, element);
     else outsideThePass(() => tellCurrent(ref, element));
@@ -305,15 +305,9 @@ function hand(ref: RefHolder, element: EnhancedHTMLNode | null): void {
   else outsideThePass(() => ref.setCurrent(element));
 }
 
-/**
- * What each ref's callback — a `RefTarget`'s `setCurrent` — was last handed, by the framework. Every hand-over
- * asks it rather than what it saved when it began: a callback is never handed the same answer twice in a row,
- * whatever else told it in between.
- */
-const lastHanded = new WeakMap<RefHolder, unknown>();
-
+/** What `ref`'s callback was last told — see `toldLast`. Every hand-over asks it, whatever told it in between. */
 function handedLast(ref: RefHolder): unknown {
-  return lastHanded.has(ref) ? lastHanded.get(ref) : null;
+  return toldLast(ref);
 }
 
 /**
@@ -610,7 +604,13 @@ export function endRefWork(): void {
 }
 
 /** What a commit inside another sets aside — see `setTeardownsAside`. */
-export type SetAside = { depth: number; told: typeof toldOf; unsettled: Unsettled[]; failures: Failure[] };
+export type SetAside = {
+  depth: number;
+  told: typeof toldOf;
+  unsettled: Unsettled[];
+  failures: Failure[];
+  rendering: MaybeComponent;
+};
 
 /**
  * A commit started inside another — a drain `flushSync` runs from a ref's callback, or an `unmount` — sets the
@@ -624,9 +624,29 @@ export function setTeardownsAside(): SetAside {
     told: toldOf.splice(0),
     unsettled: unsettled.splice(0),
     failures: failures.splice(0),
+    rendering,
   };
   tearingDown = 0;
+  // A teardown error of the inner commit is no error of the component the outer one renders.
+  rendering = undefined;
   return aside;
+}
+
+/**
+ * `work` is a commit of its own — a root mounted, hydrated, rendered on a server or unmounted, from a
+ * ref's callback inside another commit too: it ends its own ref work, whatever throws, and the commit
+ * around it keeps its own for its own end (`setTeardownsAside`).
+ */
+export function asItsOwnCommit<T>(work: () => T): T {
+  const aside = setTeardownsAside();
+  try {
+    return work();
+  } catch (error) {
+    endRefWork();
+    throw error;
+  } finally {
+    takeTeardownsBack(aside);
+  }
 }
 
 /**
@@ -638,6 +658,7 @@ export function takeTeardownsBack(aside: SetAside): void {
   toldOf.unshift(...aside.told);
   unsettled.unshift(...aside.unsettled);
   failures.unshift(...aside.failures);
+  rendering = aside.rendering;
 }
 
 /**

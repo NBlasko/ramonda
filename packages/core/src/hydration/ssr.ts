@@ -3,7 +3,7 @@ import type { ComponentRegion, EnhancedChildNode, RecordEntry } from "../types/v
 import { ServerRedirect } from "./serverRedirect";
 import { escapeText } from "./escape";
 import { setRenderEnv } from "../core/renderEnv";
-import { drainingNow, flushTaskQueue } from "../core/Task";
+import { flushTaskQueue } from "../core/Task";
 import { serializeComponentToBlob } from "./serialize";
 import { PORTAL_ATTR, REQUEST_ATTR, CHILD_RECORD } from "../helpers/constants";
 import { blockCloseOf } from "../core/DiffAndMerge";
@@ -11,7 +11,7 @@ import { componentOpen, componentClose } from "../core/componentMarker";
 import { anchorId, isCloseAnchor, isOpenAnchor } from "../core/childrenRegion";
 import { collectPortalTargets, portalTargetContainers, resetPortalTargets } from "../base/portalTarget";
 import { flushPostCommit } from "../core/commit";
-import { endRefWork } from "../core/Attribute";
+import { asItsOwnCommit } from "../core/Attribute";
 import { resetHeadRegistry, rootAttributes } from "../base/Head";
 import {
   createServerWork,
@@ -319,15 +319,14 @@ export async function renderToString(vnode: ComponentChild, opts?: RenderPageOpt
   setRenderEnv("server");
   setServerWorkCollector(work);
   try {
-    mountRoot(vnode, container);
-    // Inside the server env, and before the task drain: a server @mounted may
-    // write state, and those updates must be drained before serializing — which
-    // is exactly what flushTaskQueue below is for.
-    flushPostCommit();
-  } catch (error) {
-    // The failed render's ref work runs now, in its own request — never in the next one's.
-    if (!drainingNow()) endRefWork();
-    throw error;
+    // A commit of its own: the failed render's ref work runs now, in its own request — never in the next one's.
+    asItsOwnCommit(() => {
+      mountRoot(vnode, container);
+      // Inside the server env, and before the task drain: a server @mounted may
+      // write state, and those updates must be drained before serializing — which
+      // is exactly what flushTaskQueue below is for.
+      flushPostCommit();
+    });
   } finally {
     setRenderEnv("client");
     setServerWorkCollector(undefined);

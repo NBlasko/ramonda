@@ -1,8 +1,7 @@
 import type { ComponentChild, EnhancedChildNode } from "./types/vdom";
 import { mountRoot, releaseChildRecord, unmountChildrenNodes } from "./core/DiffAndMerge";
 import { flushPostCommit } from "./core/commit";
-import { drainingNow } from "./core/Task";
-import { appLeft, endRefWork, setTeardownsAside, takeTeardownsBack } from "./core/Attribute";
+import { appLeft, asItsOwnCommit } from "./core/Attribute";
 import { ramondaLog } from "./debug/logger";
 import { initDevtoolsBridge, setInspectRoot, notifyComponentUpdate } from "./debug/devtoolsBridge";
 import { installTimerGuard } from "./debug/timerGuard";
@@ -216,9 +215,12 @@ export function bootstrap(rootComponent: ComponentChild, element: HTMLElement) {
   installClientRequestScope(undefined);
 
   try {
-    mountRoot(rootComponent, element);
-    // The tree is in the document now, which is what @mounted is waiting for.
-    flushPostCommit();
+    // A commit of its own: the failed mount's ref work runs at once, a ref it let go of told.
+    asItsOwnCommit(() => {
+      mountRoot(rootComponent, element);
+      // The tree is in the document now, which is what @mounted is waiting for.
+      flushPostCommit();
+    });
     if (__DEV__) {
       // Nudge the devtools to do an initial pull (no-op unless it's watching).
       notifyComponentUpdate();
@@ -239,9 +241,6 @@ export function bootstrap(rootComponent: ComponentChild, element: HTMLElement) {
     if (__DEV__) {
       ramondaLog("error", "App crashed", e);
     }
-    // The failed mount's ref work still runs: a ref it let go of is told — now, unless a drain or a commit
-    // around this mount owns that end.
-    if (!drainingNow()) endRefWork();
     throw e;
   }
 }
@@ -265,18 +264,13 @@ export function unmount(element: HTMLElement): void {
    * after the change it found none — measured as a `Router` that never learnt it was gone, so the
    * next one mounted into its still-live guard.
    */
-  // A commit of its own: one it runs inside — an `unmount` from a ref's callback — keeps its ref work for
-  // its own end (`setTeardownsAside`).
-  const aside = setTeardownsAside();
   try {
-    releaseChildRecord(element as unknown as EnhancedChildNode);
-    unmountChildrenNodes(Array.from(element.childNodes) as unknown as EnhancedChildNode[]);
-  } catch (error) {
-    // An unmount that threw still ends its commit's ref work: a ref it let go of is told now.
-    endRefWork();
-    throw error;
+    // A commit of its own: one that threw still ends its ref work, a ref it let go of told.
+    asItsOwnCommit(() => {
+      releaseChildRecord(element as unknown as EnhancedChildNode);
+      unmountChildrenNodes(Array.from(element.childNodes) as unknown as EnhancedChildNode[]);
+    });
   } finally {
-    takeTeardownsBack(aside);
     // No app is mounted here any longer, whatever threw — see `appMountedIn`.
     appLeft(element);
   }

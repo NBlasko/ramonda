@@ -2846,6 +2846,7 @@ describe("a teardown error a failed pass queued, when a later callback of the sa
   test.each([
     ["flushes", () => flushSync()],
     ["unmounts another app", () => unmount(other)],
+    ["mounts another app", () => bootstrap(<p />, document.createElement("div"))],
   ])("reaches `@catchError` once that commit is over — the callback %s", async (_, endsOne) => {
     bootstrap(<p />, other);
     const log: string[] = [];
@@ -3057,5 +3058,103 @@ describe("a portal a pass that threw had built", () => {
     app.instance.go = true;
     await app.settle();
     expect({ held: x.current?.nodeName, on: x.current?.isConnected }).toEqual({ held: "INPUT", on: true });
+  });
+});
+
+describe("a ref whose `current` the app set itself", () => {
+  test("tells its callback when the framework hands it the same element again", async () => {
+    const told: (string | null)[] = [];
+    const r = createRef<HTMLElement>((node) => told.push(node === null ? null : node.nodeName));
+    const r2 = createRef<HTMLElement>();
+    class App extends Component {
+      @state on = true;
+      render() {
+        return <div ref={this.on ? r : r2} />;
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    r.setCurrent(null);
+    app.instance.on = false;
+    await app.settle();
+    app.instance.on = true;
+    await app.settle();
+    expect({ told, held: r.current?.nodeName }).toEqual({ told: ["DIV", null, "DIV"], held: "DIV" });
+  });
+});
+
+describe("an unmount a ref's callback runs while a component renders", () => {
+  test("reports an error from the app it unmounts as uncaught, never to that component", async () => {
+    const caught: string[] = [];
+    const reported: string[] = [];
+    const listener = (event: ErrorEvent) => {
+      event.preventDefault();
+      reported.push((event.error as Error).message);
+    };
+    const widget = document.createElement("div");
+    const stops = createRef<HTMLElement>((node) => {
+      if (node === null) throw new Error("the widget failed to stop");
+    });
+    bootstrap(<b ref={stops} />, widget);
+    flushSync();
+    const closes = createRef<HTMLElement>((node) => {
+      if (node !== null) unmount(widget);
+    });
+    class App extends Component {
+      @state shown = false;
+      @catchError
+      failed(error: unknown): boolean {
+        caught.push((error as Error).message);
+        return true;
+      }
+      render() {
+        return <main>{this.shown ? <i ref={closes} /> : null}</main>;
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    window.addEventListener("error", listener);
+    try {
+      app.instance.shown = true;
+      await app.settle();
+    } finally {
+      window.removeEventListener("error", listener);
+    }
+    expect({ caught, reported }).toEqual({ caught: [], reported: ["the widget failed to stop"] });
+  });
+});
+
+describe("a mount that throws with no `@catchError` above", () => {
+  // A plain build keeps a subtree a render with no `@catchError` threw in — see "is handed `null` once the mount fails".
+  test.runIf(COMPILED)("hands a shared ref it let go of to the element still holding it before it rethrows", () => {
+    const r = createRef<HTMLElement>();
+    const staying = document.createElement("div");
+    document.body.append(staying);
+    bootstrap(<i ref={r} />, staying);
+    flushSync();
+    class Broken extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <p>
+            <b ref={r} />
+            <canvas ref={this.chart} />
+          </p>
+        );
+      }
+    }
+    const failing = document.createElement("div");
+    let threw = false;
+    try {
+      bootstrap(<Broken />, failing);
+    } catch {
+      threw = true;
+    }
+    const held = r.current?.nodeName;
+    unmount(staying);
+    staying.remove();
+    expect({ threw, held }).toEqual({ threw: true, held: "I" });
   });
 });

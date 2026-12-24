@@ -11,7 +11,7 @@ import {
   writeHoleAttributes,
   letGoOfRefsIn,
   appMountedIn,
-  endRefWork,
+  asItsOwnCommit,
   renderingFor,
   startLettingGo,
   stopLettingGo,
@@ -49,7 +49,7 @@ import {
 } from "../helpers/listEngine";
 import { restoreComponentTree } from "./restore";
 import { queuePostCommit, flushPostCommit } from "../core/commit";
-import { addTaskToQueue, drainingNow, walkOwnedProps } from "../core/Task";
+import { addTaskToQueue, walkOwnedProps } from "../core/Task";
 import { diagnose } from "../debug/diagnostics";
 import { reportFault } from "../debug/fault";
 import { isThenable } from "../core/serverWork";
@@ -110,10 +110,11 @@ export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void
    * is where.
    */
   const walk: HydrationWalk = { cursor: container.firstChild as EnhancedChildNode | null, count: 0 };
-  let level: ReturnType<typeof hydrateLevel>;
-  try {
+  // A commit of its own: the failed adoption's ref work runs at once, a ref it let go of told.
+  asItsOwnCommit(() => {
     // One teardown, as a drain's: a shared ref an adoption lets go of is handed over once it is over.
     startLettingGo();
+    let level: ReturnType<typeof hydrateLevel>;
     try {
       level = atTopLevel(() => hydrateLevel([vchild], undefined, container, walk));
       // This level ends here, so a tail no child claimed is nobody's — the same sweep `hydrateChildren`
@@ -125,14 +126,9 @@ export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void
       throw error;
     }
     stopLettingGo();
-  } catch (error) {
-    // The failed adoption's ref work still runs: a ref it let go of is told — now, unless a drain or a commit
-    // around this hydration owns that end.
-    if (!drainingNow()) endRefWork();
-    throw error;
-  }
-  if (level.hasRegion) (container as EnhancedChildNode)[CHILD_RECORD] = level.entries;
-  flushPostCommit();
+    if (level.hasRegion) (container as EnhancedChildNode)[CHILD_RECORD] = level.entries;
+    flushPostCommit();
+  });
 }
 
 /**
