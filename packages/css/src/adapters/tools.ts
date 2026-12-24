@@ -46,17 +46,21 @@ import { type Reported, type Tool, readReport } from "./tooling";
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
 /**
- * How long a tool may take before it is stopped. A tool that never answers must fail, not hang the
- * editor or a CI run: this file's own stdin once held a test for 6.5 hours (see `throughAFile`).
+ * How long a tool may take before this stops waiting. A tool that never answers must fail, not hang
+ * the editor or a CI run: this file's own stdin once held a test for 6.5 hours (see `throughAFile`).
  * Measured, biome formats a 132KB file in about 30 ms; a minute is far past any real file.
+ *
+ * **The limit ends the wait, and may not end the tool.** `toolIn` runs a tool as `node <its bin>`, and
+ * biome's bin starts the native binary as a child of its own; the timeout's signal reaches the node
+ * wrapper only. A synchronous spawn cannot kill a process group, so a native binary that is truly
+ * stuck is left running — which is why the message says it did not answer, not that it was stopped.
  */
 export const TIME_LIMIT_MS = 60_000;
 
 /** The tool's own words, or that it was stopped — never a stack trace of ours. */
 function failure(tool: Tool, error: unknown, limit: number): ToolFailed {
   const failed = error as { code?: string; stderr?: string; stdout?: string };
-  if (failed.code === "ETIMEDOUT")
-    return new ToolFailed(`${tool.command} did not answer in ${limit} ms and was stopped.`);
+  if (failed.code === "ETIMEDOUT") return new ToolFailed(`${tool.command} did not answer in ${limit} ms.`);
   return new ToolFailed(`${failed.stderr ?? ""}${failed.stdout ?? ""}`.trim() || String(error));
 }
 
@@ -78,7 +82,12 @@ function throughAFile<T>(text: string, run: (stdin: number) => T): T {
     return run(stdin);
   } finally {
     closeSync(stdin);
-    rmSync(directory, { recursive: true, force: true });
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch {
+      // A tool still holding the file — Windows refuses to remove an open one — leaves a temp file,
+      // which is better than this error hiding the tool's own.
+    }
   }
 }
 

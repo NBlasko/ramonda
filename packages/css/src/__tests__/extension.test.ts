@@ -23,6 +23,9 @@ const BIN = join(PACKAGE, "bin.mjs");
 const { commandFor } = createRequire(join(PACKAGE, "package.json"))("../../tools/vscode-css/locate.js") as {
   commandFor: (file: string) => { command: string; args: string[] } | undefined;
 };
+const { throughAFile } = createRequire(join(PACKAGE, "package.json"))("../../tools/vscode-css/stdin.js") as {
+  throughAFile: <T>(text: string, run: (stdin: number) => T) => T;
+};
 
 const rooms: string[] = [];
 afterEach(() => {
@@ -100,15 +103,39 @@ describe("what the extension would write into the document", () => {
     const text = `${Array.from({ length: lines }, (_, index) => `export const n${index} = ${index};`).join("\n")}\n`;
 
     // From the PACKAGE: the wrapper walks up for the project's own biome, and a temp folder has none.
-    const formatted = execFileSync(process.execPath, [BIN, "format", "--stdin-file-path=src/Big.tsx"], {
-      cwd: PACKAGE,
-      input: text,
-      encoding: "utf8",
-    });
+    // Handed over the way the extension hands it: on a file, never `input` — see `stdin.js`.
+    const formatted = throughAFile(text, (stdin) =>
+      execFileSync(process.execPath, [BIN, "format", "--stdin-file-path=src/Big.tsx"], {
+        cwd: PACKAGE,
+        stdio: [stdin, "pipe", "pipe"],
+        encoding: "utf8",
+        timeout: 60_000,
+      }),
+    );
 
     expect(text.length).toBeGreaterThan(65536);
     expect(formatted).toContain(`export const n${lines - 1} = ${lines - 1};`);
     // What the extension compares, and what it would replace the document with.
     expect(formatted.length).toBeGreaterThanOrEqual(text.length);
+  });
+});
+
+/**
+ * The buffer reaches the command as a FILE. Through `execFileSync`'s `input` a text past 64KB hung
+ * 1–2 saves in 100 on macOS, for good, with the editor frozen until the timeout — see `stdin.js`.
+ */
+describe("how the extension hands over the buffer", () => {
+  test("as a file holding all of it", () => {
+    const said = throughAFile("x".repeat(200_000), (stdin) =>
+      execFileSync(
+        process.execPath,
+        [
+          "-e",
+          "const fs = require('node:fs'); process.stdout.write(fs.fstatSync(0).isFile() + ':' + fs.readFileSync(0, 'utf8').length)",
+        ],
+        { stdio: [stdin, "pipe", "pipe"], encoding: "utf8" },
+      ),
+    );
+    expect(said).toBe("true:200000");
   });
 });

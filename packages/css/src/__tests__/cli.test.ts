@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
   copyFileSync,
@@ -259,6 +259,33 @@ describe("a file bigger than a pipe", () => {
     expect(text.length).toBeGreaterThan(65536);
     expect(out.length).toBeGreaterThan(65536);
     // The last declaration is the one a cut takes first.
+    expect(out).toContain(`export const n${LINES - 1} = ${LINES - 1};`);
+  });
+
+  /**
+   * And read whole from a PIPE, which is what `cat Big.tsx | ramonda-css format` hands it — written
+   * by an async `spawn`, which hung 0 runs in 100 where the synchronous `input` hung 1–2.
+   */
+  test("is read whole from a pipe, not only from a file", async () => {
+    const text = Array.from({ length: LINES }, (_, index) => `export const n${index} = ${index};`).join("\n") + "\n";
+    const out = await new Promise<string>((done, fail) => {
+      const child = spawn(process.execPath, [BIN, "format", "--stdin-file-path=src/Big.tsx"], { cwd: PACKAGE });
+      let said = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        said += chunk;
+      });
+      const stop = setTimeout(() => {
+        child.kill();
+        fail(new Error("ramonda-css format did not answer in 60 s"));
+      }, 60_000);
+      child.on("close", () => {
+        clearTimeout(stop);
+        done(said);
+      });
+      child.stdin.end(text);
+    });
+
+    expect(text.length).toBeGreaterThan(65536);
     expect(out).toContain(`export const n${LINES - 1} = ${LINES - 1};`);
   });
 });
