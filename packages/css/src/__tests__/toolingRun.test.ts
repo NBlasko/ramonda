@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { ToolFailed } from "../adapters/tools";
+import { ToolFailed, biomeFormatter } from "../adapters/tools";
 import { filesUnder, formatFile, formatText, lintFile, readReport, toolIn } from "../adapters/tooling";
 
 /**
@@ -493,5 +493,35 @@ describe("a block the formatter moved out from under", () => {
 
     expect(() => formatText(source, "Card.tsx", refuse)).toThrow(ToolFailed);
     expect(() => formatText(source, "Card.tsx", refuse)).toThrow("the formatter's own sentence");
+  });
+});
+
+/**
+ * A formatter's stdin is a FILE, and a formatter that never answers is stopped.
+ *
+ * Through `execFileSync`'s `input`, a text past 64KB hung 1–2 runs in 100 on macOS, for good — one
+ * held a local gate for 6.5 hours. From a file, 0 in 100. The measurement is beside `throughAFile`.
+ * A hang that rare cannot be a test, so this asks for the shape that does not hang, and for the limit.
+ */
+describe("what a formatter is handed", () => {
+  const node = (script: string) => ({ command: process.execPath, args: ["-e", script] });
+  const root = () => {
+    const at = mkdtempSync(join(tmpdir(), "ramonda-css-stdin-test-"));
+    files.push(at);
+    return at;
+  };
+
+  test("its text, whole, from a file", () => {
+    const tool = node(
+      "const fs = require('node:fs'); process.stdout.write(fs.fstatSync(0).isFile() + ':' + fs.readFileSync(0, 'utf8').length)",
+    );
+    expect(biomeFormatter(tool, root())("x".repeat(200_000), "a.ts")).toBe("true:200000");
+  });
+
+  test("and a formatter that never answers is stopped, and says so", () => {
+    const tool = node("setInterval(() => {}, 1000)");
+    const format = biomeFormatter(tool, root(), 300);
+    expect(() => format("x", "a.ts")).toThrow(ToolFailed);
+    expect(() => format("x", "a.ts")).toThrow("did not answer in 300 ms");
   });
 });
