@@ -4,6 +4,7 @@ import { State } from "../reactivity/State";
 import { Component, state, createRef, destroyed, catchError, mounted, bootstrap, unmount, Select } from "../index";
 import { flushSync } from "../testing";
 import { list } from "../base/list";
+import { updated } from "../base/decorators";
 import { COMPILED } from "../test/compiled";
 import type { RefTarget } from "../base/Ref";
 import { REF_SYM } from "../helpers/constants";
@@ -2281,7 +2282,7 @@ describe("a shared ref a failed pass let go of, beside an element the same pass 
 });
 
 describe("a shared ref on an element of an app whose container was taken out of the document", () => {
-  test("goes to `null`, never to that element", () => {
+  test("goes to that element, as it would had the app been mounted off the document", () => {
     const r = createRef<HTMLElement>();
     let second: { shown: boolean } | undefined;
     class One extends Component {
@@ -2307,7 +2308,8 @@ describe("a shared ref on an element of an app whose container was taken out of 
     first.remove();
     (second as { shown: boolean }).shown = false;
     flushSync();
-    expect(r.current).toBe(null);
+    expect({ held: r.current?.nodeName, on: r.current?.isConnected }).toEqual({ held: "B", on: false });
+    unmount(first);
     unmount(other);
     other.remove();
   });
@@ -2777,8 +2779,8 @@ describe("a shared ref a portal's own refresh lets go of", () => {
   });
 });
 
-describe("an app's container off the document, once the app is unmounted", () => {
-  test("is no longer a page", () => {
+describe("an app's container, unmounted and mounted again", () => {
+  test("is a page again while the new app is mounted, in the document or off it", () => {
     const r = createRef<HTMLElement>();
     let second: { shown: boolean } | undefined;
     class One extends Component {
@@ -2808,7 +2810,8 @@ describe("an app's container off the document, once the app is unmounted", () =>
     reused.remove();
     (second as { shown: boolean }).shown = false;
     flushSync();
-    expect(r.current).toBe(null);
+    expect({ held: r.current?.nodeName, on: r.current?.isConnected }).toEqual({ held: "B", on: false });
+    unmount(reused);
     unmount(other);
     other.remove();
   });
@@ -3156,5 +3159,79 @@ describe("a mount that throws with no `@catchError` above", () => {
     unmount(staying);
     staying.remove();
     expect({ threw, held }).toEqual({ threw: true, held: "I" });
+  });
+});
+
+describe("a shared ref a nested drain let go of as it failed, after the outer drain's commit was over", () => {
+  test("is handed to the element still holding it once that drain is over", async () => {
+    const told: (string | null)[] = [];
+    const s = createRef<HTMLElement>((node) => told.push(node === null ? null : (node.textContent as string)));
+    let rows: { two: boolean } | undefined;
+    let bomb: { armed: boolean } | undefined;
+    class Rows extends Component {
+      @state two = true;
+      self = (rows = this);
+      render() {
+        return (
+          <ul>
+            <li ref={s}>a</li>
+            {this.two ? <li ref={s}>b</li> : null}
+          </ul>
+        );
+      }
+    }
+    class Bomb extends Component {
+      @state armed = false;
+      fired = false;
+      self = (bomb = this);
+      render() {
+        if (this.armed && !this.fired) {
+          this.fired = true;
+          throw new Error("the page failed");
+        }
+        return <p />;
+      }
+    }
+    // Its `@updated` runs after the drain's commit is over: the drain it flushes is nested in that one.
+    let late: { n: number } | undefined;
+    class Late extends Component {
+      @state n = 0;
+      self = (late = this);
+      @updated
+      after() {
+        if (this.n !== 1) return;
+        (bomb as { armed: boolean }).armed = true;
+        (rows as { two: boolean }).two = false;
+        try {
+          flushSync();
+        } catch {
+          // The page's own failure.
+        }
+      }
+      render() {
+        return <i>{this.n}</i>;
+      }
+    }
+    class App extends Component {
+      render() {
+        return (
+          <main>
+            <Rows />
+            <Bomb />
+            <Late />
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    (late as { n: number }).n = 1;
+    try {
+      await app.settle();
+    } catch {
+      // The page's own failure.
+    }
+    await app.settle();
+    expect({ told, held: s.current?.textContent }).toEqual({ told: ["a", "b", "a"], held: "a" });
   });
 });

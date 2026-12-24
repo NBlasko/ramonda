@@ -130,10 +130,10 @@ callback is never handed an element on its way out; until then `current` reads `
 of that update too. A render that
 leaves every element holding the ref it held hands the callback nothing.
 
-An element in a [`Portal`](/composition/portal) holds its ref while the portal waits for a target: its block is
-kept off the page then, and comes back whole. So a ref that goes to another holder can go to that element,
-as a ref on that element alone keeps it — `current` is an element off the document until the portal has
-a target again, and `current.isConnected` says which.
+An element of an app still mounted holds its ref wherever the app is: in a container taken out of the
+document, and in a [`Portal`](/composition/portal) waiting for a target, whose block is kept off the page and
+comes back whole. So a ref that goes to another holder can go to that element, as a ref on that element
+alone keeps it — `current` is then an element off the document, and `current.isConnected` says which.
 
 A callback that throws as its element is removed stops nothing else being removed: the error goes to the
 component whose render removed it, once the update is over, and on to its `@catchError` — a render that

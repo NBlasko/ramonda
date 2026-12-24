@@ -21,6 +21,7 @@ import {
   showsTheModel,
 } from "./field";
 import { queueAfterCommit, queueBeforeTheMounts } from "./commit";
+import { drainingNow } from "./Task";
 import { markTold, Ref, setCurrentOnly, tellCurrent, toldLast, type RefCallback, type RefTarget } from "../base/Ref";
 import { reportUncaught } from "../helpers/reportUncaught";
 import { errorHandler } from "./errorHandler";
@@ -421,9 +422,8 @@ function holderOf(ref: RefHolder, going: EnhancedHTMLNode): EnhancedHTMLNode | n
 
 /**
  * On the page: in the document, being built by a pass still open — to be put there — or inside a container
- * that was off the document when an app was mounted in it, until it is unmounted, or that a portal renders
- * into off the document, while it does (`mountedIn`). A container the page takes out of the document with
- * its app still in it is not a page.
+ * an app is mounted in, until it is unmounted, or a portal's block is in, while it is (`mountedIn`): in the
+ * document or off it, whenever it left.
  */
 function onThePage(element: EnhancedHTMLNode): boolean {
   if (element.isConnected || held.some((entry) => entry.element === element)) return true;
@@ -431,18 +431,15 @@ function onThePage(element: EnhancedHTMLNode): boolean {
   return false;
 }
 
-/** The containers off the document an app is mounted in, or a portal renders into: how many, for each. */
+/** The containers an app is mounted in, or a portal's block is in: how many, for each. */
 const appRoots = new WeakMap<Node, number>();
 
 /**
- * An app is mounted in `container`, or a portal renders into it, until `leftFrom`: off the document, what is
- * built there is on its page. One in the document needs no record — it is on the page while it is there.
- * Whether it was counted: only a count it added is to be taken back (`leftFrom`).
+ * An app is mounted in `container`, or a portal's block is in it, until `leftFrom`: what is built there is on
+ * its page, in the document or off it.
  */
-export function mountedIn(container: Node): boolean {
-  if (container.isConnected) return false;
+export function mountedIn(container: Node): void {
   appRoots.set(container, (appRoots.get(container) ?? 0) + 1);
-  return true;
 }
 
 /** Containers an app mounted in, counted as a page by `mountedIn` — see `appMountedIn`. */
@@ -450,7 +447,9 @@ const appCounted = new WeakSet<Node>();
 
 /** An app is mounted in `container` — once, however often it is mounted there again — until `appLeft`. */
 export function appMountedIn(container: Node): void {
-  if (!appCounted.has(container) && mountedIn(container)) appCounted.add(container);
+  if (appCounted.has(container)) return;
+  mountedIn(container);
+  appCounted.add(container);
 }
 
 /** The app in `container` is unmounted: what `appMountedIn` counted is taken back. */
@@ -634,18 +633,21 @@ export function setTeardownsAside(): SetAside {
 
 /**
  * `work` is a commit of its own — a root mounted, hydrated, rendered on a server or unmounted, from a
- * ref's callback inside another commit too: it ends its own ref work, whatever throws, and the commit
- * around it keeps its own for its own end (`setTeardownsAside`).
+ * ref's callback inside another commit too: it ends its own ref work, and the commit around it keeps its
+ * own for its own end (`setTeardownsAside`). One that throws inside another commit leaves its ref work to
+ * that one's end.
  */
 export function asItsOwnCommit<T>(work: () => T): T {
-  const aside = setTeardownsAside();
+  // Outside every other commit, there is nothing to set aside: whatever is left is this one's to run.
+  const aside = tearingDown > 0 || drainingNow() ? setTeardownsAside() : undefined;
   try {
     return work();
   } catch (error) {
-    endRefWork();
+    // Inside another commit, it waits while the error is on its way out: it joins that one's, for its end.
+    if (aside === undefined) endRefWork();
     throw error;
   } finally {
-    takeTeardownsBack(aside);
+    if (aside !== undefined) takeTeardownsBack(aside);
   }
 }
 

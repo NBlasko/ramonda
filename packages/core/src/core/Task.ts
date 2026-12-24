@@ -3,6 +3,7 @@ import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
 import {
   endRefWork,
+  owedAtCommitEnd,
   renderingFor,
   setTeardownsAside,
   startLettingGo,
@@ -336,8 +337,10 @@ function processTask() {
   // effects would then reset both counters on every bounce and never be caught,
   // which is exactly what happened when effects first moved to the queue — the
   // RMD009 test was the only thing that noticed.
-  // A drain inside another's teardown hands over what it lets go of itself — see `setTeardownsAside`.
-  const aside = setTeardownsAside();
+  // A drain inside another commit — `flushSync` from a ref's callback — hands over what it lets go of itself,
+  // and the outer commit keeps its own for its own end (`setTeardownsAside`). An outer drain owns whatever is
+  // left: it runs at this drain's end.
+  const aside = outer ? undefined : setTeardownsAside();
   try {
     // Inside the `try`, so the `finally` that clears it runs whatever throws — a DEV hook included —
     // and a drain that failed to start does not leave every field believing one is running.
@@ -365,7 +368,8 @@ function processTask() {
     } while (taskQueue.length > 0 || hasPendingUpdated());
   } catch (error) {
     // A render with no `@catchError` above it threw out of the drain: its ref work — a ref a failed pass let
-    // go of, told who holds it — still runs, now rather than with some later commit.
+    // go of, told who holds it — still runs, now rather than with some later commit. A nested drain's waits
+    // while its error is on its way out: it joins the outer commit's, for that one's end.
     if (outer) endRefWork();
     throw error;
   } finally {
@@ -376,7 +380,10 @@ function processTask() {
     // after. `processing` first: a DEV hook that throws below must not leave every
     // field believing a drain is running.
     if (outer) processing = false;
-    takeTeardownsBack(aside);
+    if (aside !== undefined) takeTeardownsBack(aside);
+    // Ref work a commit inside this drain handed back after the drain's own end is queued, for the drain
+    // `resumeIfWorkRemains` starts.
+    else owedAtCommitEnd();
     if (__DEV__) {
       endCommit();
       // Cheap, gated ping — no-op unless the devtools is actively watching.

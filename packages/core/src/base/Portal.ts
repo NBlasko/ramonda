@@ -132,9 +132,6 @@ export class Portal extends Hook<PortalProps> {
   /** Where this portal's block is now — its target, or the fragment it waits in — see `renderIn`. */
   private renderingIn: Node | undefined;
 
-  /** Whether `renderingIn` was counted as a page off the document (`mountedIn`). */
-  private counted = false;
-
   /**
    * This portal's block is in `place` now — its target, or the fragment it waits in while it has none — or,
    * destroyed, nowhere. Wherever it is, it is on this portal's page while the portal lives (`mountedIn`), so
@@ -142,8 +139,8 @@ export class Portal extends Hook<PortalProps> {
    */
   private renderIn(place: Node | undefined): void {
     if (place === this.renderingIn) return;
-    if (this.renderingIn !== undefined && this.counted) leftFrom(this.renderingIn);
-    this.counted = place !== undefined && mountedIn(place);
+    if (this.renderingIn !== undefined) leftFrom(this.renderingIn);
+    if (place !== undefined) mountedIn(place);
     this.renderingIn = place;
   }
 
