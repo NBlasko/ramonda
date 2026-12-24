@@ -10,6 +10,7 @@ import {
   runCallbacks,
   writeHoleAttributes,
   letGoOfRefsIn,
+  appLeft,
   appMountedIn,
   asItsOwnCommit,
   renderingFor,
@@ -111,6 +112,17 @@ export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void
    */
   const walk: HydrationWalk = { cursor: container.firstChild as EnhancedChildNode | null, count: 0 };
   // A commit of its own: the failed adoption's ref work runs at once, a ref it let go of told.
+  try {
+    adopt(vchild, container, walk);
+  } catch (error) {
+    // No app lives here: what the failed adoption left holds no ref past it — see `appMountedIn`.
+    appLeft(container);
+    throw error;
+  }
+}
+
+/** `hydrateRoot`'s adoption of the server's DOM, as a commit of its own. */
+function adopt(vchild: ComponentChild, container: HTMLElement, walk: HydrationWalk): void {
   asItsOwnCommit(() => {
     // One teardown, as a drain's: a shared ref an adoption lets go of is handed over once it is over.
     startLettingGo();

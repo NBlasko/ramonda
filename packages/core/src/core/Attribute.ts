@@ -21,7 +21,6 @@ import {
   showsTheModel,
 } from "./field";
 import { queueAfterCommit, queueBeforeTheMounts } from "./commit";
-import { drainingNow } from "./Task";
 import { markTold, Ref, setCurrentOnly, tellCurrent, toldLast, type RefCallback, type RefTarget } from "../base/Ref";
 import { reportUncaught } from "../helpers/reportUncaught";
 import { errorHandler } from "./errorHandler";
@@ -638,8 +637,7 @@ export function setTeardownsAside(): SetAside {
  * that one's end.
  */
 export function asItsOwnCommit<T>(work: () => T): T {
-  // Outside every other commit, there is nothing to set aside: whatever is left is this one's to run.
-  const aside = tearingDown > 0 || drainingNow() ? setTeardownsAside() : undefined;
+  const aside = openCommit();
   try {
     return work();
   } catch (error) {
@@ -647,8 +645,33 @@ export function asItsOwnCommit<T>(work: () => T): T {
     if (aside === undefined) endRefWork();
     throw error;
   } finally {
-    if (aside !== undefined) takeTeardownsBack(aside);
+    closeCommit(aside);
   }
+}
+
+/** How many commits are open now: a drain, and each root entry (`asItsOwnCommit`), from start to end. */
+let openCommits = 0;
+
+/**
+ * A commit starts: a drain, or a root entry. One that starts while another is open — or while a teardown
+ * is, which ends one — is nested in it, from anywhere in it, its last hand-over included: the outer one's
+ * ref work is set aside for that one's end, and answered (`closeCommit`). One that starts with none open
+ * owns whatever is left, and runs it.
+ */
+export function openCommit(): SetAside | undefined {
+  const aside = openCommits > 0 || tearingDown > 0 ? setTeardownsAside() : undefined;
+  openCommits++;
+  return aside;
+}
+
+/**
+ * The commit `openCommit` started ends: a nested one hands the outer one's ref work back; an outermost one
+ * queues what is left of its own, for the next commit's end.
+ */
+export function closeCommit(aside: SetAside | undefined): void {
+  openCommits--;
+  if (aside !== undefined) takeTeardownsBack(aside);
+  else owedAtCommitEnd();
 }
 
 /**

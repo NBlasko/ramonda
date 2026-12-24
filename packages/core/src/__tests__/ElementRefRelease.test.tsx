@@ -3235,3 +3235,90 @@ describe("a shared ref a nested drain let go of as it failed, after the outer dr
     expect({ told, held: s.current?.textContent }).toEqual({ told: ["a", "b", "a"], held: "a" });
   });
 });
+
+describe("a drain a ref's callback runs while an unmount lets go of its element", () => {
+  test("hands over a shared ref it lets go of before it returns", () => {
+    const r = createRef<HTMLElement>();
+    let page: { two: boolean } | undefined;
+    let seen: string | null | undefined;
+    class Page extends Component {
+      @state two = true;
+      self = (page = this);
+      render() {
+        return (
+          <main>
+            <i ref={r} />
+            {this.two ? <b ref={r} /> : null}
+          </main>
+        );
+      }
+    }
+    const pageRoot = document.createElement("div");
+    document.body.append(pageRoot);
+    bootstrap(<Page />, pageRoot);
+    flushSync();
+    const stops = createRef<HTMLElement>((node) => {
+      if (node !== null) return;
+      (page as { two: boolean }).two = false;
+      flushSync();
+      seen = r.current === null ? null : r.current.nodeName;
+    });
+    const widget = document.createElement("div");
+    bootstrap(<input ref={stops} />, widget);
+    flushSync();
+    expect(r.current?.nodeName).toBe("B");
+    unmount(widget);
+    unmount(pageRoot);
+    pageRoot.remove();
+    expect(seen).toBe("I");
+  });
+});
+
+describe("a shared ref on an element a failed mount left", () => {
+  test("never goes to it: no app lives in that container", () => {
+    const r = createRef<HTMLElement>();
+    class Boom extends Component {
+      render(): never {
+        throw new Error("the mount failed");
+      }
+    }
+    class Holder extends Component {
+      render() {
+        return <span ref={r} />;
+      }
+    }
+    class Crash extends Component {
+      render() {
+        return (
+          <p>
+            <Holder />
+            <Boom />
+          </p>
+        );
+      }
+    }
+    const crashed = document.createElement("div");
+    document.body.append(crashed);
+    expect(() => bootstrap(<Crash />, crashed)).toThrow("the mount failed");
+    crashed.remove();
+    let other: { shown: boolean } | undefined;
+    class Other extends Component {
+      @state shown = true;
+      self = (other = this);
+      render() {
+        return <main>{this.shown ? <b ref={r} /> : null}</main>;
+      }
+    }
+    const live = document.createElement("div");
+    document.body.append(live);
+    bootstrap(<Other />, live);
+    flushSync();
+    expect(r.current?.nodeName).toBe("B");
+    (other as { shown: boolean }).shown = false;
+    flushSync();
+    const held = r.current === null ? null : r.current.nodeName;
+    unmount(live);
+    live.remove();
+    expect(held).toBe(null);
+  });
+});
