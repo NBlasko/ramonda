@@ -600,20 +600,45 @@ function deliver(error: unknown, took: MaybeComponent, server: boolean): void {
   }
 }
 
+/** What a commit inside another sets aside — see `setTeardownsAside`. */
+export type SetAside = { depth: number; told: typeof toldOf; unsettled: Unsettled[]; failures: Failure[] };
+
 /**
- * A drain started inside another's teardown — `flushSync` from a ref's callback — sets the open teardowns aside:
- * what it lets go of is handed over as it ends, and the outer teardown goes on once it is over.
+ * A commit started inside another — a drain `flushSync` runs from a ref's callback, or an `unmount` — sets the
+ * outer one's ref work aside: its open teardowns, and what it queued for its own end (`settleRefs`,
+ * `deliverTeardownFailures`). The inner commit hands over and delivers only what it let go of itself, and
+ * the outer one's work waits for the outer one's end.
  */
-export function setTeardownsAside(): { depth: number; told: typeof toldOf } {
-  const aside = { depth: tearingDown, told: toldOf.splice(0) };
+export function setTeardownsAside(): SetAside {
+  const aside = {
+    depth: tearingDown,
+    told: toldOf.splice(0),
+    unsettled: unsettled.splice(0),
+    failures: failures.splice(0),
+  };
   tearingDown = 0;
   return aside;
 }
 
-/** The teardowns a drain set aside, open again — see `setTeardownsAside`. */
-export function takeTeardownsBack(aside: { depth: number; told: typeof toldOf }): void {
+/**
+ * The ref work a commit set aside, the outer commit's again — see `setTeardownsAside`. It runs where the
+ * outer commit ends (`owedAtCommitEnd`): a drain nested in it, still running, does not count it as its own.
+ */
+export function takeTeardownsBack(aside: SetAside): void {
   tearingDown = aside.depth;
   toldOf.unshift(...aside.told);
+  unsettled.unshift(...aside.unsettled);
+  failures.unshift(...aside.failures);
+}
+
+/**
+ * Queues the ref work of the commit ending now, for its end: the refs to settle (`settleRefs`) and the
+ * teardown failures to deliver (`deliverTeardownFailures`). A commit's end asks first (`flushAfterCommit`), so
+ * work set aside for an outer commit, and back, runs at the end of that one.
+ */
+export function owedAtCommitEnd(): void {
+  if (unsettled.length > 0) queueAfterCommit(settleRefs);
+  if (failures.length > 0) queueAfterCommit(deliverTeardownFailures);
 }
 
 /** A teardown starts: nodes are let go of until `stopLettingGo`. */

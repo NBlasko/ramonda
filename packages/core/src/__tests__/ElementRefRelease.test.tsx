@@ -2840,3 +2840,96 @@ describe("a shared ref on an element of a portal whose block comes back off the 
     expect(r.current?.nodeName).toBe("B");
   });
 });
+
+describe("a teardown error a failed pass queued, when a later callback of the same commit ends a commit of its own", () => {
+  const other = document.createElement("div");
+  test.each([
+    ["flushes", () => flushSync()],
+    ["unmounts another app", () => unmount(other)],
+  ])("reaches `@catchError` once that commit is over — the callback %s", async (_, endsOne) => {
+    bootstrap(<p />, other);
+    const log: string[] = [];
+    let guard: { go: boolean } | undefined;
+    let late: { more: boolean } | undefined;
+    const target: RefTarget<HTMLElement> = {
+      setCurrent: (node) => {
+        if (node === null) throw new Error("the target failed");
+      },
+    };
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the chart failed");
+      });
+      render() {
+        return (
+          <div>
+            <input ref={target} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state go = false;
+      @state failed = false;
+      self = (guard = this);
+      @catchError
+      caught(error: unknown): boolean {
+        log.push((error as Error).message);
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>failed</p> : this.go ? <Fails /> : <p />;
+      }
+    }
+    // Deeper than the guard, so it renders after it in the same drain.
+    class Late extends Component {
+      @state more = false;
+      self = (late = this);
+      flusher = createRef<HTMLElement>((node) => {
+        if (node === null) return;
+        log.push("flushed");
+        endsOne();
+      });
+      later = createRef<HTMLElement>((node) => {
+        if (node !== null) log.push("later");
+      });
+      render() {
+        return (
+          <span>
+            {this.more ? <i ref={this.flusher} /> : null}
+            {this.more ? <u ref={this.later} /> : null}
+          </span>
+        );
+      }
+    }
+    class Mid extends Component {
+      render() {
+        return (
+          <section>
+            <Late />
+          </section>
+        );
+      }
+    }
+    class App extends Component {
+      render() {
+        return (
+          <main>
+            <Guard />
+            <div>
+              <Mid />
+            </div>
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<App>(<App />);
+    await app.settle();
+    (late as { more: boolean }).more = true;
+    (guard as { go: boolean }).go = true;
+    await app.settle();
+    expect(log).toEqual(["the chart failed", "flushed", "later", "the target failed"]);
+  });
+});

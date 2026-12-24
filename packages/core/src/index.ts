@@ -2,7 +2,7 @@ import type { ComponentChild, EnhancedChildNode } from "./types/vdom";
 import { mountRoot, releaseChildRecord, unmountChildrenNodes } from "./core/DiffAndMerge";
 import { flushAfterCommit, flushPostCommit } from "./core/commit";
 import { drainingNow } from "./core/Task";
-import { appLeft } from "./core/Attribute";
+import { appLeft, setTeardownsAside, takeTeardownsBack } from "./core/Attribute";
 import { ramondaLog } from "./debug/logger";
 import { initDevtoolsBridge, setInspectRoot, notifyComponentUpdate } from "./debug/devtoolsBridge";
 import { installTimerGuard } from "./debug/timerGuard";
@@ -265,8 +265,15 @@ export function unmount(element: HTMLElement): void {
    * after the change it found none — measured as a `Router` that never learnt it was gone, so the
    * next one mounted into its still-live guard.
    */
-  releaseChildRecord(element as unknown as EnhancedChildNode);
-  unmountChildrenNodes(Array.from(element.childNodes) as unknown as EnhancedChildNode[]);
+  // A commit of its own: one it runs inside — an `unmount` from a ref's callback — keeps its ref work for
+  // its own end (`setTeardownsAside`).
+  const aside = setTeardownsAside();
+  try {
+    releaseChildRecord(element as unknown as EnhancedChildNode);
+    unmountChildrenNodes(Array.from(element.childNodes) as unknown as EnhancedChildNode[]);
+  } finally {
+    takeTeardownsBack(aside);
+  }
   // No app is mounted here any longer — see `appMountedIn`.
   appLeft(element);
 }
