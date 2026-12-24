@@ -191,6 +191,9 @@ test("a number field through radios is told to hold the choice as text", async (
     ).toEqual([true]);
     // Never the bare form, which is the advice that did not work.
     expect(found[0]?.message).not.toMatch(/coerce\.?\w*\(\)/i);
+    // A coerced day is a UTC day: the 22nd in New York for `2026-12-23`.
+    expect(found[0]?.message).not.toMatch(/coerce\.?date/i);
+    expect(found[0]?.message).toContain("a day stays text");
     expect(found[0]?.message).not.toContain('<input type="number">');
   } finally {
     unmount();
@@ -233,6 +236,9 @@ test("a number field through a Select is told to hold the choice as text", async
     ).toEqual([true]);
     // Never the bare form, which is the advice that did not work.
     expect(found[0]?.message).not.toMatch(/coerce\.?\w*\(\)/i);
+    // A coerced day is a UTC day: the 22nd in New York for `2026-12-23`.
+    expect(found[0]?.message).not.toMatch(/coerce\.?date/i);
+    expect(found[0]?.message).toContain("a day stays text");
     expect(found[0]?.message).not.toContain('<input type="number">');
   } finally {
     unmount();

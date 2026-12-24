@@ -279,10 +279,11 @@ export class FieldHandle {
     // `type` changes that. So the field holds text and the schema turns it into a number or a day on
     // submit. A bare `z.coerce.number()` does not clear this (bug list #23): its input is `unknown`.
     // Naming the input does — `coerceNumber<string>()`, `z.coerce.number<string>()`. The same advice
-    // as `ramonda-check` gives.
+    // as `ramonda-check` gives. A day is NOT coerced: `coerceDate` and `z.coerce.date` read `2026-12-23`
+    // as UTC midnight, the 22nd in New York (measured, bguard 0.16), where `type="date"` builds a local day.
     const fix =
       type.startsWith("select") || type === "radio"
-        ? "a choice is text: hold the choice as text and let the schema turn it into a number or a day on submit — `coerceNumber<string>()` or `coerceDate<string>()` in bguard, `z.coerce.number<string>()` or `z.coerce.date<string>()` in Zod"
+        ? "a choice is text: hold the choice as text and let the schema turn it on submit — a number with `coerceNumber<string>()` in bguard or `z.coerce.number<string>()` in Zod; a day stays text and the app builds a local one, because a coercion reads `2026-12-23` as midnight UTC, the day before west of it"
         : `it belongs in \`<input type="${wants}">\``;
     report(
       "RMF005",

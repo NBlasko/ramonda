@@ -15,11 +15,14 @@ import type { ElementContext, ElementRule } from "./rule";
  * so the field has no `.inputValue`. Naming the input does — `coerceNumber<string>()` from bguard 0.16,
  * and `z.coerce.number<string>()` in Zod 4.6 (both measured 2026-12-23: the field holds text, and the
  * submit hands a number). The runtime's `RMF005` gives the same advice.
+ *
+ * A day is not coerced. `coerceDate` and `z.coerce.date` read `2026-12-23` as UTC midnight, which is the
+ * 22nd in New York (measured, bguard 0.16), where the form's own `type="date"` builds a local day.
  */
 const CHOICE_AS_TEXT =
-  "hold the choice as text and let the schema turn it into a number or a day on submit — " +
-  "`coerceNumber<string>()` or `coerceDate<string>()` in bguard, `z.coerce.number<string>()` or " +
-  "`z.coerce.date<string>()` in Zod";
+  "hold the choice as text and let the schema turn it on submit — a number with `coerceNumber<string>()` in " +
+  "bguard or `z.coerce.number<string>()` in Zod; a day stays text and the app builds a local one, because a " +
+  "coercion reads `2026-12-23` as midnight UTC, the day before west of it";
 const isAChoice = (control: string): boolean => control === "<Select>" || control === '<input type="radio">';
 
 /**

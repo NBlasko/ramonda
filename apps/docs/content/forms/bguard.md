@@ -76,7 +76,8 @@ What is derived:
 | `min` / `max` | `min` / `max` |
 | `email` | `type="email"` |
 | `validUrl` | `type="url"` |
-| `isValidDate` · `isValidTime` | `type="date"` · `type="time"` |
+| `isValidDate` | `type="date"` |
+| `isValidTime` | `pattern`, with the seconds required — no `type` |
 | `date()` · `coerceDate()` | `type="datetime-local"` |
 | `isValidDateTime` | nothing |
 
