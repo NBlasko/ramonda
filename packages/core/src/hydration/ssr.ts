@@ -11,7 +11,7 @@ import { componentOpen, componentClose } from "../core/componentMarker";
 import { anchorId, isCloseAnchor, isOpenAnchor } from "../core/childrenRegion";
 import { collectPortalTargets, portalTargetContainers, resetPortalTargets } from "../base/portalTarget";
 import { flushPostCommit } from "../core/commit";
-import { appFailed, asItsOwnCommit } from "../core/Attribute";
+import { asItsOwnCommit } from "../core/Attribute";
 import { resetHeadRegistry, rootAttributes } from "../base/Head";
 import {
   createServerWork,
@@ -327,10 +327,6 @@ export async function renderToString(vnode: ComponentChild, opts?: RenderPageOpt
       // is exactly what flushTaskQueue below is for.
       flushPostCommit();
     });
-  } catch (error) {
-    // No app lives here: what the failed render left holds no ref past it — see `appMountedIn`.
-    appFailed(container);
-    throw error;
   } finally {
     setRenderEnv("client");
     setServerWorkCollector(undefined);

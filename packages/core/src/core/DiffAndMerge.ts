@@ -8,6 +8,7 @@ import {
   runCallbacks,
   startLettingGo,
   stopLettingGo,
+  appFailed,
   appMountedIn,
   renderingFor,
 } from "./Attribute";
@@ -131,6 +132,9 @@ export function mountRoot(vnode: ComponentChild, container: ChildNode): void {
     mountRootIn(vnode, container);
   } catch (error) {
     stopLettingGo(true);
+    // The build failed: no app lives here, and what it left holds no ref past it. A `@mounted` that throws
+    // after it leaves the app living — see `appMountedIn`.
+    appFailed(container);
     throw error;
   }
   stopLettingGo();

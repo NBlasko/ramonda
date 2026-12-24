@@ -3399,3 +3399,88 @@ describe("a shared ref a failed level let go of, while the pass builds a block o
     expect({ held: r.current?.nodeName, on: r.current?.isConnected }).toEqual({ held: "B", on: true });
   });
 });
+
+describe("a shared ref on an element its own commit built, which other code then took out of the page", () => {
+  test("goes to `null` when the other holder goes later in that commit", async () => {
+    let taken: HTMLElement | null = null;
+    const r = createRef<HTMLElement>((node) => {
+      if (node?.nodeName === "A") taken = node;
+    });
+    let other: { gone: boolean } | undefined;
+    class Other extends Component {
+      @state gone = false;
+      self = (other = this);
+      render() {
+        return <p>{this.gone ? null : <code ref={r} />}</p>;
+      }
+    }
+    class Library extends Component {
+      @mounted
+      takeOver() {
+        (taken as HTMLElement).remove();
+        (other as { gone: boolean }).gone = true;
+      }
+      render() {
+        return <span />;
+      }
+    }
+    class App extends Component {
+      @state shown = false;
+      render() {
+        return (
+          <main>
+            {this.shown ? <a ref={r} /> : null}
+            {this.shown ? <Other /> : null}
+            {this.shown ? <Library /> : null}
+          </main>
+        );
+      }
+    }
+    const page = await getDOM<App>(<App />);
+    await page.settle();
+    page.instance.shown = true;
+    await page.settle();
+    expect({ held: r.current, taken: (taken as HTMLElement | null)?.isConnected }).toEqual({
+      held: null,
+      taken: false,
+    });
+  });
+});
+
+describe("an app whose `@mounted` throws with no `@catchError` above", () => {
+  test("still lives: an element of it holds a shared ref when its container leaves the document", () => {
+    const r = createRef<HTMLElement>();
+    class Loud extends Component {
+      @mounted
+      up() {
+        throw new Error("the mount callback failed");
+      }
+      render() {
+        return <i ref={r} />;
+      }
+    }
+    let other: { shown: boolean } | undefined;
+    class Other extends Component {
+      @state shown = true;
+      self = (other = this);
+      render() {
+        return <main>{this.shown ? <b ref={r} /> : null}</main>;
+      }
+    }
+    const tab = document.createElement("div");
+    document.body.append(tab);
+    expect(() => bootstrap(<Loud />, tab)).toThrow("the mount callback failed");
+    tab.remove();
+    const live = document.createElement("div");
+    document.body.append(live);
+    bootstrap(<Other />, live);
+    flushSync();
+    (other as { shown: boolean }).shown = false;
+    flushSync();
+    const held = r.current === null ? null : r.current.nodeName;
+    unmount(live);
+    live.remove();
+    unmount(tab);
+    expect(held).toBe("I");
+  });
+});

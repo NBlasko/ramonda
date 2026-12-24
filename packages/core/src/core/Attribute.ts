@@ -420,7 +420,7 @@ function holderOf(ref: RefHolder, going: EnhancedHTMLNode): EnhancedHTMLNode | n
 }
 
 /**
- * On the page: in the document, built by the commit open now — to be put there (`builtNow`) — or inside a container
+ * On the page: in the document, built by the pass running now — to be put there (`builtNow`) — or inside a container
  * an app is mounted in, until it is unmounted, or a portal's block is in, while it is (`mountedIn`): in the
  * document or off it, whenever it left.
  */
@@ -721,6 +721,8 @@ export function startLettingGo(): void {
  */
 export function stopLettingGo(failed = false): void {
   if (--tearingDown > 0) return;
+  // The pass is over and has placed what it built: from here, on the page is in the document or a live app.
+  builtNow.clear();
   // Ended by an error on its way out: no callback runs while it unwinds. Each ref goes once the commit is
   // over, as one a failed pass let go of does (`settleRefs`).
   if (failed) {
@@ -769,8 +771,9 @@ function end(): void {
 }
 
 /**
- * Elements a level of the commit open now built, once that level closed: on the page until the commit
- * ends (`closeCommit`) — a pass puts a block it built off the document there after its levels close.
+ * Elements a level of the pass running now built, once that level closed: on the page until the pass ends
+ * (`stopLettingGo`) — a pass puts a block it built off the document there after its levels close. Once it
+ * is over, one other code took out of the page is off it.
  */
 const builtNow = new Set<EnhancedHTMLNode>();
 

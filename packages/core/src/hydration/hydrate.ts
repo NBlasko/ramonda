@@ -112,13 +112,7 @@ export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void
    */
   const walk: HydrationWalk = { cursor: container.firstChild as EnhancedChildNode | null, count: 0 };
   // A commit of its own: the failed adoption's ref work runs at once, a ref it let go of told.
-  try {
-    adopt(vchild, container, walk);
-  } catch (error) {
-    // No app lives here: what the failed adoption left holds no ref past it — see `appMountedIn`.
-    appFailed(container);
-    throw error;
-  }
+  adopt(vchild, container, walk);
 }
 
 /** `hydrateRoot`'s adoption of the server's DOM, as a commit of its own. */
@@ -135,6 +129,9 @@ function adopt(vchild: ComponentChild, container: HTMLElement, walk: HydrationWa
       walk.cursor = dropUnclaimedRemainders(walk.cursor);
     } catch (error) {
       stopLettingGo(true);
+      // The adoption failed: no app lives here, and what it left holds no ref past it. A `@mounted` that
+      // throws after it leaves the app living — see `appMountedIn`.
+      appFailed(container);
       throw error;
     }
     stopLettingGo();
