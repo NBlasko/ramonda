@@ -1,5 +1,36 @@
 # @ramonda/form
 
+## 0.12.0
+
+### Minor Changes
+
+- 2d50cfd: `@ramonda/form/bguard` needs bguard 0.16:
+  
+  - `htmlConstraints` gives `type="datetime-local"` only to a `date()`. Before, text checked with `isValidDateTime` got it too, and the control's value, `2026-12-23T10:00`, has no seconds and no zone, so the schema refused every value the control could produce. That field gets no `type` now. The two are told apart by the `x-bguard-type` mark bguard 0.16 writes.
+  - A number or a day chosen in a `Select` or a radio is now told the fix that keeps it a number: hold the choice as text and name the coercion's input, with `coerceNumber<string>()` in bguard or `z.string().min(1).pipe(z.coerce.number())` in Zod, whose `min(1)` refuses a placeholder's `""` that a bare coercion submits as `0`. A day, and a choice that may be left empty, stay text and the app converts them: a coercion reads `2026-12-23` as midnight UTC, and an optional coercion refuses an empty option's `""`. Before, the advice was `string()` and a conversion of the app's own, because a bare coercion's input is `unknown`. `RMF005` and `form-value-in-the-wrong-control` both say it.
+  - A new project's forms add-on asks for bguard `^0.16.0`.
+- cf52a1d: A `Date` field works in `<input type="datetime-local">`: `field.dateTimeValue` shows it as
+  `yyyy-mm-ddThh:mm` in the reader's time zone, and a pick is held as a `Date`, emptied as nothing. That is
+  the control bguard's `date()` gets from `htmlConstraints`, where the field showed nothing and stored the
+  control's text. `ramonda-check` knows the new `FormDayTime`: a day and a time belongs in
+  `type="datetime-local"`, and a day there is told to use `dateTimeValue`.
+
+### Patch Changes
+
+- 8bf385b: The examples in the doc comments pass `list()` a row callback that returns a keyed element, and the tests' list rows carry a `key`, as every `list()` row now does.
+- 9485b56: A number or a day chosen from a `<Select>` or radios is now told to hold the choice as text in the
+  schema — `string()` in bguard, `z.string()` in Zod — and to turn it into a number or a date where it is used. The
+  advice was `z.coerce.number()`, which did not clear the report: a coercing schema's input side is
+  `unknown` in bguard and Zod 4, so the field had no `inputValue`. `ramonda-check` gives the same advice
+  for a day as for a number, instead of `<input type="date">`.
+- a8e3df0: A `Date` field no longer shows the server's day. A server does not know the reader's time zone, so a page
+  rendered in UTC showed a reader east of it the day before, and hydration reported `RMD007` and rewrote
+  it. `inputValue` and `dateTimeValue` now give `""` for a `Date` on the server and in the hydrating render,
+  and the day once the form is mounted in the browser — before it paints.
+- cf52a1d: A field edited through `<input type="file">` keeps what it held instead of storing the browser's made-up
+  `C:\fakepath\…` name, and `RMF005` says to read the files from `event.currentTarget.files` in a handler of
+  your own — what `ramonda-check` already said a file input hands back.
+
 ## 0.11.0
 
 ### Minor Changes
