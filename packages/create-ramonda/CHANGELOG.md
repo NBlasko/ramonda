@@ -1,5 +1,29 @@
 # create-ramonda
 
+## 0.20.0
+
+### Minor Changes
+
+- 64eb5cb: **Breaking:** `parseUrlString`, `buildUrl` and `matchParams` are no longer exported. Each takes or gives a string nothing checks, a second way beside the typed routes and `params` that answer the same questions, and no app used them. The router keeps them inside.
+  
+  Two stay: `matchCompiled`, which a server uses to tell which route a request is (the SSR template sets its 404 status with it), and `sanitizeHref`, the guard for an href built from data. If you used `matchParams(path, "/players/:id")` in the app, the route's own `params` already hold the values. A server that asked it which route a request is asks `matchCompiled(path, routes)` of the table it registered, and compares the `key` it returns: `"*"` is the fallback, whether the table has one or not. A plain script with no route table has no replacement; copy the pattern match it needs.
+
+### Patch Changes
+
+- 2d50cfd: `@ramonda/form/bguard` needs bguard 0.16:
+  
+  - `htmlConstraints` gives `type="datetime-local"` only to a `date()`. Before, text checked with `isValidDateTime` got it too, and the control's value, `2026-12-23T10:00`, has no seconds and no zone, so the schema refused every value the control could produce. That field gets no `type` now. The two are told apart by the `x-bguard-type` mark bguard 0.16 writes.
+  - A number or a day chosen in a `Select` or a radio is now told the fix that keeps it a number: hold the choice as text and name the coercion's input, with `coerceNumber<string>()` in bguard or `z.string().min(1).pipe(z.coerce.number())` in Zod, whose `min(1)` refuses a placeholder's `""` that a bare coercion submits as `0`. A day, and a choice that may be left empty, stay text and the app converts them: a coercion reads `2026-12-23` as midnight UTC, and an optional coercion refuses an empty option's `""`. Before, the advice was `string()` and a conversion of the app's own, because a bare coercion's input is `unknown`. `RMF005` and `form-value-in-the-wrong-control` both say it.
+  - A new project's forms add-on asks for bguard `^0.16.0`.
+- 033f321: The `AGENTS.md` a new project gets says every `list()` row carries a `key` computed from its item, and that a row without one throws `RMD067`.
+- 01a4b43: `matchCompiled` strips a trailing slash before it matches, as the Router does. A server that set its status with it, as the SSR template does, answered `/players/8/` with a 404 while rendering the player.
+  
+  The ISR cache strips it too, so `/about/` is the cached `/about` and not a live render on every request; and the SSR template's server strips it before it looks a page up among the baked static pages; files and the `/assets/` 404 still take the path as asked.
+- 8e1ef0c: The SSR template bakes `404.html` from the same fields as every other page, `data` included: the `<html data-*>` attributes the `"*"` route's `Head` sets — a theme, say — are on the not-found page too.
+- e8b321d: The SSR template's server renders a baked page it cannot read, instead of answering 500. It checked the file and then read it, so a rebuild clearing `dist/static` under a running server, or a directory where the file goes, threw inside the handler. It reads once now and falls through to the next step, logging anything other than a missing file. The prerender script writes each page beside its place and renames it in, so a request during a rebuild never reads a half-written page.
+- c566df7: `AGENTS.md` names the keys of a `--json` finding (`code`, `severity`, `file`, `line`, `column`, `message`,
+  `data`), and says a row method handed to `list()` returns one element, typed `VNode`.
+
 ## 0.19.0
 
 ### Minor Changes
