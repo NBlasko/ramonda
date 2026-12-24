@@ -11,6 +11,7 @@ import {
   writeHoleAttributes,
   letGoOfRefsIn,
   appMountedIn,
+  endRefWork,
   renderingFor,
   startLettingGo,
   stopLettingGo,
@@ -47,7 +48,7 @@ import {
   type RowScope,
 } from "../helpers/listEngine";
 import { restoreComponentTree } from "./restore";
-import { queuePostCommit, flushPostCommit, flushAfterCommit } from "../core/commit";
+import { queuePostCommit, flushPostCommit } from "../core/commit";
 import { addTaskToQueue, drainingNow, walkOwnedProps } from "../core/Task";
 import { diagnose } from "../debug/diagnostics";
 import { reportFault } from "../debug/fault";
@@ -125,9 +126,9 @@ export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void
     }
     stopLettingGo();
   } catch (error) {
-    // What the failed adoption queued for the end of its commit still runs: a ref it let go of is told — now,
-    // unless a drain or a commit around this hydration owns that end.
-    if (!drainingNow()) flushAfterCommit();
+    // The failed adoption's ref work still runs: a ref it let go of is told — now, unless a drain or a commit
+    // around this hydration owns that end.
+    if (!drainingNow()) endRefWork();
     throw error;
   }
   if (level.hasRegion) (container as EnhancedChildNode)[CHILD_RECORD] = level.entries;

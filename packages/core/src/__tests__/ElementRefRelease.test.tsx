@@ -10,7 +10,7 @@ import { REF_SYM } from "../helpers/constants";
 import { renderToString } from "../hydration/ssr";
 import { hydrateRoot } from "../hydration/hydrate";
 import { Portal } from "../base/Portal";
-import { currentCommit } from "../core/commit";
+import { currentCommit, queueAfterCommit } from "../core/commit";
 import { rerenderRoot } from "../testing";
 
 /**
@@ -2931,5 +2931,131 @@ describe("a teardown error a failed pass queued, when a later callback of the sa
     (guard as { go: boolean }).go = true;
     await app.settle();
     expect(log).toEqual(["the chart failed", "flushed", "later", "the target failed"]);
+  });
+});
+
+describe("a drain that throws with no `@catchError` above", () => {
+  test("keeps its commit-level work after the `@mounted`s it queued", () => {
+    const log: string[] = [];
+    let left: { go: boolean } | undefined;
+    let right: { boom: boolean } | undefined;
+    class Shown extends Component {
+      queued = createRef<HTMLElement>((node) => {
+        if (node !== null) queueAfterCommit(() => log.push("commit work"));
+      });
+      @mounted
+      up() {
+        log.push("mounted");
+      }
+      render() {
+        return <i ref={this.queued} />;
+      }
+    }
+    class Left extends Component {
+      @state go = false;
+      self = (left = this);
+      render() {
+        return <b>{this.go ? <Shown /> : null}</b>;
+      }
+    }
+    class Right extends Component {
+      @state boom = false;
+      self = (right = this);
+      render() {
+        if (this.boom) throw new Error("the render failed");
+        return <u />;
+      }
+    }
+    // Deeper than `Left`, so it renders after it in the same drain.
+    class Wrap extends Component {
+      render() {
+        return (
+          <s>
+            <Right />
+          </s>
+        );
+      }
+    }
+    const container = document.createElement("div");
+    document.body.append(container);
+    bootstrap(
+      <main>
+        <Left />
+        <Wrap />
+      </main>,
+      container,
+    );
+    flushSync();
+    (left as { go: boolean }).go = true;
+    (right as { boom: boolean }).boom = true;
+    expect(() => flushSync()).toThrow("the render failed");
+    (right as { boom: boolean }).boom = false;
+    flushSync();
+    unmount(container);
+    container.remove();
+    expect(log).toEqual(["mounted", "commit work"]);
+  });
+});
+
+describe("an unmount whose `@destroyed` throws", () => {
+  test("still hands over a ref it let go of", () => {
+    const r = createRef<HTMLElement>();
+    class Fails extends Component {
+      @destroyed
+      bye() {
+        throw new Error("the teardown failed");
+      }
+      render() {
+        return <b ref={r} />;
+      }
+    }
+    const going = document.createElement("div");
+    const staying = document.createElement("div");
+    document.body.append(staying);
+    bootstrap(<i ref={r} />, staying);
+    bootstrap(<Fails />, going);
+    flushSync();
+    expect(r.current?.nodeName).toBe("B");
+    unmount(going);
+    expect(r.current?.nodeName).toBe("I");
+    unmount(staying);
+    staying.remove();
+  });
+});
+
+describe("a portal a pass that threw had built", () => {
+  test("keeps the ref of an element in its block while the block stays", async () => {
+    const x = createRef<HTMLElement>();
+    const chart = createRef<HTMLCanvasElement>((node) => {
+      if (node !== null) throw new Error("the chart failed");
+    });
+    class Modal extends Component {
+      portal = this.use(Portal, () => ({ children: <input ref={x} />, target: document.body }));
+      render() {
+        return <i />;
+      }
+    }
+    class Guard extends Component {
+      @state go = false;
+      @catchError
+      caught(): boolean {
+        return true;
+      }
+      render() {
+        return this.go ? (
+          <div>
+            <Modal />
+            <canvas ref={chart} />
+          </div>
+        ) : (
+          <p />
+        );
+      }
+    }
+    const app = await getDOM<Guard>(<Guard />);
+    await app.settle();
+    app.instance.go = true;
+    await app.settle();
+    expect({ held: x.current?.nodeName, on: x.current?.isConnected }).toEqual({ held: "INPUT", on: true });
   });
 });

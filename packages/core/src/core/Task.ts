@@ -1,7 +1,14 @@
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
-import { renderingFor, setTeardownsAside, startLettingGo, stopLettingGo, takeTeardownsBack } from "./Attribute";
+import {
+  endRefWork,
+  renderingFor,
+  setTeardownsAside,
+  startLettingGo,
+  stopLettingGo,
+  takeTeardownsBack,
+} from "./Attribute";
 import { errorHandler } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
@@ -9,7 +16,6 @@ import { runWatchProps } from "../helpers/watchProps";
 import { OWNED_PROPS_WALKS, PROPS_WALK, type OwnsItsProps } from "../helpers/constants";
 import { notifyComponentUpdate } from "../debug/devtoolsBridge";
 import {
-  flushAfterCommit,
   flushPostCommit,
   flushUpdated,
   hasPendingPostCommit,
@@ -358,9 +364,9 @@ function processTask() {
       flushUpdated();
     } while (taskQueue.length > 0 || hasPendingUpdated());
   } catch (error) {
-    // A render with no `@catchError` above it threw out of the drain: what its commit queued for its end — a
-    // ref a failed pass let go of, told who holds it — still runs, now rather than with some later commit.
-    if (outer) flushAfterCommit();
+    // A render with no `@catchError` above it threw out of the drain: its ref work — a ref a failed pass let
+    // go of, told who holds it — still runs, now rather than with some later commit.
+    if (outer) endRefWork();
     throw error;
   } finally {
     // A `finally`, because the drain can leave through a throw: a render with no

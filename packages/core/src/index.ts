@@ -1,8 +1,8 @@
 import type { ComponentChild, EnhancedChildNode } from "./types/vdom";
 import { mountRoot, releaseChildRecord, unmountChildrenNodes } from "./core/DiffAndMerge";
-import { flushAfterCommit, flushPostCommit } from "./core/commit";
+import { flushPostCommit } from "./core/commit";
 import { drainingNow } from "./core/Task";
-import { appLeft, setTeardownsAside, takeTeardownsBack } from "./core/Attribute";
+import { appLeft, endRefWork, setTeardownsAside, takeTeardownsBack } from "./core/Attribute";
 import { ramondaLog } from "./debug/logger";
 import { initDevtoolsBridge, setInspectRoot, notifyComponentUpdate } from "./debug/devtoolsBridge";
 import { installTimerGuard } from "./debug/timerGuard";
@@ -239,9 +239,9 @@ export function bootstrap(rootComponent: ComponentChild, element: HTMLElement) {
     if (__DEV__) {
       ramondaLog("error", "App crashed", e);
     }
-    // What the failed mount queued for the end of its commit still runs: a ref it let go of is told — now,
-    // unless a drain or a commit around this mount owns that end.
-    if (!drainingNow()) flushAfterCommit();
+    // The failed mount's ref work still runs: a ref it let go of is told — now, unless a drain or a commit
+    // around this mount owns that end.
+    if (!drainingNow()) endRefWork();
     throw e;
   }
 }
@@ -271,9 +271,13 @@ export function unmount(element: HTMLElement): void {
   try {
     releaseChildRecord(element as unknown as EnhancedChildNode);
     unmountChildrenNodes(Array.from(element.childNodes) as unknown as EnhancedChildNode[]);
+  } catch (error) {
+    // An unmount that threw still ends its commit's ref work: a ref it let go of is told now.
+    endRefWork();
+    throw error;
   } finally {
     takeTeardownsBack(aside);
+    // No app is mounted here any longer, whatever threw — see `appMountedIn`.
+    appLeft(element);
   }
-  // No app is mounted here any longer — see `appMountedIn`.
-  appLeft(element);
 }

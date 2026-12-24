@@ -600,6 +600,15 @@ function deliver(error: unknown, took: MaybeComponent, server: boolean): void {
   }
 }
 
+/**
+ * A commit that threw ends here: what it owes of its ref work — the refs to settle, the teardown errors to
+ * deliver — runs now. The rest of its commit-level work keeps its place after the `@mounted`s it queued.
+ */
+export function endRefWork(): void {
+  settleRefs();
+  deliverTeardownFailures();
+}
+
 /** What a commit inside another sets aside — see `setTeardownsAside`. */
 export type SetAside = { depth: number; told: typeof toldOf; unsettled: Unsettled[]; failures: Failure[] };
 
