@@ -186,11 +186,12 @@ test("a number field through radios is told to hold the choice as text", async (
     expect(
       found.map(
         (record) =>
-          record.message.includes("`coerceNumber<string>()`") && record.message.includes("`z.coerce.number<string>()`"),
+          record.message.includes("`coerceNumber<string>()`") &&
+          record.message.includes("`z.string().min(1).pipe(z.coerce.number())`"),
       ),
     ).toEqual([true]);
     // Never the bare form, which is the advice that did not work.
-    expect(found[0]?.message).not.toMatch(/coerce\.?\w*\(\)/i);
+    expect(found[0]?.message).not.toMatch(/`(z\.)?coerce\.?\w*\(\)`/i);
     // A coerced day is a UTC day: the 22nd in New York for `2026-12-23`.
     expect(found[0]?.message).not.toMatch(/coerce\.?date/i);
     expect(found[0]?.message).toContain("an option left empty, and a day, stay text");
@@ -231,11 +232,12 @@ test("a number field through a Select is told to hold the choice as text", async
     expect(
       found.map(
         (record) =>
-          record.message.includes("`coerceNumber<string>()`") && record.message.includes("`z.coerce.number<string>()`"),
+          record.message.includes("`coerceNumber<string>()`") &&
+          record.message.includes("`z.string().min(1).pipe(z.coerce.number())`"),
       ),
     ).toEqual([true]);
     // Never the bare form, which is the advice that did not work.
-    expect(found[0]?.message).not.toMatch(/coerce\.?\w*\(\)/i);
+    expect(found[0]?.message).not.toMatch(/`(z\.)?coerce\.?\w*\(\)`/i);
     // A coerced day is a UTC day: the 22nd in New York for `2026-12-23`.
     expect(found[0]?.message).not.toMatch(/coerce\.?date/i);
     expect(found[0]?.message).toContain("an option left empty, and a day, stay text");

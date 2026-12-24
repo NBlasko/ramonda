@@ -7,6 +7,8 @@ allowBuilds:
   # refuses a package whose build script was not allowed (ERR_PNPM_IGNORED_BUILDS) — wrangler brings
   # workerd. Measured on a worktree of main: refused without this line, installed and running with it.
   workerd: true
+# bguard is the maintainer's own package: 0.16.0 was published for this repo and installed the same
+# day, inside pnpm's release-age window. Remove the entry once that version is older than the window.
 minimumReleaseAgeExclude:
   - bguard@0.16.0
 overrides:

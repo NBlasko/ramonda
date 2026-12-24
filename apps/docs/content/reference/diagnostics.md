@@ -1274,11 +1274,12 @@ keystroke — and the schema reports a value the reader never typed wrong.
 
 A `Select` hands back the chosen option's `value` and a radio its own, both as text, and no control picks a
 number or a day from a list. So the field holds a choice as text and the schema turns it into a number
-on submit — `coerceNumber<string>()` in bguard, `z.coerce.number<string>()` in Zod — which is what the
-report says there. A day is not coerced: `coerceDate` and `z.coerce.date` read `2026-12-23` as midnight
+on submit — `coerceNumber<string>()` in bguard, `z.string().min(1).pipe(z.coerce.number())` in Zod — which is what
+the report says there. The `min(1)` is for a required list's placeholder: it hands back `""`, which a bare
+`z.coerce.number()` turns into `0` and submits as if it were chosen. A day is not coerced: `coerceDate` and `z.coerce.date` read `2026-12-23` as midnight
 UTC, which is the 22nd west of Greenwich, so the field stays text and the app builds a local day with
 `new Date(year, month - 1, day)`. A choice that may be left empty stays text too: an empty option hands
-back `""`, which bguard's coercion refuses and Zod's turns into `0`. The `<string>` is the point:
+back `""`, which an optional coercion refuses. The `<string>` is the point:
 the form holds the schema's INPUT side, and a bare `coerceNumber()` or `z.coerce.number()` makes that
 `unknown`, so the field has no `inputValue` to show.
 

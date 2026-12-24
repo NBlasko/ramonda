@@ -278,13 +278,14 @@ export class FieldHandle {
     // A select hands back the chosen option's `value`, and a radio its own `value`, both as text, and no
     // `type` changes that. So the field holds text and the schema turns it into a number or a day on
     // submit. A bare `z.coerce.number()` does not clear this (bug list #23): its input is `unknown`.
-    // Naming the input does — `coerceNumber<string>()`, `z.coerce.number<string>()`. The same advice
+    // Naming the input does — `coerceNumber<string>()`, or `z.string().min(1).pipe(z.coerce.number())`, whose `min(1)` refuses an empty
+    // placeholder that `z.coerce.number()` alone turns into 0 (measured, Zod 4.6.7). The same advice
     // as `ramonda-check` gives. A day is NOT coerced: `coerceDate` and `z.coerce.date` read `2026-12-23`
     // as UTC midnight, the 22nd in New York (measured, bguard 0.16), where `type="date"` builds a local day.
     // Nor an option left empty: `""` is NaN to bguard's coercion and 0 to Zod's (measured).
     const fix =
       type.startsWith("select") || type === "radio"
-        ? 'a choice is text: hold the choice as text and let the schema turn it on submit — a required number with `coerceNumber<string>()` in bguard or `z.coerce.number<string>()` in Zod; an option left empty, and a day, stay text and the app converts them, because a coercion refuses `""` or makes it 0, and reads `2026-12-23` as midnight UTC'
+        ? 'a choice is text: hold the choice as text and let the schema turn it on submit — a required number with `coerceNumber<string>()` in bguard or `z.string().min(1).pipe(z.coerce.number())` in Zod, which refuse an empty option where a bare Zod coercion makes it 0; an option left empty, and a day, stay text and the app converts them, because an optional coercion refuses `""` and a coercion reads `2026-12-23` as midnight UTC'
         : `it belongs in \`<input type="${wants}">\``;
     report(
       "RMF005",

@@ -13,8 +13,10 @@ import type { ElementContext, ElementRule } from "./rule";
  *
  * A bare `coerceNumber()` or `z.coerce.number()` does not do it (bug list #23): its input is `unknown`,
  * so the field has no `.inputValue`. Naming the input does — `coerceNumber<string>()` from bguard 0.16,
- * and `z.coerce.number<string>()` in Zod 4.6 (both measured 2026-12-23: the field holds text, and the
- * submit hands a number). The runtime's `RMF005` gives the same advice.
+ * and `z.string().min(1).pipe(z.coerce.number())` in Zod 4.6 (both measured 2026-12-23: the field holds text, and the
+ * submit hands a number). The `min(1)` matters: a required Select's placeholder hands back `""`, which
+ * `z.coerce.number()` turns into 0 and submits; bguard's coercion refuses it as NaN. The runtime's
+ * `RMF005` gives the same advice.
  *
  * A day is not coerced. `coerceDate` and `z.coerce.date` read `2026-12-23` as UTC midnight, which is the
  * 22nd in New York (measured, bguard 0.16), where the form's own `type="date"` builds a local day.
@@ -23,9 +25,9 @@ import type { ElementContext, ElementRule } from "./rule";
  */
 const CHOICE_AS_TEXT =
   "hold the choice as text and let the schema turn it on submit — a required number with " +
-  "`coerceNumber<string>()` in bguard or `z.coerce.number<string>()` in Zod; an option left empty, and a day, " +
-  'stay text and the app converts them, because a coercion refuses `""` or makes it 0, and reads ' +
-  "`2026-12-23` as midnight UTC";
+  "`coerceNumber<string>()` in bguard or `z.string().min(1).pipe(z.coerce.number())` in Zod, which refuse an empty " +
+  "option where a bare Zod coercion makes it 0; an option left empty, and a day, stay text and the app " +
+  'converts them, because an optional coercion refuses `""` and a coercion reads `2026-12-23` as midnight UTC';
 const isAChoice = (control: string): boolean => control === "<Select>" || control === '<input type="radio">';
 
 /**

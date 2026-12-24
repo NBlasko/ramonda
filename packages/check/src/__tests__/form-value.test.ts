@@ -50,7 +50,7 @@ describe("what the report tells the author", () => {
   /**
    * Bug list #23: a bare `z.coerce.number()` does not clear the report — its input is `unknown`, so the
    * field has no `.inputValue`. The input named does: `coerceNumber<string>()` (bguard 0.16),
-   * `z.coerce.number<string>()` (Zod 4.6), measured 2026-12-23.
+   * `z.string().min(1).pipe(z.coerce.number())` (Zod 4.6), whose `min(1)` refuses a placeholder's `""`, measured 2026-12-23.
    */
   test("a number or a day chosen from a list is told to hold the choice as text; an input, its type", () => {
     const told = (kind: "number" | "day", control: string) =>
@@ -61,10 +61,10 @@ describe("what the report tells the author", () => {
     for (const control of ["<Select>", '<input type="radio">']) {
       for (const kind of ["number", "day"] as const) {
         expect(told(kind, control), `${kind} in ${control}`).toContain("`coerceNumber<string>()`");
-        expect(told(kind, control), `${kind} in ${control}`).toContain("`z.coerce.number<string>()`");
+        expect(told(kind, control), `${kind} in ${control}`).toContain("`z.string().min(1).pipe(z.coerce.number())`");
         // Never the bare form, which is the advice that did not work.
         expect(told(kind, control), `${kind} in ${control}`).not.toMatch(
-          /coerce\.?\w*\(\)|<input type="(number|date)">/i,
+          /`(z\.)?coerce\.?\w*\(\)`|<input type="(number|date)">/i,
         );
         // A coerced day is a UTC day: the 22nd in New York for `2026-12-23`.
         expect(told(kind, control), `${kind} in ${control}`).not.toMatch(/coerce\.?date/i);
