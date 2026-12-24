@@ -420,12 +420,12 @@ function holderOf(ref: RefHolder, going: EnhancedHTMLNode): EnhancedHTMLNode | n
 }
 
 /**
- * On the page: in the document, being built by a pass still open — to be put there — or inside a container
+ * On the page: in the document, built by the commit open now — to be put there (`builtNow`) — or inside a container
  * an app is mounted in, until it is unmounted, or a portal's block is in, while it is (`mountedIn`): in the
  * document or off it, whenever it left.
  */
 function onThePage(element: EnhancedHTMLNode): boolean {
-  if (element.isConnected || held.some((entry) => entry.element === element)) return true;
+  if (element.isConnected || builtNow.has(element) || held.some((entry) => entry.element === element)) return true;
   for (let node: Node | null = element; node !== null; node = node.parentNode) if (appRoots.has(node)) return true;
   return false;
 }
@@ -441,19 +441,28 @@ export function mountedIn(container: Node): void {
   appRoots.set(container, (appRoots.get(container) ?? 0) + 1);
 }
 
-/** Containers an app mounted in, counted as a page by `mountedIn` — see `appMountedIn`. */
-const appCounted = new WeakSet<Node>();
+/** How many apps are mounted in each container — `bootstrap` adds one beside those there — see `appMountedIn`. */
+const appsIn = new WeakMap<Node, number>();
 
-/** An app is mounted in `container` — once, however often it is mounted there again — until `appLeft`. */
+/** An app is mounted in `container`, until it fails (`appFailed`) or the container is unmounted (`appLeft`). */
 export function appMountedIn(container: Node): void {
-  if (appCounted.has(container)) return;
+  appsIn.set(container, (appsIn.get(container) ?? 0) + 1);
   mountedIn(container);
-  appCounted.add(container);
 }
 
-/** The app in `container` is unmounted: what `appMountedIn` counted is taken back. */
+/** The app being mounted in `container` failed: only its own count is taken back — the others there live. */
+export function appFailed(container: Node): void {
+  const apps = appsIn.get(container) ?? 0;
+  if (apps === 0) return;
+  appsIn.set(container, apps - 1);
+  leftFrom(container);
+}
+
+/** `container` is unmounted, every app in it: what `appMountedIn` counted for each is taken back. */
 export function appLeft(container: Node): void {
-  if (appCounted.delete(container)) leftFrom(container);
+  const apps = appsIn.get(container) ?? 0;
+  appsIn.delete(container);
+  for (let app = 0; app < apps; app++) leftFrom(container);
 }
 
 /** What `mountedIn` started is over: the app is unmounted, or the portal renders elsewhere. */
@@ -670,6 +679,7 @@ export function openCommit(): SetAside | undefined {
  */
 export function closeCommit(aside: SetAside | undefined): void {
   openCommits--;
+  if (openCommits === 0) builtNow.clear();
   if (aside !== undefined) takeTeardownsBack(aside);
   else owedAtCommitEnd();
 }
@@ -751,8 +761,18 @@ function giveTo(ref: RefHolder, now: EnhancedHTMLNode | null): void {
 
 function end(): void {
   levels.pop();
-  if (levels.length === 0) held.length = 0;
+  if (levels.length > 0) return;
+  // Built by this commit, and on its page until the commit ends: a block built off the document is put
+  // there after its levels close.
+  for (const entry of held) builtNow.add(entry.element);
+  held.length = 0;
 }
+
+/**
+ * Elements a level of the commit open now built, once that level closed: on the page until the commit
+ * ends (`closeCommit`) — a pass puts a block it built off the document there after its levels close.
+ */
+const builtNow = new Set<EnhancedHTMLNode>();
 
 /**
  * An attribute record this file builds itself, from a page or from holes: with no prototype, so an

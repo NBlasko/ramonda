@@ -11,7 +11,7 @@ import { componentOpen, componentClose } from "../core/componentMarker";
 import { anchorId, isCloseAnchor, isOpenAnchor } from "../core/childrenRegion";
 import { collectPortalTargets, portalTargetContainers, resetPortalTargets } from "../base/portalTarget";
 import { flushPostCommit } from "../core/commit";
-import { appLeft, asItsOwnCommit } from "../core/Attribute";
+import { appFailed, asItsOwnCommit } from "../core/Attribute";
 import { resetHeadRegistry, rootAttributes } from "../base/Head";
 import {
   createServerWork,
@@ -329,7 +329,7 @@ export async function renderToString(vnode: ComponentChild, opts?: RenderPageOpt
     });
   } catch (error) {
     // No app lives here: what the failed render left holds no ref past it — see `appMountedIn`.
-    appLeft(container);
+    appFailed(container);
     throw error;
   } finally {
     setRenderEnv("client");

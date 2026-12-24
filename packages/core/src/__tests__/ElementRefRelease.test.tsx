@@ -3322,3 +3322,80 @@ describe("a shared ref on an element a failed mount left", () => {
     expect(held).toBe(null);
   });
 });
+
+describe("a container holding a live app, when another mount into it fails", () => {
+  test("is still that app's page", () => {
+    const r = createRef<HTMLElement>();
+    class A extends Component {
+      render() {
+        return <a ref={r} />;
+      }
+    }
+    class Broken extends Component {
+      render(): never {
+        throw new Error("the second mount failed");
+      }
+    }
+    let other: { shown: boolean } | undefined;
+    class Other extends Component {
+      @state shown = true;
+      self = (other = this);
+      render() {
+        return <main>{this.shown ? <b ref={r} /> : null}</main>;
+      }
+    }
+    const shared = document.createElement("div");
+    document.body.append(shared);
+    bootstrap(<A />, shared);
+    flushSync();
+    // The page keeps the container off the document, its app still mounted.
+    shared.remove();
+    expect(() => bootstrap(<Broken />, shared)).toThrow("the second mount failed");
+    const live = document.createElement("div");
+    document.body.append(live);
+    bootstrap(<Other />, live);
+    flushSync();
+    expect(r.current?.nodeName).toBe("B");
+    (other as { shown: boolean }).shown = false;
+    flushSync();
+    const held = r.current === null ? null : r.current.nodeName;
+    unmount(live);
+    live.remove();
+    unmount(shared);
+    expect(held).toBe("A");
+  });
+});
+
+describe("a shared ref a failed level let go of, while the pass builds a block off the document", () => {
+  test("goes to the element of that block that took it last", async () => {
+    const r = createRef<HTMLElement>((node) => {
+      if (node?.nodeName === "S") throw new Error("the library refused it");
+    });
+    class Guard extends Component {
+      @state shown = false;
+      @catchError
+      caught(): boolean {
+        return true;
+      }
+      render() {
+        return (
+          <main>
+            <i ref={r} />
+            {this.shown ? (
+              <div>
+                <b ref={r} />
+              </div>
+            ) : null}
+            {this.shown ? <s ref={r} /> : null}
+          </main>
+        );
+      }
+    }
+    const app = await getDOM<Guard>(<Guard />);
+    await app.settle();
+    expect(r.current?.nodeName).toBe("I");
+    app.instance.shown = true;
+    await app.settle();
+    expect({ held: r.current?.nodeName, on: r.current?.isConnected }).toEqual({ held: "B", on: true });
+  });
+});

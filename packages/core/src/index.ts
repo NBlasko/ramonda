@@ -1,7 +1,7 @@
 import type { ComponentChild, EnhancedChildNode } from "./types/vdom";
 import { mountRoot, releaseChildRecord, unmountChildrenNodes } from "./core/DiffAndMerge";
 import { flushPostCommit } from "./core/commit";
-import { appLeft, asItsOwnCommit } from "./core/Attribute";
+import { appFailed, appLeft, asItsOwnCommit } from "./core/Attribute";
 import { ramondaLog } from "./debug/logger";
 import { initDevtoolsBridge, setInspectRoot, notifyComponentUpdate } from "./debug/devtoolsBridge";
 import { installTimerGuard } from "./debug/timerGuard";
@@ -242,7 +242,7 @@ export function bootstrap(rootComponent: ComponentChild, element: HTMLElement) {
       ramondaLog("error", "App crashed", e);
     }
     // No app lives here: what the failed mount left holds no ref past it — see `appMountedIn`.
-    appLeft(element);
+    appFailed(element);
     throw e;
   }
 }

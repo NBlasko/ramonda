@@ -10,7 +10,7 @@ import {
   runCallbacks,
   writeHoleAttributes,
   letGoOfRefsIn,
-  appLeft,
+  appFailed,
   appMountedIn,
   asItsOwnCommit,
   renderingFor,
@@ -116,7 +116,7 @@ export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void
     adopt(vchild, container, walk);
   } catch (error) {
     // No app lives here: what the failed adoption left holds no ref past it — see `appMountedIn`.
-    appLeft(container);
+    appFailed(container);
     throw error;
   }
 }
