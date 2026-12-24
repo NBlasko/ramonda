@@ -7,5 +7,7 @@ allowBuilds:
   # refuses a package whose build script was not allowed (ERR_PNPM_IGNORED_BUILDS) — wrangler brings
   # workerd. Measured on a worktree of main: refused without this line, installed and running with it.
   workerd: true
+minimumReleaseAgeExclude:
+  - bguard@0.16.0
 overrides:
   esbuild: ">=0.28.1"

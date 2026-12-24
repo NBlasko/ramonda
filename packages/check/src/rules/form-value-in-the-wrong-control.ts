@@ -9,14 +9,17 @@ import type { ElementContext, ElementRule } from "./rule";
 
 /**
  * A list hands back the chosen option's `value` as text, and no control picks a number or a day from one.
- * The advice was `z.coerce.number()`, and it did not clear the report (bug list #23, measured with bguard
- * 0.10 and Zod 4.6): `coerceNumber()` and `z.coerce.number()` take `unknown`, so the field has no
- * `.inputValue`, and `number()` is reported again. Text in the schema passes in every library. The
- * runtime's `RMF005` gives the same advice.
+ * So the field holds text, and the schema turns it into a number or a day on submit.
+ *
+ * A bare `coerceNumber()` or `z.coerce.number()` does not do it (bug list #23): its input is `unknown`,
+ * so the field has no `.inputValue`. Naming the input does — `coerceNumber<string>()` from bguard 0.16,
+ * and `z.coerce.number<string>()` in Zod 4.6 (both measured 2026-12-23: the field holds text, and the
+ * submit hands a number). The runtime's `RMF005` gives the same advice.
  */
 const CHOICE_AS_TEXT =
-  "hold the choice as text in the schema — `string()` in bguard, `z.string()` in Zod — and turn it into " +
-  "a number or a date where it is used";
+  "hold the choice as text and let the schema turn it into a number or a day on submit — " +
+  "`coerceNumber<string>()` or `coerceDate<string>()` in bguard, `z.coerce.number<string>()` or " +
+  "`z.coerce.date<string>()` in Zod";
 const isAChoice = (control: string): boolean => control === "<Select>" || control === '<input type="radio">';
 
 /**

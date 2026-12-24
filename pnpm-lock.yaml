@@ -589,8 +589,8 @@ importers:
         specifier: ^26.6.5
         version: 26.6.5
       bguard:
-        specifier: ^0.10.0
-        version: 0.10.0
+        specifier: ^0.16.0
+        version: 0.16.0
       jsdom:
         specifier: 30.1.2
         version: 30.1.2
@@ -2041,8 +2041,8 @@ packages:
     resolution: {integrity: sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA==}
     engines: {node: 18 || 20 || >=22}
 
-  bguard@0.10.0:
-    resolution: {integrity: sha512-SBFs5q4LU8shw9sG500EwsQN+mAtw/rEC5jLKHO2RToI7QfOFcr58VxhhE1omUUYGIaJQ7Ln0MO4+wp6T17h2Q==}
+  bguard@0.16.0:
+    resolution: {integrity: sha512-+JCYmncTwjiuMkPbGkaHsOfHCIOnXouia+iwNEeSpm9Q+Z8yW/6Z/N1Mi3Z75UcFfRLlNx0zs1VIs7DakJ2WPQ==}
 
   bidi-js@1.1.0:
     resolution: {integrity: sha512-fX1Onk0tdVPC7obPWB5EbJ1z7NVhLq4m2xZLq2YXBkxzMXIGRpNMU88n0EPgWseKl12J7zXs7qrDxPK4sRs2fg==}
@@ -4118,7 +4118,7 @@ snapshots:
   balanced-match@4.0.4:
     optional: true
 
-  bguard@0.10.0: {}
+  bguard@0.16.0: {}
 
   bidi-js@1.1.0:
     dependencies:

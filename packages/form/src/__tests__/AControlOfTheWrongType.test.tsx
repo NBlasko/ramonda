@@ -2,6 +2,8 @@ import { Component, Select, type RamondaNode } from "@ramonda/core";
 import { act, render } from "@ramonda/testing-library";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Form } from "../Form";
+import { object } from "bguard";
+import { coerceNumber } from "bguard/coerce/number";
 import type { StandardResult, StandardSchemaV1 } from "../types";
 
 /** Takes any value: what is under test is the control, not the schema. */
@@ -182,9 +184,13 @@ test("a number field through radios is told to hold the choice as text", async (
     });
     const found = records.filter((record) => record.code === "RMF005");
     expect(
-      found.map((record) => record.message.includes("`z.string()`") && record.message.includes("`string()`")),
+      found.map(
+        (record) =>
+          record.message.includes("`coerceNumber<string>()`") && record.message.includes("`z.coerce.number<string>()`"),
+      ),
     ).toEqual([true]);
-    expect(found[0]?.message).not.toContain("coerce");
+    // Never the bare form, which is the advice that did not work.
+    expect(found[0]?.message).not.toMatch(/coerce\.?\w*\(\)/i);
     expect(found[0]?.message).not.toContain('<input type="number">');
   } finally {
     unmount();
@@ -193,8 +199,9 @@ test("a number field through radios is told to hold the choice as text", async (
 
 /**
  * A number field in a `Select` is told what fixes it: a select hands back the chosen option's `value`, and
- * no `<input type="number">` picks from a list — the schema holds the choice as text (bug list #23: the
- * advice was `z.coerce.number()`, which does not clear the report).
+ * no `<input type="number">` picks from a list — the field holds the choice as text, and a coercing
+ * schema with its input NAMED submits a number (bug list #23: a bare `z.coerce.number()` does not
+ * clear the report). The fix is run in the next test.
  */
 test("a number field through a Select is told to hold the choice as text", async () => {
   const schema = anything<{ x?: number | string }>();
@@ -219,10 +226,62 @@ test("a number field through a Select is told to hold the choice as text", async
     });
     const found = records.filter((record) => record.code === "RMF005");
     expect(
-      found.map((record) => record.message.includes("`z.string()`") && record.message.includes("`string()`")),
+      found.map(
+        (record) =>
+          record.message.includes("`coerceNumber<string>()`") && record.message.includes("`z.coerce.number<string>()`"),
+      ),
     ).toEqual([true]);
-    expect(found[0]?.message).not.toContain("coerce");
+    // Never the bare form, which is the advice that did not work.
+    expect(found[0]?.message).not.toMatch(/coerce\.?\w*\(\)/i);
     expect(found[0]?.message).not.toContain('<input type="number">');
+  } finally {
+    unmount();
+  }
+});
+
+/**
+ * The fix the report names, run: a bguard `coerceNumber<string>()` holds the choice as text and
+ * submits a number. Before 0.16 a coercing schema's input was `unknown`, so the field had no
+ * `inputValue` and the advice could only be `string()` and a conversion of the app's own.
+ */
+test("a choice held by `coerceNumber<string>()` is text in the Select and a number on submit", async () => {
+  const schema = object({ x: coerceNumber<string>() });
+  let submitted: unknown;
+  class Page extends Component {
+    form = this.use(Form<typeof schema>, () => ({
+      schema,
+      defaultValues: { x: "1" },
+      onSubmit: (values) => {
+        submitted = values;
+      },
+    }));
+    render(): RamondaNode {
+      const x = this.form.fields.x.$;
+      return (
+        <Select aria-label="X" name={x.name} value={x.inputValue} oninput={x.oninput}>
+          <option value="1">One</option>
+          <option value="2">Two</option>
+        </Select>
+      );
+    }
+  }
+  let page: Page | undefined;
+  const Probe = class extends Page {
+    constructor(...args: ConstructorParameters<typeof Page>) {
+      super(...args);
+      page = this;
+    }
+  };
+  const { container, unmount } = render((<Probe />) as never);
+  try {
+    const select = container.querySelector("select") as HTMLSelectElement;
+    await act(async () => {
+      select.value = "2";
+      select.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => page?.form.submit());
+    expect(records.filter((record) => record.code === "RMF005")).toEqual([]);
+    expect(submitted).toEqual({ x: 2 });
   } finally {
     unmount();
   }

@@ -76,12 +76,16 @@ What is derived:
 | `min` / `max` | `min` / `max` |
 | `email` | `type="email"` |
 | `validUrl` | `type="url"` |
-| `isValidDate` · `isValidTime` · `isValidDateTime` | `type="date"` · `type="time"` · `type="datetime-local"` |
+| `isValidDate` · `isValidTime` | `type="date"` · `type="time"` |
+| `date()` · `coerceDate()` | `type="datetime-local"` |
+| `isValidDateTime` | nothing |
 
-**A `type` follows the format, not the value.** `isValidDateTime` checks text and bguard's `date()` a
-`Date`, but as a schema both are `format: "date-time"`, so both get `type="datetime-local"`. A field of
-text shows it with `inputValue`; a `date()` field holds a `Date`, which that control shows with
-`dateTimeValue` — `inputValue` writes a day, which it does not take. `ramonda-check` does not read the
+**A day and a time is a `date()`, not text.** `datetime-local` hands back `2026-12-23T10:00`, with no
+seconds and no zone, and `isValidDateTime` refuses every value of that shape. So text checked as a
+date-time gets no `type` and stays a text input. A `date()` field holds a `Date`, which that control
+shows with `dateTimeValue` — `inputValue` writes a day, which it does not take. Both are
+`format: "date-time"` as a schema; bguard marks a `date()` with `x-bguard-type`, which is how the two
+are told apart, and why this needs bguard 0.16. `ramonda-check` does not read the
 `type` a spread carries, so it asks a date field for one of its own, written after the spread:
 `type="date"` with `inputValue`, or `type="datetime-local"` with `dateTimeValue`.
 
