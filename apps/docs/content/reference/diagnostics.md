@@ -1277,7 +1277,8 @@ number or a day from a list. So the field holds a choice as text and the schema 
 on submit — `coerceNumber<string>()` in bguard, `z.coerce.number<string>()` in Zod — which is what the
 report says there. A day is not coerced: `coerceDate` and `z.coerce.date` read `2026-12-23` as midnight
 UTC, which is the 22nd west of Greenwich, so the field stays text and the app builds a local day with
-`new Date(year, month - 1, day)`. The `<string>` is the point:
+`new Date(year, month - 1, day)`. A choice that may be left empty stays text too: an empty option hands
+back `""`, which bguard's coercion refuses and Zod's turns into `0`. The `<string>` is the point:
 the form holds the schema's INPUT side, and a bare `coerceNumber()` or `z.coerce.number()` makes that
 `unknown`, so the field has no `inputValue` to show.
 

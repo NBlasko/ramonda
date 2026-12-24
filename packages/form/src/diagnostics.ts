@@ -88,7 +88,7 @@ const SPECS: Record<FormCode, Spec> = __DEV__
           "slider fills it with a number, and the schema reports a value the reader never typed wrong. Put " +
           "the field in a control that hands back what it holds. A `Select` hands back the chosen option's " +
           "`value` and a radio its own, both as text, and no control picks a number or a day from a list: there the field holds the choice as " +
-          "text and the schema turns it on submit — a number with `coerceNumber<string>()` in bguard or `z.coerce.number<string>()` in Zod; a day stays text and the app builds a local one, because a coercion reads `2026-12-23` as midnight UTC, the day before west of it. A file input hands a form nothing it can hold, so the field keeps its " +
+          'text and the schema turns it on submit — a required number with `coerceNumber<string>()` in bguard or `z.coerce.number<string>()` in Zod; an option left empty, and a day, stay text and the app converts them, because a coercion refuses `""` or makes it 0, and reads `2026-12-23` as midnight UTC. A file input hands a form nothing it can hold, so the field keeps its ' +
           "value and the files are read in a handler of your own, from `event.currentTarget.files`. " +
           "`ramonda-check` reports the same before it ships, as " +
           "`form-value-in-the-wrong-control`.",

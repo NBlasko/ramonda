@@ -18,11 +18,14 @@ import type { ElementContext, ElementRule } from "./rule";
  *
  * A day is not coerced. `coerceDate` and `z.coerce.date` read `2026-12-23` as UTC midnight, which is the
  * 22nd in New York (measured, bguard 0.16), where the form's own `type="date"` builds a local day.
+ * Nor is an option left empty: a `Select` hands back `""`, which bguard's coercion refuses as NaN and
+ * Zod's turns into 0 (measured), where `string().optional()` takes it.
  */
 const CHOICE_AS_TEXT =
-  "hold the choice as text and let the schema turn it on submit — a number with `coerceNumber<string>()` in " +
-  "bguard or `z.coerce.number<string>()` in Zod; a day stays text and the app builds a local one, because a " +
-  "coercion reads `2026-12-23` as midnight UTC, the day before west of it";
+  "hold the choice as text and let the schema turn it on submit — a required number with " +
+  "`coerceNumber<string>()` in bguard or `z.coerce.number<string>()` in Zod; an option left empty, and a day, " +
+  'stay text and the app converts them, because a coercion refuses `""` or makes it 0, and reads ' +
+  "`2026-12-23` as midnight UTC";
 const isAChoice = (control: string): boolean => control === "<Select>" || control === '<input type="radio">';
 
 /**

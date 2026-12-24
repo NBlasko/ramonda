@@ -78,7 +78,7 @@ What is derived:
 | `validUrl` | `type="url"` |
 | `isValidDate` | `type="date"` |
 | `isValidTime` | `pattern`, with the seconds required — no `type` |
-| `date()` · `coerceDate()` | `type="datetime-local"` |
+| `date()` | `type="datetime-local"` |
 | `isValidDateTime` | nothing |
 
 **A day and a time is a `date()`, not text.** `datetime-local` hands back `2026-12-23T10:00`, with no

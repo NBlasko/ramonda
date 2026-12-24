@@ -68,7 +68,7 @@ describe("what the report tells the author", () => {
         );
         // A coerced day is a UTC day: the 22nd in New York for `2026-12-23`.
         expect(told(kind, control), `${kind} in ${control}`).not.toMatch(/coerce\.?date/i);
-        expect(told(kind, control), `${kind} in ${control}`).toContain("a day stays text");
+        expect(told(kind, control), `${kind} in ${control}`).toContain("an option left empty, and a day, stay text");
       }
     }
     expect(line("<input>")).toContain('<input type="number">');
