@@ -1097,37 +1097,51 @@ function resumeHydration(component: BaseComponent): void {
    */
   const walk: HydrationWalk = { cursor: block.open.nextSibling as EnhancedChildNode | null, count: 0 };
 
-  try {
-    const children = generateRenderOutput(component);
-    const inner = atTopLevel(() => hydrateLevel(children, component, block.parent, walk));
-    region.entries = inner.entries;
+  // This subtree is its own commit — the page's flush finished long ago — and one teardown, as a drain's: a
+  // shared ref the resume lets go of is handed over once it is over, and a callback's error is the component's.
+  asItsOwnCommit(() => {
+    let adopted = false;
+    const before = renderingFor(component);
+    startLettingGo();
+    try {
+      try {
+        const children = generateRenderOutput(component);
+        const inner = atTopLevel(() => hydrateLevel(children, component, block.parent, walk));
+        region.entries = inner.entries;
 
-    closeBlock(block.open, walk, component);
-  } catch (e) {
-    /**
-     * The same door the direct path has, and this one needs it more: there is no caller to catch
-     * anything here — the resume is reached through `void deferred.finally(…)`, so a throw becomes
-     * an unhandled rejection and nothing else happens. The block would stay in the page for the
-     * life of it, markers and all, and nothing would still know the subtree is unhydrated: the
-     * pending flag, the stalled-hydration watch and the `deferredBlocks` entry are all cleared
-     * above, so RMD017 could never fire for it either.
-     *
-     * A component that renders on the server and throws on the client is what a `typeof window`
-     * branch does, and a deferred subtree is exactly where the client half is likeliest to be
-     * wrong — it is deferred because the client cannot render it yet.
-     */
-    adoptionFailed(e, block.open, component, componentRuntime.parent, walk);
+        closeBlock(block.open, walk, component);
+        adopted = true;
+      } catch (e) {
+        /**
+         * The same door the direct path has, and this one needs it more: there is no caller to catch
+         * anything here — the resume is reached through `void deferred.finally(…)`, so a throw becomes
+         * an unhandled rejection and nothing else happens. The block would stay in the page for the
+         * life of it, markers and all, and nothing would still know the subtree is unhydrated: the
+         * pending flag, the stalled-hydration watch and the `deferredBlocks` entry are all cleared
+         * above, so RMD017 could never fire for it either.
+         *
+         * A component that renders on the server and throws on the client is what a `typeof window`
+         * branch does, and a deferred subtree is exactly where the client half is likeliest to be
+         * wrong — it is deferred because the client cannot render it yet.
+         */
+        adoptionFailed(e, block.open, component, componentRuntime.parent, walk);
+      }
+    } catch (error) {
+      stopLettingGo(true);
+      throw error;
+    } finally {
+      renderingFor(before);
+    }
+    stopLettingGo();
+
+    if (adopted) {
+      for (const mount of runtime.lifecycles.mounts) {
+        if (mount.env !== "server") queuePostCommit(component, () => mount.cb(componentRuntime.env));
+      }
+      queueComponentEffects(component);
+    }
     flushPostCommit();
-    return;
-  }
-
-  for (const mount of runtime.lifecycles.mounts) {
-    if (mount.env !== "server") queuePostCommit(component, () => mount.cb(componentRuntime.env));
-  }
-  queueComponentEffects(component);
-
-  // This subtree is its own commit — the page's flush finished long ago.
-  flushPostCommit();
+  });
 }
 
 /**

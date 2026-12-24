@@ -1,10 +1,10 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
-import { getDOM, getDOMOnServer } from "../test/setup";
+import { getDOM, getDOMOnServer, servedMarkup } from "../test/setup";
 import { State } from "../reactivity/State";
 import { Component, state, createRef, destroyed, catchError, mounted, bootstrap, unmount, Select } from "../index";
 import { flushSync } from "../testing";
 import { list } from "../base/list";
-import { updated } from "../base/decorators";
+import { deferHydration, updated } from "../base/decorators";
 import { COMPILED } from "../test/compiled";
 import type { RefTarget } from "../base/Ref";
 import { REF_SYM } from "../helpers/constants";
@@ -3482,5 +3482,83 @@ describe("an app whose `@mounted` throws with no `@catchError` above", () => {
     live.remove();
     unmount(tab);
     expect(held).toBe("I");
+  });
+});
+
+describe("a ref two apps in one container share, when the container is unmounted", () => {
+  test("is told `null` once, never an element of the other app on its way out", () => {
+    const told: (string | null)[] = [];
+    const r = createRef<HTMLElement>((node) => told.push(node === null ? null : node.nodeName));
+    const both = document.createElement("div");
+    bootstrap(<p ref={r} />, both);
+    bootstrap(<span ref={r} />, both);
+    flushSync();
+    expect(told).toEqual(["P", "SPAN"]);
+    unmount(both);
+    expect(told).toEqual(["P", "SPAN", null]);
+  });
+});
+
+describe("a shared ref on an element a deferred hydration adopted, which other code took out of the page", () => {
+  test("never goes back to it once the resume is over", async () => {
+    const r = createRef<HTMLElement>();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    class Deferred extends Component {
+      @deferHydration
+      wait() {
+        return gate;
+      }
+      render() {
+        return <canvas ref={r} />;
+      }
+    }
+    let page: { extra: boolean } | undefined;
+    // Its own component: the page does not render again, which would put the canvas back.
+    class Extra extends Component {
+      @state extra = false;
+      self = (page = this);
+      render() {
+        return <p>{this.extra ? <i ref={r} /> : null}</p>;
+      }
+    }
+    class Page extends Component {
+      render() {
+        return (
+          <main>
+            <b ref={r} />
+            <Deferred />
+            <Extra />
+          </main>
+        );
+      }
+    }
+    const server = await getDOM(<Page />);
+    await server.settle();
+    const html = servedMarkup(server.container, { state: false });
+    server.unmount();
+    const container = document.createElement("div");
+    document.body.append(container);
+    container.innerHTML = html;
+    hydrateRoot(<Page />, container);
+    await Promise.resolve();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const canvas = container.querySelector("canvas") as HTMLElement;
+    expect(r.current).toBe(canvas);
+    // A library takes the canvas out of the page.
+    canvas.remove();
+    (page as { extra: boolean }).extra = true;
+    flushSync();
+    expect(r.current?.nodeName).toBe("I");
+    (page as { extra: boolean }).extra = false;
+    flushSync();
+    const held = r.current === null ? null : r.current.nodeName;
+    const back = canvas.isConnected;
+    unmount(container);
+    container.remove();
+    expect({ held, back }).toEqual({ held: "B", back: false });
   });
 });

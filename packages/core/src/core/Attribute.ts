@@ -617,6 +617,7 @@ export type SetAside = {
   unsettled: Unsettled[];
   failures: Failure[];
   rendering: MaybeComponent;
+  built: EnhancedHTMLNode[];
 };
 
 /**
@@ -632,8 +633,11 @@ export function setTeardownsAside(): SetAside {
     unsettled: unsettled.splice(0),
     failures: failures.splice(0),
     rendering,
+    built: [...builtNow],
   };
   tearingDown = 0;
+  // What the outer pass built and has yet to place stays on its page: the inner commit's end is not its.
+  builtNow.clear();
   // A teardown error of the inner commit is no error of the component the outer one renders.
   rendering = undefined;
   return aside;
@@ -694,6 +698,7 @@ export function takeTeardownsBack(aside: SetAside): void {
   unsettled.unshift(...aside.unsettled);
   failures.unshift(...aside.failures);
   rendering = aside.rendering;
+  for (const element of aside.built) builtNow.add(element);
 }
 
 /**

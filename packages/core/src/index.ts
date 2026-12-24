@@ -1,7 +1,7 @@
 import type { ComponentChild, EnhancedChildNode } from "./types/vdom";
 import { mountRoot, releaseChildRecord, unmountChildrenNodes } from "./core/DiffAndMerge";
-import { flushPostCommit } from "./core/commit";
-import { appLeft, asItsOwnCommit } from "./core/Attribute";
+import { flushAfterCommit, flushPostCommit } from "./core/commit";
+import { appLeft, asItsOwnCommit, startLettingGo, stopLettingGo } from "./core/Attribute";
 import { ramondaLog } from "./debug/logger";
 import { initDevtoolsBridge, setInspectRoot, notifyComponentUpdate } from "./debug/devtoolsBridge";
 import { installTimerGuard } from "./debug/timerGuard";
@@ -267,8 +267,17 @@ export function unmount(element: HTMLElement): void {
   try {
     // A commit of its own: one that threw still ends its ref work, a ref it let go of told.
     asItsOwnCommit(() => {
-      releaseChildRecord(element as unknown as EnhancedChildNode);
-      unmountChildrenNodes(Array.from(element.childNodes) as unknown as EnhancedChildNode[]);
+      // One teardown for every app in the container: a ref they share is handed over once all of them are gone.
+      startLettingGo();
+      try {
+        releaseChildRecord(element as unknown as EnhancedChildNode);
+        unmountChildrenNodes(Array.from(element.childNodes) as unknown as EnhancedChildNode[], false);
+      } catch (error) {
+        stopLettingGo(true);
+        throw error;
+      }
+      stopLettingGo();
+      flushAfterCommit();
     });
   } finally {
     // No app is mounted here any longer, whatever threw — see `appMountedIn`.
