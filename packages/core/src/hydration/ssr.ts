@@ -11,6 +11,7 @@ import { componentOpen, componentClose } from "../core/componentMarker";
 import { anchorId, isCloseAnchor, isOpenAnchor } from "../core/childrenRegion";
 import { collectPortalTargets, portalTargetContainers, resetPortalTargets } from "../base/portalTarget";
 import { flushPostCommit } from "../core/commit";
+import { asItsOwnCommit } from "../core/Attribute";
 import { resetHeadRegistry, rootAttributes } from "../base/Head";
 import {
   createServerWork,
@@ -318,11 +319,14 @@ export async function renderToString(vnode: ComponentChild, opts?: RenderPageOpt
   setRenderEnv("server");
   setServerWorkCollector(work);
   try {
-    mountRoot(vnode, container);
-    // Inside the server env, and before the task drain: a server @mounted may
-    // write state, and those updates must be drained before serializing — which
-    // is exactly what flushTaskQueue below is for.
-    flushPostCommit();
+    // A commit of its own: the failed render's ref work runs now, in its own request — never in the next one's.
+    asItsOwnCommit(() => {
+      mountRoot(vnode, container);
+      // Inside the server env, and before the task drain: a server @mounted may
+      // write state, and those updates must be drained before serializing — which
+      // is exactly what flushTaskQueue below is for.
+      flushPostCommit();
+    });
   } finally {
     setRenderEnv("client");
     setServerWorkCollector(undefined);

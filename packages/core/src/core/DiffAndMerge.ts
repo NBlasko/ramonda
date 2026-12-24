@@ -1,7 +1,19 @@
 import { enclosingBlock } from "./enclosingBlock";
 import { settleProps } from "../helpers/common";
-import { applyChangesOnAttributes, dropCallbacks, holdCallbacks, runCallbacks } from "./Attribute";
+import {
+  applyChangesOnAttributes,
+  dropCallbacks,
+  holdCallbacks,
+  letGoOfRef,
+  runCallbacks,
+  startLettingGo,
+  stopLettingGo,
+  appFailed,
+  appMountedIn,
+  renderingFor,
+} from "./Attribute";
 import { applyBlock, blockOf, blockStateOf, markupOf, type BlockVNode } from "./block";
+import { checkStillPlaced } from "../debug/takenOut";
 import type {
   BaseComponent,
   ComponentChild,
@@ -113,6 +125,22 @@ export function diffAndMerge(
  * `bootstrap`, `renderToString` and the test harness all enter here.
  */
 export function mountRoot(vnode: ComponentChild, container: ChildNode): void {
+  appMountedIn(container);
+  // One teardown, as a drain's — see `rerenderRoot`.
+  startLettingGo();
+  try {
+    mountRootIn(vnode, container);
+  } catch (error) {
+    stopLettingGo(true);
+    // The build failed: no app lives here, and what it left holds no ref past it. A `@mounted` that throws
+    // after it leaves the app living — see `appMountedIn`.
+    appFailed(container);
+    throw error;
+  }
+  stopLettingGo();
+}
+
+function mountRootIn(vnode: ComponentChild, container: ChildNode): void {
   const unclaimed: (EnhancedChildNode | DONE)[] = [];
   const result = atTopLevel(() => reconcileEntries([vnode], NO_ENTRIES, undefined, undefined, container, unclaimed));
   (container as EnhancedChildNode)[CHILD_RECORD] = result.entries;
@@ -253,6 +281,18 @@ export function componentsIn(node: Node): BaseComponent[] {
  * something a render produced, so there is no vnode for it — only the one entry inside it.
  */
 export function rerenderRoot(vnode: ComponentChild, container: ChildNode): void {
+  // One teardown, as a drain's: a shared ref this pass lets go of is handed over once it is over.
+  startLettingGo();
+  try {
+    rerenderRootIn(vnode, container);
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
+  }
+  stopLettingGo();
+}
+
+function rerenderRootIn(vnode: ComponentChild, container: ChildNode): void {
   const node = container as EnhancedChildNode;
   const previous = node[CHILD_RECORD] ?? [];
   const unclaimed: (EnhancedChildNode | DONE)[] = [];
@@ -277,6 +317,16 @@ export function rerenderRoot(vnode: ComponentChild, container: ChildNode): void 
  * insertions land inside the block, and the previous order as the position map.
  */
 export function refreshComponentRegion(component: BaseComponent): void {
+  // What this render takes out is this component's: a ref's callback that throws as it goes goes to it.
+  const before = renderingFor(component);
+  try {
+    refreshRegionOf(component);
+  } finally {
+    renderingFor(before);
+  }
+}
+
+function refreshRegionOf(component: BaseComponent): void {
   const region = component[COMPONENT_RUNTIME].region;
   if (region === undefined) return;
   const parent = region.parent;
@@ -292,6 +342,7 @@ export function refreshComponentRegion(component: BaseComponent): void {
    */
   const before: ChildNode[] = [];
   flattenEntries(region.entries, before);
+  if (__DEV__) checkStillPlaced(parent, before, component);
 
   /**
    * And the anchor comes from that same reading, BEFORE anything is unmounted, because the answer is
@@ -671,7 +722,7 @@ function executeChangesOnStringNode(
 
   // The ref's callback of an element built here runs once its children are built — see `holdCallbacks`.
   if (built && vnode.attributes?.ref != null) {
-    const mark = holdCallbacks();
+    const mark = holdCallbacks(false, placeholderComponent);
     try {
       applyChangesOnAttributes(enhancedNode, vnode.attributes, onServer, built);
       diffChildrenOf(enhancedNode, vnode.children, placeholderComponent, built);
@@ -834,6 +885,9 @@ function applyDiffOnChildren(
    */
   const record = (owner as Placed)[PLACED];
   const previousOrder = record !== undefined && stillPlaced(record, owner) ? record : undefined;
+  if (__DEV__ && record !== undefined && previousOrder === undefined) {
+    checkStillPlaced(owner, record, placeholderComponent);
+  }
   const cloneChildren: (EnhancedChildNode | DONE)[] =
     previousOrder === undefined
       ? ownChildNodes(enhancedNode)
@@ -1286,6 +1340,16 @@ function findIndexOfSlot(
  * `disposeRegions`, the previous-region map — asks only that one question. Two of them would be two
  * walks over the same tree answering it twice.
  */
+/** Development only: whether a node the element's record names was taken out by other code — RMD068. */
+function checkRecord(element: EnhancedChildNode, placed: Placed[typeof PLACED], owner: MaybeComponent): void {
+  const record = element[CHILD_RECORD];
+  if (record !== undefined) {
+    const nodes: ChildNode[] = [];
+    flattenEntries(record, nodes);
+    checkStillPlaced(element, nodes, owner);
+  } else if (placed !== undefined) checkStillPlaced(element, placed, owner);
+}
+
 export function isRegion(entry: RecordEntry): entry is ListRegion | ComponentRegion {
   return (entry as ListRegion).owner !== undefined;
 }
@@ -1313,6 +1377,7 @@ function applyDiffWithRegions(
   // An element whose children were plain until now has their record (`PLACED`): claimed from, as the plain
   // path claims from it, so a child some other code added is not read as one of this element's own.
   const placed = (enhancedNode as Placed)[PLACED];
+  if (__DEV__) checkRecord(enhancedNode, placed, placeholderComponent);
   const previous =
     enhancedNode[CHILD_RECORD] ??
     ((placed !== undefined && stillPlaced(placed, enhancedNode)
@@ -2660,6 +2725,18 @@ function findIndexOfSimilarNodes(
  * through it. See `ScopeCleanup.test.tsx`, which fails without this call.
  */
 export function disposeRegions(entries: RecordEntry[]): void {
+  startLettingGo();
+  try {
+    disposeEach(entries);
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
+  }
+  stopLettingGo();
+}
+
+/** `disposeRegions`, inside one teardown: a ref's callback is told once all of it is let go of. */
+function disposeEach(entries: RecordEntry[]): void {
   for (const entry of entries) {
     if (!isRegion(entry)) {
       /**
@@ -2681,7 +2758,7 @@ export function disposeRegions(entries: RecordEntry[]): void {
     // Regions nest, and only the outermost is reachable from the record. Inside-out: a child's
     // `@destroyed` must run while its parent is still standing, which is the order the DOM walk
     // gave when a component was an element and its children were under it.
-    disposeRegions(entry.entries);
+    disposeEach(entry.entries);
 
     if (isComponentRegion(entry)) {
       /**
@@ -2726,12 +2803,20 @@ export function releaseChildRecord(node: EnhancedChildNode): void {
 }
 
 export function unmountChildrenNodes(children: (EnhancedChildNode | DONE)[], flushCommitWork = true) {
-  for (const child of children) {
-    if (child === DONE) continue;
+  // One teardown: a ref the children share is handed over once all of them are let go of.
+  startLettingGo();
+  try {
+    for (const child of children) {
+      if (child === DONE) continue;
 
-    unmountNodeInPlace(child);
-    child.remove();
+      unmountNodeInPlace(child);
+      child.remove();
+    }
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
   }
+  stopLettingGo();
 
   /**
    * Teardown is a commit too, and a STANDALONE one — unmounting a root, or a test
@@ -2775,7 +2860,14 @@ export function unmountNodeInPlace(node: EnhancedChildNode): void {
   // the element itself, a collection later: measured as 0.56 MB still in use after one collection, once
   // 1,000 rows were cleared.
   if (held[WRITTEN_FROM] !== undefined) held[WRITTEN_FROM] = undefined;
-  releaseNode(node);
+  startLettingGo();
+  try {
+    releaseNode(node);
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
+  }
+  stopLettingGo();
 }
 
 /**
@@ -2834,18 +2926,11 @@ function releaseField(node: EnhancedChildNode): void {
 /**
  * A ref must not outlive the node it points at. Left set, `current` holds a
  * detached element: it reads as present, `focus()` and friends do nothing, and
- * the subtree stays reachable.
+ * the subtree stays reachable. It goes to another element that holds it, or to
+ * `null` — see `letGoOfRef` — once the teardown is over, never to one going with it.
  */
 function releaseRef(node: EnhancedChildNode): void {
-  const ref = node[REF_SYM];
-  if (!ref) return;
-  node[REF_SYM] = undefined;
-
-  // Only if it still points HERE. Mounting runs before unmounting, so when one
-  // element replaces another that shared a ref, the new node has already
-  // claimed it — clearing then would wipe the value that was just set.
-  if (ref.current !== node) return;
-  ref.setCurrent(null);
+  if (node[REF_SYM] !== undefined) letGoOfRef(node as EnhancedHTMLNode);
 }
 
 /**

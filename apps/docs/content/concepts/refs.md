@@ -112,8 +112,32 @@ one on every render, which
 [`RMD020`](/reference/diagnostics/rmd020)
 reports.
 
-A ref is cleared when its element is removed, so it can't keep a detached node alive. It is cleared
-last: every component inside the element still finds it set in its `@destroyed`.
+An element hands its ref the element once, as it takes the ref; a render that keeps the element keeps
+the ref as it is, so a `current` your code sets stays as you set it.
+
+A ref is cleared when its element is removed, so it can't keep a detached node alive. A ref on one
+element is cleared last: every component inside the element still finds it set in its `@destroyed`. An element a render
+built before it threw is removed with that render, and its ref is cleared the same way.
+
+## One ref on several elements
+
+One ref can be on several elements — in one component or in several. `current` holds the element that
+took it last, and the callback is handed each element as it takes the ref. When the element holding it
+is removed, or given another ref, the ref goes to the element that took it last of those still holding
+it, and the callback is handed that element; with none, `current` is `null` and the callback is handed
+`null`. It is handed over once the update is over, when everything the update removes is gone, so the
+callback is never handed an element on its way out; until then `current` reads `null`, in a `@destroyed`
+of that update too. A render that
+leaves every element holding the ref it held hands the callback nothing.
+
+An element of an app still mounted holds its ref wherever the app is: in a container taken out of the
+document, and in a [`Portal`](/composition/portal) waiting for a target, whose block is kept off the page and
+comes back whole. So a ref that goes to another holder can go to that element, as a ref on that element
+alone keeps it — `current` is then an element off the document, and `current.isConnected` says which.
+
+A callback that throws as its element is removed stops nothing else being removed: the error goes to the
+component whose render removed it, once the update is over, and on to its `@catchError` — a render that
+threw included.
 
 ## `Ref`, `RefTarget` and `RefCallback`
 

@@ -2,6 +2,7 @@ import type { BaseComponent } from "../types/vdom";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME } from "./runtime";
 import { errorHandler } from "./errorHandler";
 import { addServerWork, isThenable } from "./serverWork";
+import { owedAtCommitEnd } from "./Attribute";
 import { reportFault } from "../debug/fault";
 
 interface PendingMount {
@@ -273,6 +274,9 @@ export function currentCommit(): number {
  */
 export function flushAfterCommit(): void {
   commitNumber++;
+  // What this commit owes of its ref work, queued here: work kept aside while a commit nested in it ran
+  // (`setTeardownsAside`) is queued by the commit it belongs to.
+  owedAtCommitEnd();
   if (pendingCommitWork.size === 0) return;
 
   // Snapshotted and cleared first, so work that queues more belongs to the next

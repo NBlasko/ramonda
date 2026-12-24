@@ -1,6 +1,7 @@
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
+import { closeCommit, endRefWork, openCommit, renderingFor, startLettingGo, stopLettingGo } from "./Attribute";
 import { errorHandler } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
@@ -328,6 +329,10 @@ function processTask() {
   // effects would then reset both counters on every bounce and never be caught,
   // which is exactly what happened when effects first moved to the queue — the
   // RMD009 test was the only thing that noticed.
+  // A drain inside another commit — `flushSync` from a ref's callback, or from a teardown — hands over what
+  // it lets go of itself, and the outer commit keeps its own for its own end (`openCommit`). One with no
+  // commit open owns whatever is left: it runs at this drain's end.
+  const aside = openCommit();
   try {
     // Inside the `try`, so the `finally` that clears it runs whatever throws — a DEV hook included —
     // and a drain that failed to start does not leave every field believing one is running.
@@ -337,13 +342,28 @@ function processTask() {
     // the diff, the DOM and the post-commit flush, which is the part that hurts.
     if (__DEV__) beginCommit();
     do {
-      drainBuilds();
+      // One teardown across the renders: a ref two of them let go of is handed over once, after both — and
+      // an error its callback throws goes to the component whose render let go of it, once the commit is over.
+      startLettingGo();
+      try {
+        drainBuilds();
+      } catch (error) {
+        stopLettingGo(true);
+        throw error;
+      }
+      stopLettingGo();
       flushPostCommit();
       // After the mounts and effects this commit queued, and in its own phase — see
       // `flushUpdated` for why the order has to be the opposite of theirs. A body
       // that writes state schedules another build, which the `while` picks up.
       flushUpdated();
     } while (taskQueue.length > 0 || hasPendingUpdated());
+  } catch (error) {
+    // A render with no `@catchError` above it threw out of the drain: its ref work — a ref a failed pass let
+    // go of, told who holds it — still runs, now rather than with some later commit. A nested drain's waits
+    // while its error is on its way out: it joins the outer commit's, for that one's end.
+    if (aside === undefined) endRefWork();
+    throw error;
   } finally {
     // A `finally`, because the drain can leave through a throw: a render with no
     // `ErrorBoundary` above it rethrows out of `errorHandler`, straight through
@@ -352,6 +372,9 @@ function processTask() {
     // after. `processing` first: a DEV hook that throws below must not leave every
     // field believing a drain is running.
     if (outer) processing = false;
+    // Ref work a commit inside this drain handed back after the drain's own end is queued, for the drain
+    // `resumeIfWorkRemains` starts.
+    closeCommit(aside);
     if (__DEV__) {
       endCommit();
       // Cheap, gated ping — no-op unless the devtools is actively watching.
@@ -392,6 +415,7 @@ function processTask() {
           );
         }
 
+        const before = renderingFor(component);
         try {
           /**
            * Timed only while the profiler is recording, and the bracket is the one the catch already
@@ -408,6 +432,8 @@ function processTask() {
           }
         } catch (e) {
           errorHandler(e, component);
+        } finally {
+          renderingFor(before);
         }
       }
 

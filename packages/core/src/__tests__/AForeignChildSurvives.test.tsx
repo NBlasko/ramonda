@@ -7,6 +7,7 @@ import { Component } from "../base/Component";
 import { createRef, type Ref } from "../base/Ref";
 import { list } from "../base/list";
 import { flushSync } from "../testing";
+import { COMPILED } from "../test/compiled";
 
 /**
  * A node some other code puts into an element the render owns — a chart library's `<canvas>` in a
@@ -672,9 +673,10 @@ describe("a ref's callback", () => {
     await flush();
     expect(container.textContent).toBe("failed");
     expect((caught as Error).message).toBe("the library failed to start");
-    // The callback that ran was handed its element, and `current` agrees with what it was handed last.
+    // The callback that ran was handed its element, and then `null`: the element went with the pass.
     expect(told[0]).toBeInstanceOf(HTMLElement);
-    expect(started?.current).toBe(told[told.length - 1]);
+    expect(told[told.length - 1]).toBe(null);
+    expect(started?.current).toBe(null);
 
     // The next element built hands its ref over as ever.
     const later: unknown[] = [];
@@ -690,6 +692,97 @@ describe("a ref's callback", () => {
     expect(later).toHaveLength(1);
     // Whatever the waiting callback was handed of the `<div>` thrown away, it was handed `null` after.
     expect(host.filter((node) => node !== null)).toHaveLength(host.filter((node) => node === null).length);
+  });
+
+  test("with no `current`, set on an element a pass that threw took out, is handed `null`", async () => {
+    const handed: (string | null)[] = [];
+    const target = {
+      setCurrent(node: HTMLElement | null) {
+        handed.push(node === null ? null : node.nodeName);
+      },
+    };
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the library failed to start");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={target} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>no chart</p> : <Fails />;
+      }
+    }
+    const { container } = await getDOM(<Guard />);
+    await flush();
+    expect(container.textContent).toBe("no chart");
+    expect(handed).toEqual(["I", null]);
+  });
+
+  test("handed an element a pass that threw took out, goes back to the element still holding it", async () => {
+    const told: (string | null)[] = [];
+    const shared = createRef<HTMLElement>((node) => {
+      told.push(node === null ? null : node.nodeName);
+    });
+    class Fails extends Component {
+      chart = createRef<HTMLCanvasElement>((node) => {
+        if (node !== null) throw new Error("the library failed to start");
+      });
+      render() {
+        return (
+          <div>
+            <i ref={shared} />
+            <canvas ref={this.chart} />
+          </div>
+        );
+      }
+    }
+    class Guard extends Component {
+      @state failed = false;
+      @catchError
+      caught(): boolean {
+        this.failed = true;
+        return true;
+      }
+      render() {
+        return this.failed ? <p>no chart</p> : <Fails />;
+      }
+    }
+    let show: () => void = () => {};
+    class Page extends Component {
+      @state shown = false;
+      self = (show = () => (this.shown = true));
+      render() {
+        return (
+          <main>
+            <b ref={shared} />
+            {this.shown ? <Guard /> : null}
+          </main>
+        );
+      }
+    }
+    const { container } = await getDOM(<Page />);
+    show();
+    await flush();
+    expect(container.textContent).toBe("no chart");
+    // The `<i>` was handed over and went with the pass; the `<b>` holds the ref again, and its callback knows.
+    // Without the compiler the `<i>` is taken out as any element is, and its callback is handed `null` first.
+    expect(told.slice(0, 2)).toEqual(["B", "I"]);
+    expect(told.slice(2).filter((name) => name !== null)).toEqual(["B"]);
+    expect(told[told.length - 1]).toBe("B");
+    expect(shared.current).toBe(container.querySelector("b"));
   });
 
   for (const on of ["client", "server"] as const) {
@@ -732,7 +825,7 @@ describe("a ref's callback", () => {
     });
   }
 
-  test("taken by an element whose pass throws goes back to the element it held, its callback none the wiser", async () => {
+  test("taken by an element whose pass throws goes back to the element it held", async () => {
     const told: (string | null)[] = [];
     const shared = createRef<HTMLElement>((node) => {
       told.push(node === null ? null : node.nodeName);
@@ -784,10 +877,47 @@ describe("a ref's callback", () => {
     again();
     await flush();
     expect(container.textContent).toBe("no chart");
-    // The `<div>` still carries it; its callback was told of nothing else, and is not handed it twice.
+    // The `<div>` still carries it, and the callback was last handed it — never the `<section>`. A compiled
+    // block throws as one, and its callback is none the wiser. Without the compiler the error reaches the
+    // guard once the `<b>` is built: the `<b>` took the ref and was handed it, then hands it back.
     expect(shared.current).toBe(container.querySelector("div"));
-    expect(told[told.length - 1]).toBe("DIV");
-    expect(told.filter((name) => name === "DIV").length - told.filter((name) => name === null).length).toBe(1);
+    expect(told).toEqual(COMPILED ? ["DIV"] : ["DIV", "B", "DIV"]);
+  });
+
+  test("handed back to an element whose callback is still waiting, is handed to it once", async () => {
+    const told: (string | null)[] = [];
+    const shared = createRef<HTMLElement>((node) => {
+      told.push(node === null ? null : node.nodeName);
+    });
+    let other: Other | undefined;
+    class Other extends Component {
+      @state on = false;
+      self = (other = this);
+      render() {
+        return <p>{this.on ? <em ref={shared} /> : null}</p>;
+      }
+    }
+    class Late extends Component {
+      inner = createRef<HTMLElement>((node) => {
+        if (node === null || other === undefined) return;
+        // While the `<section>` waits for its children: an `<em>` takes the ref, and is taken out.
+        other.on = true;
+        flushSync();
+        other.on = false;
+        flushSync();
+      });
+      render() {
+        return (
+          <section ref={shared}>
+            <i ref={this.inner} />
+          </section>
+        );
+      }
+    }
+    await getDOM(<Other />);
+    await getDOM(<Late />);
+    expect(told).toEqual(["EM", "SECTION"]);
+    expect(shared.current?.nodeName).toBe("SECTION");
   });
 
   test("set on an element that is not new is handed over at once, inside a pass still building", async () => {

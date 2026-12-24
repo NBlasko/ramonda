@@ -23,8 +23,26 @@ export class Ref<T = unknown> {
   public setCurrent(current: T | null): void {
     if (this.current === current) return;
     this.current = current;
+    told.set(this, current);
     this.cb?.(current);
   }
+}
+
+/**
+ * What each ref's callback — a `RefTarget`'s `setCurrent` — was last told: by the framework, or by the app's
+ * own `setCurrent` on a `createRef`. A hand-over asks it, so a callback is never told the same answer twice in
+ * a row, and never left out of one it was not told.
+ */
+const told = new WeakMap<object, unknown>();
+
+/** What `ref`'s callback was last told — `null` before anything. */
+export function toldLast(ref: object): unknown {
+  return told.has(ref) ? told.get(ref) : null;
+}
+
+/** `ref`'s callback is told `current` now — see `toldLast`. */
+export function markTold(ref: object, current: unknown): void {
+  told.set(ref, current);
 }
 
 /**
@@ -35,6 +53,15 @@ export function setCurrentOnly<T>(ref: Ref<T>, current: T | null): RefCallback<T
   if (ref.current === current) return undefined;
   ref.current = current;
   return (ref as unknown as { cb?: RefCallback<T> }).cb;
+}
+
+/**
+ * Sets `current` and runs the callback for it, whether or not the ref already held it — for one whose
+ * `current` was set without its callback being told (`setCurrentOnly`). For the framework's own teardown.
+ */
+export function tellCurrent<T>(ref: Ref<T>, current: T | null): void {
+  ref.current = current;
+  (ref as unknown as { cb?: RefCallback<T> }).cb?.(current);
 }
 
 /**

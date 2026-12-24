@@ -77,10 +77,11 @@ children move is not fixed. An empty element gives the library a place nothing e
 ## What the library may not do
 
 **Take out a node the render placed.** Hand a library `<div ref={this.host}><p>{this.n}</p></div>`,
-and let it write `innerHTML`: the `<p>` is gone. On the next render Ramonda reads that element as it
-finds it, puts its `<p>` back, and takes out every node it does not recognise — the library's
-drawing included. An element with no children of its own has nothing to take out, which is why it
-is the one to hand over.
+and let it write `innerHTML`: the `<p>` is gone, and the render goes on as if it were there. What the
+element shows stops following the render — the next update may write into the `<p>` that is gone, or
+put it back and take out every node it does not recognise, the library's drawing included. An element
+with no children of its own has nothing to take out, which is why it is the one to hand over. A development build says so when it happens, as
+[`RMD068`](/reference/diagnostics/rmd068).
 
 **Run on the server.** A library that touches `window`, `document` or a measurement throws there.
 Start it in `@mounted({ env: "client" })`, as above, and the server never calls it.

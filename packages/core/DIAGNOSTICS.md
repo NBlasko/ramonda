@@ -93,6 +93,7 @@ so a component that misuses the same property on every render reports once.
 | `RMD065` | error | A class extends Active |
 | `RMD066` | error | The renders run from inside a list row |
 | `RMD067` | error | A list row without a key |
+| `RMD068` | warning | A node the render placed was taken out by other code |
 
 ### RMD052 — A component among JSX children, where an element was meant
 
@@ -366,6 +367,26 @@ refetch, a `JSON.parse`, a `.map()` over a response — so its input, focus and 
 Compute it from the item: `key={todo.id}`, and `key={tag}` for a list of strings. Two rows with one key each
 still get a node of their own, and `RMD002` says so. `ramonda-check` reports a row without a key before it
 runs, as `row-without-a-key`.
+
+### RMD068 — A node the render placed was taken out by other code
+
+```tsx
+render() {
+  return <div ref={this.host}><p>{this.count}</p></div>; // ✗ the library's innerHTML takes the <p> out
+  return <div ref={this.host} />;                         // ✓ the library has the insides to itself
+}
+```
+
+A node the render placed is no longer where it put it, and the render did not take it out: a library
+handed the element wrote `innerHTML`, code wrote `textContent`, a `@destroyed` or a ref's callback removed a
+child. The render goes on as if the node were there, so what the element shows stops following it — an
+update may go into the node that is gone, or the node may be put back and the library's own nodes taken
+out. Hand a library an element with no children of its own. A node that should go is taken out by the
+render: state that says so, read in `render()`.
+
+**Ramonda's own removals cannot cause this**, and a text node replaced by text — a form's reset of an
+`<output>`, `document.title` set — is not reported: the next pass writes into the replacement, and nothing
+is lost. Checked in development only, where a pass reads what it placed last time.
 
 ### RMD057 — A context consumed above the provider on the same component
 

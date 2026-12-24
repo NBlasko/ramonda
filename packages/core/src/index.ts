@@ -1,6 +1,7 @@
 import type { ComponentChild, EnhancedChildNode } from "./types/vdom";
 import { mountRoot, releaseChildRecord, unmountChildrenNodes } from "./core/DiffAndMerge";
-import { flushPostCommit } from "./core/commit";
+import { flushAfterCommit, flushPostCommit } from "./core/commit";
+import { appLeft, asItsOwnCommit, startLettingGo, stopLettingGo } from "./core/Attribute";
 import { ramondaLog } from "./debug/logger";
 import { initDevtoolsBridge, setInspectRoot, notifyComponentUpdate } from "./debug/devtoolsBridge";
 import { installTimerGuard } from "./debug/timerGuard";
@@ -214,9 +215,12 @@ export function bootstrap(rootComponent: ComponentChild, element: HTMLElement) {
   installClientRequestScope(undefined);
 
   try {
-    mountRoot(rootComponent, element);
-    // The tree is in the document now, which is what @mounted is waiting for.
-    flushPostCommit();
+    // A commit of its own: the failed mount's ref work runs at once, a ref it let go of told.
+    asItsOwnCommit(() => {
+      mountRoot(rootComponent, element);
+      // The tree is in the document now, which is what @mounted is waiting for.
+      flushPostCommit();
+    });
     if (__DEV__) {
       // Nudge the devtools to do an initial pull (no-op unless it's watching).
       notifyComponentUpdate();
@@ -260,6 +264,23 @@ export function unmount(element: HTMLElement): void {
    * after the change it found none — measured as a `Router` that never learnt it was gone, so the
    * next one mounted into its still-live guard.
    */
-  releaseChildRecord(element as unknown as EnhancedChildNode);
-  unmountChildrenNodes(Array.from(element.childNodes) as unknown as EnhancedChildNode[]);
+  try {
+    // A commit of its own: one that threw still ends its ref work, a ref it let go of told.
+    asItsOwnCommit(() => {
+      // One teardown for every app in the container: a ref they share is handed over once all of them are gone.
+      startLettingGo();
+      try {
+        releaseChildRecord(element as unknown as EnhancedChildNode);
+        unmountChildrenNodes(Array.from(element.childNodes) as unknown as EnhancedChildNode[], false);
+      } catch (error) {
+        stopLettingGo(true);
+        throw error;
+      }
+      stopLettingGo();
+      flushAfterCommit();
+    });
+  } finally {
+    // No app is mounted here any longer, whatever threw — see `appMountedIn`.
+    appLeft(element);
+  }
 }

@@ -9,6 +9,13 @@ import {
   holdCallbacks,
   runCallbacks,
   writeHoleAttributes,
+  letGoOfRefsIn,
+  appFailed,
+  appMountedIn,
+  asItsOwnCommit,
+  renderingFor,
+  startLettingGo,
+  stopLettingGo,
 } from "../core/Attribute";
 import { adoptBlock, blockOf, type BlockMiss, type BlockVNode } from "../core/block";
 import { generateRenderOutput } from "../helpers/generateRenderOutput";
@@ -86,6 +93,7 @@ import type { Context } from "../types/commonTypes";
  * adjacent run arrives fused. See hydrateText.
  */
 export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void {
+  appMountedIn(container);
   // Before anything renders: whatever the server EXPOSED travels on the root element, and the
   // tree may read it through `requestContext()` while hydrating. Installed even when the page
   // carries no blob, so a read returns nothing and reports (RMD025) instead of throwing.
@@ -103,13 +111,33 @@ export function hydrateRoot(vnode: ComponentChild, container: HTMLElement): void
    * is where.
    */
   const walk: HydrationWalk = { cursor: container.firstChild as EnhancedChildNode | null, count: 0 };
-  const level = atTopLevel(() => hydrateLevel([vchild], undefined, container, walk));
-  // This level ends here, so a tail no child claimed is nobody's — the same sweep `hydrateChildren`
-  // does, and it belongs to whoever ENDS a level rather than to `hydrateLevel`, which is shared by
-  // a list's recursion and must leave a tail for the outer level's next text child.
-  walk.cursor = dropUnclaimedRemainders(walk.cursor);
-  if (level.hasRegion) (container as EnhancedChildNode)[CHILD_RECORD] = level.entries;
-  flushPostCommit();
+  // A commit of its own: the failed adoption's ref work runs at once, a ref it let go of told.
+  adopt(vchild, container, walk);
+}
+
+/** `hydrateRoot`'s adoption of the server's DOM, as a commit of its own. */
+function adopt(vchild: ComponentChild, container: HTMLElement, walk: HydrationWalk): void {
+  asItsOwnCommit(() => {
+    // One teardown, as a drain's: a shared ref an adoption lets go of is handed over once it is over.
+    startLettingGo();
+    let level: ReturnType<typeof hydrateLevel>;
+    try {
+      level = atTopLevel(() => hydrateLevel([vchild], undefined, container, walk));
+      // This level ends here, so a tail no child claimed is nobody's — the same sweep `hydrateChildren`
+      // does, and it belongs to whoever ENDS a level rather than to `hydrateLevel`, which is shared by
+      // a list's recursion and must leave a tail for the outer level's next text child.
+      walk.cursor = dropUnclaimedRemainders(walk.cursor);
+    } catch (error) {
+      stopLettingGo(true);
+      // The adoption failed: no app lives here, and what it left holds no ref past it. A `@mounted` that
+      // throws after it leaves the app living — see `appMountedIn`.
+      appFailed(container);
+      throw error;
+    }
+    stopLettingGo();
+    if (level.hasRegion) (container as EnhancedChildNode)[CHILD_RECORD] = level.entries;
+    flushPostCommit();
+  });
 }
 
 /**
@@ -300,7 +328,7 @@ function hydrateElement(
     const miss: BlockMiss = { expected: `<${vnodeName(vnode)}>`, found: cursor };
     // Each of its refs' callbacks runs once its element's children are adopted — see `holdCallbacks` in
     // Attribute.ts.
-    const mark = holdCallbacks(true);
+    const mark = holdCallbacks(true, placeholder);
     let adopted: boolean;
     try {
       adopted = adoptBlock(
@@ -350,7 +378,7 @@ function hydrateElement(
     adoptElement(vnode, placeholder, cursor);
     return nextOf(cursor);
   }
-  const mark = holdCallbacks();
+  const mark = holdCallbacks(false, placeholder);
   try {
     adoptElement(vnode, placeholder, cursor);
   } catch (error) {
@@ -627,7 +655,13 @@ function adoptionFailed(
   placeholder: MaybeComponent,
   walk: HydrationWalk,
 ): undefined {
-  dropBlock(open, walk);
+  // A ref's callback that throws as the block goes goes where the adoption's own error goes.
+  const before = renderingFor(placeholder);
+  try {
+    dropBlock(open, walk);
+  } finally {
+    renderingFor(before);
+  }
 
   /**
    * The region is emptied, not merely abandoned. Its entries are the nodes just removed, and an
@@ -805,7 +839,19 @@ function dropBlock(open: Comment, walk: HydrationWalk): void {
   const inside: ChildNode[] = [];
   const close = skipToClose(open.nextSibling as EnhancedChildNode | null, inside);
   walk.cursor = nextOf((close ?? open) as unknown as EnhancedChildNode);
-  for (const node of inside) node.remove();
+  // One teardown: a ref on an element adopted here goes back to an element still holding it, or to `null`,
+  // once every node here let go of it — never to one of them.
+  startLettingGo();
+  try {
+    for (const node of inside) {
+      letGoOfRefsIn(node);
+      node.remove();
+    }
+  } catch (error) {
+    stopLettingGo(true);
+    throw error;
+  }
+  stopLettingGo();
   close?.remove();
   open.remove();
 }
@@ -1051,37 +1097,51 @@ function resumeHydration(component: BaseComponent): void {
    */
   const walk: HydrationWalk = { cursor: block.open.nextSibling as EnhancedChildNode | null, count: 0 };
 
-  try {
-    const children = generateRenderOutput(component);
-    const inner = atTopLevel(() => hydrateLevel(children, component, block.parent, walk));
-    region.entries = inner.entries;
+  // This subtree is its own commit — the page's flush finished long ago — and one teardown, as a drain's: a
+  // shared ref the resume lets go of is handed over once it is over, and a callback's error is the component's.
+  asItsOwnCommit(() => {
+    let adopted = false;
+    const before = renderingFor(component);
+    startLettingGo();
+    try {
+      try {
+        const children = generateRenderOutput(component);
+        const inner = atTopLevel(() => hydrateLevel(children, component, block.parent, walk));
+        region.entries = inner.entries;
 
-    closeBlock(block.open, walk, component);
-  } catch (e) {
-    /**
-     * The same door the direct path has, and this one needs it more: there is no caller to catch
-     * anything here — the resume is reached through `void deferred.finally(…)`, so a throw becomes
-     * an unhandled rejection and nothing else happens. The block would stay in the page for the
-     * life of it, markers and all, and nothing would still know the subtree is unhydrated: the
-     * pending flag, the stalled-hydration watch and the `deferredBlocks` entry are all cleared
-     * above, so RMD017 could never fire for it either.
-     *
-     * A component that renders on the server and throws on the client is what a `typeof window`
-     * branch does, and a deferred subtree is exactly where the client half is likeliest to be
-     * wrong — it is deferred because the client cannot render it yet.
-     */
-    adoptionFailed(e, block.open, component, componentRuntime.parent, walk);
+        closeBlock(block.open, walk, component);
+        adopted = true;
+      } catch (e) {
+        /**
+         * The same door the direct path has, and this one needs it more: there is no caller to catch
+         * anything here — the resume is reached through `void deferred.finally(…)`, so a throw becomes
+         * an unhandled rejection and nothing else happens. The block would stay in the page for the
+         * life of it, markers and all, and nothing would still know the subtree is unhydrated: the
+         * pending flag, the stalled-hydration watch and the `deferredBlocks` entry are all cleared
+         * above, so RMD017 could never fire for it either.
+         *
+         * A component that renders on the server and throws on the client is what a `typeof window`
+         * branch does, and a deferred subtree is exactly where the client half is likeliest to be
+         * wrong — it is deferred because the client cannot render it yet.
+         */
+        adoptionFailed(e, block.open, component, componentRuntime.parent, walk);
+      }
+    } catch (error) {
+      stopLettingGo(true);
+      throw error;
+    } finally {
+      renderingFor(before);
+    }
+    stopLettingGo();
+
+    if (adopted) {
+      for (const mount of runtime.lifecycles.mounts) {
+        if (mount.env !== "server") queuePostCommit(component, () => mount.cb(componentRuntime.env));
+      }
+      queueComponentEffects(component);
+    }
     flushPostCommit();
-    return;
-  }
-
-  for (const mount of runtime.lifecycles.mounts) {
-    if (mount.env !== "server") queuePostCommit(component, () => mount.cb(componentRuntime.env));
-  }
-  queueComponentEffects(component);
-
-  // This subtree is its own commit — the page's flush finished long ago.
-  flushPostCommit();
+  });
 }
 
 /**

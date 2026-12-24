@@ -1,5 +1,6 @@
 import { Component } from "./Component";
 import { createRef } from "./Ref";
+import { forwardRef } from "../core/Attribute";
 import { mounted, updated } from "./decorators";
 import { __h } from "../vdom/h";
 import { answer, controlled, forwarded, given, heard } from "./forwarded";
@@ -93,6 +94,12 @@ export class Select extends Component<SelectProps> {
   private h: RefTarget<HTMLSelectElement> | undefined;
 
   /**
+   * `x` — the element the caller's ref was handed on, until it goes. A ref, written straight to `current`:
+   * the component's own bookkeeping, not state a served page carries (RMD034).
+   */
+  private x = createRef<HTMLSelectElement>();
+
+  /**
    * `g` — GIVES the caller's ref the node, and takes it back from one the caller has dropped.
    *
    * The release half is the rule `releaseDroppedRef` enforces for an element: a ref must not outlive
@@ -100,10 +107,16 @@ export class Select extends Component<SelectProps> {
    * cannot do it here, because as far as it can see the ref on this element never changes.
    */
   private g(node: HTMLSelectElement | null): void {
-    const theirs = this.props.ref;
-    if (this.h !== undefined && this.h !== theirs) this.h.setCurrent(null);
+    const previous = this.x.current;
+    const element = node ?? previous;
+    this.x.current = node;
+    const theirs = node === null ? undefined : this.props.ref;
     this.h = theirs;
-    theirs?.setCurrent(node);
+    // Held as the element's own ref is: one the caller shares with another element goes back to it.
+    if (element !== null) forwardRef(element, theirs);
+    // A new element in place of the one it was on: that one no longer holds the caller's ref — let go of
+    // after the new one took it, so the ref goes straight from one to the other.
+    if (node !== null && previous !== null && previous !== node) forwardRef(previous, undefined);
   }
 
   /**

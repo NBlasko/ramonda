@@ -44,6 +44,7 @@ import { diffChildrenOf, holdsARegion, recordPlaced } from "./DiffAndMerge";
 import { nodeNameOf, normalizeChildren } from "../vdom/h";
 import { COMPONENT_RUNTIME } from "./runtime";
 import { checkTagNesting } from "../debug/domNesting";
+import { reportTakenOut, takenOut } from "../debug/takenOut";
 import { diagnosticsGeneration } from "../debug/diagnostics";
 import { SOURCE, type Source } from "../debug/source";
 import type { MaybeComponent, VNodeString } from "../types/vdom";
@@ -517,7 +518,7 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
     if (__DEV__) checkTemplateNesting(template);
     // Each of its refs' callbacks runs once its element's children are built — see `holdCallbacks` in
     // Attribute.ts.
-    const mark = holdCallbacks(true);
+    const mark = holdCallbacks(true, owner);
     let root: Element;
     try {
       root = buildBlock(vnode, template, values, owner, onServer);
@@ -529,6 +530,7 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
     return root;
   }
 
+  if (__DEV__) checkSites(existing, known, owner);
   const previous = known.values;
   if (known.written) {
     try {
@@ -550,6 +552,20 @@ export function applyBlock(vnode: BlockVNode, existing: Element | undefined, own
   }
   known.values = values;
   return existing;
+}
+
+/**
+ * Development only: whether an element or a text node the block placed was taken out by other code — RMD068.
+ * A text node a hole writes into is its site's child; a site's element is inside the block's root.
+ */
+function checkSites(root: Element, state: BlockState, owner: MaybeComponent): void {
+  const { elements, texts } = state;
+  for (let i = 0; i < elements.length; i++) {
+    const element = elements[i];
+    if (!root.contains(element)) return reportTakenOut(root, element, owner);
+    const text = texts?.[i];
+    if (text !== undefined && takenOut(element, text)) return reportTakenOut(element, text, owner);
+  }
 }
 
 /** What `element`'s template node writes: its baked attributes, and each hole's value. */
