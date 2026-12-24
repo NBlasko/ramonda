@@ -34,6 +34,7 @@
     "typescript/no-this-alias": "off",
     "no-underscore-dangle": "off",
     "unicorn/no-useless-spread": "off",
-    "unicorn/no-new-array": "off"
+    "unicorn/no-new-array": "off",
+    "no-unused-private-class-members": "off"
   }
 }

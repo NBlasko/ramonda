@@ -171,7 +171,7 @@ jobs:
     # `--user 1001` is the runner's own user, as Playwright's CI guide writes it: the workspace and
     # `HOME` belong to it, and Firefox refuses to start as root in a home that is not root's.
     container:
-      image: mcr.microsoft.com/playwright:v1.64.0-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
       options: --user 1001
     # Without a limit a job waits GitHub's six hours; a stuck runner should fail fast instead.
     timeout-minutes: 45
@@ -402,6 +402,21 @@ jobs:
           src/__tests__/toolingCli.test.ts
           src/__tests__/cli.test.ts
           src/__tests__/extension.test.ts
+
+  # CI runs on `.nvmrc`'s Node, and the packages' `engines` still allow Node 24 — so a Node 26 API
+  # used by accident would pass every other job and break on a user's machine. This runs the whole
+  # build and suite on 24. No coverage upload and no `--filter`: it is not a half of the test split.
+  node-24:
+    name: Test on Node 24 (the oldest the packages allow)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          node-version: "24"
+      - name: Build and test on Node 24
+        run: pnpm exec turbo run build test
 
   test:
     name: Test

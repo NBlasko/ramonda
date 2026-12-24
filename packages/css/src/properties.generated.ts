@@ -2,7 +2,7 @@
 
 
 //
-// 837 properties, 157 of them a closed keyword set. Everything else is `string | number`
+// 843 properties, 155 of them a closed keyword set. Everything else is `string | number`
 // and its typos belong to the CSS checker — see the script for the measurement behind that split.
 
 /** Every property accepts these, whatever else it accepts. */
@@ -147,10 +147,10 @@ export interface CssArity {
  * a quoted value is not a number — so the config permitted what the checker would not take. Read
  * from the same grammar the rules read, rather than listed by hand.
  */
-export type CssNumeric = "-ms-hyphenate-limit-chars" | "-ms-hyphenate-limit-lines" | "-webkit-line-clamp" | "animation-iteration-count" | "box-flex" | "box-flex-group" | "box-ordinal-group" | "column-count" | "flex-grow" | "flex-line-count" | "flex-shrink" | "font-weight" | "hyphenate-limit-chars" | "line-clamp" | "math-depth" | "max-lines" | "order" | "orphans" | "reading-order" | "stroke-miterlimit" | "widows" | "z-index";
+export type CssNumeric = "-ms-hyphenate-limit-chars" | "-ms-hyphenate-limit-lines" | "-webkit-line-clamp" | "animation-iteration-count" | "box-flex" | "box-flex-group" | "box-ordinal-group" | "column-count" | "flex-grow" | "flex-line-count" | "flex-shrink" | "font-weight" | "hyphenate-limit-chars" | "line-clamp" | "math-depth" | "max-lines" | "order" | "orphans" | "reading-order" | "stroke-miterlimit" | "text-autospace-size" | "widows" | "z-index";
 
 /** Every property the engines call a shorthand — the only ones a project may switch off. */
-export type CssShorthand = "-webkit-border-after" | "-webkit-border-before" | "-webkit-border-end" | "-webkit-border-start" | "-webkit-mask-position" | "-webkit-text-stroke" | "all" | "animation" | "animation-range" | "background" | "background-position" | "border" | "border-block" | "border-block-color" | "border-block-end" | "border-block-start" | "border-block-style" | "border-block-width" | "border-bottom" | "border-color" | "border-image" | "border-inline" | "border-inline-color" | "border-inline-end" | "border-inline-start" | "border-inline-style" | "border-inline-width" | "border-left" | "border-radius" | "border-right" | "border-style" | "border-top" | "border-width" | "column-rule" | "columns" | "contain-intrinsic-size" | "container" | "corner-block-end-shape" | "corner-block-start-shape" | "corner-bottom-shape" | "corner-inline-end-shape" | "corner-inline-start-shape" | "corner-left-shape" | "corner-right-shape" | "corner-shape" | "corner-top-shape" | "flex" | "flex-flow" | "font" | "font-synthesis" | "font-variant" | "gap" | "grid" | "grid-area" | "grid-column" | "grid-gap" | "grid-row" | "grid-template" | "inset" | "inset-block" | "inset-inline" | "interest-delay" | "list-style" | "margin" | "margin-block" | "margin-inline" | "marker" | "mask" | "mask-border" | "mask-position" | "offset" | "outline" | "overflow" | "overscroll-behavior" | "padding" | "padding-block" | "padding-inline" | "place-content" | "place-items" | "place-self" | "position-try" | "scroll-margin" | "scroll-margin-block" | "scroll-margin-inline" | "scroll-padding" | "scroll-padding-block" | "scroll-padding-inline" | "scroll-timeline" | "text-box" | "text-decoration" | "text-emphasis" | "text-wrap" | "timeline-trigger" | "timeline-trigger-activation-range" | "timeline-trigger-active-range" | "transition" | "view-timeline" | "white-space";
+export type CssShorthand = "-webkit-border-after" | "-webkit-border-before" | "-webkit-border-end" | "-webkit-border-start" | "-webkit-mask-position" | "-webkit-text-stroke" | "all" | "animation" | "animation-range" | "background" | "background-position" | "border" | "border-block" | "border-block-color" | "border-block-end" | "border-block-start" | "border-block-style" | "border-block-width" | "border-bottom" | "border-color" | "border-image" | "border-inline" | "border-inline-color" | "border-inline-end" | "border-inline-start" | "border-inline-style" | "border-inline-width" | "border-left" | "border-radius" | "border-right" | "border-style" | "border-top" | "border-width" | "column-rule" | "columns" | "contain-intrinsic-size" | "container" | "corner-block-end-shape" | "corner-block-start-shape" | "corner-bottom-shape" | "corner-inline-end-shape" | "corner-inline-start-shape" | "corner-left-shape" | "corner-right-shape" | "corner-shape" | "corner-top-shape" | "flex" | "flex-flow" | "font" | "font-synthesis" | "font-variant" | "gap" | "grid" | "grid-area" | "grid-column" | "grid-gap" | "grid-row" | "grid-template" | "inset" | "inset-block" | "inset-inline" | "interest-delay" | "line-clamp" | "list-style" | "margin" | "margin-block" | "margin-inline" | "marker" | "mask" | "mask-border" | "mask-position" | "offset" | "outline" | "overflow" | "overscroll-behavior" | "padding" | "padding-block" | "padding-inline" | "place-content" | "place-items" | "place-self" | "position-try" | "scroll-margin" | "scroll-margin-block" | "scroll-margin-inline" | "scroll-padding" | "scroll-padding-block" | "scroll-padding-inline" | "scroll-timeline" | "text-box" | "text-decoration" | "text-emphasis" | "text-wrap" | "timeline-trigger" | "timeline-trigger-activation-range" | "timeline-trigger-active-range" | "transition" | "view-timeline" | "white-space";
 
 export type Narrowed<K extends string, V> =
   | K
@@ -1402,6 +1402,8 @@ export interface CssProperties {
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/baseline-source
    */
   "baseline-source": Keyword<"auto" | "first" | "last">;
+  /** `block-ellipsis` — a vendor-prefixed property, from the engine's own list. */
+  "block-ellipsis": CssValue;
   /**
    * `block-size` — `<'width'>`
    * Initial: `auto`. Inherited: no.
@@ -1939,7 +1941,11 @@ export interface CssProperties {
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/color
    */
   color: CssValue;
-  /** `color-interpolation` — a vendor-prefixed property, from the engine's own list. */
+  /**
+   * `color-interpolation` — `auto | sRGB | linearRGB | <color-interpolation-method>`
+   * Initial: `sRGB`. Inherited: yes.
+   * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/color-interpolation
+   */
   "color-interpolation": CssValue;
   /**
    * `color-interpolation-filters` — `auto | sRGB | linearRGB`
@@ -2091,6 +2097,8 @@ export interface CssProperties {
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/content-visibility
    */
   "content-visibility": Keyword<"visible" | "auto" | "hidden">;
+  /** `continue` — a vendor-prefixed property, from the engine's own list. */
+  "continue": CssValue;
   /**
    * `corner-block-end-shape` — `<corner-shape-value>{1,2}`
    * Initial: `corner-end-start-shape, corner-end-end-shape`. Inherited: no.
@@ -2247,6 +2255,8 @@ export interface CssProperties {
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/display
    */
   display: CssValue;
+  /** `display-visibility` — a vendor-prefixed property, from the engine's own list. */
+  "display-visibility": CssValue;
   /**
    * `dominant-baseline` — `auto | text-bottom | alphabetic | ideographic | middle | central | mathematical | hanging | text-top`
    * Initial: `auto`. Inherited: yes.
@@ -2360,7 +2370,7 @@ export interface CssProperties {
   "flood-color": CssValue;
   /**
    * `flood-opacity` — `<'opacity'>`
-   * Initial: `black`. Inherited: no.
+   * Initial: `1`. Inherited: no.
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/flood-opacity
    */
   "flood-opacity": CssValue;
@@ -2987,12 +2997,12 @@ export interface CssProperties {
    */
   "margin-top": CssValue;
   /**
-   * `margin-trim` — `none | in-flow | all`
+   * `margin-trim` — `none | block | [ block-start || block-end ]`
    * Initial: `none`. Inherited: no.
    * Status: experimental.
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/margin-trim
    */
-  "margin-trim": Keyword<"none" | "in-flow" | "all" | "block" | "inline">;
+  "margin-trim": CssValue;
   /**
    * `marker` — `none | <url>`
    * Initial: `marker-start, marker-mid, marker-end`. Inherited: yes.
@@ -3775,11 +3785,11 @@ export interface CssProperties {
    */
   "scroll-margin-top": CssValue;
   /**
-   * `scroll-marker-group` — `none | before | after`
+   * `scroll-marker-group` — `none | [ [ before | after ] || [ links | tabs ] ]`
    * Initial: `none`. Inherited: no.
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/scroll-marker-group
    */
-  "scroll-marker-group": Keyword<"none" | "before" | "after">;
+  "scroll-marker-group": CssValue;
   /**
    * `scroll-padding` — `[ auto | <length-percentage> ]{1,4}`
    * Initial: `scroll-padding-bottom, scroll-padding-left, scroll-padding-right, scroll-padding-top`. Inherited: no.
@@ -3983,7 +3993,7 @@ export interface CssProperties {
   "stop-color": CssValue;
   /**
    * `stop-opacity` — `<'opacity'>`
-   * Initial: `black`. Inherited: no.
+   * Initial: `1`. Inherited: no.
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/stop-opacity
    */
   "stop-opacity": CssValue;
@@ -4078,13 +4088,19 @@ export interface CssProperties {
    */
   "text-autospace": CssValue;
   /**
+   * `text-autospace-size` — `<number [0,∞]>`
+   * Initial: `0.125`. Inherited: yes.
+   * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/text-autospace-size
+   */
+  "text-autospace-size": CssValue;
+  /**
    * `text-box` — `normal | <'text-box-trim'> || <'text-box-edge'>`
    * Initial: `normal`. Inherited: no.
    */
   "text-box": CssValue;
   /**
    * `text-box-edge` — `auto | <text-edge>`
-   * Initial: `auto`. Inherited: no.
+   * Initial: `auto`. Inherited: yes.
    */
   "text-box-edge": CssValue;
   /**
@@ -4135,6 +4151,12 @@ export interface CssProperties {
    * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/text-decoration-skip-ink
    */
   "text-decoration-skip-ink": Keyword<"auto" | "all" | "none">;
+  /**
+   * `text-decoration-skip-spaces` — `none | all | [ start || end ]`
+   * Initial: `start end`. Inherited: yes.
+   * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/text-decoration-skip-spaces
+   */
+  "text-decoration-skip-spaces": CssValue;
   /**
    * `text-decoration-style` — `solid | double | dotted | dashed | wavy`
    * Initial: `solid`. Inherited: no.
@@ -4469,8 +4491,15 @@ export interface CssProperties {
   /**
    * `view-transition-class` — `none | <custom-ident>+`
    * Initial: `none`. Inherited: no.
+   * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/view-transition-class
    */
   "view-transition-class": CssValue;
+  /**
+   * `view-transition-group` — `normal | contain | nearest | <custom-ident>`
+   * Initial: `normal`. Inherited: no.
+   * @see https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/view-transition-group
+   */
+  "view-transition-group": CssValue;
   /**
    * `view-transition-name` — `none | <custom-ident> | match-element`
    * Initial: `none`. Inherited: no.

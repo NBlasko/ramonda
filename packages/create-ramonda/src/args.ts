@@ -153,10 +153,7 @@ export interface Answers {
 }
 
 export type Parsed =
-  | { kind: "help" }
-  | { kind: "version" }
-  | { kind: "answers"; answers: Answers }
-  | { kind: "error"; message: string };
+  { kind: "help" } | { kind: "version" } | { kind: "answers"; answers: Answers } | { kind: "error"; message: string };
 
 export const HELP = `Usage: create-ramonda [folder] [options]
 

@@ -252,7 +252,7 @@ function ramondaGlobals(except = new Set()) {
     const base = pkg === "core" ? "@ramonda/core" : `@ramonda/${pkg}`;
     const specifier = entry === "index" ? base : `${base}/${entry}`;
     const text = readFileSync(join(repo, declaration), "utf8");
-    const exported = [...text.matchAll(/^export \{([^}]*)\};/gms)].flatMap((m) => m[1].split(","));
+    const exported = [...text.matchAll(/^export (?:type )?\{([^}]*)\};/gms)].flatMap((m) => m[1].split(","));
 
     /**
      * What each name IS, read off its declaration across the whole build rather than off the export

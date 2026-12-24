@@ -1,3 +1,6 @@
+// @vitest-environment node
+// The highlighter is a build script, run by Node; the suite's jsdom is not where it runs. Under jsdom,
+// shiki 4.8 cannot load its engine: `Blob` is jsdom's, which has no `.stream()` (measured, jsdom 31).
 import type { BundledLanguage } from "shiki";
 import { describe, expect, test } from "vitest";
 import { highlighter } from "../../scripts/highlighter.mjs";

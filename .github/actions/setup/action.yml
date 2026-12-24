@@ -13,6 +13,12 @@ inputs:
       without it the legs race to save ONE key and the next run restores one leg's entries (review).
     required: false
     default: ""
+  node-version:
+    description: >-
+      A Node major other than `.nvmrc`'s, for the one job that runs the suite on the oldest Node the
+      packages' `engines` allow. Empty everywhere else, so `.nvmrc` stays the one place CI's Node is set.
+    required: false
+    default: ""
   turbo-cache:
     description: Whether to restore and save turbo's cache. Off for a job that runs no turbo task.
     required: false
@@ -27,8 +33,9 @@ runs:
       uses: actions/setup-node@v7
       with:
         # The one place the version is decided; release.yml's setup-node reads it
-        # from `.nvmrc` rather than repeating it. Node 20 left support in April
-        # 2026, and nothing here has users old enough to keep it for.
+        # from `.nvmrc` rather than repeating it. Node 26 since it became LTS
+        # (October 2026). `node-version`, when a job passes one, wins over the file.
+        node-version: ${{ inputs.node-version }}
         node-version-file: .nvmrc
         cache: pnpm
 

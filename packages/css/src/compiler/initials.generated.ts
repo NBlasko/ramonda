@@ -2,7 +2,7 @@
 // rather than read: each browser is launched and asked what it computes the property to on an
 // element nothing has styled. No engine source is used. See THIRD-PARTY.md. Do not edit.
 //
-// 462 longhands, and 19 the engines disagree about.
+// 469 longhands, and 20 the engines disagree about.
 
 /**
  * What a longhand is worth when nothing sets it, as text a declaration may carry.
@@ -92,6 +92,7 @@ export const INITIAL_VALUES: Readonly<Record<string, string>> = {
   "animation-range-start": "normal",
   "animation-timeline": "auto",
   "animation-timing-function": "ease",
+  "animation-trigger": "none",
   "appearance": "none",
   "aspect-ratio": "auto",
   "backdrop-filter": "none",
@@ -107,6 +108,7 @@ export const INITIAL_VALUES: Readonly<Record<string, string>> = {
   "background-repeat": "repeat",
   "background-size": "auto",
   "baseline-source": "auto",
+  "block-ellipsis": "no-ellipsis",
   "block-size": "0px",
   "border-block-end-color": "rgb(0, 0, 0)",
   "border-block-end-style": "none",
@@ -139,6 +141,7 @@ export const INITIAL_VALUES: Readonly<Record<string, string>> = {
   "border-right-color": "rgb(0, 0, 0)",
   "border-right-style": "none",
   "border-right-width": "0px",
+  "border-shape": "none",
   "border-spacing": "0px",
   "border-start-end-radius": "0px",
   "border-start-start-radius": "0px",
@@ -184,6 +187,7 @@ export const INITIAL_VALUES: Readonly<Record<string, string>> = {
   "container-type": "normal",
   "content": "normal",
   "content-visibility": "visible",
+  "continue": "normal",
   "counter-increment": "none",
   "counter-reset": "none",
   "counter-set": "none",
@@ -192,6 +196,7 @@ export const INITIAL_VALUES: Readonly<Record<string, string>> = {
   "cy": "0px",
   "d": "none",
   "display": "block",
+  "display-visibility": "normal",
   "dominant-baseline": "auto",
   "dynamic-range-limit": "no-limit",
   "empty-cells": "show",
@@ -260,6 +265,7 @@ export const INITIAL_VALUES: Readonly<Record<string, string>> = {
   "inset-inline-start": "auto",
   "interest-delay-end": "normal",
   "interest-delay-start": "normal",
+  "interpolate-size": "numeric-only",
   "isolation": "auto",
   "justify-content": "normal",
   "justify-items": "normal",
@@ -306,6 +312,7 @@ export const INITIAL_VALUES: Readonly<Record<string, string>> = {
   "max-block-size": "none",
   "max-height": "none",
   "max-inline-size": "none",
+  "max-lines": "auto",
   "max-width": "none",
   "min-block-size": "0px",
   "min-height": "0px",
@@ -355,7 +362,6 @@ export const INITIAL_VALUES: Readonly<Record<string, string>> = {
   "position-area": "none",
   "position-try-fallbacks": "none",
   "position-try-order": "normal",
-  "position-visibility": "anchors-visible",
   "print-color-adjust": "economy",
   "quotes": "auto",
   "r": "0px",
@@ -455,6 +461,7 @@ export const INITIAL_VALUES: Readonly<Record<string, string>> = {
   "transition-property": "all",
   "transition-timing-function": "ease",
   "translate": "none",
+  "trigger-scope": "none",
   "user-select": "auto",
   "vector-effect": "none",
   "vertical-align": "baseline",
@@ -506,6 +513,7 @@ export const UNSTABLE: readonly string[] = [
   "font-family",
   "grid-auto-flow",
   "offset-rotate",
+  "position-visibility",
   "ruby-position",
   "scrollbar-width",
   "text-emphasis-position"

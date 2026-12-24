@@ -168,7 +168,7 @@ pnpm check                           # the whole gate, from the repo root
 
 ## What is unfinished
 
-`split.ts` asks two tables and one hand-written file, and between them they answer **97 families** — every shorthand there is, but `all` and
+`split.ts` asks two tables and one hand-written file, and between them they answer **98 families** — every shorthand there is, but `all` and
 `-webkit-mask`, below.
 
 `SHAPES` answers a POSITIONAL family — how many values were written decides which longhand each one
@@ -177,7 +177,7 @@ takes a negative and a percentage, asked of the engines: `scroll-margin` takes n
 of `scroll-margin: 10% 5px` would set the `5px` a browser drops with the rest.
 
 Everything else is read against the family's own grammar, opened by `openGrammar.ts` until every
-leaf belongs to a longhand and carried in `grammarShapes.generated.ts`. **28 families**, including
+leaf belongs to a longhand and carried in `grammarShapes.generated.ts`. **29 families**, including
 `animation`, `transition` and `font-variant`, none of which a flat list of slots can hold.
 
 `splitByHand.ts` answers the families that fit neither, with CSS's own rules written out: a keyword
@@ -237,6 +237,9 @@ write half of a value the browser ignores. Four ways that happens, each refused 
 Firefox and touches nothing in Chromium or WebKit, so no single split writes the same page in all
 three. It is listed as `contested` on the shape, and the build refuses it as
 `value-differs-across-engines` — the author's own line renders two ways, so it is not an option.
+Firefox 162 and WebKit 27.2 read it as Chromium does, and it stays contested on purpose: a value
+the engines once disagreed about is kept, because a reader on an older browser still gets the other
+page. `build-grammar-shapes.mjs` reads the committed list back and never drops from it.
 
 `container` was the one family the positional learner could not read with its `/` — its patterns are
 `1` to `4` — and it is split by hand now (`splitByHand.ts`): `container: card / inline-size` is

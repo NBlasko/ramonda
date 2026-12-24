@@ -30,7 +30,7 @@ export const $space = Object.freeze({
   "gutter": "var(--space-gutter)" as Token<"length", Fixed<"16px">>,
 });
 
-/** The 215 properties this project narrows, and what each takes. */
+/** The 216 properties this project narrows, and what each takes. */
 interface Narrowings {
   /** `-moz-border-bottom-colors` — a colour, and this project's tokens of that kind. */
   "-moz-border-bottom-colors": Narrowed<"none", CssColor | Token<"color">>;
@@ -424,6 +424,8 @@ interface Narrowings {
   "stroke-color": Narrowed<never, CssColor | Token<"color">>;
   /** `stroke-miterlimit` — a number, and this project's tokens of that kind. */
   "stroke-miterlimit": Narrowed<never, number | `${number}` | `${string}(${string})` | Token<"number" | "integer">>;
+  /** `text-autospace-size` — a number, and this project's tokens of that kind. */
+  "text-autospace-size": Narrowed<never, number | `${number}` | `${string}(${string})` | Token<"number" | "integer">>;
   /** `text-decoration-color` — a colour, and this project's tokens of that kind. */
   "text-decoration-color": Narrowed<never, CssColor | Token<"color">>;
   /** `text-decoration-inset` — a length or a percentage, and this project's tokens of that kind. */
