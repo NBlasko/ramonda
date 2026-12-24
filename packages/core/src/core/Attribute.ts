@@ -232,11 +232,19 @@ function settleRefs(): void {
   }
 }
 
-/** Lets go of every ref an element in `root` holds, `root` included: they are taken out of the page by hand. */
+/**
+ * Lets go of every ref an element in `root` holds, `root` included: they are taken out of the page by hand.
+ * The elements are the ones holding a ref when it starts, deepest first: a callback handed `null` may add
+ * elements, which are on the page and keep theirs, or move one out of `root`, which is not taken out then.
+ */
 export function letGoOfRefsIn(root: Node): void {
+  const holding: EnhancedHTMLNode[] = [];
+  holdingIn(root, holding);
   startLettingGo();
   try {
-    releaseRefsIn(root);
+    for (const element of holding) {
+      if (element[REF_SYM] !== undefined && root.contains(element)) letGoOfRef(element);
+    }
   } catch (error) {
     stopLettingGo(true);
     throw error;
@@ -244,33 +252,18 @@ export function letGoOfRefsIn(root: Node): void {
   stopLettingGo();
 }
 
-/**
- * Deepest first. A callback handed `null` may move or take out its element: the walk then goes on from the
- * first child, and an element already let go of holds no ref to let go of again.
- */
-function releaseRefsIn(node: Node): void {
-  let child = node.firstChild;
-  while (child !== null) {
-    const next = child.nextSibling;
-    releaseRefsIn(child);
-    child = child.parentNode === node && child.nextSibling === next ? next : stillHolding(node);
-  }
-  if ((node as EnhancedHTMLNode)[REF_SYM] !== undefined) letGoOfRef(node as EnhancedHTMLNode);
+/** The elements in `node`, `node` included, that hold a ref: deepest first, in page order. */
+function holdingIn(node: Node, into: EnhancedHTMLNode[]): void {
+  for (let child = node.firstChild; child !== null; child = child.nextSibling) holdingIn(child, into);
+  if ((node as EnhancedHTMLNode)[REF_SYM] !== undefined) into.push(node as EnhancedHTMLNode);
 }
 
-/** The first child of `node` that, or that a node in which, still holds a ref — `null` with none. */
-function stillHolding(node: Node): ChildNode | null {
-  for (let child = node.firstChild; child !== null; child = child.nextSibling) {
-    if ((child as EnhancedHTMLNode)[REF_SYM] !== undefined || holdsWithin(child)) return child;
-  }
-  return null;
-}
-
-function holdsWithin(node: Node): boolean {
-  for (let child = node.firstChild; child !== null; child = child.nextSibling) {
-    if ((child as EnhancedHTMLNode)[REF_SYM] !== undefined || holdsWithin(child)) return true;
-  }
-  return false;
+/** `entries` back in front of what `list` holds, in their order. */
+function putBack<T>(list: T[], entries: T[]): void {
+  if (entries.length === 0) return;
+  const after = list.splice(0);
+  for (const entry of entries) list.push(entry);
+  for (const entry of after) list.push(entry);
 }
 
 /** What an element keeps of its ref: a `Ref`, or any `RefTarget`. */
@@ -694,9 +687,11 @@ export function closeCommit(aside: SetAside | undefined): void {
  */
 export function takeTeardownsBack(aside: SetAside): void {
   tearingDown = aside.depth;
-  toldOf.unshift(...aside.told);
-  unsettled.unshift(...aside.unsettled);
-  failures.unshift(...aside.failures);
+  // In front of what the inner commit left, one by one: a spread of a large teardown's entries would pass
+  // more arguments than a call takes.
+  putBack(toldOf, aside.told);
+  putBack(unsettled, aside.unsettled);
+  putBack(failures, aside.failures);
   rendering = aside.rendering;
   for (const element of aside.built) builtNow.add(element);
 }

@@ -139,9 +139,24 @@ export class Portal extends Hook<PortalProps> {
    */
   private renderIn(place: Node | undefined): void {
     if (place === this.renderingIn) return;
-    if (this.renderingIn !== undefined) leftFrom(this.renderingIn);
     if (place !== undefined) mountedIn(place);
+    if (this.renderingIn !== undefined) leftFrom(this.renderingIn);
     this.renderingIn = place;
+  }
+
+  /**
+   * Moves the block into `target` by `move` — a reconcile, or an adoption. While it moves, its page is
+   * both where it was and `target`: a teardown inside the move asks of elements in either. Once it is over,
+   * whether it threw or not, its page is where the block is.
+   */
+  private movingTo(target: Node, move: () => void): void {
+    mountedIn(target);
+    try {
+      move();
+    } finally {
+      this.renderIn(this.area?.where);
+      leftFrom(target);
+    }
   }
 
   /** Where the block waits while it has no target — see `leave`. */
@@ -224,8 +239,7 @@ export class Portal extends Hook<PortalProps> {
     }
 
     claimed.add(open);
-    this.renderIn(target);
-    this.region.hydrate(this.props.children, target, open);
+    this.movingTo(target, () => this.region.hydrate(this.props.children, target, open));
   }
 
   /**
@@ -285,10 +299,8 @@ export class Portal extends Hook<PortalProps> {
       // after the ones already there, in the order they joined.
       // Opened even when the reconcile throws — the block is back on the page whatever it built — and
       // the reconcile's error is the one that goes on: it is the real failure.
-      // On its page before the pass moves the block there: a teardown inside it asks.
-      this.renderIn(target);
       try {
-        this.region.reconcile(this.props.children, target);
+        this.movingTo(target, () => this.region.reconcile(this.props.children, target));
         this.reconciledTo = target;
         this.reconciledChildren = this.props.children;
       } catch (error) {
@@ -328,8 +340,9 @@ export class Portal extends Hook<PortalProps> {
       const home = this.area.ownerDocument ?? document;
       if (this.waiting?.ownerDocument !== home) this.waiting = home.createDocumentFragment();
       this.area.park(this.waiting as unknown as ChildNode);
-      this.renderIn(this.waiting);
     }
+    // Where the block is now: the fragment it waits in, or nowhere — never a target it left.
+    this.renderIn(this.area?.where);
     this.nesting.close();
   }
 }

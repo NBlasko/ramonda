@@ -172,6 +172,11 @@ export class ChildrenRegion {
     return this.close !== undefined && !this.disposed;
   }
 
+  /** Where the block's nodes are now — its parent, or the fragment it waits in — or nowhere, unplaced. */
+  get where(): Node | undefined {
+    return this.placed ? (this.close?.parentNode ?? undefined) : undefined;
+  }
+
   /** The document the block's nodes belong to — built or adopted from a server render alike. */
   get ownerDocument(): Document | undefined {
     return this.close?.ownerDocument;
