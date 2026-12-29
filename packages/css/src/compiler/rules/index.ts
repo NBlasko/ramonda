@@ -420,7 +420,7 @@ export function checkBlock(written: AnyBlock, options: CheckOptions = {}): Findi
   overrideOutOfOrder(block, branches, findings);
   // A frame is a moment and not a selector: it has no weight, and the later one does win.
   if (at === undefined) statesOutOfOrder(block, branches, findings);
-  narrowerAfterAWholeShorthand(block, findings);
+  narrowerAfterAWholeShorthand(block, branches, findings);
   resetsDifferAcrossEngines(block, findings);
   valueDiffersAcrossEngines(block, findings);
   holeAsAVariableName(block, findings);

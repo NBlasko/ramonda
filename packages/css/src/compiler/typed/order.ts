@@ -18,6 +18,10 @@ import {
   placeWithin,
   sheetPuts,
   settledTogether,
+  inOnePlace,
+  isWhole,
+  wholeClashes,
+  wholesClashBecause,
   type Branches,
   standing,
 } from "../states";
@@ -45,14 +49,6 @@ interface Setting {
   readonly node: ts.Node;
 }
 
-/** Whether a selector is `outer`, or was nested under it: `outer` stands in it whole, `&.on` not in `&.one`. */
-function isWithin(selector: string, outer: string): boolean {
-  for (let at = selector.indexOf(outer); at !== -1; at = selector.indexOf(outer, at + 1)) {
-    if (!/[\w-]/.test(selector[at + outer.length] ?? "")) return true;
-  }
-  return false;
-}
-
 /** What a setting the block wrote ITSELF is filed under, so it is never compared with its own kind. */
 const OWN = "this block";
 const OWN_GROUP = -1;
@@ -78,9 +74,8 @@ const OWN_GROUP = -1;
  *   declaration are never compared.
  * - **a block that sets the property itself, under the same conditions, clears the spread's**, as the
  *   merge does — what is left standing is all that can win.
- * - **a guarded group ends the walk**: where it closes cannot be read from the virtual file, so a
- *   later declaration may be guarded or not, and a rule that guesses reports correct code. The
- *   merge's warning still sees what is left.
+ * - **only one branch of a choice is there**, and the virtual file marks each, a `when` as well as a
+ *   `match` — see `marks.ts`.
  *
  * Reported at the declaration the author wrote last, which is the one that will not win.
  */
@@ -92,19 +87,17 @@ export function orderAcrossBlocks(
 ): void {
   const { blockOf, valueOf, helper } = readersFor(checker, helpers);
   let declarations = 0;
-  /** The selectors whose group was read only as far as a `when`: what it clears below is not known. */
-  let cut = new Set<string>();
-  /** The arm of a `match` each declaration is in, and how many values it chooses between. */
+  /** The arm of a `match` or a `when` each declaration is in, and how many values it chooses between. */
   let taken = new Map<number, ReadonlyMap<number, number>>();
   let answers = new Map<number, number>();
-  /** The arms of each `match`, one of which is always taken. */
+  /** The arms of each choice one of which is always taken: a `match`, or a `when` with an `else`. */
   const arms = new Map<number, number>();
   let choices = 0;
 
   /**
    * One block's settings, in order: its spreads first where they stand, its condition groups with
-   * their condition and its selector groups with their selector. False when a guarded group ended the walk.
-   * `path` stops a cycle of spreads and nothing else.
+   * their condition and its selector groups with their selector.
+   * `path` stops a cycle of spreads and nothing else. `spread` is told of each one this list holds.
    */
   const read = (
     elements: readonly ts.Expression[],
@@ -113,16 +106,28 @@ export function orderAcrossBlocks(
     path: Set<ts.Node>,
     selector = "",
     around: ReadonlyMap<number, number> = new Map(),
-  ): boolean => {
+    spread?: (argument: ts.Expression | undefined) => void,
+  ): void => {
     let under = around;
     let arm = 0;
     let choice = 0;
+    /** The `when` being read, whose `else` may stand after its own end. */
+    let guard = 0;
+    let branch = 0;
     /** The declaration every value of a choice belongs to, while its values are read. */
     let shared: number | undefined;
     for (const element of elements) {
       const mark = ts.isParenthesizedExpression(element) ? markIn(element.getText()) : undefined;
       if (mark !== undefined) {
-        if (mark === "arm") {
+        if (mark === "when" || mark === "else when" || mark === "else") {
+          if (mark === "when") {
+            guard = ++choices;
+            branch = 0;
+          }
+          under = new Map(around).set(guard, ++branch);
+          if (mark === "else") arms.set(guard, branch);
+        } else if (mark === "branch end") under = around;
+        else if (mark === "arm") {
           if (arm === 0) choice = ++choices;
           under = new Map(around).set(choice, ++arm);
           arms.set(choice, arm);
@@ -139,14 +144,15 @@ export function orderAcrossBlocks(
         continue;
       }
       const kind = helper(element);
-      if (kind === "cond") return false;
       if (kind === "from") {
-        const inner = blockOf((element as ts.CallExpression).arguments[0]);
+        const argument = (element as ts.CallExpression).arguments[0];
+        const inner = blockOf(argument);
         if (inner === undefined || path.has(inner)) continue;
         path.add(inner);
-        const went = read(inner.elements, conditions, each, path, selector, under);
+        spread?.(argument);
+        read(inner.elements, conditions, each, path, selector, under);
+        spread?.(undefined);
         path.delete(inner);
-        if (!went) return false;
         continue;
       }
       if (!ts.isObjectLiteralExpression(element)) continue;
@@ -155,21 +161,14 @@ export function orderAcrossBlocks(
         const written = ts.isStringLiteral(property.name) ? property.name.text : property.name.getText();
         if (written.startsWith("@")) {
           const inner = property.initializer;
-          if (
-            ts.isArrayLiteralExpression(inner) &&
-            !read(inner.elements, [...conditions, written], each, path, selector, under)
-          )
-            return false;
+          if (ts.isArrayLiteralExpression(inner)) {
+            read(inner.elements, [...conditions, written], each, path, selector, under);
+          }
           continue;
         }
         if (ts.isArrayLiteralExpression(property.initializer)) {
           const within = nested(selector, selectorOf(written));
-          if (!read(property.initializer.elements, conditions, each, path, within, under)) {
-            // `& { … }` is the level around it, and ends as that does.
-            if (within === selector) return false;
-            // Any other ends its own list and no further: what follows the group is read on.
-            cut.add(within);
-          }
+          read(property.initializer.elements, conditions, each, path, within, under);
           continue;
         }
         const value = valueOf(property.initializer);
@@ -186,14 +185,17 @@ export function orderAcrossBlocks(
             selector,
             from: pieces === undefined ? undefined : written,
             unread: value === undefined,
-            canonical: value === undefined ? undefined : `${piece}:${pieces?.[piece] ?? value}`,
+            // A `$` path reads as one name whatever it is, so the author's own text says which.
+            canonical:
+              value === undefined
+                ? undefined
+                : `${piece}:${value.includes("var(") ? property.initializer.getText() : (pieces?.[piece] ?? value)}`,
             at,
             node: property.name,
           });
         }
       }
     }
-    return true;
   };
 
   const sameConditions = (one: Setting, other: Setting): boolean =>
@@ -223,25 +225,26 @@ export function orderAcrossBlocks(
    * Every setting against those before it from ANOTHER group — what one group sets among itself is
    * its own block's business — once the merge has cleared what it clears.
    */
-  const compare = (all: readonly Filed[], told: (later: Filed, earlier: Filed, branches: Branches) => void): void => {
+  const compare = (
+    all: readonly Filed[],
+    told: (later: Filed, earlier: Filed, left: readonly Filed[], branches: Branches) => void,
+  ): void => {
     const branches = branchesOf(
       taken,
       (at) => answers.get(at) ?? 1,
       (choice) => arms.get(choice),
     );
     const left = standing(all, branches);
-    const read = ({ selector }: Setting) => ![...cut].some((one) => isWithin(selector, one));
     const said = new Set<number>();
     const pair = (one: Filed, other: Filed) => `${one.at}|${other.selector}`;
     const pairs = new Set<string>();
     for (const [index, later] of left.entries()) {
-      if (said.has(later.at) || !read(later)) continue;
+      if (said.has(later.at)) continue;
       const earlier = left
         .slice(0, index)
         .find(
           (one) =>
             one.group !== later.group &&
-            read(one) &&
             !(one.selector !== later.selector && pairs.has(pair(one, later))) &&
             loses(one, later) &&
             !answeredBelow(one, later, left.slice(index + 1), branches) &&
@@ -250,23 +253,35 @@ export function orderAcrossBlocks(
       if (earlier === undefined) continue;
       said.add(later.at);
       pairs.add(pair(earlier, later));
-      told(later, earlier, branches);
+      told(later, earlier, left, branches);
     }
-    cut = new Set();
+    for (const [earlier, later] of wholeClashes(left, branches)) {
+      if (earlier.group === later.group || said.has(later.at)) continue;
+      said.add(later.at);
+      told(later, earlier, left, branches);
+    }
     taken = new Map();
     answers = new Map();
   };
 
   const nameOf = (one: Setting): string => one.from ?? one.property;
 
-  const said = (node: ts.Node, later: Setting, earlier: Setting, via: string, branches: Branches): void => {
+  const said = (node: ts.Node, later: Filed, earlier: Filed, left: readonly Filed[], branches: Branches): void => {
+    const { via } = earlier;
+    if (isWhole(earlier) && isWhole(later) && inOnePlace(earlier, later)) {
+      report(node, {
+        rule: "narrower-after-a-whole-shorthand",
+        message: wholesClashBecause(earlier.property, later.property),
+      });
+      return;
+    }
     if (earlier.selector !== later.selector) {
       report(node, {
         rule: "override-out-of-order",
         message:
           `\`${nameOf(later)}\` under \`${later.selector}\` is written to override the ` +
           `\`${nameOf(earlier)}\` that ${via} sets under \`${earlier.selector}\`, and it ` +
-          losesBecause(earlier, later, branches, false),
+          losesBecause(earlier, later, left, branches, false),
       });
       return;
     }
@@ -295,32 +310,33 @@ export function orderAcrossBlocks(
       const [array] = node.arguments;
       if (ts.isArrayLiteralExpression(array) && array.elements.some((one) => helper(one) === "from")) {
         const all: Filed[] = [];
-        const spreads = new Map<number, ts.Expression>();
-        const top = new Set<ts.Node>([array]);
-        for (const [group, element] of array.elements.entries()) {
-          const kind = helper(element);
-          if (kind === "cond") break;
-          if (kind === "from") {
-            const argument = (element as ts.CallExpression).arguments[0];
-            const via = `\`...$(${argument.getText().replace(/^\((.*)\)$/s, "$1")})\``;
-            const inner = blockOf(argument);
-            if (inner === undefined) continue;
-            spreads.set(group, argument);
-            top.add(inner);
-            const went = read(inner.elements, [], (one) => all.push({ ...one, via, group }), top);
-            top.delete(inner);
-            if (!went) break;
-            continue;
-          }
-          // Up to the next spread in one go, since the arms of a `match` are several elements in a row.
-          if (group > 0 && helper(array.elements[group - 1]) !== "from") continue;
-          const next = array.elements.findIndex((one, index) => index > group && helper(one) === "from");
-          const own = array.elements.slice(group, next === -1 ? undefined : next);
-          if (!read(own, [], (one) => all.push({ ...one, via: OWN, group: OWN_GROUP }), top)) break;
-        }
+        /** Each spread, by the group its settings are filed under. */
+        const spreads: ts.Expression[] = [];
+        let from: ts.Expression | undefined;
+        read(
+          array.elements,
+          [],
+          (one) =>
+            all.push(
+              from === undefined
+                ? { ...one, via: OWN, group: OWN_GROUP }
+                : {
+                    ...one,
+                    via: `\`...$(${from.getText().replace(/^\((.*)\)$/s, "$1")})\``,
+                    group: spreads.length - 1,
+                  },
+            ),
+          new Set<ts.Node>([array]),
+          "",
+          new Map(),
+          (argument) => {
+            from = argument;
+            if (argument !== undefined) spreads.push(argument);
+          },
+        );
         const told = new Set<number>();
-        compare(all, (later, earlier, branches) => {
-          let at: ts.Node | undefined = spreads.get(later.group);
+        compare(all, (later, earlier, left, branches) => {
+          let at: ts.Node | undefined = spreads[later.group];
           if (at !== undefined) {
             if (told.has(later.group)) return;
             told.add(later.group);
@@ -328,7 +344,7 @@ export function orderAcrossBlocks(
             // them maps to nowhere in the author's text.
             while (ts.isParenthesizedExpression(at)) at = at.expression;
           }
-          said(at ?? later.node, later, earlier, earlier.via, branches);
+          said(at ?? later.node, later, earlier, left, branches);
         });
       }
     }
@@ -346,10 +362,10 @@ export function orderAcrossBlocks(
           read(block.elements, [], (one) => all.push({ ...one, via, group }), new Set([block]));
         }
         const told = new Set<number>();
-        compare(all, (later, earlier, branches) => {
+        compare(all, (later, earlier, left, branches) => {
           if (told.has(later.group)) return;
           told.add(later.group);
-          said(node.arguments[later.group], later, earlier, earlier.via, branches);
+          said(node.arguments[later.group], later, earlier, left, branches);
         });
       }
     }

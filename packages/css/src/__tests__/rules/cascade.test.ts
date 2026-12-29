@@ -432,6 +432,11 @@ describe("a narrower shorthand after a var() shorthand", () => {
     ["a family and its own member", "background: var(--b); background-position: var(--q);"],
     ["the same inside a condition", "@media (min-width: 40rem) { border: var(--x); border-top: var(--y); }"],
     ["two that only overlap", "border-color: var(--x); border-top: var(--y);"],
+    [
+      "what they share set again in one branch only",
+      "border-color: var(--x); border-top: var(--y); when $(x) { border-top-color: red; }",
+    ],
+    ["a wider one and a narrower in a branch", "border: var(--x); when $(x) { border-top: var(--y); }"],
     ["two that only overlap, the other way", "border-top: var(--y); border-color: var(--x);"],
     ["a wider one a split refuses, with no var() in it", "font: caption; font-variant: var(--v);"],
   ])("%s is reported", (_what, css) => {
@@ -447,7 +452,17 @@ describe("a narrower shorthand after a var() shorthand", () => {
       "background: red url(a.png); background-position: var(--p);",
     ],
     ["under different conditions", "border: var(--x); @media (min-width: 40rem) { border-top: var(--y); }"],
-    ["two that overlap, and one after them that covers both", "border-top: var(--y); border: var(--x);"],
+    [
+      "two that overlap, and one after them that covers both",
+      "border-top: var(--y); border-color: var(--x); border: var(--z);",
+    ],
+    [
+      "two that overlap, and what they share after them",
+      "border-color: var(--x); border-top: var(--y); border-top-color: red;",
+    ],
+    ["a prefixed one and its standard form", "-webkit-transition: var(--t); transition: var(--t);"],
+    ["two in arms of one match", "match $(k) { a => ( border-color: var(--x); ); _ => ( border-top: var(--y); ); }"],
+    ["two in branches of one when", "when $(x) { border-color: var(--x); } else { border-top: var(--y); }"],
     ["two sides", "border-top: var(--y); border-left: var(--x);"],
     ["two that overlap, the later one split", "border-color: var(--x); border-top: 1px solid red;"],
     ["two families that do not cover each other", "border: var(--x); padding: var(--p);"],

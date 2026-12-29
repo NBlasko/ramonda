@@ -6,7 +6,6 @@ import {
   covers,
   exclusive,
   flatten,
-  layerPathFor,
   onlyTheModeDecides,
   rivalsOf,
   segments,
@@ -20,7 +19,7 @@ import {
   answeredBelow,
   losesBecause,
   losesUnderAState,
-  wholesClash,
+  wholeClashes,
   wholesClashBecause,
   overlap,
   settledTogether,
@@ -87,29 +86,21 @@ import { runOn } from "./text";
  * stronger than `v`, and is not the fault. Nor is the other order, which the merge settles by
  * clearing.
  */
-export function narrowerAfterAWholeShorthand(block: Block, findings: Finding[]): void {
-  const flat = segments(block, { split: true }).flatMap((one) => (one.kind === "declarations" ? one.items : []));
-  const whole = (one: (typeof flat)[number]) => layerPathFor(one).at(-1) === "v";
-
-  for (const [index, later] of flat.entries()) {
-    if (!whole(later)) continue;
-
-    for (const earlier of flat.slice(0, index)) {
-      if (!whole(earlier)) continue;
-      if (earlier.selector !== later.selector || earlier.conditions.join("|") !== later.conditions.join("|")) continue;
-      if (!wholesClash(earlier.property, later.property)) continue;
-      // Of DIFFERENT importance they are in different layers — the important one under the mirrored
-      // `i` — and that layer decides, as in CSS. Only two of the same importance share `v`.
-      if ((earlier.important === true) !== (later.important === true)) continue;
-
-      findings.push({
-        rule: "narrower-after-a-whole-shorthand",
-        at: later.at ?? 0,
-        length: later.property.length,
-        message: wholesClashBecause(earlier.property, later.property),
-      });
-      break;
-    }
+export function narrowerAfterAWholeShorthand(block: Block, branches: Branches, findings: Finding[]): void {
+  const flat = standing(
+    segments(block, { split: true }).flatMap((one) => (one.kind === "declarations" ? one.items : [])),
+    branches,
+  );
+  const told = new Set<number | undefined>();
+  for (const [earlier, later] of wholeClashes(flat, branches)) {
+    if (told.has(later.at)) continue;
+    told.add(later.at);
+    findings.push({
+      rule: "narrower-after-a-whole-shorthand",
+      at: later.at ?? 0,
+      length: later.property.length,
+      message: wholesClashBecause(earlier.property, later.property),
+    });
   }
 }
 
@@ -164,7 +155,7 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
       length: written.length,
       message:
         `\`${written}\` under \`${later.selector}\` is written to override \`${earlier.from ?? earlier.property}\` ` +
-        `under \`${earlier.selector}\`, and it ${losesBecause(earlier, later, branches, true)}`,
+        `under \`${earlier.selector}\`, and it ${losesBecause(earlier, later, flat, branches, true)}`,
     });
   }
 }

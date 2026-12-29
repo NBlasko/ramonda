@@ -765,6 +765,9 @@ describe("a narrower shorthand composed after a whole one", () => {
     mergeClassNames(top, color);
     expect(said).toHaveLength(2);
     mergeClassNames(top, classOf("border-left", "var(--l)"));
+    // What the two share is composed after them, or one is the other's prefixed form.
+    mergeClassNames(color, top, classOf("border-top-color", "red"));
+    mergeClassNames(classOf("-webkit-transition", "var(--t)"), classOf("transition", "var(--t)"));
     expect(said).toHaveLength(2);
   });
 

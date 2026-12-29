@@ -1187,6 +1187,14 @@ describe("a narrower whole shorthand after a wider one from another block", () =
     "node_modules/@ramonda/css/package.json": `{ "name": "@ramonda/css", "types": "index.d.ts" }\n`,
   };
 
+  test("but not when what they share is set again below", () => {
+    expect(
+      codes({
+        "Card.tsx": `const base = @@( border-color: var(--x); );\nexport const card = @@( ...$(base); border-top: var(--y); border-top-color: red; );\n`,
+      }),
+    ).not.toContain("narrower-after-a-whole-shorthand");
+  });
+
   test("two that only overlap, through a spread", () => {
     expect(
       codes({
@@ -1353,9 +1361,9 @@ describe("an override from another block that the sheet will not honour", () => 
         "&:focus { border: 2px solid blue; } &:hover:focus { border: 2px solid blue; }",
       ],
       [
-        "a state read only as far as a `when`",
+        "what is set again below a `when`",
         "&:hover { padding-left: 2px; }",
-        "&:focus { padding: 9px; when $(x) { color: red; } padding-left: 9px; }",
+        "&:focus { padding: 9px; when $(x) { color: red; } padding-left: 2px; }",
       ],
       [
         "breakpoints that never hold together",
@@ -1369,9 +1377,9 @@ describe("an override from another block that the sheet will not honour", () => 
       ],
       ["one value in two states", "&:hover { color: red; }", "&:focus { color: red; }"],
       [
-        "a rule nested in a state read only as far as a `when`",
+        "a nested rule set again below a `when`",
         "&:hover b { padding-left: 2px; }",
-        "&:focus { & b { padding: 9px; } when $(x) { color: red; } & b { padding-left: 3px; } }",
+        "&:focus { & b { padding: 9px; } when $(x) { color: red; } & b { padding-left: 2px; } }",
       ],
       [
         "what the later block sets again",
@@ -1430,9 +1438,45 @@ describe("an override from another block that the sheet will not honour", () => 
       0,
     ],
     [
-      "a `when` in `&` ends the block's own list",
+      "what stands below a `when` is read on",
       "@media print { padding: 2px; }",
       "& { when $(on) { gap: 1px; } } padding: 8px;",
+      1,
+    ],
+    [
+      "one of a `when` and its `else`",
+      "&:hover { color: red; }",
+      "when $(on) { &:focus { color: blue; } } else { gap: 1px; }",
+      1,
+    ],
+    [
+      "a longhand set again in a `when` and its `else`",
+      "@media print { padding-left: 2px; }",
+      "padding: 9px; when $(on) { @media print { padding-left: 1px; } } else { @media print { padding-left: 3px; } }",
+      0,
+    ],
+    [
+      "a longhand set again in a `when` alone",
+      "@media print { padding-left: 2px; }",
+      "padding: 9px; when $(on) { @media print { padding-left: 1px; } }",
+      1,
+    ],
+    [
+      "a longhand set again by both values of a choice",
+      "@media print { padding-left: 2px; }",
+      "padding: 9px; @media print { padding-left: $(on) ? 1px : 3px; }",
+      0,
+    ],
+    [
+      "a rule for both below a `when`",
+      "&:hover { color: red; }",
+      "&:focus { color: blue; } when $(on) { gap: 1px; } &:hover:focus { color: pink; }",
+      0,
+    ],
+    [
+      "a rule for both that opens with a `when`",
+      "&:hover { color: red; }",
+      "&:focus { color: blue; } &:hover:focus { when $(on) { gap: 1px; } color: pink; }",
       0,
     ],
     [
@@ -1517,12 +1561,12 @@ describe("an override from another block that the sheet will not honour", () => 
 describe("a `$` token in a whole shorthand from another block", () => {
   const PROPS =
     `export * from ${JSON.stringify(join(PACKAGE, "src", "properties"))};\n` +
-    `export declare const $border: { thin: string; top: string };\nexport declare const $color: { a: string };\n`;
+    `export declare const $border: { thin: string; top: string };\nexport declare const $color: { a: string; b: string };\n`;
   const CONFIG =
     `import { kind } from ${JSON.stringify(join(PACKAGE, "dist", "config.js"))};\n` +
     `export default { tokens: {\n` +
     `  $border: kind("any", { thin: "1px solid red", top: "2px solid blue" }),\n` +
-    `  $color: kind("color", { a: "#000" }),\n} };\n`;
+    `  $color: kind("color", { a: "#000", b: "#fff" }),\n} };\n`;
   const findings = (base: string, card: string) =>
     checkProject(
       project(
@@ -1546,6 +1590,12 @@ describe("a `$` token in a whole shorthand from another block", () => {
     ["a variable as part of the wider one only", "border: 2px solid $color.a;", "border-top: $border.top;"],
   ])("is reported: %s", (_what, base, card) => {
     expect(findings(base, card).map((one) => one.code)).toEqual(["narrower-after-a-whole-shorthand"]);
+  });
+
+  test("two tokens in two states are two values, and one is one", () => {
+    const codes = (base: string, card: string) => findings(base, card).map((one) => one.code);
+    expect(codes("&:hover { color: $color.a; }", "&:focus { color: $color.b; }")).toEqual(["override-out-of-order"]);
+    expect(codes("&:hover { color: $color.a; }", "&:focus { color: $color.a; }")).toEqual([]);
   });
 
   test("not for a longhand after it", () => {
@@ -1619,13 +1669,13 @@ describe("the cross-block check, second review", () => {
     expect(report).toHaveLength(1);
   });
 
-  test("after a guarded group nothing is said, since where the group ends is not known here", () => {
+  test("a guarded group clears only what stands under its own condition", () => {
     const report = found({
       "Card.tsx":
         `declare const on: boolean;\nconst base = @@( border: var(--x); );\n` +
         `export const card = @@( ...$(base); when $(on) { border: 1px solid red; } border-top: var(--y); );\n`,
     });
-    expect(report).toEqual([]);
+    expect(report.map((one) => one.code)).toEqual(["narrower-after-a-whole-shorthand"]);
   });
 });
 

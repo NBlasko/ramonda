@@ -155,6 +155,15 @@ describe("override-out-of-order between two states of one weight", () => {
       "a longhand set again in two branches of three",
       "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { padding-left: 1px; } else when $(y) { color: red; } else { padding-left: 3px; } }",
     ],
+    ["an empty one and one with something beside it", "&:empty { color: red; } &:has(+ .x) { color: blue; }"],
+    [
+      "states of a pseudo-element, denied on the element",
+      "&:not(:active)::-webkit-scrollbar-thumb:hover { gap: 1px; } &::-webkit-scrollbar-thumb:hover { color: red; } &::-webkit-scrollbar-thumb:active { color: blue; }",
+    ],
+    [
+      "a rule for both in one arm of a list only",
+      "&:hover, &.on { color: red; } &:focus { color: blue; } &:hover:focus { color: pink; }",
+    ],
     ["one property in two states", "&:hover { color: red; } &:focus { color: blue; }"],
     [
       "one property in a state and an attribute",
@@ -195,6 +204,24 @@ describe("override-out-of-order between two states of one weight", () => {
       "three states with `:not()`",
       "&:hover:not(:focus):not(:active) { color: red; } &:focus:not(:active) { color: blue; } &:active { color: pink; }",
     ],
+    [
+      "a rule for both, one per arm of the list",
+      "&:hover, &.on { color: red; } &:focus { color: blue; } &:hover:focus { color: pink; } &.on:focus { color: pink; }",
+    ],
+    [
+      "a rule for both in every branch",
+      "&:hover { color: red; } &:focus { color: blue; } when $(x) { &:hover:focus { color: pink; } } else { &:hover:focus { color: cyan; } }",
+    ],
+    [
+      "a rule for a theme and a state",
+      ".dark & { color: white; } &:hover { color: blue; } .dark &:hover { color: pink; }",
+    ],
+    [
+      "states of a pseudo-element, denied on it",
+      "&::-webkit-scrollbar-thumb:hover:not(:active) { color: red; } &::-webkit-scrollbar-thumb:active { color: blue; }",
+    ],
+    ["an empty one and one with something in it", "&:empty { color: red; } &:has(.x) { color: blue; }"],
+    ["now and before", "&:current { color: red; } &:past { color: blue; }"],
     ["a longhand after its shorthand", "&:hover { padding: 9px; } &:focus { padding-left: 2px; }"],
     ["a heavier one after", "&:hover { padding-left: 2px; } &.on:focus { padding: 9px; }"],
     ["a lighter one after, which loses in CSS too", "&.on:hover { padding-left: 2px; } &:focus { padding: 9px; }"],
@@ -351,12 +378,34 @@ describe("override-out-of-order between two states of one weight", () => {
       "&:hover { border-color: red; } &:focus { border-top: 1px solid blue; }",
       "Set `border-top` under `&:hover:focus` too",
     ],
+    [
+      "&::-webkit-scrollbar-thumb:hover { color: red; } &::-webkit-scrollbar-thumb:active { color: blue; }",
+      "`&::-webkit-scrollbar-thumb:hover:not(:active)`",
+    ],
+    [".dark & { color: white; } &:hover { color: blue; }", "`.dark &:not(:hover)`"],
+    ["&:hover { color: white; } .dark & { color: blue; }", "Set `color` under `.dark &:hover` too"],
     ["&:hover, &.on { color: red; } &:focus { color: blue; }", "Use `:not()`"],
     ["&.a.b.c.d:hover { color: red; } &.a.b.c.d:focus { color: blue; }", "Use `:not()`"],
   ])("`%s` is told what to write", (css, advice) => {
     const found = findings(css);
     expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
     expect(found[0].message).toContain(advice);
+  });
+
+  /** Denying one alone would let the first, now heavier, win over the other, and nothing would say so. */
+  test("a state that fights two later ones is told to deny both", () => {
+    const found = findings("&:hover { color: red; } &:focus { color: blue; } &:active { color: pink; }");
+    expect(found.map((one) => /under `([^`]+)` instead/.exec(one.message)?.[1])).toEqual([
+      "&:hover:not(:focus):not(:active)",
+      "&:hover:not(:focus):not(:active)",
+    ]);
+  });
+
+  /** `:not(:focus)` would make the first one heavier than the rule under the condition, which wins today. */
+  test("nor is `:not()` offered where a later one wins by its condition", () => {
+    const css = "&:hover { color: red; } &:focus { color: blue; } @media print { &:active { color: pink; } }";
+    const [first] = findings(css);
+    expect(first.message).toContain("Set `color` under `&:hover:focus` too");
   });
 
   test("it names both, and stands on the one that will not win", () => {
