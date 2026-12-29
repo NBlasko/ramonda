@@ -8,10 +8,11 @@ import { type Helpers, calls } from "./shared";
 import { readersFor } from "./cascade";
 import { IMPORTANT, splitOf } from "../split";
 import { type TypedFinding } from "./index";
-import { nested, selectorOf, standardFormOf, widthSlot } from "../flatten";
+import { exclusive, inOrder, nested, selectorOf, sheetRank, standardFormOf } from "../flatten";
 import {
   branchesOf,
   answeredBelow,
+  saysTheSame,
   clearedBeside,
   losesBecause,
   losesUnderAState,
@@ -26,6 +27,7 @@ import {
   type Branches,
   standing,
 } from "../states";
+import { canonicalValue, collapse } from "../normalise";
 import { neverTogether } from "../../runtime/conditions";
 import { SHORTHANDS } from "../keywords.generated";
 import { markIn } from "../marks";
@@ -193,7 +195,8 @@ export function orderAcrossBlocks(
           read(property.initializer.elements, conditions, each, path, within, under);
           continue;
         }
-        const value = valueOf(property.initializer);
+        const text = valueOf(property.initializer);
+        const value = text === undefined ? undefined : canonicalValue(written, collapse(text));
         const at = shared ?? declarations++;
         if (shared === undefined) taken.set(at, under);
         else answers.set(at, (answers.get(at) ?? 0) + 1);
@@ -203,7 +206,7 @@ export function orderAcrossBlocks(
           each({
             property: piece,
             important: value !== undefined && IMPORTANT.test(value),
-            conditions,
+            conditions: inOrder(conditions),
             selector,
             from: pieces === undefined ? undefined : written,
             unread: value === undefined,
@@ -211,7 +214,7 @@ export function orderAcrossBlocks(
             canonical:
               value === undefined
                 ? undefined
-                : `${piece}:${value.includes("var(") ? property.initializer.getText() : (pieces?.[piece] ?? value)}`,
+                : `${piece}:${value.includes("var(") && !ts.isStringLiteralLike(property.initializer) ? property.initializer.getText() : (pieces?.[piece] ?? value)}`,
             at,
             node: property.name,
           });
@@ -226,6 +229,11 @@ export function orderAcrossBlocks(
   /** A setting, and which spread, argument or block brought it. */
   type Filed = Setting & { readonly via: string; readonly group: number };
 
+  const nameOf = (one: Setting): string => one.from ?? one.property;
+
+  /** Where the sheet puts a declaration, as the rule for one block asks it: of what the author wrote. */
+  const rankOf = (one: Setting): number => sheetRank({ property: nameOf(one), conditions: one.conditions });
+
   const loses = (earlier: Setting, later: Setting): boolean => {
     if (earlier.selector !== later.selector) {
       // A shorthand whose value nobody can read is taken as one that splits, the stronger of the two it can be.
@@ -237,7 +245,9 @@ export function orderAcrossBlocks(
     if (earlier.important !== later.important || !overlap(earlier.property, later.property)) return false;
     if (!sameConditions(earlier, later)) {
       if (neverTogether(earlier.conditions, later.conditions)) return false;
-      return widthSlot(earlier.conditions) > widthSlot(later.conditions);
+      if (saysTheSame(earlier, later)) return false;
+      const over = rankOf(earlier) - rankOf(later);
+      return over > 0 || (over === 0 && !exclusive(earlier.conditions, later.conditions));
     }
     // In one place the merge has settled it, but for a prefixed shorthand, whose longhands it does not know.
     return standardFormOf(later.property) !== undefined && placeWithin(earlier) > placeWithin(later);
@@ -290,8 +300,6 @@ export function orderAcrossBlocks(
     answers = new Map();
   };
 
-  const nameOf = (one: Setting): string => one.from ?? one.property;
-
   const said = (node: ts.Node, later: Filed, earlier: Filed, left: readonly Filed[], branches: Branches): void => {
     const { via } = earlier;
     if (isWhole(earlier) && isWhole(later) && inOnePlace(earlier, later)) {
@@ -317,6 +325,17 @@ export function orderAcrossBlocks(
         message:
           `\`${nameOf(later)}\` is written to override the \`${nameOf(earlier)}\` that ${via} sets, and it ` +
           `will not: the stylesheet puts ${sheetPuts(earlier, later)}`,
+      });
+      return;
+    }
+    if (rankOf(earlier) === rankOf(later)) {
+      report(node, {
+        rule: "override-out-of-order",
+        message:
+          `\`${nameOf(later)}\` under \`${later.conditions.join(" ")}\` is written to override the ` +
+          `\`${nameOf(earlier)}\` that ${via} sets under \`${earlier.conditions.join(" ")}\`, and it may not: ` +
+          `both can hold at once, and the stylesheet has one position for each rule, so whichever the build ` +
+          `reads first would win. Put \`${nameOf(later)}\` under one condition, or combine them with \`and\`.`,
       });
       return;
     }

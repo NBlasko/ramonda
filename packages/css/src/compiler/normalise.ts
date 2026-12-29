@@ -368,6 +368,29 @@ export const canonicalValue: (property: string, value: string) => string = remem
   foldKeywords(property, value, false),
 );
 
+/** A string, a `url()` with none, a hex colour, a number with nothing before its dot, or a comma's spaces — one at most, once collapsed. */
+const SPELLINGS = /"[^"]*"|'[^']*'|url\([^"'()]*\)|#[0-9a-f]+(?![\w-])|(?<![\w.-])([+-]?)\.(?=\d)| ?, ?/gi;
+
+/**
+ * A declaration in one spelling, to ask whether two SAY the same: `#FFF` is `#ffffff`, `.5` is `0.5`, and
+ * `red,blue` is `red, blue`. Nothing is written from it — a class is named by {@link canonicalValue} — and
+ * two it does not make equal may still be, which costs the author one report.
+ */
+export function sameSpelling(declaration: string): string {
+  // A custom property's value is text until something reads it.
+  if (declaration.startsWith("--")) return declaration;
+  return declaration.replace(SPELLINGS, (found: string, sign: string | undefined) => {
+    if (sign !== undefined) return `${sign}0.`;
+    if (found[0] === "#") {
+      const digits = found.slice(1).toLowerCase();
+      return `#${digits.length < 5 ? digits.replace(/./g, "$&$&") : digits}`;
+    }
+    // A string with an escape or the other quote in it is left as it is.
+    if (found[0] === "'") return /["\\]/.test(found) ? found : `"${found.slice(1, -1)}"`;
+    return found.trim().startsWith(",") ? "," : found;
+  });
+}
+
 /**
  * What the FORMATTER writes: `canonicalValue`, except that a keyword the specification prints with
  * capitals stays as printed. The rules take that spelling, and a closed `values` list or a slot's

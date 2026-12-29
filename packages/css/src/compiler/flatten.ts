@@ -898,7 +898,7 @@ function built(
    * asserted, because folding those would make two different values one class.
    */
   const canonical = `${property}:${canonicalValue(property, collapse(value))};`;
-  const sorted = mayBeSorted(conditions) ? [...conditions].sort() : [...conditions];
+  const sorted = inOrder(conditions);
 
   /**
    * **`!important` IS A DIFFERENT DECLARATION**, with a key of its own.
@@ -1003,6 +1003,11 @@ const SORTABLE = new Set(["@media", "@supports", "@container"]);
  */
 function mayBeSorted(conditions: readonly string[]): boolean {
   return conditions.every((condition) => SORTABLE.has(atRuleName(condition)));
+}
+
+/** The conditions a declaration stands under, as the sheet and the merge read them. */
+export function inOrder(conditions: readonly string[]): readonly string[] {
+  return mayBeSorted(conditions) ? [...conditions].sort() : [...conditions];
 }
 
 /** `@media` out of `@media (min-width: 40rem)` — the name, without whatever follows it. */

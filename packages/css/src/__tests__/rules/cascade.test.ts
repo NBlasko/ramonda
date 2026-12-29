@@ -462,6 +462,10 @@ describe("a narrower shorthand after a var() shorthand", () => {
     ],
     ["one a split between them cleared", "border-top: var(--y); border: 1px solid red; border-color: var(--z);"],
     [
+      "an important longhand anywhere",
+      "border-top-color: red !important; border-color: var(--a); border-top: var(--b);",
+    ],
+    [
       "sides set again below, whatever the writing mode",
       "padding: var(--a); padding-block: var(--b); padding-top: 1px; padding-right: 1px; padding-bottom: 1px; padding-left: 1px;",
     ],

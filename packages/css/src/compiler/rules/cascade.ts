@@ -17,6 +17,7 @@ import { neverTogether } from "../../runtime/conditions";
 import {
   type Branches,
   answeredBelow,
+  saysTheSame,
   clearedBeside,
   losesBecause,
   losesUnderAState,
@@ -229,6 +230,7 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
        */
       const sameContext = context(earlier) === context(later);
       if (sameContext && covers(later.property, earlier.property)) continue;
+      if (saysTheSame(earlier, later)) continue;
 
       /**
        * A TIE, which the sheet settles by position — so by the order the build met the two files.

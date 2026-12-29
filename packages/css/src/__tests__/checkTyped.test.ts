@@ -1532,7 +1532,39 @@ describe("an override from another block that the sheet will not honour", () => 
     ["a negative one", "&:hover { z-index: -1; }", "&:focus { z-index: 1; }", 1],
     ["one number twice", "&:hover { opacity: 1; }", "&:focus { opacity: 1; }", 0],
     ["one that splits after a whole shorthand", "margin: var(--a);", "margin-inline: 0;", 0],
-  ])("a number is read: %s", (_what, base, card, reports) => {
+    ["one color in two spellings", "&:hover { color: #FFF; }", "&:focus { color: #fff; }", 0],
+    ["one keyword in two cases", "&:hover { color: currentColor; }", "&:focus { color: currentcolor; }", 0],
+    [
+      "conditions nested the other way round, which clear",
+      "@media (hover: hover) { @media (min-width: 40rem) { &:hover { color: red; } } }",
+      "@media (min-width: 40rem) { @media (hover: hover) { &:hover { color: blue; } &:focus { color: blue; } } }",
+      0,
+    ],
+    [
+      "two conditions as strong",
+      "@supports (display: grid) { color: red; }",
+      "@supports (display: flex) { color: blue; }",
+      1,
+    ],
+    [
+      "two conditions as strong, and one value",
+      "@supports (display: grid) { color: red; }",
+      "@supports (display: flex) { color: red; }",
+      0,
+    ],
+    [
+      "two conditions never both there",
+      "@media (prefers-color-scheme: dark) { color: red; }",
+      "@media (prefers-color-scheme: light) { color: blue; }",
+      0,
+    ],
+    [
+      "conditions nested the other way round, which tie",
+      "@media print { @supports (display: grid) { &:hover { color: red; } } }",
+      "@supports (display: grid) { @media print { &:focus { color: blue; } } }",
+      1,
+    ],
+  ])("as the sheet has it: %s", (_what, base, card, reports) => {
     expect(
       found({ "Card.tsx": `const base = @@( ${base} );\nexport const card = @@( ...$(base); ${card} );\n` }),
     ).toHaveLength(reports);

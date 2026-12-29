@@ -165,6 +165,16 @@ describe("override-out-of-order between two states of one weight", () => {
       "&:hover, &.on { color: red; } &:focus { color: blue; } &:hover:focus { color: pink; }",
     ],
     ["two lists with an arm in common", "&:hover, &.on { color: red; } &:hover, &.off { color: blue; }"],
+    ["one and not the two at once", "&:not(:hover:focus) { opacity: 0; } &:hover:active { opacity: 1; }"],
+    ["two addresses in two cases", "&:hover { mask: url(#AB1); } &:focus { mask: url(#ab1); }"],
+    [
+      "an important rule for one of them",
+      "&:hover { color: red; } &:focus { color: blue; } &:hover:active { color: pink !important; }",
+    ],
+    [
+      "prefixed ones, and a rule for both that is not",
+      "&:hover { -webkit-user-select: none; } &:focus { -webkit-user-select: text; } &:hover:focus { user-select: text; }",
+    ],
     ["a language and a prefix of it", `&[lang|="en"] { color: red; } &[lang^="en-g"] { color: blue; }`],
     ["a language and its start with a dash", `&[lang|="en"] { color: red; } &[lang^="en-"] { color: blue; }`],
     [
@@ -250,6 +260,23 @@ describe("override-out-of-order between two states of one weight", () => {
       "when $(x) { &:hover { color: red; } &:hover:focus { color: pink; } } &:focus { color: blue; }",
     ],
     ["a rule for both in the later one's list", "&:hover { color: red; } &:focus, &:hover:focus { color: blue; }"],
+    ["two at once and not the two at once", "&:not(:hover:focus) { opacity: 0; } &:hover:focus { opacity: 1; }"],
+    ["one color in two spellings", "&:hover { color: #FFF; } &:focus { color: #ffffff; }"],
+    ["one number in two spellings", "&:hover { opacity: .5; } &:focus { opacity: 0.5; }"],
+    [
+      "one list in two spellings",
+      "&:hover { box-shadow: 0 0 1px red, 0 0 2px red; } &:focus { box-shadow: 0 0 1px red,0 0 2px red; }",
+    ],
+    ["one string in two spellings", `&:hover { quotes: "a" "b"; } &:focus { quotes: 'a' 'b'; }`],
+    [
+      "an important rule for both",
+      "&:hover { color: red; } &:focus { color: blue; } &:hover:focus { color: pink !important; }",
+    ],
+    ["an important rule for every state", "color: green !important; &:hover { color: red; } &:focus { color: blue; }"],
+    [
+      "prefixed ones, and a prefixed rule for both",
+      "&:hover { -webkit-user-select: none; } &:focus { -webkit-user-select: text; } &:hover:focus { -webkit-user-select: text; }",
+    ],
     ["an empty value and a prefix", `&[href^="http"] { color: red; } &[href=""] { color: blue; }`],
     ["two languages by `|=`", `&[lang|="en"] { color: red; } &[lang|="fr"] { color: blue; }`],
     ["a language and another by `|=`", `&[lang="en"] { color: red; } &[lang|="fr"] { color: blue; }`],
@@ -423,6 +450,10 @@ describe("override-out-of-order between two states of one weight", () => {
     ["&:hover { color: red; } &:not(:disabled) { color: blue; }", "`&:hover:disabled`"],
     ["&:hover { color: red; } &.on:focus-within { gap: 1px; } &.on { color: blue; }", "`&:hover:not(.on)`"],
     ["&:hover { color: red; } when $(x) { &:focus { color: blue; } }", "`&:hover:focus` too, in the same branch, for"],
+    [
+      "@media print { &:hover { color: red; } } @media print { @supports (display: grid) { &:focus { color: blue; } } }",
+      "too, under the same `@media print` and `@supports (display: grid)`, for when both hold.",
+    ],
     ["&:hover ::before { color: red; } &:focus ::before { color: blue; }", "`&:hover:not(:focus) ::before`"],
     [
       "&:hover { color: red; } @media print { &:hover { gap: 1px; } } &:focus { color: blue; }",

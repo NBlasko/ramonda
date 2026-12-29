@@ -6,6 +6,7 @@
  */
 import { neverTogether } from "../runtime/conditions";
 import { type BlockItem } from "./ast";
+import { sameSpelling } from "./normalise";
 import { MAY_CLEAR, SHORTHANDS } from "./keywords.generated";
 import { branchOf } from "./read";
 import {
@@ -227,12 +228,12 @@ function armsWithin(simple: string, name: string): (readonly string[] | undefine
 
 const eitherOf = (simple: string) => armsWithin(simple, ":is") ?? armsWithin(simple, ":where");
 
-/** Every simple selector a `:not()` denies on its own, `:not(:is(a, b))` read as `:not(a, b)`. */
-function deniedBy(arms: readonly (readonly string[] | undefined)[]): string[] {
+/** Everything a `:not()` denies, each as the simple selectors it takes: `:not(:is(a, b))` is `:not(a, b)`. */
+function deniedBy(arms: readonly (readonly string[] | undefined)[]): (readonly string[])[] {
   return arms.flatMap((arm) => {
-    if (arm === undefined || arm.length !== 1) return [];
-    const inner = eitherOf(arm[0]);
-    return inner === undefined ? [...arm] : deniedBy(inner);
+    if (arm === undefined || arm.length === 0) return [];
+    const inner = arm.length === 1 ? eitherOf(arm[0]) : undefined;
+    return inner === undefined ? [arm] : deniedBy(inner);
   });
 }
 
@@ -280,7 +281,9 @@ function impossible(simples: readonly string[]): boolean {
   const denied = all.flatMap((one) => deniedBy(armsWithin(one, ":not") ?? []));
   return all.some(
     (one, index) =>
-      denied.some((each) => deniesAlso(each, one)) || all.slice(index + 1).some((other) => excludes(one, other)),
+      // What is denied is there once the last of its simple selectors is: `:not(:hover:focus)` and both.
+      denied.some((each) => each.every((part) => all.some((other) => deniesAlso(part, other)))) ||
+      all.slice(index + 1).some((other) => excludes(one, other)),
   );
 }
 
@@ -438,7 +441,12 @@ export function* wholeClashes<T extends Written>(standing: readonly T[], branche
         continue;
       }
       if (branches.apart(earlier.at, later.at) || clearedBeside(earlier, later, standing, branches)) continue;
-      const below = standing.slice(index + 1).filter((one) => inOnePlace(one, later));
+      const below = standing.filter(
+        (one, at) =>
+          (at > index && inOnePlace(one, later)) ||
+          // An important one decides from anywhere, over two that are not.
+          (one.important === true && later.important !== true && inOnePlace({ ...one, important: false }, later)),
+      );
       const isSet = (name: string) =>
         answered(
           below.filter((one) => one.property === name),
@@ -490,9 +498,10 @@ export interface UnderSelector {
 }
 
 /** Whether two declarations set the same property to the same value, so either may win. */
-function saysTheSame(one: UnderSelector, other: UnderSelector): boolean {
+export function saysTheSame(one: UnderSelector, other: UnderSelector): boolean {
   if ((one.holes?.length ?? 0) > 0 || (other.holes?.length ?? 0) > 0) return false;
-  return one.canonical !== undefined && one.canonical === other.canonical;
+  if (one.canonical === undefined || other.canonical === undefined) return false;
+  return one.canonical === other.canonical || sameSpelling(one.canonical) === sameSpelling(other.canonical);
 }
 
 /**
@@ -590,14 +599,18 @@ export function settledTogether<T extends Written>(
 ): boolean {
   const settling = all.filter(
     (one) =>
-      (one.important === true) === (later.important === true) &&
+      (one.important === true || later.important !== true) &&
       one.conditions.every((each) => earlier.conditions.includes(each) || later.conditions.includes(each)),
   );
   // One rule for both, or several that set everything the two disagree about: four sides are a `padding`.
   const settles = (answers: readonly T[], by: T) => {
+    // Of two prefixed names only another prefixed one decides: a browser may read no other.
+    const setting = isPrefixed(earlier) && isPrefixed(later) ? answers.filter(isPrefixed) : answers;
     const isSet = (name: string) =>
       answered(
-        answers.filter((one) => setNames(one).has(name)),
+        setting.filter(
+          (one) => setNames(one).has(name) || (setting !== answers && setsOf(one.property).includes(name)),
+        ),
         by,
         branches,
       );
@@ -616,7 +629,9 @@ export function settledTogether<T extends Written>(
         const answers = settling.filter((one) =>
           armsOf(withParent(one.selector, "&")).some(
             // Heavier than the two, or it settles nothing: `&:hover` says all that two `&:hover` say.
-            ({ text, weight }) => heavier(weight, least) && holdsIn(text, way),
+            // Or it is the only important one, which wins whatever it weighs.
+            ({ text, weight }) =>
+              (heavier(weight, least) || (one.important === true && later.important !== true)) && holdsIn(text, way),
           ),
         );
         return settles(answers, later) || settles(answers, earlier);
@@ -722,7 +737,9 @@ function without(selector: string, others: readonly string[]): string | undefine
 function beside(later: Written, branches: Branches): string {
   const places = [
     ...(innermost(branches, later.at) === "" ? [] : ["in the same branch"]),
-    ...(later.conditions.length === 0 ? [] : [`under the same \`${later.conditions[later.conditions.length - 1]}\``]),
+    ...(later.conditions.length === 0
+      ? []
+      : [`under the same ${later.conditions.map((one) => `\`${one}\``).join(" and ")}`]),
   ];
   return places.length === 0 ? "" : `${places.join(" and ")}, `;
 }
@@ -887,6 +904,9 @@ function innermost(branches: Branches, at: number | undefined): string {
 
 /** A declaration with where it is written, which every piece of a split and every answer shares. */
 export type Written = UnderSelector & { readonly at?: number };
+
+/** `-webkit-user-select`, and not a custom property. */
+const isPrefixed = ({ property }: UnderSelector): boolean => /^-[a-z]/i.test(property);
 
 /** Every name a declaration sets: its own, the shorthand it is a piece of, and what those cover. */
 function setNames({ property, from = property }: UnderSelector): Set<string> {
