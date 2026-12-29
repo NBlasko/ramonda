@@ -23,6 +23,13 @@ import { fileURLToPath } from "node:url";
  *
  * It reads the RAW text rather than the parsed object on purpose: parsed, the escape is already
  * gone and there is nothing left to find.
+ *
+ * ## And two versions of one tool
+ *
+ * The workspace declares one version of each dependency. `create-ramonda` reads the template's ranges
+ * from `packages/core`, so a bump that took the exact pins and missed the carets left core on Vite 8.3
+ * with the rest on 8.4, and a new project got the old one. Here and not in a package's tests, because
+ * turbo hashes a package's own files and would replay a pass over somebody else's manifest.
  */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -50,13 +57,35 @@ function manifests() {
     const file = join(dir, "package.json");
     if (existsSync(file)) out.push(file);
     for (const name of readdirSync(dir)) {
-      if (SKIP.has(name) || name.startsWith(".")) continue;
       const next = join(dir, name);
+      // `packages/build` is a package and not an output, and skipping it by name left its manifest unread.
+      const isPackage = name === "build" && existsSync(join(next, "package.json"));
+      if ((SKIP.has(name) && !isPackage) || name.startsWith(".")) continue;
       if (statSync(next).isDirectory()) walk(next);
     }
   };
   walk(root);
   return out;
+}
+
+/** Dependency → version → the workspace packages that declare it, a caret or a tilde aside. */
+function versionsDeclared(files) {
+  const declared = new Map();
+  for (const file of files) {
+    // The workspace's own packages: the root, `packages/*` and `apps/*`. A fixture declares what it likes.
+    const where = relative(root, file).replaceAll("\\", "/");
+    if (!/^((packages|apps)\/[^/]+\/)?package\.json$/.test(where)) continue;
+    const { dependencies, devDependencies } = JSON.parse(readFileSync(file, "utf8"));
+    for (const [name, range] of [...Object.entries(dependencies ?? {}), ...Object.entries(devDependencies ?? {})]) {
+      // `workspace:^`, and an alias — `npm:vite@7.3.8` — which is another version on purpose.
+      if (range.includes(":")) continue;
+      const versions = declared.get(name) ?? new Map();
+      const version = range.replace(/^[\^~]/, "");
+      versions.set(version, [...(versions.get(version) ?? []), where]);
+      declared.set(name, versions);
+    }
+  }
+  return declared;
 }
 
 const selftest = (which) => process.env.SELFTEST === which;
@@ -93,18 +122,35 @@ function run() {
     );
   }
 
-  console.log(`[manifest] ${files.length} manifests, no \\uXXXX escape where a character belongs`);
+  const declared = versionsDeclared(files);
+  if (selftest("split")) declared.set("vite", new Map([...declared.get("vite"), ["0.0.0", ["(selftest)"]]]));
+  const split = [...declared].filter(([, versions]) => versions.size > 1);
+  if (split.length > 0) {
+    throw new Error(
+      `[manifest] These dependencies are declared at more than one version:\n` +
+        split
+          .flatMap(([name, versions]) => [...versions].map(([one, who]) => `        ${name} ${one}  ${who.join(", ")}`))
+          .join("\n") +
+        `\n\n        Move them together. A new project takes its versions from one of these packages.`,
+    );
+  }
+
+  console.log(
+    `[manifest] ${files.length} manifests, no \\uXXXX escape where a character belongs, ` +
+      `${declared.size} dependencies at one version each`,
+  );
 }
 
-if (!selftest("escape")) {
+const planted = process.env.SELFTEST;
+if (!selftest("escape") && !selftest("split")) {
   run();
 } else {
   try {
     run();
   } catch {
-    console.log("[manifest] SELFTEST escape: the planted fault was reported, as it must be");
+    console.log(`[manifest] SELFTEST ${planted}: the planted fault was reported, as it must be`);
     process.exit(0);
   }
-  console.error("[manifest] SELFTEST escape: the planted fault was NOT reported — this check is asleep");
+  console.error(`[manifest] SELFTEST ${planted}: the planted fault was NOT reported — this check is asleep`);
   process.exit(1);
 }

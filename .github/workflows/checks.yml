@@ -575,6 +575,7 @@ jobs:
           # `"author": "Nikola Blagojevi\u0107"` on npm — twice by me in one branch, and twice more
           # that had been there long enough that nobody remembered.
           SELFTEST=escape node scripts/check-manifest-text.mjs
+          SELFTEST=split node scripts/check-manifest-text.mjs
           node scripts/check-manifest-text.mjs
 
       # The two gates that need the BUILT tree, which is why they are in this job and not beside the
