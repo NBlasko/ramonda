@@ -26,18 +26,16 @@ describe("the words the engines added", () => {
     expect(found).toEqual([]);
   });
 
-  /** The build served a pair before its property left the unions, and a grammar without the word cannot judge one. */
-  test("nor is a pair of them", () => {
-    const found = checkSource(`export const a = <div className={@@( margin-trim: block inline; )}>x</div>;\n`, "A.tsx");
-    expect(found).toEqual([]);
-  });
-
   /** Measured: all three engines refuse each of these. */
   test.each([
     ["margin-trim", "inlin"],
     ["margin-trim", "3px"],
     ["margin-trim", "#fff"],
     ["margin-trim", "inline 3px"],
+    ["margin-trim", "block inline"],
+    ["margin-trim", "none inline"],
+    ["margin-trim", "inline inline"],
+    ["margin-trim", "block-start inline"],
     ["flex-wrap", "3px"],
     ["flex-wrap", "wrap nowrap"],
   ])("and %s: %s, which no engine takes, still is", (name, value) => {

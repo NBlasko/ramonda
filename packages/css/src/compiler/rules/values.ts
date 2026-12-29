@@ -777,18 +777,15 @@ export function unitOfTheWrongKindInItsLonghands(item: Declaration, findings: Fi
 }
 
 /**
- * Whether a value is all WORDS of its property, one of them a word only an engine taught us.
+ * Whether a value is one word an engine was MEASURED taking, whatever the grammar says —
+ * `margin-trim: inline`, from an older WebKit.
  *
- * The grammar has no `inline` for `margin-trim`, so it can judge neither `inline` nor `block inline`,
- * which the build served before the property's grammar grew past a union. Everything else it still
- * judges: `margin-trim: 3px` holds no word, and `flex-wrap: wrap nowrap` none the grammar lacks.
+ * One word and no more, because one word is what was measured. `block inline` and `none inline` are
+ * refused by all three engines, and `margin-trim`'s type refused them too while it was a union.
  */
-function holdsAWordTheGrammarLacks(property: string, value: string): boolean {
-  const lacking = ENGINE_KEYWORDS[property]?.filter((one) => valueMatchesGrammar(property, one) === false);
-  if (lacking === undefined || lacking.length === 0) return false;
-  const known = (KEYWORDS[property] ?? "").split(" ");
-  const words = tokensOf(withoutImportant(value).trim().toLowerCase());
-  return words.every((one) => known.includes(one)) && lacking.some((one) => words.includes(one.toLowerCase()));
+function isAnEngineWord(property: string, value: string): boolean {
+  const word = withoutImportant(value).trim().toLowerCase();
+  return ENGINE_KEYWORDS[property]?.some((one) => one.toLowerCase() === word) ?? false;
 }
 
 /**
@@ -813,7 +810,7 @@ export function invalidValue(item: Declaration, findings: Finding[]): void {
   if (property.startsWith("-") || UNION_TYPED.includes(property) || ENGINE_OPEN.includes(property)) return;
   if (/(?:^|[\s,(/])-(?:webkit|moz|ms|o|apple|epub)-/i.test(part.text)) return;
   if (valueMatchesGrammar(property, part.text) !== false) return;
-  if (holdsAWordTheGrammarLacks(property, part.text)) return;
+  if (isAnEngineWord(property, part.text)) return;
   const text = withoutImportant(part.text).trimEnd();
   const lead = text.length - text.trimStart().length;
   findings.push({
