@@ -146,8 +146,10 @@ const profile = mkdtempSync(join(tmpdir(), "ramonda-firefox-"));
 writeFileSync(join(profile, "user.js"), `user_pref("marionette.port", 0);\n`);
 const browser = spawn(
   firefox.executablePath(),
-  ["--marionette", "-remote-allow-system-access", "--headless", "--no-remote", "--profile", profile],
-  { stdio: "ignore", detached: true },
+  ["--marionette", "--headless", "--no-remote", "--profile", profile],
+  // `COMPOSE` runs as privileged code, which Firefox gives only when asked. Firefox 162 asks for it in
+  // the environment and no longer reads `-remote-allow-system-access`, measured.
+  { stdio: "ignore", detached: true, env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" } },
 );
 /** Stops a process group, and resolves once its leader has exited — or after five seconds. */
 const stop = (child) =>
