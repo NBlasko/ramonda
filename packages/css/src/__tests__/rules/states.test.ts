@@ -60,6 +60,15 @@ describe("selector-weight", () => {
     expect(findings("&:hover, { color: red; }")[0].message).toContain("Take the comma out");
   });
 
+  test.each(["& :-webkit-any(h1, h2)", "&:-moz-any(.on)", "&:hover { &:-webkit-any(.on)"])(
+    "`%s` is told to be `:is()`",
+    (open) => {
+      const found = findings(`${open} { color: red; }${open.includes("{") ? " }" : ""}`);
+      expect(found.map((one) => one.rule)).toEqual(["selector-weight"]);
+      expect(found[0].message).toContain("Write `:is()`");
+    },
+  );
+
   test("nested, it is said once and at the selector that made it so", () => {
     const found = findings("&:hover { &#main { &:focus { color: red; } } }");
     expect(found.map((one) => one.rule)).toEqual(["selector-weight"]);

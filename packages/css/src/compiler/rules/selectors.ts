@@ -130,8 +130,16 @@ function ruleUnderAList(outer: string, prelude: string, at: number, findings: Fi
   return true;
 }
 
+/**
+ * The prefixed names of `:is()`. Measured: neither is read by all three engines, and where
+ * `:-webkit-any(h1)` is, it weighs as a class whatever is inside.
+ */
+const OLD_LISTS = /:-(?:webkit|moz)-any\(/i;
+
 /** What is wrong with a selector's weight, as the rest of a sentence — or nothing. */
 function weightFault(selector: string): string | undefined {
+  const old = OLD_LISTS.exec(selector)?.[0];
+  if (old !== undefined) return `uses \`${old})\`, which not every browser reads. Write \`:is()\`.`;
   for (const { text, weight } of armsOf(selector)) {
     const { ids, classes, types } = weight;
     if (ids > 0) {

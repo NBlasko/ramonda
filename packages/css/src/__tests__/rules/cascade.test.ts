@@ -531,3 +531,11 @@ test("a style query keeps the case of its value", () => {
   const css = "@container style(--x: Dark) { color: red; }\n@container style(--x: dark) { color: blue; }";
   expect(checkNamedFree(css).map((one) => one.rule)).toEqual([]);
 });
+
+/** A query finds the nearest container that can answer all of it, so these two may ask two boxes. */
+test("two container queries about different features may both hold", () => {
+  const css = (second: string) =>
+    `@container (min-width: 40rem) { padding-left: 1px; }\n@container (max-width: 30rem)${second} { padding: 2px; }`;
+  expect(checkNamedFree(css(" and (min-height: 1px)")).map((one) => one.rule)).toEqual(["override-out-of-order"]);
+  expect(checkNamedFree(css("")).map((one) => one.rule)).toEqual([]);
+});

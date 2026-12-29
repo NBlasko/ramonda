@@ -153,6 +153,7 @@ const card = @@(
 |---|---|
 | `&#main`, `#app &` — an id | a class or an attribute |
 | `&:where(.on)`, `:where(.dark) &`, `* + &` — a selector on the element that adds no weight | the same without `:where()`, or a state such as `&:not(:first-child)` |
+| `:-webkit-any(…)`, `:-moz-any(…)` | `:is(…)` |
 | more than five classes, attributes and states, or more than three elements | a class, or a block, on the element itself |
 
 A rule nested in a list that names a pseudo-element, such as `&::before, &::after { &:hover { … } }`,

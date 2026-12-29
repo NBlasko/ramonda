@@ -266,24 +266,36 @@ function widthsApart(conditions: readonly string[]): boolean {
 /**
  * The features that have ONE value at a time, so two values never match together — a list of what is
  * known rather than of what is not. A `min-` bound, `any-pointer`, `color-gamut` and a container's
- * `scrollable` all match several; a number is one length in many spellings, `640px` and `40rem`; and a feature CSS adds tomorrow has to be read before it is trusted.
+ * `scrollable` all match several; a number is one length in many spellings, `640px` and `40rem`; and a
+ * feature CSS adds tomorrow has to be read before it is trusted.
  */
 const ONE_VALUE =
   /^(?:prefers-[a-z-]+|orientation|hover|pointer|forced-colors|inverted-colors|display-mode|scripting|update|scan|grid|overflow-block|overflow-inline|--.*)$/;
 
-/** Conditions by what they ask about: `media`, or a container and its name. */
+/** What a container has to be able to answer to be the one a query finds. */
+const ASKED = /\b(?:width|height|inline-size|block-size|aspect-ratio|orientation|style|scroll-state)\b/gi;
+
+/**
+ * Conditions by what they ask about: `media`, or a container, its name and the features asked of it. A
+ * query finds the nearest container that can answer ALL of it, so one about the width and one about the
+ * width and the height may be about two boxes.
+ */
 function bySubject(conditions: readonly string[]): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const condition of conditions) {
     const found = /^@(media|container)\b([^(]*)/i.exec(condition);
     if (found === null || /,|\b(?:or|not|all)\b/i.test(condition)) continue;
     const media = found[1].toLowerCase() === "media";
-    const subject = media ? "media" : `container ${found[2].trim()}`;
+    const subject = media ? "media" : `container ${found[2].trim()} ${featuresAsked(condition)}`;
     const list = out.get(subject);
     if (list === undefined) out.set(subject, [condition]);
     else list.push(condition);
   }
   return out;
+}
+
+function featuresAsked(condition: string): string {
+  return [...new Set(condition.toLowerCase().match(ASKED))].sort().join(" ");
 }
 
 export function widthSlot(conditions: readonly string[] | undefined): number {
