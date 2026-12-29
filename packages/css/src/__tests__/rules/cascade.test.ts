@@ -501,6 +501,9 @@ test.each([
   ["any-pointer: fine", "any-pointer: coarse"],
   ["color-gamut: p3", "color-gamut: srgb"],
   ["-webkit-min-device-pixel-ratio: 2", "-webkit-min-device-pixel-ratio: 1.5"],
+  ["resolution: 2dppx", "resolution: 192dpi"],
+  ["height: 640px", "height: 40rem"],
+  ["orientation: portrait", "orientation: PORTRAIT"],
   ["min-height: calc(1px + 2px)", "min-height: calc(1px + 3px)"],
 ])("`(%s)` and `(%s)` can both hold", (one, other) => {
   const css = `@media (${one}) { color: red; }\n@media (min-width: 40rem) and (${other}) { color: blue; }`;

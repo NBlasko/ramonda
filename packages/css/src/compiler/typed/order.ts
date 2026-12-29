@@ -41,6 +41,14 @@ interface Setting {
   readonly node: ts.Node;
 }
 
+/** Whether a selector is `outer`, or was nested under it: `outer` stands in it whole, `&.on` not in `&.one`. */
+function isWithin(selector: string, outer: string): boolean {
+  for (let at = selector.indexOf(outer); at !== -1; at = selector.indexOf(outer, at + 1)) {
+    if (!/[\w-]/.test(selector[at + outer.length] ?? "")) return true;
+  }
+  return false;
+}
+
 /** What a setting the block wrote ITSELF is filed under, so it is never compared with its own kind. */
 const OWN = "this block";
 const OWN_GROUP = -1;
@@ -210,7 +218,7 @@ export function orderAcrossBlocks(
   const compare = (all: readonly Filed[], told: (later: Filed, earlier: Filed) => void): void => {
     const branches = branchesOf(taken, (at) => answers.get(at) ?? 1);
     const left = standing(all, branches);
-    const read = ({ selector }: Setting) => !cut.has(selector);
+    const read = ({ selector }: Setting) => ![...cut].some((one) => isWithin(selector, one));
     const said = new Set<number>();
     for (const [index, later] of left.entries()) {
       if (said.has(later.at) || !read(later)) continue;

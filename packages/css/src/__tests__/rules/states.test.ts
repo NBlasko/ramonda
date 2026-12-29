@@ -127,6 +127,12 @@ describe("override-out-of-order between two states of one weight", () => {
       "one query of several",
       "@media (min-width: 40rem) { &:hover { color: red; } } @media (max-width: 20rem), (min-width: 30rem) { &:focus { color: blue; } }",
     ],
+    ["a name in a list and on its own", "& :is(h1, h2) { padding-left: 1px; } & h1 { padding: 2px; }"],
+    ["a language and its region", "&:lang(en) { margin-left: 1px; } &:lang(en-GB) { margin: 2px; }"],
+    [
+      "the first of its type, which may be any child",
+      "&:first-of-type { padding-left: 1px; } &:nth-child(2) { padding: 2px; }",
+    ],
     ["one arm of a list", "&:hover, &:focus b { padding-left: 2px; } &:focus { padding: 9px; }"],
   ])("%s is reported", (_what, css) => {
     expect(rules(css)).toEqual(["override-out-of-order"]);
@@ -184,6 +190,17 @@ describe("override-out-of-order between two states of one weight", () => {
       "a value and its negation in other quotes",
       `&[data-open="true"] { padding-left: 2px; } &:not([data-open=true]) { padding: 9px; }`,
     ],
+    ["two names in lists", "& :is(h1, h2) { padding-left: 1px; } & :is(p, ul) { padding: 2px; }"],
+    ["two classes in lists", "& > :is(.title, .head) { padding-left: 1px; } & > :is(.body, .foot) { padding: 2px; }"],
+    ["two names of the element itself", "&:is(button) { padding-left: 1px; } &:is(a) { padding: 2px; }"],
+    ["two languages", "&:lang(en) { margin-left: 1px; } &:lang(fr) { margin: 2px; }"],
+    ["a link and what is none", "&:link { padding-left: 1px; } &:not(:any-link) { padding: 2px; }"],
+    ["an only child and a second", "&:only-child { padding-left: 1px; } &:nth-child(2) { padding: 2px; }"],
+    [
+      "a first child and the second of its type",
+      "&:first-child { padding-left: 1px; } &:nth-of-type(2) { padding: 2px; }",
+    ],
+    ["a focus ring and no focus", "&:focus-visible { padding-left: 1px; } &:not(:focus) { padding: 2px; }"],
     ["the first and the rest", "&:first-child { padding-left: 2px; } &:nth-child(n+2) { padding: 9px; }"],
     ["the first three and the rest", "&:nth-child(-n+3) { padding-left: 2px; } &:nth-child(n+4) { padding: 9px; }"],
     [

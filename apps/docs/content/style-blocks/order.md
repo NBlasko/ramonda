@@ -122,7 +122,18 @@ const card = @@(
 );
 ```
 
-The stylesheet cannot give that order when the later one is the *wider* property, or has no condition
+**One limit.** The stylesheet holds each rule once, and every block that uses it shares it. If another
+block already uses `&:focus { color: blue; }`, the rule may stand above your `:hover` one, and then
+`:hover` wins. Where it matters, leave no moment when both hold:
+
+```tsx
+const card = @@(
+  &:hover:not(:focus) { color: red; }
+  &:focus { color: blue; }
+);
+```
+
+The stylesheet cannot give the order at all when the later one is the *wider* property, or has no condition
 where the earlier one has. Then it is refused:
 
 ```tsx expect-report:override-out-of-order

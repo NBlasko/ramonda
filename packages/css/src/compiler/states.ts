@@ -133,8 +133,23 @@ function countApart(one: string, other: string): boolean {
   return true;
 }
 
+/** `:lang(en)` and `:lang(fr)`; `en` and `en-GB` are one language, and a list or a `*` says nothing. */
+function languagesApart(one: string, other: string): boolean {
+  const of = (simple: string) => /^:lang\(\s*["']?([a-z-]+)["']?\s*\)$/i.exec(simple)?.[1].toLowerCase();
+  const a = of(one);
+  const b = of(other);
+  return a !== undefined && b !== undefined && !`${a}-`.startsWith(`${b}-`) && !`${b}-`.startsWith(`${a}-`);
+}
+
+/** Whether a simple selector is an element's name. */
+function isName(simple: string): boolean {
+  return /^[a-z]/i.test(simple);
+}
+
 function excludes(one: string, other: string): boolean {
-  if (countApart(one, other)) return true;
+  if (countApart(one, other) || languagesApart(one, other)) return true;
+  // One element has one name.
+  if (isName(one) && isName(other)) return one.toLowerCase() !== other.toLowerCase();
   if (EXCLUDE.some(([a, b]) => (one === a && other === b) || (one === b && other === a))) return true;
   const a = exactValue(one);
   const b = exactValue(other);
@@ -162,25 +177,52 @@ function deniedBy(arms: readonly (readonly string[] | undefined)[]): string[] {
   });
 }
 
-/** How many `:is()` lists are opened before nothing is claimed: each multiplies the ways to match. */
-const LISTS = 6;
+/** The most ways to match that are read out of a compound's lists; past it nothing is claimed. */
+const WAYS = 64;
 
 /**
- * Whether no element can match all of these at once. An `:is()` is read arm by arm, and has to be
- * impossible in every one.
+ * A compound as every way to match it: `:is(h1, .on):hover` is `h1:hover` or `.on:hover`. An arm of
+ * several elements says nothing here, and too many ways are left as they were written.
  */
-function impossible(simples: readonly string[], opened = 0): boolean {
-  const at = simples.findIndex((one) => eitherOf(one) !== undefined);
-  if (at !== -1) {
-    if (opened === LISTS) return false;
-    const rest = simples.filter((_, index) => index !== at);
-    return (eitherOf(simples[at]) ?? []).every((arm) => impossible([...rest, ...(arm ?? [])], opened + 1));
+function waysOf(simples: readonly string[]): (readonly string[])[] {
+  let ways: string[][] = [[]];
+  for (const one of simples) {
+    const arms = eitherOf(one)?.flatMap((arm) => (arm === undefined ? [[]] : waysOf(arm))) ?? [[one]];
+    if (ways.length * arms.length > WAYS) return [simples];
+    ways = ways.flatMap((way) => arms.map((arm) => [...way, ...arm]));
   }
-  const denied = simples.flatMap((one) => deniedBy(armsWithin(one, ":not") ?? []));
-  return simples.some((one, index) => {
-    if (denied.some((each) => deniesAlso(each, one))) return true;
-    return simples.slice(index + 1).some((other) => excludes(one, other));
-  });
+  return ways;
+}
+
+/** What being in one state says about being in another: the first child is the first of its type too. */
+const IMPLIES: Readonly<Record<string, readonly string[]>> = {
+  ":first-child": [":first-of-type"],
+  ":last-child": [":last-of-type"],
+  ":only-child": [":first-child", ":last-child", ":only-of-type"],
+  ":only-of-type": [":first-of-type", ":last-of-type"],
+  ":link": [":any-link"],
+  ":visited": [":any-link"],
+  ":focus-visible": [":focus"],
+  ":focus": [":focus-within"],
+  ":user-valid": [":valid"],
+  ":user-invalid": [":invalid"],
+};
+
+/** Everything a compound says, with what that implies. */
+function withImplied(simples: readonly string[]): readonly string[] {
+  const all = new Set(simples);
+  for (const one of all) for (const implied of IMPLIES[one] ?? []) all.add(implied);
+  return [...all];
+}
+
+/** Whether no element can match all of these at once. */
+function impossible(simples: readonly string[]): boolean {
+  const all = withImplied(simples);
+  const denied = all.flatMap((one) => deniedBy(armsWithin(one, ":not") ?? []));
+  return all.some(
+    (one, index) =>
+      denied.some((each) => deniesAlso(each, one)) || all.slice(index + 1).some((other) => excludes(one, other)),
+  );
 }
 
 /** The four pseudo-elements CSS still reads with one colon, and every one with two. */
@@ -225,7 +267,9 @@ function sameSteps(a: readonly Step[], b: readonly Step[], own: boolean): boolea
         .sort()
         .join("");
     if (index > 0 && reached !== against.reached) return false;
-    return named(simples) === named(against.simples) && !impossible([...simples, ...against.simples]);
+    return waysOf(simples).some((one) =>
+      waysOf(against.simples).some((other) => named(one) === named(other) && !impossible([...one, ...other])),
+    );
   });
 }
 

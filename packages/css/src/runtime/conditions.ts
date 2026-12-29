@@ -201,7 +201,10 @@ export function exclusive(
     new Map(
       // The value is trimmed below, not by spaces in the pattern: two runs of `\s` around `[^)]+` share
       // every space, and a pair that never closed was quadratic in them.
-      [...text.matchAll(/\(\s*([a-z-]+)\s*:([^)]+)\)/gi)].map(([, name, value]) => [name.toLowerCase(), value.trim()]),
+      [...text.matchAll(/\(\s*([a-z-]+)\s*:([^)]+)\)/gi)].map(([, name, value]) => [
+        name.toLowerCase(),
+        value.trim().toLowerCase(),
+      ]),
     );
   const mine = featuresOf(one);
   const theirs = featuresOf(other);
@@ -262,10 +265,10 @@ function widthsApart(conditions: readonly string[]): boolean {
 /**
  * The features that have ONE value at a time, so two values never match together — a list of what is
  * known rather than of what is not. A `min-` bound, `any-pointer`, `color-gamut` and a container's
- * `scrollable` all match several, and a feature CSS adds tomorrow has to be read before it is trusted.
+ * `scrollable` all match several; a number is one length in many spellings, `640px` and `40rem`; and a feature CSS adds tomorrow has to be read before it is trusted.
  */
 const ONE_VALUE =
-  /^(?:prefers-[a-z-]+|orientation|hover|pointer|forced-colors|inverted-colors|display-mode|scripting|update|scan|grid|overflow-block|overflow-inline|width|height|aspect-ratio|resolution|--.*)$/;
+  /^(?:prefers-[a-z-]+|orientation|hover|pointer|forced-colors|inverted-colors|display-mode|scripting|update|scan|grid|overflow-block|overflow-inline|--.*)$/;
 
 /** Conditions by what they ask about: `media`, or a container and its name. */
 function bySubject(conditions: readonly string[]): Map<string, string[]> {

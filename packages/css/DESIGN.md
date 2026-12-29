@@ -5801,7 +5801,8 @@ Measured 2026-10-07 — each of these still compiles, or is still undecided:
   with a report when the author's order disagrees.
 
 - **Two selectors of one weight setting one property.** `&:hover { color: red; } &:focus { color: blue; }`
-  is right in its own file, and a second file with the same `:hover` rule, loaded later, reverses it.
+  is right on its own. An earlier block in the file that uses the same `:focus` rule, or a second file with the
+  same `:hover` rule loaded later, reverses it.
   The merge cannot help: the two are different things set. Older than the layer for selectors, which
   leaves it as it was — 11 of 700 random blocks.
 

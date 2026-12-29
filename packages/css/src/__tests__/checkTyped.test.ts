@@ -1350,6 +1350,11 @@ describe("an override from another block that the sheet will not honour", () => 
       ],
       ["a value chosen at run time", "&:hover { color: red; }", "&:focus { color: $(x ? 'red' : 'blue'); }"],
       [
+        "a rule nested in a state read only as far as a `when`",
+        "&:hover b { padding-left: 2px; }",
+        "&:focus { & b { padding: 9px; } when $(x) { color: red; } & b { padding-left: 3px; } }",
+      ],
+      [
         "what the later block sets again",
         "&:hover { padding-left: 2px; }",
         "&:focus { padding: 9px; padding-left: 9px; }",
