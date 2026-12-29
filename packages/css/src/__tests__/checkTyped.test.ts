@@ -1305,6 +1305,47 @@ describe("an override from another block that the sheet will not honour", () => 
     expect(findings).toHaveLength(1);
   });
 
+  /**
+   * Under a SELECTOR too. The rule left selectors out, on the reasoning that specificity settles them —
+   * which it does not between two of one weight, nor between one selector and itself.
+   */
+  describe("under a selector", () => {
+    const after = (base: string, own: string) =>
+      found({ "Card.tsx": `const base = @@( ${base} );\nexport const card = @@( ...$(base); ${own} );\n` });
+
+    test.each([
+      ["a wider property in a state as heavy", "&:hover { padding-left: 2px; }", "&:focus { padding: 9px; }"],
+      [
+        "the same state with no condition",
+        "@media (min-width: 60rem) { &:hover { color: red; } }",
+        "&:hover { color: blue; }",
+      ],
+      [
+        "a state as heavy with no condition",
+        "@media (min-width: 60rem) { &:hover { color: red; } }",
+        "&:focus { color: blue; }",
+      ],
+    ])("%s", (_what, base, own) => {
+      const findings = after(base, own);
+      expect(findings).toHaveLength(1);
+      expect(findings[0].line).toBe(2);
+    });
+
+    test.each([
+      ["the same state, wider, which the merge clears", "&:hover { padding-left: 2px; }", "&:hover { padding: 9px; }"],
+      [
+        "a state over a condition, which it outweighs",
+        "@media (min-width: 60rem) { color: red; }",
+        "&:hover { color: blue; }",
+      ],
+      ["the same property in another state", "&:hover { color: red; }", "&:focus { color: blue; }"],
+      ["a heavier state", "&:hover { padding-left: 2px; }", "&.on:focus { padding: 9px; }"],
+      ["no selector after a state, which loses in CSS too", "&:hover { padding-left: 2px; }", "padding: 9px;"],
+    ])("but not %s", (_what, base, own) => {
+      expect(after(base, own)).toHaveLength(0);
+    });
+  });
+
   // And the block's own two declarations are the COMPILER's to compare — said once, not twice.
   test("but two of the block's own declarations are reported once, by the compiler", () => {
     expect(

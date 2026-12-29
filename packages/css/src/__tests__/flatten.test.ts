@@ -83,6 +83,24 @@ describe("a nested selector", () => {
   });
 });
 
+/** The parent is the LIST, which CSS nesting reads as `:is()`: as text, the rule reached its last arm alone. */
+describe("a selector nested in a list", () => {
+  const selectorsOfBlock = (css: string) => of(css).map((one) => one.selector);
+
+  test("every arm of the parent holds the inner one", () => {
+    expect(selectorsOfBlock("&:hover, &.on { & b { color: red; } }")).toEqual([":is(&:hover, &.on) b"]);
+  });
+
+  test("a parent of one arm is written in as it is", () => {
+    expect(selectorsOfBlock("&:is(.a, .b) { & b { color: red; } }")).toEqual(["&:is(.a, .b) b"]);
+  });
+
+  test("`&` alone is the block, so what it sets is the same thing set", () => {
+    expect(of("& { color: red; }")[0].key).toBe(of("color: red;")[0].key);
+    expect(selectorsOfBlock("&:hover { & { color: red; } }")).toEqual(["&:hover"]);
+  });
+});
+
 describe("a conditional at-rule", () => {
   test("becomes a condition rather than a selector", () => {
     const [one] = of("@media (min-width: 40rem) { padding: 24px; }");
@@ -709,7 +727,7 @@ describe("rivalsOf", () => {
       ...new Set([
         ...PROPERTIES,
         ...PREFIXED,
-        ...PROPERTIES.map((one) => `-webkit-${one}`),
+        ...PROPERTIES.filter((one) => !one.startsWith("-")).map((one) => `-webkit-${one}`),
         ...Object.entries({ ...SHORTHANDS, ...MAY_CLEAR }).flat(2),
         "--brand",
       ]),

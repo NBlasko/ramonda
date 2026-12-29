@@ -718,7 +718,7 @@ export function transform(source: string, options: TransformOptions = {}): Trans
        *
        * A key carries its context as the author's own text or as a hash, and a hash cannot be read
        * back. So the text is registered beside it, for the keys the warning can say anything about:
-       * a condition and no selector, because a selector adds specificity and settles the question
+       * a condition and no selector, because a selector's weight is a layer of its own and settles the question
        * on its own.
        */
       const conditionsUnder = (declaration: AtomicDeclaration, className: string): void => {

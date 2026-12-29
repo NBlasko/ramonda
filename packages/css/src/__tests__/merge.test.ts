@@ -80,6 +80,17 @@ describe("what a merge produces", () => {
     expect(mergeClassNames(classOf("color", "red"), classOf("color", "blue"))).toBe(classOf("color", "blue"));
   });
 
+  /** Measured in three engines: the prefixed one stayed, in a layer stronger than `all`'s. */
+  test("`all` clears a prefixed property written before it, in its own context and importance", () => {
+    const all = classOf("all", "unset");
+    expect(mergeClassNames(classOf("-webkit-transition", "none"), all)).toBe(all);
+    expect(mergeClassNames(classOf("-webkit-transform", "none"), all)).toBe(all);
+    expect(mergeClassNames(all, classOf("-webkit-transition", "none")).split(" ")).toHaveLength(2);
+    // A custom property is not reset by `all`, and a class of the author's own is not ours to drop.
+    expect(mergeClassNames(classOf("--brand", "red"), all).split(" ")).toHaveLength(2);
+    expect(mergeClassNames("_webkit_mine", all).split(" ")).toHaveLength(2);
+  });
+
   test("a falsy argument is a group that is switched off", () => {
     const base = classOf("display", "flex");
     const on = classOf("opacity", ".5");

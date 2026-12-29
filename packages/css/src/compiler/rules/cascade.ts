@@ -14,6 +14,9 @@ import {
   standardFormOf,
   widthSlot,
 } from "../flatten";
+import { type BlockItem as WrittenItem } from "../ast";
+import { branchOf } from "../read";
+import { losesBecause, losesUnderAState } from "../states";
 import { type Block, type BlockItem } from "./shared";
 import { type Finding } from "./index";
 import { declarationOutOfPlace, propertyNotAName, repeated, ruleOutOfPlace, unknownProperty } from "./properties";
@@ -46,15 +49,16 @@ import { runOn } from "./text";
  * |---|---|---|
  * | `@media { padding: 40px }` then `padding: 8px` | 8px | **40px** |
  * | `@media { padding: 40px }` then `padding-left: 8px` | left 8px | **left 40px** |
- * | `@media { &:hover { … } }` then a plain one | same | same — a selector adds specificity |
+ * | `@media { &:hover { … } }` then a plain one | same | same — a selector has its own layer |
  * | two under the SAME condition | same | same — the rank does not separate them |
  *
  * The merge cannot answer it: two different keys are two classes, both land, and the sheet breaks
  * the tie. Reported rather than silently reordered, because the sheet's order is what makes every
  * other block right and a page nobody edited must not move.
  *
- * Only the SELECTOR has to match, because a selector adds specificity and that beats source order
- * on its own — measured, and it is why the rule would otherwise report correct CSS.
+ * Only the SELECTOR has to match: of two different weights the heavier one wins in the sheet as in
+ * CSS, because the weight is a layer — see `layerPathFor`. Two selectors of ONE weight are
+ * {@link statesOutOfOrder}'s question.
  */
 /**
  * A narrower shorthand written after a wider one, in the same context, when both reach the sheet
@@ -101,7 +105,92 @@ export function narrowerAfterAWholeShorthand(block: Block, findings: Finding[]):
   }
 }
 
-export function overrideOutOfOrder(block: Block, findings: Finding[]): void {
+/** Whether two declarations, by where each is written, are in branches of which only one is taken. */
+export type NeverTogether = (one: number | undefined, other: number | undefined) => boolean;
+
+/**
+ * Reads {@link NeverTogether} off the block as written: the arms of one `match`, and of one
+ * `when … else …`. No element ever carries both, so neither overrides the other.
+ */
+export function branchesIn(items: readonly WrittenItem[]): NeverTogether {
+  const taken = new Map<number, ReadonlyMap<number, number>>();
+  let choices = 0;
+  const read = (inside: readonly WrittenItem[], under: ReadonlyMap<number, number>): void => {
+    let choice = 0;
+    let arm = 0;
+    for (const item of inside) {
+      if (item.kind === "declaration") {
+        if (item.at !== undefined && under.size > 0) taken.set(item.at, under);
+      } else if (item.kind === "match") {
+        const id = ++choices;
+        item.arms.forEach((one, index) => read(one.items, new Map(under).set(id, index)));
+      } else {
+        const branch = branchOf(item.prelude);
+        if (branch === undefined) read(item.items, under);
+        else {
+          if (branch.kind === "when") choice = ++choices;
+          read(item.items, new Map(under).set(choice, ++arm));
+        }
+      }
+    }
+  };
+  read(items, new Map());
+
+  return (one, other) => {
+    const a = one === undefined ? undefined : taken.get(one);
+    const b = other === undefined ? undefined : taken.get(other);
+    if (a === undefined || b === undefined) return false;
+    for (const [choice, arm] of a) if (b.has(choice) && b.get(choice) !== arm) return true;
+    return false;
+  };
+}
+
+/**
+ * The same fault between two selectors of one weight — `&:hover { padding-left: 2px; }` and then
+ * `&:focus { padding: 9px; }`.
+ *
+ * CSS lets the later one win. The stylesheet has one layer for the weight and orders it by condition
+ * and breadth, so the longhand stays. Asked of the declarations SPLIT, as the sheet receives them, and
+ * said once per declaration the author wrote.
+ */
+export function statesOutOfOrder(block: Block, neverTogether: NeverTogether, findings: Finding[]): void {
+  const flat = segments(block, { split: true }).flatMap((one) =>
+    one.kind === "declarations" ? one.items : one.kind === "match" ? one.arms.flatMap((arm) => arm.items) : [],
+  );
+  const met = new Map<string, (typeof flat)[number][]>();
+  const file = (name: string, one: (typeof flat)[number]) => {
+    const list = met.get(name);
+    if (list === undefined) met.set(name, [one]);
+    else list.push(one);
+  };
+  const told = new Set<number | undefined>();
+
+  for (const later of flat) {
+    if (later.selector === "") continue;
+    const earlier = told.has(later.at)
+      ? undefined
+      : rivalsOf(later.property)
+          .flatMap((name) => met.get(name) ?? [])
+          .find((one) => one.at !== later.at && losesUnderAState(one, later) && !neverTogether(one.at, later.at));
+    file(later.property, later);
+    const standard = standardFormOf(later.property);
+    if (standard !== undefined) file(aliasKey(standard), later);
+    if (earlier === undefined) continue;
+
+    told.add(later.at);
+    const written = later.from ?? later.property;
+    findings.push({
+      rule: "override-out-of-order",
+      at: later.at ?? 0,
+      length: written.length,
+      message:
+        `\`${written}\` under \`${later.selector}\` is written to override \`${earlier.from ?? earlier.property}\` ` +
+        `under \`${earlier.selector}\`, and it will not: ${losesBecause(earlier, later)}`,
+    });
+  }
+}
+
+export function overrideOutOfOrder(block: Block, neverTogether: NeverTogether, findings: Finding[]): void {
   const flat = flatten(block);
   // Each asked once per declaration rather than once per pair — a rank parses the conditions — and
   // only of the few that get that far.
@@ -143,6 +232,7 @@ export function overrideOutOfOrder(block: Block, findings: Finding[]): void {
       // The same key is the same thing set twice, and the merge already keeps the later one.
       if (earlier.key === later.key) continue;
       if (!conflict(earlier.property, later.property)) continue;
+      if (neverTogether(earlier.at, later.at)) continue;
 
       /**
        * The merge settles it, so the sheet never gets to. A later shorthand CLEARS its own

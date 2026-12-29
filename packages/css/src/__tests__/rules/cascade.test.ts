@@ -450,3 +450,27 @@ describe("a narrower shorthand after a var() shorthand", () => {
     expect(found(css)).not.toContain("narrower-after-a-whole-shorthand");
   });
 });
+
+/**
+ * A PREFIXED shorthand reaches the sheet whole and shares a name with none of the longhands it sets.
+ * Measured in three engines: `transition-duration: 1s; -webkit-transition: none;` kept 1s, silently.
+ */
+describe("a prefixed shorthand and the family of its standard form", () => {
+  const reported = (css: string) => checkNamedFree(css).map((one) => one.rule);
+
+  test.each([
+    ["after a longhand it sets", "transition-duration: 1s;\n-webkit-transition: none;"],
+    ["after a state's longhand", "&:hover { transition-duration: 1s; }\n&:focus { -webkit-transition: none; }"],
+    ["under a condition, then `all`", "@media (min-width: 40rem) { -webkit-transition: none; }\nall: unset;"],
+  ])("%s is reported", (_what, css) => {
+    expect(reported(css)).toEqual(["override-out-of-order"]);
+  });
+
+  test.each([
+    ["before a longhand it sets", "-webkit-transition: none;\ntransition-duration: 1s;"],
+    ["before `all`, which clears it", "-webkit-transition: none;\nall: unset;"],
+    ["another family", "margin-left: 1px;\n-webkit-transition: none;"],
+  ])("%s is not", (_what, css) => {
+    expect(reported(css)).toEqual([]);
+  });
+});

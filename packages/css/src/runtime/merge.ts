@@ -176,6 +176,23 @@ function clearedBy(key: string): readonly string[] {
 }
 
 /**
+ * `all` resets every property, the prefixed ones too, and the table lists standard names: a
+ * `-webkit-transition` written before `all: unset` stayed on the element, in a stronger layer.
+ *
+ * By the prefix rather than by a list, which would put ninety names on every page.
+ */
+function clearPrefixed(chosen: Map<string, string>, key: string): void {
+  if (!key.endsWith("all")) return;
+  const own = partsOf(key);
+  if (own.property !== "all") return;
+  for (const other of chosen.keys()) {
+    if (other.startsWith(" ")) continue;
+    const { important, context, property } = partsOf(other);
+    if (important === own.important && context === own.context && /^_[a-z]/.test(property)) chosen.delete(other);
+  }
+}
+
+/**
  * Whether a warning has already been said, so a render loop says it once.
  *
  * Dev only, and it never grows in a production build: nothing reaches it, because the only caller is
@@ -202,9 +219,9 @@ export function forget(): void {
  * How strongly a key's CONDITIONS override, or `undefined` when the pair cannot be compared.
  *
  * Only a key whose module registered its conditions is answerable, and a module registers only
- * where there is a condition and NO selector. A selector adds specificity, which beats source order
- * on its own — so `&:hover { color: red }` against `@media { color: blue }` is settled by the
- * selector and not by the sheet, and comparing them would report correct CSS.
+ * where there is a condition and NO selector. A selector's weight is a layer of its own, stronger
+ * than any condition — so `&:hover { color: red }` against `@media { color: blue }` is settled as CSS
+ * settles it, and comparing them would report correct CSS.
  *
  * A key with no context at all is slot 0, which is what an unconditional declaration is.
  */
@@ -427,6 +444,7 @@ export function mergeClassNames(...parts: readonly (string | false | null | unde
       const key = className.startsWith(OURS) ? keyIn(className) : ` ${className}`;
 
       for (const cleared of clearedBy(key)) chosen.delete(cleared);
+      clearPrefixed(chosen, key);
       // Deleted first, so a key set twice moves to where it was set LAST rather than staying where
       // it was set first — which is what "later wins" means for the order the classes come out in.
       chosen.delete(key);

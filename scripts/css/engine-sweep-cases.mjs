@@ -188,7 +188,7 @@ const SELECTORS = [
   "&:has(> img)",
   "&::placeholder",
   "&:first-child",
-  "&:where(.a)",
+  "& :where(.a)",
   "& + .a",
   "&.a",
   "&:checked",

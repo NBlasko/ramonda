@@ -12,6 +12,9 @@ import {
 import { MEDIA_KINDS, MEDIA_WORDS } from "../mediaValues.generated";
 import { nearest } from "../nearest";
 import { branchOf } from "../read";
+import { HEAVIEST_CLASSES, HEAVIEST_TYPES, nested, selectorOf } from "../flatten";
+import { armsOf } from "../specificity";
+import { subjectOf } from "../states";
 import { selectorsOf, type Block, type BlockItem, type NestedRule, rulesIn } from "./shared";
 import { type Finding } from "./index";
 import { typedInto } from "./namedSites";
@@ -44,24 +47,6 @@ const KNOWN_CALLS = new Set(FUNCTIONS);
  * already reported, nothing more is said — the one report is the fault.
  */
 export function stylesAnotherElement(block: Block, findings: Finding[]): void {
-  const subjectOf = (selector: string): string => {
-    let depth = 0;
-    let quote = "";
-    let last = 0;
-    for (let index = 0; index < selector.length; index++) {
-      const char = selector[index];
-      if (quote !== "") {
-        if (char === "\\") index++;
-        else if (char === quote) quote = "";
-        continue;
-      }
-      if (char === '"' || char === "'") quote = char;
-      else if (char === "(" || char === "[") depth++;
-      else if (char === ")" || char === "]") depth--;
-      else if (depth === 0 && /[\s>+~]/.test(char)) last = index + 1;
-    }
-    return selector.slice(last).trim();
-  };
   const walkItems = (items: readonly BlockItem[]): void => {
     for (const item of items) {
       if (item.kind !== "rule") continue;
@@ -83,6 +68,63 @@ export function stylesAnotherElement(block: Block, findings: Finding[]): void {
     }
   };
   walkItems(block.items);
+}
+
+/**
+ * A selector of a weight the stylesheet has no layer for.
+ *
+ * Specificity reaches the sheet as a layer per weight — see `layerPathFor` — and a layer's name has to
+ * be declared before anybody needs it, so there is a list and the list ends. What is off it is what
+ * has another spelling: an id is a class or an attribute, and `:where()` on the element says *count
+ * this as nothing*, which leaves the rule tied with the element's own declarations and the answer to
+ * whichever stylesheet loads last.
+ *
+ * `:where()` about ANOTHER element is not this: `& :where(p)` weighs what `& > *` does, and is how a
+ * parent gives its children a default.
+ */
+export function selectorWeight(block: Block, findings: Finding[]): void {
+  const walkItems = (items: readonly BlockItem[], outer: string): void => {
+    for (const item of items) {
+      if (item.kind !== "rule") continue;
+      if (item.prelude.trimStart().startsWith("@") || branchOf(item.prelude) !== undefined) {
+        walkItems(item.items, outer);
+        continue;
+      }
+      const selector = nested(outer, selectorOf(item.prelude));
+      const why = selector === "" ? undefined : weightFault(selector);
+      if (why === undefined || item.at === undefined) {
+        walkItems(item.items, selector);
+        continue;
+      }
+      findings.push({
+        rule: "selector-weight",
+        at: item.at,
+        length: item.prelude.length,
+        message: `\`${item.prelude.trim()}\` ${why}`,
+      });
+    }
+  };
+  walkItems(block.items, "");
+}
+
+/** What is wrong with a selector's weight, as the rest of a sentence — or nothing. */
+function weightFault(selector: string): string | undefined {
+  for (const { text, weight } of armsOf(selector)) {
+    const { ids, classes, types } = weight;
+    if (ids > 0) {
+      return "names an id, which outweighs any number of classes, and a block has no place for that. Use a class or an attribute.";
+    }
+    if (classes < 0 || (classes + types === 0 && text !== "&" && subjectOf(text).includes("&"))) {
+      return "adds no weight to the element, so the stylesheet that loads last decides whether it wins. Write it without `:where()`.";
+    }
+    if (classes > HEAVIEST_CLASSES || types > HEAVIEST_TYPES) {
+      return (
+        `is heavier than a block can order: at most ${HEAVIEST_CLASSES} classes, attributes and states, and ` +
+        `${HEAVIEST_TYPES} elements. Give the element a class or a block of its own.`
+      );
+    }
+  }
+  return undefined;
 }
 
 /** A feature's name, wherever it sits inside a condition. */

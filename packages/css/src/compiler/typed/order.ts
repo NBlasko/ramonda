@@ -6,10 +6,11 @@
  */
 import { type Helpers, calls } from "./shared";
 import { readersFor } from "./cascade";
-import { IMPORTANT } from "../split";
+import { IMPORTANT, splitOf } from "../split";
 import { SHORTHANDS } from "../keywords.generated";
 import { type TypedFinding } from "./index";
-import { covers, widthSlot } from "../flatten";
+import { covers, nested, selectorOf, widthSlot } from "../flatten";
+import { losesBecause, losesUnderAState } from "../states";
 import ts from "typescript";
 
 /** One declaration a block sets, with the conditions it is under, as the author wrote it. */
@@ -17,6 +18,10 @@ interface Setting {
   readonly property: string;
   readonly important: boolean;
   readonly conditions: readonly string[];
+  /** The selector it is under, `""` for the element itself. */
+  readonly selector: string;
+  /** The shorthand a split takes apart, which puts its pieces in a weaker layer — see `layerPathFor`. */
+  readonly from?: string;
   /** Where it is written, for a report about it. */
   readonly node: ts.Node;
 }
@@ -48,8 +53,9 @@ const touch = (one: string, other: string): boolean => {
  * This asks the merge's own question, with the merge's own answer to "stronger" — `widthSlot`, which
  * is also what orders the sheet — and its own boundaries, each measured where the merge's were:
  *
- * - **a rule under a selector is not compared.** A selector adds specificity, which settles the pair
- *   before source order does; the merge registers no slot for one.
+ * - **a rule under a selector is compared with one under the same selector, or under another of the
+ *   same weight.** Of two weights the heavier wins in the sheet as in CSS, whatever the conditions —
+ *   see `states.ts`. The merge registers no slot for a selector, so this is the only report there is.
  * - **importance decides first**, whatever the conditions, so an important and an ordinary
  *   declaration are never compared.
  * - **a block that sets the property itself, under the same conditions, clears the spread's**, as the
@@ -70,7 +76,7 @@ export function orderAcrossBlocks(
 
   /**
    * One block's settings, in order: its spreads first where they stand, its condition groups with
-   * their condition, its selector groups left out. False when a guarded group ended the walk.
+   * their condition and its selector groups with their selector. False when a guarded group ended the walk.
    * `path` stops a cycle of spreads and nothing else.
    */
   const read = (
@@ -78,6 +84,7 @@ export function orderAcrossBlocks(
     conditions: readonly string[],
     each: (setting: Setting) => void,
     path: Set<ts.Node>,
+    selector = "",
   ): boolean => {
     for (const element of elements) {
       const kind = helper(element);
@@ -86,7 +93,7 @@ export function orderAcrossBlocks(
         const inner = blockOf((element as ts.CallExpression).arguments[0]);
         if (inner === undefined || path.has(inner)) continue;
         path.add(inner);
-        const went = read(inner.elements, conditions, each, path);
+        const went = read(inner.elements, conditions, each, path, selector);
         path.delete(inner);
         if (!went) return false;
         continue;
@@ -97,17 +104,25 @@ export function orderAcrossBlocks(
         const written = ts.isStringLiteral(property.name) ? property.name.text : property.name.getText();
         if (written.startsWith("@")) {
           const inner = property.initializer;
-          if (ts.isArrayLiteralExpression(inner) && !read(inner.elements, [...conditions, written], each, path))
+          if (
+            ts.isArrayLiteralExpression(inner) &&
+            !read(inner.elements, [...conditions, written], each, path, selector)
+          )
             return false;
           continue;
         }
-        // A selector group, and anything else that is not a declaration.
-        if (written.startsWith("&") || ts.isArrayLiteralExpression(property.initializer)) continue;
+        if (ts.isArrayLiteralExpression(property.initializer)) {
+          const under = nested(selector, selectorOf(written));
+          if (!read(property.initializer.elements, conditions, each, path, under)) return false;
+          continue;
+        }
         const value = valueOf(property.initializer);
         each({
           property: written,
           important: value !== undefined && IMPORTANT.test(value),
           conditions,
+          selector,
+          from: value !== undefined && splitOf(written, value) !== undefined ? written : undefined,
           node: property.name,
         });
       }
@@ -116,7 +131,7 @@ export function orderAcrossBlocks(
   };
 
   const sameConditions = (one: Setting, other: Setting): boolean =>
-    one.conditions.join("|") === other.conditions.join("|");
+    one.selector === other.selector && one.conditions.join("|") === other.conditions.join("|");
 
   /** What a later setting is checked against, and what it clears, as the merge does. */
   const against = <S extends Setting>(
@@ -130,10 +145,12 @@ export function orderAcrossBlocks(
     const loses = standing.find(
       (earlier) =>
         !skip(earlier) &&
-        earlier.important === later.important &&
-        !sameConditions(earlier, later) &&
-        touch(earlier.property, later.property) &&
-        widthSlot(earlier.conditions) > slot,
+        (losesUnderAState(earlier, later) ||
+          (earlier.selector === later.selector &&
+            earlier.important === later.important &&
+            !sameConditions(earlier, later) &&
+            touch(earlier.property, later.property) &&
+            widthSlot(earlier.conditions) > slot)),
     );
     if (loses !== undefined) told(loses);
     for (let at = standing.length - 1; at >= 0; at--) {
@@ -147,7 +164,17 @@ export function orderAcrossBlocks(
     }
   };
 
-  const said = (node: ts.Node, later: Setting, earlier: Setting, via: string): void =>
+  const said = (node: ts.Node, later: Setting, earlier: Setting, via: string): void => {
+    if (earlier.selector !== later.selector) {
+      report(node, {
+        rule: "override-out-of-order",
+        message:
+          `\`${later.property}\` under \`${later.selector}\` is written to override the ` +
+          `\`${earlier.property}\` that ${via} sets under \`${earlier.selector}\`, and it will not: ` +
+          losesBecause(earlier, later),
+      });
+      return;
+    }
     report(node, {
       rule: "override-out-of-order",
       message:
@@ -156,6 +183,7 @@ export function orderAcrossBlocks(
         `condition last, so that one wins wherever both apply. Set it under that condition too, or ` +
         `do not take \`${earlier.property}\` from there.`,
     });
+  };
 
   const visit = (node: ts.Node): void => {
     // A block of THIS file: what its spreads set, against what it writes below them.

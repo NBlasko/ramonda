@@ -1,6 +1,6 @@
 ---
 title: Which declaration wins
-description: Two declarations of one property, and what decides between them — the later one, as in CSS, and where conditions differ, the more specific condition.
+description: Two declarations of one property, and what decides between them — the later one, as in CSS, and where conditions or selectors differ, the more specific one.
 section: Style blocks
 order: 112
 ---
@@ -15,9 +15,12 @@ the other way round, `padding` sets all four. [Shorthands](/style-blocks/shortha
 Where the two sit under **different** conditions, a block answers with a rule instead: **the more
 specific case wins, whatever order you wrote it in.**
 
+**A selector comes before all of that, and it is CSS's own rule**: the heavier selector wins, whatever
+the conditions. [Two selectors](#two-selectors) has it.
+
 ## The four things that decide it
 
-In this order:
+Between two declarations under the same selector, in this order:
 
 ```
 1  a condition beats no condition          padding: 8px          then  @media … { padding: 40px }
@@ -93,6 +96,55 @@ const card = @@(
   @media (prefers-color-scheme: dark) { color: #eee; }
 );
 ```
+
+## Two selectors
+
+`&:hover` is heavier than the element alone, and `&.on:hover` is heavier than `&:hover`. **The heavier
+one wins**, wherever it is written and whatever condition either is under, as in plain CSS:
+
+```tsx
+const card = @@(
+  padding-left: 4px;
+  &:hover { padding: 8px; }
+  @media (min-width: 40rem) { padding-left: 24px; }
+);
+```
+
+Hovered, the element has `8px` on the left at every width.
+
+**Two selectors that weigh the same** go by the order you wrote them, so `:focus` wins here when both
+hold:
+
+```tsx
+const card = @@(
+  &:hover { color: red; }
+  &:focus { color: blue; }
+);
+```
+
+The stylesheet cannot give that order when the later one is the *wider* property, or has no condition
+where the earlier one has. Then it is refused:
+
+```tsx expect-report:override-out-of-order
+const card = @@(
+  &:hover { padding-left: 2px; }
+  &:focus { padding: 9px; }
+);
+```
+
+> `padding` under `&:focus` is written to override `padding-left` under `&:hover`, and it will not:
+> the two selectors weigh the same, and the stylesheet then puts a longhand after a shorthand. Write
+> it above, or set the longhands you mean.
+
+**Three kinds of selector are refused**, because the stylesheet has no place for their weight:
+
+| written | write instead |
+|---|---|
+| `&#main`, `#app &` — an id | a class or an attribute |
+| `&:where(.on)`, `:where(.dark) &` — a selector on the element that adds no weight | the same without `:where()` |
+| more than five classes, attributes and states, or more than three elements | a class, or a block, on the element itself |
+
+`& :where(p)` is fine: it is about another element, and gives it a default that its own block overrides.
 
 ## A condition your code decides
 
@@ -208,7 +260,7 @@ Two things will look unfamiliar. Both are deliberate and neither is anything you
 **A shorthand becomes the longhands it sets.** `padding: 8px` is four rules, not one:
 
 ```css
-@layer ramonda.i, ramonda.a, ramonda.v, ramonda.p, ramonda.u, ramonda.c;
+@layer ramonda.i, ramonda.a, ramonda.v, ramonda.p, ramonda.u, ramonda.c, ramonda.s;
 @layer ramonda {
   @layer p {
     .r-pt-8px { padding-top:8px; }
@@ -229,7 +281,8 @@ keep their shorthand, and the layers below are what order them against the longh
 
 **What each layer holds.** `ramonda.a` holds `all`, `ramonda.v` a shorthand that reached the
 stylesheet whole, `ramonda.p` a longhand this split out of a shorthand, `ramonda.u` every longhand
-you typed yourself, and `ramonda.c` everything conditional. The order reads as *the more precisely
+you typed yourself, `ramonda.c` everything conditional, and `ramonda.s` everything under a selector,
+with a layer inside it for each weight. The order reads as *the more precisely
 you said it, the stronger it is* — so a longhand you write after a whole shorthand wins, as it does
 in plain CSS.
 

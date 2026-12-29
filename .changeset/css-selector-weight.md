@@ -1,0 +1,11 @@
+---
+"@ramonda/css": minor
+---
+
+A rule under a selector wins by the selector's weight, as in plain CSS:
+
+- Before, a browser compared cascade layers first, so a shorthand in a state lost to a longhand on the element: `padding-left: 4px; &:hover { padding: 8px; }` kept `4px` on hover, and `&:hover { color: red; }` lost to the same property in a `@media`. Rules under a selector are now in a layer of their own, `ramonda.s`, with one layer inside it for each weight. **Build a package that ships style blocks again** with this version.
+- `selector-weight` is a new rule. It refuses a selector whose weight the stylesheet has no layer for: one with an id, `:where()` on the element itself, and one with more than five classes, attributes and states or more than three elements. Write a class or an attribute.
+- `override-out-of-order` also compares two selectors of one weight. `&:hover { padding-left: 2px; } &:focus { padding: 9px; }` is refused, in a block and across a spread, because the stylesheet cannot let the later one win.
+- A rule nested in a list, such as `&:hover, &.on { & b { … } }`, applies under every selector in the list. Before, it applied under the last one only.
+- `all` clears a prefixed property written before it, such as `-webkit-transition`, and a prefixed shorthand written after a longhand it sets is reported.

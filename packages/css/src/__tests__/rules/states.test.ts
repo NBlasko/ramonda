@@ -1,0 +1,130 @@
+import { checkBlock } from "../../compiler/rules";
+import { describe, expect, test } from "vitest";
+import { findBlocks } from "../../compiler/scan";
+import { readBlock } from "../../compiler/read";
+
+const findings = (css: string) => {
+  const source = `const a = @@( ${css} );`;
+  const [site] = findBlocks(source);
+  return checkBlock(readBlock(source, site.open, "Card.tsx", { tolerant: true }).block, {}).map((one) => ({
+    ...one,
+    text: source.slice(one.at, one.at + one.length),
+  }));
+};
+const rules = (css: string) => findings(css).map((one) => one.rule);
+
+/**
+ * A selector whose weight the stylesheet has no layer for — see `layerPathFor`. Each has another
+ * spelling that says the same thing: a class or an attribute.
+ */
+describe("selector-weight", () => {
+  test.each([
+    ["an id on the element", "&#main { color: red; }"],
+    ["an id above it", "#app & { color: red; }"],
+    ["an id inside a function", "&:not(#main) { color: red; }"],
+    ["one arm of a list", "&:hover, &#main { color: red; }"],
+    [":where() on the element", "&:where(.on) { color: red; }"],
+    [":where() above it", ":where(.dark) & { color: red; }"],
+    [":where() around it", ":where(&):hover { color: red; }"],
+    [":where() around it, for a child", ":where(&) > b { color: red; }"],
+    ["more classes than there are layers", "&.a.b.c.d.e.f { color: red; }"],
+    ["more types than there are layers", "& ul li a b { color: red; }"],
+    ["under a condition", "@media (min-width: 40rem) { &#main { color: red; } }"],
+  ])("%s is reported", (_what, css) => {
+    expect(rules(css)).toEqual(["selector-weight"]);
+  });
+
+  test.each([
+    ["a state", "&:hover { color: red; }"],
+    ["a theme above it", ".dark & { color: red; }"],
+    ["children of any kind", "& > * { margin: 0; }"],
+    [":where() around a child", "& :where(p) { margin: 0; }"],
+    ["a list whose arms weigh differently", "&:hover, &:focus-within .title { color: red; }"],
+    ["as heavy as there are layers", "&.a.b.c.d.e { color: red; }"],
+    ["the element alone, which is the block", "& { color: red; }"],
+    ["a list in a list", "&:hover, &.on { & b, & i { color: red; } }"],
+  ])("%s is not", (_what, css) => {
+    expect(rules(css)).toEqual([]);
+  });
+
+  test("nested, it is said once and at the selector that made it so", () => {
+    const found = findings("&:hover { &#main { &:focus { color: red; } } }");
+    expect(found.map((one) => one.rule)).toEqual(["selector-weight"]);
+    expect(found[0].text).toBe("&#main");
+  });
+});
+
+/**
+ * Two selectors of ONE weight are in one layer, so what orders them there is the condition and the
+ * breadth — never which was written later, which is what CSS goes by. Measured in all three engines:
+ * `&:first-child { padding-left: 2px; } &:last-child { padding: 9px; }` gave 2px where CSS gives 9px.
+ */
+describe("override-out-of-order between two states of one weight", () => {
+  test.each([
+    ["a shorthand after its longhand", "&:hover { padding-left: 2px; } &:focus { padding: 9px; }"],
+    ["a whole one after a split one", "&:hover { border: 1px solid red; } &:focus { border: var(--b); }"],
+    [
+      "a plain state after one under a condition",
+      "@media (hover: hover) { &:hover { color: red; } } &:focus { color: blue; }",
+    ],
+    ["an ancestor's state", "&:hover { padding-left: 2px; } .dark & { padding: 9px; }"],
+    ["the same child in two states", "& b:hover { padding-left: 2px; } & b:focus { padding: 9px; }"],
+    ["one arm of a list", "&:hover, &:focus b { padding-left: 2px; } &:focus { padding: 9px; }"],
+  ])("%s is reported", (_what, css) => {
+    expect(rules(css)).toEqual(["override-out-of-order"]);
+  });
+
+  test.each([
+    ["one property, which keeps the order written", "&:hover { color: red; } &:focus { color: blue; }"],
+    ["a longhand after its shorthand", "&:hover { padding: 9px; } &:focus { padding-left: 2px; }"],
+    ["a heavier one after", "&:hover { padding-left: 2px; } &.on:focus { padding: 9px; }"],
+    ["a lighter one after, which loses in CSS too", "&.on:hover { padding-left: 2px; } &:focus { padding: 9px; }"],
+    ["two children", "& > .title { padding-left: 2px; } & > .body { padding: 9px; }"],
+    ["the element and a child", "&:hover { padding-left: 2px; } & .on { padding: 9px; }"],
+    ["two pseudo-elements", "&::before { padding-left: 2px; } &::after { padding: 9px; }"],
+    ["a state and its negation", "&:hover { padding-left: 2px; } &:not(:hover) { padding: 9px; }"],
+    ["two states that exclude each other", "&:enabled { padding-left: 2px; } &:disabled { padding: 9px; }"],
+    ["two values of one attribute", `&[data-size="s"] { padding-left: 2px; } &[data-size="m"] { padding: 9px; }`],
+    [
+      "conditions that exclude each other",
+      "@media (prefers-color-scheme: dark) { &:hover { padding-left: 2px; } } " +
+        "@media (prefers-color-scheme: light) { &:focus { padding: 9px; } }",
+    ],
+    ["importance, which decides first", "&:hover { padding-left: 2px !important; } &:focus { padding: 9px; }"],
+    ["properties that do not meet", "&:hover { padding-left: 2px; } &:focus { margin: 9px; }"],
+  ])("%s is not", (_what, css) => {
+    expect(rules(css)).toEqual([]);
+  });
+
+  /** One of two branches is taken, so no element carries both. */
+  test.each([
+    ["match", "match $(t) { a => ( &:hover { padding-left: 2px; } ); _ => ( &:focus { padding: 9px; } ); }"],
+    ["when and else", "when $(t) { &:hover { padding-left: 2px; } } else { &:focus { padding: 9px; } }"],
+    ["else when", "when $(t) { &:hover { padding-left: 2px; } } else when $(u) { &:focus { padding: 9px; } }"],
+    [
+      "a choice under a selector",
+      "&.on { when $(t) { &:hover { padding-left: 2px; } } else { &:focus { padding: 9px; } } }",
+    ],
+    ["a condition, not a selector", "when $(t) { @media (min-width: 1px) { gap: 1px; } } else { gap: 2px; }"],
+  ])("branches of one %s are not compared", (_what, css) => {
+    expect(rules(css)).toEqual([]);
+  });
+
+  test.each([
+    [
+      "two choices, which can both be taken",
+      "when $(t) { &:hover { padding-left: 2px; } } when $(u) { &:focus { padding: 9px; } }",
+    ],
+    ["a branch and what is above it", "&:hover { padding-left: 2px; } when $(t) { &:focus { padding: 9px; } }"],
+    ["two in one branch", "when $(t) { &:hover { padding-left: 2px; } &:focus { padding: 9px; } }"],
+  ])("%s are", (_what, css) => {
+    expect(rules(css)).toEqual(["override-out-of-order"]);
+  });
+
+  test("it names both, and stands on the one that will not win", () => {
+    const [found] = findings("&:hover { padding-left: 2px; } &:focus { padding: 9px; }");
+    expect(found.text).toBe("padding");
+    expect(found.message).toContain("`&:hover`");
+    expect(found.message).toContain("`&:focus`");
+  });
+});
