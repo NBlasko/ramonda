@@ -91,7 +91,8 @@ export function selectorWeight(block: Block, findings: Finding[]): void {
         continue;
       }
       const selector = nested(outer, selectorOf(item.prelude));
-      if (item.at !== undefined && ruleUnderAList(outer, item.prelude, item.at, findings)) continue;
+      if (item.at !== undefined && selector !== outer && ruleUnderAList(outer, item.prelude, item.at, findings))
+        continue;
       const why = selector === "" ? undefined : weightFault(selector);
       if (why === undefined || item.at === undefined) {
         walkItems(item.items, selector);

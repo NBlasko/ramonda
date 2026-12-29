@@ -517,3 +517,17 @@ test("two widths in two units may both hold", () => {
   expect(checkNamedFree(css("641px")).map((one) => one.rule)).toEqual(["override-out-of-order"]);
   expect(checkNamedFree(css("41rem")).map((one) => one.rule)).toEqual([]);
 });
+
+/** The last line answers for the one above it wherever the first one holds. */
+test("a longhand set again under the shorthand's condition is not reported", () => {
+  const rules = (css: string) => checkNamedFree(css).map((one) => one.rule);
+  const first = "@media print { padding: 1px; }\npadding-left: 2px;";
+  expect(rules(first)).toEqual(["override-out-of-order"]);
+  expect(rules(`${first}\n@media print { padding-left: 3px; }`)).toEqual([]);
+});
+
+/** `Dark` and `dark` are two values of a custom property, and one of a feature. */
+test("a style query keeps the case of its value", () => {
+  const css = "@container style(--x: Dark) { color: red; }\n@container style(--x: dark) { color: blue; }";
+  expect(checkNamedFree(css).map((one) => one.rule)).toEqual([]);
+});

@@ -203,9 +203,10 @@ export function exclusive(
       // every space, and a pair that never closed was quadratic in them.
       [...text.matchAll(/\(\s*([a-z-]+)\s*:([^)]+)\)/gi)].map(([, name, value]) => [
         name.toLowerCase(),
-        value.trim().toLowerCase(),
+        name.startsWith("--") ? value.trim() : value.trim().toLowerCase(),
       ]),
     );
+  // CSS reads a keyword in any case, and the value of a custom property as it is written.
   const mine = featuresOf(one);
   const theirs = featuresOf(other);
   for (const [name, value] of mine) {

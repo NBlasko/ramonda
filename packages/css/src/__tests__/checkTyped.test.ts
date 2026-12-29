@@ -1355,6 +1355,11 @@ describe("an override from another block that the sheet will not honour", () => 
         "&:focus { & b { padding: 9px; } when $(x) { color: red; } & b { padding-left: 3px; } }",
       ],
       [
+        "two states, each with its own under one condition",
+        "&:hover { color: red; @media print { color: pink; } }",
+        "&:focus { color: blue; @media print { color: cyan; } }",
+      ],
+      [
         "what the later block sets again",
         "&:hover { padding-left: 2px; }",
         "&:focus { padding: 9px; padding-left: 9px; }",

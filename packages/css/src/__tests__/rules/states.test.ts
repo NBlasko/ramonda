@@ -79,6 +79,7 @@ describe("a rule nested in a list that names a pseudo-element", () => {
 
   test.each([
     ["one of them", "&::before { &:hover { color: red; } }"],
+    ["the list itself", "&::before, &::after { & { color: red; } }"],
     ["a condition inside", "&::before, &::after { @media print { color: red; } }"],
     ["a list without one", "&:hover, &.on { &:focus { color: red; } }"],
   ])("%s is not", (_what, css) => {
@@ -132,6 +133,10 @@ describe("override-out-of-order between two states of one weight", () => {
     [
       "the first of its type, which may be any child",
       "&:first-of-type { padding-left: 1px; } &:nth-child(2) { padding: 2px; }",
+    ],
+    [
+      "one set again under a condition of its own",
+      "@media print { &:hover { color: red; } } &:focus { color: blue; @media (min-width: 40rem) { color: cyan; } }",
     ],
     ["one arm of a list", "&:hover, &:focus b { padding-left: 2px; } &:focus { padding: 9px; }"],
   ])("%s is reported", (_what, css) => {
@@ -201,6 +206,10 @@ describe("override-out-of-order between two states of one weight", () => {
       "&:first-child { padding-left: 1px; } &:nth-of-type(2) { padding: 2px; }",
     ],
     ["a focus ring and no focus", "&:focus-visible { padding-left: 1px; } &:not(:focus) { padding: 2px; }"],
+    [
+      "two states, each with its own under one condition",
+      "&:hover { color: red; @media print { color: pink; } } &:focus { color: blue; @media print { color: cyan; } }",
+    ],
     ["the first and the rest", "&:first-child { padding-left: 2px; } &:nth-child(n+2) { padding: 9px; }"],
     ["the first three and the rest", "&:nth-child(-n+3) { padding-left: 2px; } &:nth-child(n+4) { padding: 9px; }"],
     [

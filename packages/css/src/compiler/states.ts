@@ -289,15 +289,6 @@ function mayMeet(one: string, other: string): boolean {
   return a.above.length === 0 || b.above.length === 0 || sameSteps(a.above, b.above, false);
 }
 
-/** Whether two declarations stand in one place, where the merge lets the later clear the earlier. */
-function sameContext(one: UnderSelector, other: UnderSelector): boolean {
-  return (
-    one.selector === other.selector &&
-    (one.important === true) === (other.important === true) &&
-    one.conditions.join("|") === other.conditions.join("|")
-  );
-}
-
 /** Every longhand a property sets, by its standard form: the tables list no prefixed name. */
 export function setsOf(written: string): readonly string[] {
   const property = standardFormOf(written) ?? written;
@@ -313,15 +304,19 @@ export function overlap(one: string, other: string): boolean {
 }
 
 /**
- * Whether what `later` loses to `earlier` is set again below it, by one that does not lose:
- * `&:focus { padding: 9px; padding-left: 9px; }` after a hover's `padding-left`.
+ * Whether what `later` loses to `earlier` is set again below it, by one that is there whenever both are
+ * and does not lose: `&:focus { padding: 9px; padding-left: 9px; }` after a hover's `padding-left`, or
+ * `&:focus { color: blue; @media print { color: cyan; } }` after a hover's color under `print`.
  */
 function setAgain(earlier: UnderSelector, later: UnderSelector, below: UnderSelector): boolean {
-  return (
-    sameContext(later, below) &&
-    (below.property === earlier.property || covers(below.property, earlier.property)) &&
-    !losesUnderAState(earlier, below)
-  );
+  if (below.selector !== later.selector || (below.important === true) !== (later.important === true)) return false;
+  if (!below.conditions.every((one) => later.conditions.includes(one) || earlier.conditions.includes(one)))
+    return false;
+  const sets = (other: UnderSelector) => below.property === other.property || covers(below.property, other.property);
+  if (!sets(earlier) && !sets(later)) return false;
+  return below.selector === earlier.selector
+    ? placeWithin(below) >= placeWithin(earlier)
+    : !losesUnderAState(earlier, below);
 }
 
 const sameWeight = (a: Weight, b: Weight): boolean => a.ids === b.ids && a.classes === b.classes && a.types === b.types;

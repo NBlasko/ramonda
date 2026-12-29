@@ -211,6 +211,7 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
         if (context(earlier) === context(later) || !overlap(earlier.property, later.property)) continue;
       }
       if (branches.apart(earlier.at, later.at) || neverTogether(earlier.conditions, later.conditions)) continue;
+      if (rank(later) < rank(earlier) && answeredBelow(earlier, later, flat.slice(index + 1), branches)) continue;
 
       /**
        * The merge settles it, so the sheet never gets to. A later shorthand CLEARS its own
