@@ -169,7 +169,7 @@ A typo in one of these ids is caught too: writing `unknown-unti` in
 | `at-rule-out-of-place` | an at-rule that names something for the whole stylesheet |
 | `unknown-frame` | a keyframe selector that is not one |
 | `declaration-out-of-place` | a declaration where only a rule belongs |
-| `rule-out-of-place` | a nested rule where only declarations belong |
+| `rule-out-of-place` | a nested rule where only declarations belong, or in a list that names a pseudo-element |
 | `override-out-of-order` | a declaration written to override one that will win anyway |
 | `custom-property-set-by-another-name` | a `var()` reading a name set with different capitals |
 | `hole-as-a-custom-property-name` | a hole naming a custom property rather than holding a value |

@@ -110,8 +110,8 @@ export function narrowerAfterAWholeShorthand(block: Block, findings: Finding[]):
 export interface Branches {
   /** Whether only one of the two is ever taken: arms of one `match`, or of one `when … else …`. */
   readonly apart: (one: number | undefined, other: number | undefined) => boolean;
-  /** The branch itself, `""` for a declaration that is always there. */
-  readonly of: (at: number | undefined) => string;
+  /** Every branch it is in, outermost first, beginning with `""` — the block, which is always there. */
+  readonly around: (at: number | undefined) => readonly string[];
 }
 
 /**
@@ -149,8 +149,14 @@ export function branchesIn(items: readonly WrittenItem[]): Branches {
     for (const [choice, arm] of a) if (b.has(choice) && b.get(choice) !== arm) return true;
     return false;
   };
-  const of: Branches["of"] = (at) => [...((at === undefined ? undefined : taken.get(at)) ?? [])].join(";");
-  return { apart, of };
+  const around: Branches["around"] = (at) => {
+    const out = [""];
+    for (const [choice, arm] of (at === undefined ? undefined : taken.get(at)) ?? []) {
+      out.push(`${out[out.length - 1]}${choice},${arm};`);
+    }
+    return out;
+  };
+  return { apart, around };
 }
 
 /**
@@ -188,7 +194,8 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
               !flat
                 .slice(index + 1)
                 .some(
-                  (below) => ["", branches.of(later.at)].includes(branches.of(below.at)) && setAgain(one, later, below),
+                  (below) =>
+                    branches.around(later.at).includes(innermost(branches, below.at)) && setAgain(one, later, below),
                 ),
           );
     file(later.property, later);
@@ -209,10 +216,16 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
   }
 }
 
+/** The branch a declaration is written in. */
+function innermost(branches: Branches, at: number | undefined): string {
+  const around = branches.around(at);
+  return around[around.length - 1];
+}
+
 /**
  * What the merge leaves of a block: a declaration cleared by a later one in the same place never
  * reaches the element, so it overrides nothing and nothing has to override it. One in a branch clears
- * only its own branch, since it may not be there.
+ * only what is in that branch too, since it may not be there.
  *
  * Read from the end, each looked up under its own name and its shorthands', so a long block costs
  * what its length costs.
@@ -222,9 +235,9 @@ function standing<T extends UnderSelector & { readonly at?: number }>(all: reado
   const out: T[] = [];
   for (let index = all.length - 1; index >= 0; index--) {
     const one = all[index];
-    const branch = branches.of(one.at);
+    const branch = innermost(branches, one.at);
     const place = `${one.important === true}|${one.selector}|${one.conditions.join("|")}|`;
-    if (!cleared.has(`|${place}${one.property}`) && !cleared.has(`${branch}|${place}${one.property}`)) out.push(one);
+    if (!branches.around(one.at).some((each) => cleared.has(`${each}|${place}${one.property}`))) out.push(one);
     for (const name of [one.property, ...(SHORTHANDS[one.property] ?? [])]) cleared.add(`${branch}|${place}${name}`);
   }
   return out.reverse();

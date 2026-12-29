@@ -133,7 +133,7 @@ const card = @@(
 ```
 
 > `padding` under `&:focus` is written to override `padding-left` under `&:hover`, and it will not:
-> the two selectors weigh the same, and the stylesheet then puts a longhand after a shorthand. Write
+> the two selectors weigh the same, and the stylesheet then puts a wider property before a narrower one. Write
 > it above, or set the longhands you mean.
 
 **Three kinds of selector are refused**, because the stylesheet has no place for their weight:
@@ -143,6 +143,9 @@ const card = @@(
 | `&#main`, `#app &` — an id | a class or an attribute |
 | `&:where(.on)`, `:where(.dark) &` — a selector on the element that adds no weight | the same without `:where()` |
 | more than five classes, attributes and states, or more than three elements | a class, or a block, on the element itself |
+
+A rule nested in a list that names a pseudo-element, such as `&::before, &::after { &:hover { … } }`,
+is refused too, because a browser drops those selectors there. Write it under each one.
 
 `& :where(p)` is fine: it is about another element, and gives it a default that its own block overrides.
 

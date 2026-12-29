@@ -9,8 +9,8 @@ import { readersFor } from "./cascade";
 import { IMPORTANT, splitOf } from "../split";
 import { SHORTHANDS } from "../keywords.generated";
 import { type TypedFinding } from "./index";
-import { nested, selectorOf, widthSlot } from "../flatten";
-import { clears, losesBecause, losesUnderAState, setAgain } from "../states";
+import { nested, selectorOf, standardFormOf, widthSlot } from "../flatten";
+import { clears, losesBecause, losesUnderAState, placeWithin, setAgain, sheetPuts } from "../states";
 import ts from "typescript";
 
 /** One declaration a block sets, with the conditions it is under, as the author wrote it. */
@@ -31,7 +31,11 @@ const OWN = "this block";
 const OWN_GROUP = -1;
 
 /** Every property a declaration sets: itself, and every longhand when it is a shorthand. */
-const setsOf = (property: string): readonly string[] => [property, ...(SHORTHANDS[property] ?? [])];
+const setsOf = (written: string): readonly string[] => {
+  // By its standard form: a prefixed name sets what that one does, and the tables list no prefixed one.
+  const property = standardFormOf(written) ?? written;
+  return [property, ...(SHORTHANDS[property] ?? [])];
+};
 
 /** Whether two declarations set any one property in common — what the merge's warning groups by. */
 const touch = (one: string, other: string): boolean => {
@@ -114,7 +118,8 @@ export function orderAcrossBlocks(
         }
         if (ts.isArrayLiteralExpression(property.initializer)) {
           const under = nested(selector, selectorOf(written));
-          if (!read(property.initializer.elements, conditions, each, path, under)) return false;
+          // A `when` inside ends that group's list and no further: what follows the group is read on.
+          read(property.initializer.elements, conditions, each, path, under);
           continue;
         }
         const value = valueOf(property.initializer);
@@ -131,16 +136,21 @@ export function orderAcrossBlocks(
     return true;
   };
 
+  const sameConditions = (one: Setting, other: Setting): boolean =>
+    one.conditions.join("|") === other.conditions.join("|");
+
   /** A setting, and which spread, argument or block brought it. */
   type Filed = Setting & { readonly via: string; readonly group: number };
 
-  const loses = (earlier: Setting, later: Setting): boolean =>
-    losesUnderAState(earlier, later) ||
-    (earlier.selector === later.selector &&
-      earlier.important === later.important &&
-      earlier.conditions.join("|") !== later.conditions.join("|") &&
-      touch(earlier.property, later.property) &&
-      widthSlot(earlier.conditions) > widthSlot(later.conditions));
+  const loses = (earlier: Setting, later: Setting): boolean => {
+    if (earlier.selector !== later.selector) return losesUnderAState(earlier, later);
+    if (earlier.important !== later.important || !touch(earlier.property, later.property)) return false;
+    if (!sameConditions(earlier, later)) {
+      return widthSlot(earlier.conditions) > widthSlot(later.conditions);
+    }
+    // In one place the merge has settled it, but for a prefixed shorthand, whose longhands it does not know.
+    return standardFormOf(later.property) !== undefined && placeWithin(earlier) > placeWithin(later);
+  };
 
   /**
    * Every setting against those before it from ANOTHER group — what one group sets among itself is
@@ -174,6 +184,15 @@ export function orderAcrossBlocks(
           `\`${later.property}\` under \`${later.selector}\` is written to override the ` +
           `\`${earlier.property}\` that ${via} sets under \`${earlier.selector}\`, and it will not: ` +
           losesBecause(earlier, later),
+      });
+      return;
+    }
+    if (sameConditions(earlier, later)) {
+      report(node, {
+        rule: "override-out-of-order",
+        message:
+          `\`${later.property}\` is written to override the \`${earlier.property}\` that ${via} sets, and it ` +
+          `will not: the stylesheet puts ${sheetPuts(earlier, later)}`,
       });
       return;
     }

@@ -56,6 +56,25 @@ describe("selector-weight", () => {
   });
 });
 
+/** The parent is the list as `:is(…)`, which drops a pseudo-element: the rule styled nothing. */
+describe("a rule nested in a list that names a pseudo-element", () => {
+  test.each([
+    ["&::before, &::after { &:hover { color: red; } }"],
+    ["&.on, &::before { .dark & { color: red; } }"],
+    ["& > b, &::after { @media print { &:first-child { color: red; } } }"],
+  ])("%s is reported", (css) => {
+    expect(rules(css)).toEqual(["rule-out-of-place"]);
+  });
+
+  test.each([
+    ["one of them", "&::before { &:hover { color: red; } }"],
+    ["a condition inside", "&::before, &::after { @media print { color: red; } }"],
+    ["a list without one", "&:hover, &.on { &:focus { color: red; } }"],
+  ])("%s is not", (_what, css) => {
+    expect(rules(css)).toEqual([]);
+  });
+});
+
 /**
  * Two selectors of ONE weight are in one layer, so what orders them there is the condition and the
  * breadth — never which was written later, which is what CSS goes by. Measured in all three engines:
@@ -74,6 +93,17 @@ describe("override-out-of-order between two states of one weight", () => {
     [
       "two breakpoints that hold together",
       "@media (min-width: 40rem) { &:hover { color: red; } } @media (min-width: 20rem) { &:focus { color: blue; } }",
+    ],
+    ["a wider whole shorthand", "&:hover { border-top: var(--a); } &:focus { border: var(--b); }"],
+    ["a prefix after the standard name", "&:hover { transform: none; } &:focus { -webkit-transform: scale(2); }"],
+    ["a state in a list of states", "&:hover, &.on { &:focus { padding-left: 2px; } } &.a:active { padding: 9px; }"],
+    [
+      "a container and the viewport",
+      "@container (min-width: 40rem) { &:hover { color: red; } } @media (max-width: 30rem) { &:focus { color: blue; } }",
+    ],
+    [
+      "one query of several",
+      "@media (min-width: 40rem) { &:hover { color: red; } } @media (max-width: 20rem), (min-width: 30rem) { &:focus { color: blue; } }",
     ],
     ["one arm of a list", "&:hover, &:focus b { padding-left: 2px; } &:focus { padding: 9px; }"],
   ])("%s is reported", (_what, css) => {
@@ -108,6 +138,19 @@ describe("override-out-of-order between two states of one weight", () => {
     ["a child in two states of the element", "&:disabled b { padding-left: 2px; } &:enabled b { padding: 9px; }"],
     ["odd and even", "&:nth-child(odd) { padding-left: 2px; } &:nth-child(even) { padding: 9px; }"],
     ["the first and an even one", "&:first-child { padding-left: 2px; } &:nth-child(2n) { padding: 9px; }"],
+    ["the first and the rest", "&:first-child { padding-left: 2px; } &:nth-child(n+2) { padding: 9px; }"],
+    ["the first three and the rest", "&:nth-child(-n+3) { padding-left: 2px; } &:nth-child(n+4) { padding: 9px; }"],
+    [
+      "an attribute missing and one set",
+      `&:not([data-open]) { padding-left: 2px; } &[data-open="true"] { padding: 9px; }`,
+    ],
+    ["one name in two places", "& .header .title { padding-left: 2px; } & .footer .title { padding: 9px; }"],
+    ["children reached differently", "& > li > b { padding-left: 2px; } & > p > b { padding: 9px; }"],
+    ["two attributes that name", "& [data-title] { padding-left: 2px; } & [data-body] { padding: 9px; }"],
+    [
+      "one cleared in the branch around it",
+      "when $(t) { when $(u) { &:hover { padding-left: 2px; } } &:hover { padding: 4px; } } &:focus { padding: 9px; }",
+    ],
     ["a list denied", "&:not(.on, .off) { padding-left: 2px; } &.on { padding: 9px; }"],
     [
       "a longhand set again under the later one",

@@ -211,14 +211,39 @@ export function exclusive(a: readonly string[], b: readonly string[]): boolean {
  * {@link exclusive} calls `min-width: 40rem` and `min-width: 20rem` exclusive, being one feature with
  * two values, and a wide screen is under both. So a `min-`/`max-` bound is left out of that question
  * and answered by its number: a `min-width` above the other's `max-width`.
+ *
+ * Like is compared with like: the viewport with the viewport, a container with the one of its name.
+ * A condition with a comma, an `or` or a `not` holds in more places than its text names, and says
+ * nothing here.
  */
 export function neverTogether(a: readonly string[], b: readonly string[]): boolean {
-  const one = widthsIn(a);
-  const other = widthsIn(b);
-  if (one.min !== undefined && other.max !== undefined && one.min > other.max) return true;
-  if (other.min !== undefined && one.max !== undefined && other.min > one.max) return true;
-  const unbounded = (all: readonly string[]) => all.map((text) => text.replace(/\((?:min|max)-[^()]*\)/gi, ""));
-  return exclusive(unbounded(a), unbounded(b));
+  const theirs = bySubject(b);
+  for (const [subject, mine] of bySubject(a)) {
+    const against = theirs.get(subject);
+    if (against === undefined) continue;
+    const one = widthsIn(mine);
+    const other = widthsIn(against);
+    if (one.min !== undefined && other.max !== undefined && one.min > other.max) return true;
+    if (other.min !== undefined && one.max !== undefined && other.min > one.max) return true;
+    const unbounded = (all: readonly string[]) => all.map((text) => text.replace(/\((?:min|max)-[^()]*\)/gi, ""));
+    if (exclusive(unbounded(mine), unbounded(against))) return true;
+  }
+  return false;
+}
+
+/** Conditions by what they ask about: `media`, or a container and its name. */
+function bySubject(conditions: readonly string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const condition of conditions) {
+    const found = /^@(media|container)\b([^(]*)/i.exec(condition);
+    if (found === null || /,|\b(?:or|not|all)\b/i.test(condition)) continue;
+    const media = found[1].toLowerCase() === "media";
+    const subject = media ? "media" : `container ${found[2].trim()}`;
+    const list = out.get(subject);
+    if (list === undefined) out.set(subject, [condition]);
+    else list.push(condition);
+  }
+  return out;
 }
 
 export function widthSlot(conditions: readonly string[] | undefined): number {

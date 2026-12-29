@@ -5,7 +5,7 @@
  * written twice is how they would come to disagree.
  */
 import { neverTogether } from "../runtime/conditions";
-import { conflict, covers, layerPathFor, withParent } from "./flatten";
+import { conflict, covers, layerPathFor, sheetRank, standardFormOf, withParent } from "./flatten";
 import { type Weight, armsOf } from "./specificity";
 
 /** The pseudo-classes no element is in at once. */
@@ -35,18 +35,27 @@ function topLevel(selector: string, each: (char: string, index: number) => void)
   }
 }
 
-/** A selector as its compounds, one per element it names. */
-function compoundsOf(selector: string): string[] {
-  const out: string[] = [];
+/** One element a selector names, and how it is reached from the one before: a space, `>`, `+` or `~`. */
+interface Compound {
+  readonly text: string;
+  readonly reached: string;
+}
+
+function compoundsOf(selector: string): Compound[] {
+  const out: Compound[] = [];
   let from = 0;
+  let reached = "";
   const upTo = (to: number) => {
-    const one = selector.slice(from, to).trim();
-    if (one !== "") out.push(one);
+    const text = selector.slice(from, to).trim();
+    if (text === "") return;
+    out.push({ text, reached });
+    reached = " ";
   };
   topLevel(selector, (char, index) => {
     if (!/[\s>+~]/.test(char)) return;
     upTo(index);
     from = index + 1;
+    if (!/\s/.test(char)) reached = char;
   });
   upTo(selector.length);
   return out;
@@ -54,7 +63,7 @@ function compoundsOf(selector: string): string[] {
 
 /** The last compound of a selector — the element it styles. */
 export function subjectOf(selector: string): string {
-  return compoundsOf(selector).pop() ?? "";
+  return compoundsOf(selector).pop()?.text ?? "";
 }
 
 /** A compound as its simple selectors: `b.on:hover` is `b`, `.on`, `:hover`. */
@@ -79,9 +88,11 @@ function exactValue(simple: string): readonly [string, string] | undefined {
   ];
 }
 
-/** Whether `one` is a `:not()` that names `other`, alone or in a list. */
+/** Whether `one` is a `:not()` that names `other`, alone or in a list — or the attribute `other` asks a value of. */
 function denies(one: string, other: string): boolean {
-  return one.startsWith(":not(") && armsOf(one.slice(5, -1)).some(({ text }) => text === other);
+  if (!one.startsWith(":not(")) return false;
+  const attribute = /^\[\s*([^\s~|^$*=\]]+)/.exec(other)?.[1];
+  return armsOf(one.slice(5, -1)).some(({ text }) => text === other || text === `[${attribute}]`);
 }
 
 /** `:nth-child(2n+1)` as the function, its step and its offset — `odd`, `even` and `:first-child` too. */
@@ -101,15 +112,21 @@ function placeOf(simple: string): readonly [string, number, number] | undefined 
   return [found[1], step, Number(parts[2] ?? 0)];
 }
 
-/** Whether no child is counted by both, as `odd` and `even` never are. */
+/** The furthest child two counts are compared up to; past it nothing is claimed. */
+const FURTHEST = 10_000;
+
+/** Whether no child is counted by both, as `odd` and `even` never are, nor `:first-child` and `n+2`. */
 function countApart(one: string, other: string): boolean {
   const a = placeOf(one);
   const b = placeOf(other);
   if (a === undefined || b === undefined || a[0] !== b[0]) return false;
-  let step = Math.abs(a[1]);
-  for (let rest = Math.abs(b[1]); rest !== 0; ) [step, rest] = [rest, step % rest];
-  const between = a[2] - b[2];
-  return step === 0 ? between !== 0 : between % step !== 0;
+  // Both repeat after one shared step, so what has not met by then never does.
+  const until = Math.abs(a[2]) + Math.abs(b[2]) + Math.abs((a[1] || 1) * (b[1] || 1));
+  if (until > FURTHEST) return false;
+  const counts = ([, step, offset]: readonly [string, number, number], child: number) =>
+    step === 0 ? child === offset : (child - offset) % step === 0 && (child - offset) / step >= 0;
+  for (let child = 1; child <= until; child++) if (counts(a, child) && counts(b, child)) return false;
+  return true;
 }
 
 function excludes(one: string, other: string): boolean {
@@ -120,36 +137,53 @@ function excludes(one: string, other: string): boolean {
   return a !== undefined && b !== undefined && a[0] === b[0] && a[1] !== b[1];
 }
 
+/** The four pseudo-elements CSS still reads with one colon, and every one with two. */
+const PSEUDO_ELEMENT = /^(?:::|:(?:before|after|first-line|first-letter)$)/i;
+
+/** Whether a selector styles a pseudo-element rather than an element. */
+export function onAPseudoElement(selector: string): boolean {
+  return simplesOf(subjectOf(selector)).some((one) => PSEUDO_ELEMENT.test(one));
+}
+
+/** Whether a compound is the block's own element: `&:hover`, or `:is(&:hover, &.on)` around a nested rule. */
+function isOwn(simples: readonly string[]): boolean {
+  return simples.some(
+    (one) =>
+      one === "&" ||
+      (one.startsWith(":is(") && armsOf(one.slice(4, -1)).every(({ text }) => isOwn(simplesOf(subjectOf(text))))),
+  );
+}
+
+/** A selector from the block's own element on: its simple selectors, and those of each step to the subject. */
+function pathFromOwn(selector: string): { readonly simples: readonly string[]; readonly reached: string }[] {
+  const all = compoundsOf(selector).map(({ text, reached }) => ({ simples: simplesOf(text), reached }));
+  const own = all.findIndex(({ simples }) => isOwn(simples));
+  return own === -1 ? [] : all.slice(own);
+}
+
 /**
  * Whether two selectors can hold on ONE element at once, as far as they say.
  *
- * About the element itself, yes unless they name states that exclude each other. About another
- * element, only when both name it the same way: `& .title` and `& .body` are two elements to
- * everybody who writes them, and a report about them would be a report about correct CSS.
+ * They have to name it the same way: the same steps from the block's own element, and at each step the
+ * same names, classes and attributes. Only STATES may differ, and then not two that exclude each other.
+ * `& .header .title` and `& .footer .title` may be one element and hardly ever are, so nothing is said
+ * about them: a report would refuse correct CSS, and silence is what the file's order already gives.
  */
 function mayMeet(one: string, other: string): boolean {
-  const a = simplesOf(subjectOf(one));
-  const b = simplesOf(subjectOf(other));
-  const own = a.includes("&");
-  if (own !== b.includes("&")) return false;
-  const pseudoElement = (simples: readonly string[]) => simples.filter((each) => each.startsWith("::")).join("");
-  if (pseudoElement(a) !== pseudoElement(b)) return false;
-  if (!own) {
-    const named = (simples: readonly string[]) =>
-      simples
-        .filter((each) => !/^[:[]/.test(each))
+  const a = pathFromOwn(one);
+  const b = pathFromOwn(other);
+  if (a.length === 0 || a.length !== b.length) return false;
+  return a.every(({ simples, reached }, step) => {
+    const against = b[step];
+    const named = (all: readonly string[]) =>
+      all
+        .filter((each) => PSEUDO_ELEMENT.test(each) || (step > 0 && !each.startsWith(":")))
         .sort()
         .join("");
-    if (named(a) !== named(b)) return false;
-  }
-  // And the block's own element, wherever it stands: a child of `&:enabled` is not one of `&:disabled`.
-  const states = (selector: string) =>
-    compoundsOf(selector)
-      .map(simplesOf)
-      .find((all) => all.includes("&")) ?? [];
-  const apart = (of: readonly string[], against: readonly string[]) =>
-    of.some((each) => against.some((every) => excludes(each, every)));
-  return !apart(a, b) && !apart(states(one), states(other));
+    if (step > 0 && reached !== against.reached) return false;
+    if (named(simples) !== named(against.simples)) return false;
+    return !simples.some((each) => against.simples.some((every) => excludes(each, every)));
+  });
 }
 
 /** Whether two declarations stand in one place, where the merge lets the later clear the earlier. */
@@ -191,11 +225,15 @@ export interface UnderSelector {
   readonly from?: string;
 }
 
-/** Where a declaration stands inside its weight: its condition first, then its breadth. */
-function placeWithin(one: UnderSelector): string {
+/**
+ * Where a declaration stands inside its weight: its condition, its breadth, and then what the sheet
+ * sorts by inside one layer — see `sheetRank`. A string that sorts as the sheet does.
+ */
+export function placeWithin(one: UnderSelector): string {
   const path = layerPathFor({ property: one.property, conditions: one.conditions, from: one.from });
   const step = "avpu".indexOf(path[path.length - 1]);
-  return `${path[0] === "c" ? path.slice(1, -1).join("") : "d0d0d0d0d0"}${step}`;
+  const digits = path[0] === "c" ? path.slice(1, -1).join("") : "d0d0d0d0d0";
+  return `${digits}${step}${String(sheetRank({ property: one.property })).padStart(4, "0")}`;
 }
 
 /**
@@ -228,11 +266,16 @@ export function losesUnderAState(earlier: UnderSelector, later: UnderSelector): 
 
 /** Why it will not win, and what to do — one sentence each. */
 export function losesBecause(earlier: UnderSelector, later: UnderSelector): string {
-  const wider = earlier.conditions.join(" ") !== later.conditions.join(" ");
-  return (
-    "the two selectors weigh the same, and the stylesheet then puts " +
-    (wider
-      ? "the stronger condition last. Put both under one condition, or write it above."
-      : "a longhand after a shorthand. Write it above, or set the longhands you mean.")
-  );
+  return `the two selectors weigh the same, and the stylesheet then puts ${sheetPuts(earlier, later)}`;
+}
+
+/** What the stylesheet puts after what, and what to do about it. */
+export function sheetPuts(earlier: UnderSelector, later: UnderSelector): string {
+  if (earlier.conditions.join(" ") !== later.conditions.join(" ")) {
+    return "the stronger condition last. Put both under one condition, or write it above.";
+  }
+  if (standardFormOf(later.property) !== undefined) {
+    return "a vendor prefix before the standard property. Write it above.";
+  }
+  return "a wider property before a narrower one. Write it above, or set the longhands you mean.";
 }

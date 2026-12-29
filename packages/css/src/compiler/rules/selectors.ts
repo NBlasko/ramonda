@@ -14,7 +14,7 @@ import { nearest } from "../nearest";
 import { branchOf } from "../read";
 import { HEAVIEST_CLASSES, HEAVIEST_TYPES, nested, selectorOf } from "../flatten";
 import { armsOf } from "../specificity";
-import { subjectOf } from "../states";
+import { onAPseudoElement, subjectOf } from "../states";
 import { selectorsOf, type Block, type BlockItem, type NestedRule, rulesIn } from "./shared";
 import { type Finding } from "./index";
 import { typedInto } from "./namedSites";
@@ -91,6 +91,7 @@ export function selectorWeight(block: Block, findings: Finding[]): void {
         continue;
       }
       const selector = nested(outer, selectorOf(item.prelude));
+      if (item.at !== undefined && ruleUnderAList(outer, item.prelude, item.at, findings)) continue;
       const why = selector === "" ? undefined : weightFault(selector);
       if (why === undefined || item.at === undefined) {
         walkItems(item.items, selector);
@@ -105,6 +106,27 @@ export function selectorWeight(block: Block, findings: Finding[]): void {
     }
   };
   walkItems(block.items, "");
+}
+
+/**
+ * A rule nested in a list that names a pseudo-element.
+ *
+ * A nested rule's parent is the list as one thing, `:is(…)`, which takes no pseudo-element: a browser
+ * drops those arms, and `&::before, &::after { &:hover { … } }` styled nothing. Under one selector it
+ * is written out as text and works, so only the list is refused.
+ */
+function ruleUnderAList(outer: string, prelude: string, at: number, findings: Finding[]): boolean {
+  const arms = armsOf(outer);
+  if (arms.length < 2 || !arms.some(({ text }) => onAPseudoElement(text))) return false;
+  findings.push({
+    rule: "rule-out-of-place",
+    at,
+    length: prelude.length,
+    message:
+      `\`${prelude.trim()}\` is nested in a list that names a pseudo-element, and a browser drops that part of ` +
+      "the list. Write the rule under each selector on its own.",
+  });
+  return true;
 }
 
 /** What is wrong with a selector's weight, as the rest of a sentence — or nothing. */

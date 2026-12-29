@@ -1352,6 +1352,25 @@ describe("an override from another block that the sheet will not honour", () => 
     });
   });
 
+  test("a `when` inside a state does not end the reading of the block", () => {
+    expect(
+      found({
+        "Card.tsx": `${BASE}declare const on: boolean;\nexport const a = @@( ...$(card); &:hover { when $(on) { color: red; } } border-top-color: blue; );\n`,
+      }),
+    ).toHaveLength(1);
+  });
+
+  test.each([
+    ["after a longhand it sets", "transition-duration: 1s;", "-webkit-transition: none;", 1],
+    ["under a condition, then `all`", "@media print { -webkit-transition: none; }", "all: unset;", 1],
+    ["before a longhand it sets", "-webkit-transition: none;", "transition-duration: 1s;", 0],
+    ["before the standard form", "-webkit-transition: none;", "transition: none;", 0],
+  ])("a prefixed shorthand %s", (_what, base, own, reports) => {
+    expect(
+      found({ "Card.tsx": `const base = @@( ${base} );\nexport const card = @@( ...$(base); ${own} );\n` }),
+    ).toHaveLength(reports);
+  });
+
   // And the block's own two declarations are the COMPILER's to compare — said once, not twice.
   test("but two of the block's own declarations are reported once, by the compiler", () => {
     expect(

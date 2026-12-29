@@ -967,25 +967,9 @@ export function nested(outer: string, inner: string): string {
    * selector reached the last arm alone: `&:hover, &.on { & b { … } }` came out as
    * `.r-x:hover, .r-x.on b`, and the hover styled the element instead of its `b`.
    */
-  const arms = armsOf(outer).map((one) => one.text);
-  if (arms.length === 1) return withParent(inner, outer);
-  if (!arms.some((one) => PSEUDO_ELEMENT.test(one))) return withParent(inner, `:is(${outer})`);
-
-  /**
-   * `:is()` takes no pseudo-element, so a browser drops those arms and `&::before, &::after {
-   * &:hover { … } }` styled nothing. They are written out instead, where the inner selector goes on
-   * from the element itself; `::before b` is nothing at all, and one such arm would drop the rule.
-   */
-  const out: string[] = [];
-  for (const { text } of armsOf(inner)) {
-    const goesOn = /&:[^&]*$/.test(text);
-    for (const arm of arms) if (goesOn || !PSEUDO_ELEMENT.test(arm)) out.push(withParent(text, arm));
-  }
-  return out.length === 0 ? withParent(inner, outer) : out.join(", ");
+  // `:is()` takes no pseudo-element, so a rule under a list that names one is refused — `ruleUnderAList`.
+  return withParent(inner, armsOf(outer).length > 1 ? `:is(${outer})` : outer);
 }
-
-/** A selector that ends in a pseudo-element, with or without a state of it. */
-const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)\b/i;
 
 /**
  * The at-rules whose NESTING ORDER does not matter, so their conditions may be sorted.
