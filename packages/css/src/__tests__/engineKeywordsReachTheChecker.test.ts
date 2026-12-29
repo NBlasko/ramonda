@@ -26,6 +26,12 @@ describe("the words the engines added", () => {
     expect(found).toEqual([]);
   });
 
+  /** The build served a pair before its property left the unions, and a grammar without the word cannot judge one. */
+  test("nor is a pair of them", () => {
+    const found = checkSource(`export const a = <div className={@@( margin-trim: block inline; )}>x</div>;\n`, "A.tsx");
+    expect(found).toEqual([]);
+  });
+
   test("and a word no engine takes still is", () => {
     const found = checkSource(`export const a = <div className={@@( margin-trim: inlin; )}>x</div>;\n`, "A.tsx");
     expect(found).toHaveLength(1);

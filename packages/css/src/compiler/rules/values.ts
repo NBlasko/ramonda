@@ -794,14 +794,14 @@ export function invalidValue(item: Declaration, findings: Finding[]): void {
   // row that has them; a union value of two words — `position: static relative` — the build still
   // serves, and only the types refuse.
   // And a property the ENGINES take more of than its grammar says — `column-rule-style: solid, dashed`
-  // — is one this cannot judge: `ENGINE_OPEN` is the measured list.
+  // — is one this cannot judge: `ENGINE_OPEN` is the measured list. So is one an engine was measured to
+  // take WORDS of that its grammar lacks: `margin-trim` has no `inline` there, nor the pair `block
+  // inline`. Its words are `unknownValue`'s.
   if (property.startsWith("-") || UNION_TYPED.includes(property) || ENGINE_OPEN.includes(property)) return;
+  if (ENGINE_KEYWORDS[property] !== undefined) return;
   if (/(?:^|[\s,(/])-(?:webkit|moz|ms|o|apple|epub)-/i.test(part.text)) return;
   if (valueMatchesGrammar(property, part.text) !== false) return;
   const text = withoutImportant(part.text).trimEnd();
-  // A word an engine was measured taking is a value, whatever the grammar says: `margin-trim: inline`.
-  const word = text.trim().toLowerCase();
-  if (ENGINE_KEYWORDS[property]?.some((one) => one.toLowerCase() === word)) return;
   const lead = text.length - text.trimStart().length;
   findings.push({
     rule: "invalid-value",

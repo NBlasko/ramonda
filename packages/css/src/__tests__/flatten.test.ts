@@ -3,6 +3,7 @@ import {
   aliasKey,
   conflict,
   flatten,
+  layerPathFor,
   rivalsOf,
   segments,
   sheetRank,
@@ -406,6 +407,17 @@ describe("how narrow a rule is", () => {
       ["backface-visibility", "-webkit-backface-visibility"],
     ])("puts `-webkit-%s` before `%s`, so the standard property wins", (standard, prefixed) => {
       expect(sheetRank({ property: prefixed })).toBeLessThan(sheetRank({ property: standard }));
+    });
+
+    /**
+     * `line-clamp` goes out as `max-lines` and two more, and `-webkit-line-clamp` is never split, so it
+     * has to sit with them: in a layer below, `&:hover { -webkit-line-clamp: none; }` lost to a base
+     * `line-clamp: 3` whatever its specificity; in one above, it beat a `line-clamp` written after it.
+     */
+    test("a prefixed name some engine holds as a longhand sits with the pieces of its standard form", () => {
+      expect(layerPathFor({ property: "-webkit-line-clamp" })).toEqual(
+        layerPathFor({ property: "max-lines", from: "line-clamp" }),
+      );
     });
 
     /** A prefixed name with no standard form is nobody's alias and keeps its own breadth. */
