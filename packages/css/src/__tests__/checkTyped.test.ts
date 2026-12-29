@@ -1367,6 +1367,52 @@ describe("an override from another block that the sheet will not honour", () => 
     });
   });
 
+  /** Only one arm of a `match` is ever there, so none clears or answers for another. */
+  test.each([
+    [
+      "one arm loses, whatever another sets",
+      "@media (min-width: 40rem) { padding: 2px; }",
+      "match $(k) { a => ( padding: 3px; ); _ => ( @media (min-width: 40rem) { padding: 4px; } ); }",
+      1,
+    ],
+    [
+      "one arm loses in a state",
+      "&:hover { padding-left: 2px; }",
+      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( &:focus { padding-left: 3px; } ); }",
+      1,
+    ],
+    [
+      "what is set again below every arm",
+      "&:hover { padding-left: 2px; }",
+      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( gap: 1px; ); } &:focus { padding-left: 3px; }",
+      0,
+    ],
+    [
+      "a value set again by every answer",
+      "&:hover { padding-left: 2px; }",
+      "&:focus { padding: 9px; padding-left: match $(k) { a => 1px; _ => 3px; }; }",
+      0,
+    ],
+    [
+      "a `when` in `&` ends the block's own list",
+      "@media print { padding: 2px; }",
+      "& { when $(on) { gap: 1px; } } padding: 8px;",
+      0,
+    ],
+    [
+      "a `when` in a state says nothing about one whose name begins the same",
+      "&.one { padding-left: 2px; }",
+      "&.on { when $(on) { gap: 1px; } } &.two { padding: 9px; }",
+      1,
+    ],
+  ])("%s", (_what, base, own, reports) => {
+    expect(
+      found({
+        "Card.tsx": `declare const k: "a" | "b";\ndeclare const on: boolean;\nconst base = @@( ${base} );\nexport const card = @@( ...$(base); ${own} );\n`,
+      }),
+    ).toHaveLength(reports);
+  });
+
   test("a `when` inside a state does not end the reading of the block", () => {
     expect(
       found({

@@ -495,3 +495,13 @@ test("two shorthands that only overlap are compared under different conditions",
   expect(rules("@media print { border-top: 1px solid red; }\nborder-color: blue;")).toEqual(["override-out-of-order"]);
   expect(rules("border-top: 1px solid red;\nborder-color: blue;")).toEqual([]);
 });
+
+/** A laptop with a touch screen has both pointers, and a `p3` screen is an `srgb` one too. */
+test.each([
+  ["any-pointer: fine", "any-pointer: coarse"],
+  ["color-gamut: p3", "color-gamut: srgb"],
+  ["min-height: calc(1px + 2px)", "min-height: calc(1px + 3px)"],
+])("`(%s)` and `(%s)` can both hold", (one, other) => {
+  const css = `@media (${one}) { color: red; }\n@media (min-width: 40rem) and (${other}) { color: blue; }`;
+  expect(checkNamedFree(css).map((each) => each.rule)).toEqual(["override-out-of-order"]);
+});

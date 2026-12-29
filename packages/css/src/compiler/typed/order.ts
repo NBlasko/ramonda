@@ -10,7 +10,7 @@ import { IMPORTANT, splitOf } from "../split";
 import { type TypedFinding } from "./index";
 import { nested, selectorOf, standardFormOf, widthSlot } from "../flatten";
 import {
-  NO_BRANCHES,
+  branchesOf,
   answeredBelow,
   losesBecause,
   losesUnderAState,
@@ -20,6 +20,7 @@ import {
   standing,
 } from "../states";
 import { neverTogether } from "../../runtime/conditions";
+import { markIn } from "../marks";
 import ts from "typescript";
 
 /** One declaration a block sets, with the conditions it is under, as the author wrote it. */
@@ -80,6 +81,10 @@ export function orderAcrossBlocks(
   let declarations = 0;
   /** The selectors whose group was read only as far as a `when`: what it clears below is not known. */
   let cut = new Set<string>();
+  /** The arm of a `match` each declaration is in, and how many values it chooses between. */
+  let taken = new Map<number, ReadonlyMap<number, number>>();
+  let answers = new Map<number, number>();
+  let choices = 0;
 
   /**
    * One block's settings, in order: its spreads first where they stand, its condition groups with
@@ -92,15 +97,38 @@ export function orderAcrossBlocks(
     each: (setting: Setting) => void,
     path: Set<ts.Node>,
     selector = "",
+    around: ReadonlyMap<number, number> = new Map(),
   ): boolean => {
+    let under = around;
+    let arm = 0;
+    let choice = 0;
+    /** The declaration every value of a choice belongs to, while its values are read. */
+    let shared: number | undefined;
     for (const element of elements) {
+      const mark = ts.isParenthesizedExpression(element) ? markIn(element.getText()) : undefined;
+      if (mark !== undefined) {
+        if (mark === "arm") {
+          if (arm === 0) choice = ++choices;
+          under = new Map(around).set(choice, ++arm);
+        } else if (mark === "answers") {
+          shared = declarations++;
+          taken.set(shared, under);
+          // Counted below: a value the build refuses is not written, and then not every answer is known.
+          answers.set(shared, 0);
+        } else if (shared !== undefined) shared = undefined;
+        else {
+          under = around;
+          arm = 0;
+        }
+        continue;
+      }
       const kind = helper(element);
       if (kind === "cond") return false;
       if (kind === "from") {
         const inner = blockOf((element as ts.CallExpression).arguments[0]);
         if (inner === undefined || path.has(inner)) continue;
         path.add(inner);
-        const went = read(inner.elements, conditions, each, path, selector);
+        const went = read(inner.elements, conditions, each, path, selector, under);
         path.delete(inner);
         if (!went) return false;
         continue;
@@ -113,19 +141,25 @@ export function orderAcrossBlocks(
           const inner = property.initializer;
           if (
             ts.isArrayLiteralExpression(inner) &&
-            !read(inner.elements, [...conditions, written], each, path, selector)
+            !read(inner.elements, [...conditions, written], each, path, selector, under)
           )
             return false;
           continue;
         }
         if (ts.isArrayLiteralExpression(property.initializer)) {
-          const under = nested(selector, selectorOf(written));
-          // A `when` inside ends that group's list and no further: what follows the group is read on.
-          if (!read(property.initializer.elements, conditions, each, path, under)) cut.add(under);
+          const within = nested(selector, selectorOf(written));
+          if (!read(property.initializer.elements, conditions, each, path, within, under)) {
+            // `& { … }` is the level around it, and ends as that does.
+            if (within === selector) return false;
+            // Any other ends its own list and no further: what follows the group is read on.
+            cut.add(within);
+          }
           continue;
         }
         const value = valueOf(property.initializer);
-        const at = declarations++;
+        const at = shared ?? declarations++;
+        if (shared === undefined) taken.set(at, under);
+        else answers.set(at, (answers.get(at) ?? 0) + 1);
         const pieces = value === undefined ? undefined : splitOf(written, value);
         // As the sheet receives it, piece by piece, which is how the compiler compares its own.
         for (const piece of pieces === undefined ? [written] : Object.keys(pieces)) {
@@ -170,8 +204,9 @@ export function orderAcrossBlocks(
    * its own block's business — once the merge has cleared what it clears.
    */
   const compare = (all: readonly Filed[], told: (later: Filed, earlier: Filed) => void): void => {
-    const left = standing(all, NO_BRANCHES);
-    const read = ({ selector }: Setting) => ![...cut].some((one) => selector.includes(one));
+    const branches = branchesOf(taken, (at) => answers.get(at) ?? 1);
+    const left = standing(all, branches);
+    const read = ({ selector }: Setting) => !cut.has(selector);
     const said = new Set<number>();
     for (const [index, later] of left.entries()) {
       if (said.has(later.at) || !read(later)) continue;
@@ -182,13 +217,15 @@ export function orderAcrossBlocks(
             one.group !== later.group &&
             read(one) &&
             loses(one, later) &&
-            !answeredBelow(one, later, left.slice(index + 1), NO_BRANCHES),
+            !answeredBelow(one, later, left.slice(index + 1), branches),
         );
       if (earlier === undefined) continue;
       said.add(later.at);
       told(later, earlier);
     }
     cut = new Set();
+    taken = new Map();
+    answers = new Map();
   };
 
   const nameOf = (one: Setting): string => one.from ?? one.property;
@@ -246,7 +283,11 @@ export function orderAcrossBlocks(
             if (!went) break;
             continue;
           }
-          if (!read([element], [], (one) => all.push({ ...one, via: OWN, group: OWN_GROUP }), top)) break;
+          // Up to the next spread in one go, since the arms of a `match` are several elements in a row.
+          if (group > 0 && helper(array.elements[group - 1]) !== "from") continue;
+          const next = array.elements.findIndex((one, index) => index > group && helper(one) === "from");
+          const own = array.elements.slice(group, next === -1 ? undefined : next);
+          if (!read(own, [], (one) => all.push({ ...one, via: OWN, group: OWN_GROUP }), top)) break;
         }
         const told = new Set<number>();
         compare(all, (later, earlier) => {

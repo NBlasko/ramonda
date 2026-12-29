@@ -5,6 +5,7 @@ import { expressionFor, isIdentifier } from "./dollar";
 import { collapse, propertyName } from "./normalise";
 import type { Span } from "./read";
 import { readBlock } from "./read";
+import { ANSWERS, ARM, ARMS_END } from "./marks";
 import { NAMED_BLOCKS } from "./rules";
 import { type BlockSite, afterShebang, findBlocks, mayHoldABlock } from "./scan";
 import { type Imported, namedSites } from "./references";
@@ -750,7 +751,11 @@ export function virtualFile(source: string, options: VirtualFileOptions = {}): V
             return arm.key.length + (quoted ? 2 : 0);
           });
         }
-        for (const arm of item.arms) items(arm.items, holes, keepLine, single);
+        for (const arm of item.arms) {
+          if (!single) write(ARM);
+          items(arm.items, holes, keepLine, single);
+        }
+        if (!single) write(ARMS_END);
         keepLine(item.end);
         continue;
       }
@@ -800,6 +805,7 @@ export function virtualFile(source: string, options: VirtualFileOptions = {}): V
       if (chosen !== undefined && chosen.kind === "match" && item.kind === "declaration") {
         if (!single && holes[chosen.hole] !== undefined) {
           matchCall(holes[chosen.hole], chosen.arms, chosen.at, (arm) => arm.length);
+          write(ANSWERS);
 
           for (const arm of chosen.arms) {
             // A runtime value is `hole-in-a-match-arm`'s to report; the type would say it again.
@@ -810,6 +816,7 @@ export function virtualFile(source: string, options: VirtualFileOptions = {}): V
             value(arm.value, arm.at, arm.at === undefined ? undefined : arm.at + (arm.length ?? 0), holes);
             write("},");
           }
+          write(ARMS_END);
         }
         keepLine(item.end);
         continue;

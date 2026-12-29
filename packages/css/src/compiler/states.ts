@@ -379,6 +379,14 @@ export function branchesIn(items: readonly BlockItem[]): Branches {
   };
   read(items, new Map());
 
+  return branchesOf(taken, (at) => answers.get(at) ?? 1);
+}
+
+/** {@link Branches} from what each declaration is under: the choices around it, outermost first, and its arm of each. */
+export function branchesOf(
+  taken: ReadonlyMap<number, ReadonlyMap<number, number>>,
+  answers: (at: number) => number,
+): Branches {
   const apart: Branches["apart"] = (one, other) => {
     const a = one === undefined ? undefined : taken.get(one);
     const b = other === undefined ? undefined : taken.get(other);
@@ -393,11 +401,8 @@ export function branchesIn(items: readonly BlockItem[]): Branches {
     }
     return out;
   };
-  return { apart, around, answers: (at) => answers.get(at ?? -1) ?? 1 };
+  return { apart, around, answers: (at) => (at === undefined ? 1 : answers(at)) };
 }
-
-/** A block with no branches in it, for one that is read past its logic. */
-export const NO_BRANCHES: Branches = { apart: () => false, around: () => [""], answers: () => 1 };
 
 /** The branch a declaration is written in. */
 function innermost(branches: Branches, at: number | undefined): string {

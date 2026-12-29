@@ -179,7 +179,12 @@ const AFTER_WIDTHS = WIDEST_MIN + WIDEST + 1;
  * Conservative on purpose. Saying two conditions exclude each other when they do not would leave a
  * page whose appearance depends on which file the build read first — the fault this answers.
  */
-export function exclusive(a: readonly string[], b: readonly string[]): boolean {
+export function exclusive(
+  a: readonly string[],
+  b: readonly string[],
+  /** Features whose two values say nothing, being able to match together. */
+  several?: RegExp,
+): boolean {
   const one = a.join(" ");
   const other = b.join(" ");
   // `@supports` asks about capability, so two of them hold together however they are written.
@@ -200,7 +205,7 @@ export function exclusive(a: readonly string[], b: readonly string[]): boolean {
   const theirs = featuresOf(other);
   for (const [name, value] of mine) {
     const against = theirs.get(name);
-    if (against !== undefined && against !== value) return true;
+    if (against !== undefined && against !== value && several?.test(name) !== true) return true;
   }
   return false;
 }
@@ -209,8 +214,8 @@ export function exclusive(a: readonly string[], b: readonly string[]): boolean {
  * Whether two sets of conditions can never hold together, asked where a wrong *yes* hides a fault.
  *
  * {@link exclusive} calls `min-width: 40rem` and `min-width: 20rem` exclusive, being one feature with
- * two values, and a wide screen is under both. So a `min-`/`max-` bound is left out of that question
- * and answered by its number: a `min-width` above the other's `max-width`.
+ * two values, and a wide screen is under both. So what can match {@link SEVERAL} values is left out of
+ * that question, and a width is answered by its number: a `min-width` above the other's `max-width`.
  *
  * Like is compared with like: the viewport with the viewport, a container with the one of its name.
  * A condition with a comma, an `or` or a `not` holds in more places than its text names, and says
@@ -222,8 +227,7 @@ export function neverTogether(a: readonly string[], b: readonly string[]): boole
     const against = theirs.get(subject);
     if (against === undefined) continue;
     if (widthsApart([...mine, ...against])) return true;
-    const unbounded = (all: readonly string[]) => all.map((text) => text.replace(/\((?:min|max)-[^()]*\)/gi, ""));
-    if (exclusive(unbounded(mine), unbounded(against))) return true;
+    if (exclusive(mine, against, SEVERAL)) return true;
   }
   return false;
 }
@@ -241,6 +245,12 @@ function widthsApart(conditions: readonly string[]): boolean {
       ),
   );
 }
+
+/**
+ * The features that match more than one value at once: a `min-`/`max-` bound, the capabilities a device
+ * can have several of, and the ones where a wide answer includes the narrow — a `p3` screen is `srgb` too.
+ */
+const SEVERAL = /^(?:min-|max-|any-|color-gamut$|video-color-gamut$|dynamic-range$|video-dynamic-range$)/;
 
 /** Conditions by what they ask about: `media`, or a container and its name. */
 function bySubject(conditions: readonly string[]): Map<string, string[]> {
