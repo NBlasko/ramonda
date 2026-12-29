@@ -1267,7 +1267,13 @@ for (const name of named) {
    * keywords are still fine, because they are fine everywhere.
    */
   checkable++;
-  keywordRows.push(`  ${JSON.stringify(name)}: ${JSON.stringify(scanned.words.join(" "))},`);
+  /**
+   * The engines' words reach this row too, not only a union's. mdn-data 2.39 gave `margin-trim` a
+   * grammar with a `||` in it, so it left the union path, and `margin-trim: inline` — measured taken
+   * by an older WebKit — was refused for the grammar's sake alone (review).
+   */
+  const allowed = [...new Set([...scanned.words, ...(ENGINE_KEYWORDS[name] ?? []).map((one) => one.toLowerCase())])];
+  keywordRows.push(`  ${JSON.stringify(name)}: ${JSON.stringify(allowed.join(" "))},`);
   if (scanned.spelled.length > 0)
     spelledRows.push(`  ${JSON.stringify(name)}: ${JSON.stringify(scanned.spelled.join(" "))},`);
 }

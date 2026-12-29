@@ -404,7 +404,7 @@ export const KEYWORDS: Readonly<Record<string, string>> = {
   "margin-left": "auto",
   "margin-right": "auto",
   "margin-top": "auto",
-  "margin-trim": "block block-end block-start none",
+  "margin-trim": "block block-end block-start none inline",
   "marker": "none",
   "marker-end": "none",
   "marker-mid": "none",

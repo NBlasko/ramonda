@@ -77,15 +77,15 @@ and arrow-field walk noted above, which CI does not run over this repository.
 **The runtime is part of the gate too.** A newer local Node accepts APIs CI does
 not have, so a green run here can still die on the first line there — which is how
 `fs.globSync` (Node 22) reached CI from a machine on Node 24 while CI was pinned to
-20. Two things came out of that: CI moved to **Node 24** (20 left support in April
-2026, and nothing here has users to keep it for), and `pnpm check` starts with
+20. Two things came out of that: CI moved off 20 — it runs **Node 26** now, with one
+job on Node 24, the oldest the packages allow — and `pnpm check` starts with
 `scripts/preflight-node.mjs`, which reads `.nvmrc` and warns when the local major
 differs. A warning, not a failure — a newer Node is not a mistake.
 
 To run the gate on a specific Node, put it first on `PATH`:
 
 ```
-N=$(dirname "$(npx -y node@24 -p 'process.execPath')")
+N=$(dirname "$(npx -y node@26 -p 'process.execPath')")
 PATH="$N:$PATH" pnpm exec turbo run check-types test build --force
 ```
 
@@ -340,7 +340,7 @@ Publish its first version with a granular token (**Read and write**, **All
 packages**), then configure it and drop the token again.
 
 **What the workflow needs, and already has:** `permissions: id-token: write`, and an
-npm CLI of 11.5.1 or newer. `.nvmrc` pins Node 24, which carries npm 11.12.
+npm CLI of 11.5.1 or newer. `.nvmrc` pins Node 26, which carries npm 11.21.
 
 ## One-time setup
 

@@ -24,7 +24,7 @@ import type { ScaffoldOptions } from "../index";
  */
 let scaffold: (options: ScaffoldOptions) => { replaced: string[]; kept: string[] };
 let nodeIsOldEnough: (version: string) => boolean;
-let MIN_NODE: number;
+let MIN_NODE: string;
 
 beforeAll(async () => {
   const dist = join(here, "..", "..", "dist", "index.js");
@@ -32,7 +32,7 @@ beforeAll(async () => {
   const built = (await import(dist)) as {
     scaffold: typeof scaffold;
     nodeIsOldEnough: typeof nodeIsOldEnough;
-    MIN_NODE: number;
+    MIN_NODE: string;
   };
   scaffold = built.scaffold;
   nodeIsOldEnough = built.nodeIsOldEnough;
@@ -873,10 +873,16 @@ describe("the generated project can resolve everything its scripts import", () =
  */
 describe("the Node floor", () => {
   test("accepts the pinned version and rejects anything older", () => {
-    expect(MIN_NODE).toBe(24);
-    expect(nodeIsOldEnough("24.0.0")).toBe(true);
+    // jsdom, which the testing add-on installs, declares `^24.15.0` (measured: 30.1 and 31.3), so a
+    // 24.0–24.14 got a project whose tests run on a jsdom that does not support it (review).
+    expect(MIN_NODE).toBe("24.15");
     expect(nodeIsOldEnough("24.15.0")).toBe(true);
+    expect(nodeIsOldEnough("24.16.2")).toBe(true);
+    expect(nodeIsOldEnough("26.0.0")).toBe(true);
     expect(nodeIsOldEnough("28.1.0")).toBe(true);
+
+    expect(nodeIsOldEnough("24.14.1")).toBe(false);
+    expect(nodeIsOldEnough("24.0.0")).toBe(false);
 
     expect(nodeIsOldEnough("23.11.0")).toBe(false);
     expect(nodeIsOldEnough("22.9.0")).toBe(false);

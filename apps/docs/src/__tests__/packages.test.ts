@@ -56,7 +56,7 @@ describe("the scaffolder's page", () => {
 
   it("states the Node it needs, the one the CLI refuses below", () => {
     const source = readFileSync(join(repo, "packages", "create-ramonda", "src", "index.ts"), "utf8");
-    const min = /export const MIN_NODE = (\d+);/.exec(source)?.[1];
+    const min = /export const MIN_NODE = "([\d.]+)";/.exec(source)?.[1];
     expect(min).toBeDefined();
     expect(cli()).toContain(`Node ${min}`);
     expect(page("guide/installation.md")).toContain(`Node ${min}`);

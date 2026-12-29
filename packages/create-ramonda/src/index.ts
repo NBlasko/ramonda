@@ -149,15 +149,17 @@ function guard<T>(value: T): Exclude<T, symbol> {
  * point writes files, and a project scaffolded on a Node that cannot run it is worse than no project.
  *
  * The number is not a guess about this CLI, which is plain `fs` and would run on much older. It is the
- * floor the generated app needs — Vite 7 requires `^20.19 || >=22.12` — rounded up to the version the
- * repo itself builds and tests on. Ramonda is `0.x` and has no users on old runtimes to keep faith with;
+ * floor the generated app needs — Vite 7 requires `^20.19 || >=22.12`, and jsdom, which the testing
+ * add-on installs, `^24.15.0` — and the major is the one the repo itself builds and tests on. Ramonda is `0.x` and has no users on old runtimes to keep faith with;
  * when that changes, this number is the one place to argue about it.
  */
-export const MIN_NODE = 24;
+export const MIN_NODE = "24.15";
 
 /** Exported so the boundary can be tested without spawning a process per version. */
 export function nodeIsOldEnough(version: string): boolean {
-  return Number(version.split(".")[0]) >= MIN_NODE;
+  const [major = 0, minor = 0] = version.split(".").map(Number);
+  const [floorMajor = 0, floorMinor = 0] = MIN_NODE.split(".").map(Number);
+  return major > floorMajor || (major === floorMajor && minor >= floorMinor);
 }
 
 function requireNode(): void {

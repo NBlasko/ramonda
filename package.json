@@ -39,7 +39,7 @@
   },
   "packageManager": "pnpm@12.10.1",
   "engines": {
-    "node": ">=24"
+    "node": ">=24.15"
   },
   "dependencies": {
     "@ramonda/check": "workspace:^",

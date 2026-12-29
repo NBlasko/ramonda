@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
  * checks locally could have caught it — the difference was the runtime, not the code. `pnpm check` was
  * built to be "what CI runs"; this is the part of that promise it could not keep on its own.
  *
- * CI is on 24 now, so the gap that caused it is closed. This stays because the gap can reopen quietly:
+ * CI has followed `.nvmrc` since, so the gap that caused it is closed. This stays because the gap can reopen quietly:
  * `.nvmrc` moves, or a machine lags a major behind, and the symptom is a build that fails only where you
  * cannot attach a debugger.
  *

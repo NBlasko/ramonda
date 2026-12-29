@@ -8,7 +8,7 @@ order: 116
 # create-ramonda
 
 `create-ramonda` starts a project: it asks a few questions, writes a project that builds, and
-installs it. It needs **Node 24** or newer, and stops with a message on anything older.
+installs it. It needs **Node 24.15** or newer, and stops with a message on anything older.
 
 ```install
 create ramonda@latest my-app

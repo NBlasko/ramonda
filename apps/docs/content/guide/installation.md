@@ -10,7 +10,7 @@ order: 10
 ## The quickest way: create-ramonda
 
 The scaffolder sets up a runnable project for you, with the build already configured. It needs
-Node 24 or newer:
+Node 24.15 or newer:
 
 ```install
 create ramonda@latest my-app

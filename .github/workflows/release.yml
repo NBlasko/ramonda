@@ -46,7 +46,7 @@ jobs:
 
       # Points npm at the public registry. The version comes from `.nvmrc`, same as
       # the setup action above — two pins would drift, and this is the step that
-      # publishes. Node 24 carries npm 11.12, well past the 11.5.1 that OIDC needs.
+      # publishes. Node 26 carries npm 11.21, well past the 11.5.1 that OIDC needs.
       #
       # No `NODE_AUTH_TOKEN` is written into the .npmrc any more: publishing
       # authenticates with the workflow's own OIDC identity instead. See below.
