@@ -10,10 +10,7 @@ import ts from "typescript";
  * - `outside` — not in `src/` at all: a generated `css-system`, a script. Anything may import it.
  */
 export type Place =
-  | { kind: "module"; name: string; public: boolean }
-  | { kind: "loose" }
-  | { kind: "app" }
-  | { kind: "outside" };
+  { kind: "module"; name: string; public: boolean } | { kind: "loose" } | { kind: "app" } | { kind: "outside" };
 
 /** One file reaching another, and how it was spelled. */
 export interface ImportEdge {

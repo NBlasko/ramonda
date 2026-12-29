@@ -37,9 +37,9 @@ renders**, and the build refuses to bake anything unsafe:
 
 ```ts
 defineServer(routes, {
-  "/":            { prerender: true },   // static — baked to a file at build time
-  "/about":       { revalidate: 60 },    // ISR — cached, rebaked every 60s
-  "/hello/:name": {},                    // dynamic — rendered per request
+  "/": { prerender: true }, // static — baked to a file at build time
+  "/about": { revalidate: 60 }, // ISR — cached, rebaked every 60s
+  "/hello/:name": {}, // dynamic — rendered per request
 });
 ```
 

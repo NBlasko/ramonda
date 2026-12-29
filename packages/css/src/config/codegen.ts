@@ -79,8 +79,7 @@ export type NeededToken = TokenDeclaration & { readonly needed: true };
  * makes a value a token, so without it there is no token to have.
  */
 export type TokenGroup<Leaf extends TokenDeclaration = TokenDeclaration> =
-  | Leaf
-  | { readonly [name: string]: TokenGroup<Leaf> };
+  Leaf | { readonly [name: string]: TokenGroup<Leaf> };
 
 /**
  * A `ConfigError`, because the fault is in the author's `ramonda.css.ts` and not in this package.

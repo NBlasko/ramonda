@@ -3,6 +3,7 @@ import {
   aliasKey,
   conflict,
   flatten,
+  layerPathFor,
   rivalsOf,
   segments,
   sheetRank,
@@ -406,6 +407,18 @@ describe("how narrow a rule is", () => {
       ["backface-visibility", "-webkit-backface-visibility"],
     ])("puts `-webkit-%s` before `%s`, so the standard property wins", (standard, prefixed) => {
       expect(sheetRank({ property: prefixed })).toBeLessThan(sheetRank({ property: standard }));
+    });
+
+    /**
+     * WebKit expands `line-clamp`, and Chromium and Firefox hold `-webkit-line-clamp` as a longhand. The
+     * two are one property, so neither is a shorthand here: with one split and the other whole, whichever
+     * sat in the weaker layer lost in `:hover`, after the other, or holding a `var()`.
+     */
+    test("`line-clamp` and `-webkit-line-clamp` share a layer, whatever the value", () => {
+      expect(SHORTHANDS["line-clamp"]).toBeUndefined();
+      expect(SHORTHANDS["-webkit-line-clamp"]).toBeUndefined();
+      expect(layerPathFor({ property: "line-clamp" })).toEqual(layerPathFor({ property: "-webkit-line-clamp" }));
+      expect(SHORTHANDS.all).toEqual(expect.arrayContaining(["line-clamp", "-webkit-line-clamp"]));
     });
 
     /** A prefixed name with no standard form is nobody's alias and keeps its own breadth. */

@@ -95,7 +95,7 @@ describe("the published declarations", () => {
   });
 
   test("the main entry publishes exactly the named values and no types", () => {
-    const exported = [...declarations("index").matchAll(/^export \{([^}]*)\};?/gms)]
+    const exported = [...declarations("index").matchAll(/^export (?:type )?\{([^}]*)\};?/gms)]
       .flatMap(([, names]) => names.split(","))
       .map((name) => name.replace(/\btype\b/, "").trim())
       .filter(Boolean)

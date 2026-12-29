@@ -1,5 +1,18 @@
 # Ramonda CSS
 
+## 0.10.0
+
+- **Goes with `@ramonda/css` 0.16.0.** The colours are unchanged; the copy of the compiler this
+  extension carries, for a project that has none of its own, is the new one. It brings 0.16.0's
+  checks to such a project: a keyword in another case (`position: Absolute`) is reported with the
+  spelling to write, `hardcoded: false` set on a property's name or on `"*"` is enforced, a package's
+  `ramonda.css.ts` may declare `needs`, and it reads what the newest Chromium, Firefox and WebKit
+  report — the properties they added are known, and `all` clears them.
+- **Format-on-save no longer freezes the editor on a file over 64KB.** The buffer went to
+  `ramonda-css format` through the synchronous writer Node offers, which on macOS left about one
+  save in fifty waiting until the ten-second limit, and the file unformatted. It is handed over as a
+  file now.
+
 ## 0.9.0
 
 - **Goes with `@ramonda/css` 0.12.0.** The colours are unchanged; the copy of the compiler this

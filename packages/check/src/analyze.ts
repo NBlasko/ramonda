@@ -4905,9 +4905,7 @@ export function createProgram(
     undefined,
     tsconfigPath,
   );
-  if (parsed.errors.length > 0) {
-    for (const error of parsed.errors) notes.push(String(ts.flattenDiagnosticMessageText(error.messageText, " ")));
-  }
+  for (const error of parsed.errors) notes.push(String(ts.flattenDiagnosticMessageText(error.messageText, " ")));
   const program = ts.createProgram({
     // A file handed in memory is part of the project whether or not the disk has it yet.
     rootNames: [...new Set([...parsed.fileNames, ...inMemory.keys()]), ...(for_ === "rules" ? [DOM_STUB_FILE] : [])],

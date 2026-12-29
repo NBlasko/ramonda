@@ -171,7 +171,7 @@ jobs:
     # `--user 1001` is the runner's own user, as Playwright's CI guide writes it: the workspace and
     # `HOME` belong to it, and Firefox refuses to start as root in a home that is not root's.
     container:
-      image: mcr.microsoft.com/playwright:v1.64.0-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
       options: --user 1001
     # Without a limit a job waits GitHub's six hours; a stuck runner should fail fast instead.
     timeout-minutes: 45
@@ -195,8 +195,8 @@ jobs:
       #
       # The last is the one that matters most: `properties.ts` states the line these protect —
       # "rejecting valid CSS is the one failure a type map may not have" — and an `mdn-data` bump or
-      # a browser release can reopen any of them silently. `pnpm check` cannot ask, because three
-      # engines are not something a local gate should download; this job already has them.
+      # a browser release can reopen any of them silently. `pnpm check` asks too: it did not while no
+      # other step of it launched a browser, and a table left stale by a regeneration reached CI.
       - name: What the engines say
         run: |
           node scripts/css/build-prefixed-properties.mjs --check
@@ -403,6 +403,21 @@ jobs:
           src/__tests__/cli.test.ts
           src/__tests__/extension.test.ts
 
+  # CI runs on `.nvmrc`'s Node, and the packages' `engines` still allow Node 24 — so a Node 26 API
+  # used by accident would pass every other job and break on a user's machine. This runs the whole
+  # build and suite on 24. No coverage upload and no `--filter`: it is not a half of the test split.
+  node-24:
+    name: Test on Node 24 (the oldest the packages allow)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          node-version: "24"
+      - name: Build and test on Node 24
+        run: pnpm exec turbo run build test
+
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -560,6 +575,7 @@ jobs:
           # `"author": "Nikola Blagojevi\u0107"` on npm — twice by me in one branch, and twice more
           # that had been there long enough that nobody remembered.
           SELFTEST=escape node scripts/check-manifest-text.mjs
+          SELFTEST=split node scripts/check-manifest-text.mjs
           node scripts/check-manifest-text.mjs
 
       # The two gates that need the BUILT tree, which is why they are in this job and not beside the

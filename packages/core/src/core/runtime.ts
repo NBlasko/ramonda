@@ -284,14 +284,7 @@ const NO_LIFECYCLES: Lifecycles = Object.freeze({
 
 /** The names of a runtime's lists. */
 type RuntimeList =
-  | "mounts"
-  | "creates"
-  | "destroys"
-  | "watchProps"
-  | "deferHydrations"
-  | "effects"
-  | "updates"
-  | "clearReactives";
+  "mounts" | "creates" | "destroys" | "watchProps" | "deferHydrations" | "effects" | "updates" | "clearReactives";
 
 type EntryOf<L> = L extends readonly (infer E)[] ? E : never;
 

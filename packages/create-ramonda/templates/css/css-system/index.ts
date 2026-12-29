@@ -162,7 +162,7 @@ export const $font = Object.freeze({
   "l": "var(--font-l)" as Token<"length", Fixed<"36px">>,
 });
 
-/** The 215 properties this project narrows, and what each takes. */
+/** The 216 properties this project narrows, and what each takes. */
 interface Narrowings {
   /** `-moz-border-bottom-colors` — a colour, and only as one of this project's tokens. */
   "-moz-border-bottom-colors": Narrowed<"none" | "currentcolor" | "currentColor" | "transparent", Token<"color">>;
@@ -556,6 +556,8 @@ interface Narrowings {
   "stroke-color": Narrowed<"currentcolor" | "currentColor" | "transparent", Token<"color">>;
   /** `stroke-miterlimit` — a number, and this project's tokens of that kind. */
   "stroke-miterlimit": Narrowed<never, number | `${number}` | `${string}(${string})` | Token<"number" | "integer">>;
+  /** `text-autospace-size` — a number, and this project's tokens of that kind. */
+  "text-autospace-size": Narrowed<never, number | `${number}` | `${string}(${string})` | Token<"number" | "integer">>;
   /** `text-decoration-color` — a colour, and only as one of this project's tokens. */
   "text-decoration-color": Narrowed<"currentcolor" | "currentColor" | "transparent", Token<"color">>;
   /** `text-decoration-inset` — a length or a percentage, the length only as one of this project's tokens. */

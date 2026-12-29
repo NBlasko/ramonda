@@ -204,7 +204,9 @@ and `border-spacing`. Some engine holds each of them as a longhand — measured,
 Chromium and Firefox, `vertical-align` in Chromium and WebKit, `border-spacing` in Firefox — and the
 engines disagree about what they reset, so no split could write one page for all three.
 `build-shorthand-leaves.mjs` records them as `LONGHAND_IN_SOME_ENGINE` and `SHORTHANDS` leaves them
-out, so they sit in `u` with every other longhand.
+out, so they sit in `u` with every other longhand. `line-clamp` sits there too: WebKit alone has it
+and expands it, but its other name `-webkit-line-clamp` is a longhand in Chromium and Firefox, and
+two names for one property have to share a layer.
 
 **One is refused outright**: `-webkit-mask`. Chromium and Firefox reset `mask-clip`,
 `mask-composite` and `mask-mode` with it, and WebKit keeps them, so the author's own line renders
@@ -237,6 +239,9 @@ write half of a value the browser ignores. Four ways that happens, each refused 
 Firefox and touches nothing in Chromium or WebKit, so no single split writes the same page in all
 three. It is listed as `contested` on the shape, and the build refuses it as
 `value-differs-across-engines` — the author's own line renders two ways, so it is not an option.
+Firefox 162 and WebKit 27.2 read it as Chromium does, and it stays contested on purpose: a value
+the engines once disagreed about is kept, because a reader on an older browser still gets the other
+page. `build-grammar-shapes.mjs` reads the committed list back and never drops from it.
 
 `container` was the one family the positional learner could not read with its `/` — its patterns are
 `1` to `4` — and it is split by hand now (`splitByHand.ts`): `container: card / inline-size` is

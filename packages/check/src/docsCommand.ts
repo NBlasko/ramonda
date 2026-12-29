@@ -62,8 +62,7 @@ function closest(asked: string, among: readonly string[]): string[] {
  *   a release packs them), to the same page on the site.
  */
 export type DocsAnswer =
-  | { found: true; text: string }
-  | { found: false; message: string; meant: string[]; online?: string };
+  { found: true; text: string } | { found: false; message: string; meant: string[]; online?: string };
 
 /** No docs in this install: say so, and where the same page is on the web. */
 function notPacked(online: string): DocsAnswer {

@@ -20,6 +20,12 @@ import { firefox } from "@playwright/test";
 const PREVIEW = 4174;
 
 /**
+ * An address and not `localhost`, which is two of them: the preview then listens on `[::1]` alone, and a
+ * Firefox that does not use IPv6 is refused — measured with `network.dns.disableIPv6`.
+ */
+const HOST = "127.0.0.1";
+
+/**
  * What each handler must have taken: a handler that waits for the finished word, the word once; one
  * that reads every input, each step — and Firefox's own `input` after the end, recognised as the word
  * the field already shows, adds nothing to either.
@@ -138,16 +144,32 @@ const COMPOSE = `
 
 // Each in a process group of its own, and the GROUP is stopped: `pnpm exec` leaves `vite` running as a
 // child when only `pnpm` is killed — measured, the preview kept its port after the first version.
-const preview = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PREVIEW), "--strictPort"], {
-  stdio: "ignore",
-  detached: true,
-});
+//
+// `--bypass-lock`: Vite refuses a second preview of one project while the first one's process exists.
+// Playwright kills the Chromium suite's preview, and in a container that reaps nothing the killed
+// process stays as a zombie, which Vite counts as running. `--strictPort` still guards the port.
+const preview = spawn(
+  "pnpm",
+  ["exec", "vite", "preview", "--host", HOST, "--port", String(PREVIEW), "--strictPort", "--bypass-lock"],
+  {
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  },
+);
+// Kept, and printed only when the run fails: "cannot connect" alone does not say whether it ever listened.
+let previewSaid = "";
+for (const stream of [preview.stdout, preview.stderr])
+  stream.on("data", (chunk) => {
+    previewSaid += chunk;
+  });
 const profile = mkdtempSync(join(tmpdir(), "ramonda-firefox-"));
 writeFileSync(join(profile, "user.js"), `user_pref("marionette.port", 0);\n`);
 const browser = spawn(
   firefox.executablePath(),
-  ["--marionette", "-remote-allow-system-access", "--headless", "--no-remote", "--profile", profile],
-  { stdio: "ignore", detached: true },
+  ["--marionette", "--headless", "--no-remote", "--profile", profile],
+  // `COMPOSE` runs as privileged code, which Firefox gives only when asked. Firefox 162 asks for it in
+  // the environment and no longer reads `-remote-allow-system-access`, measured.
+  { stdio: "ignore", detached: true, env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" } },
 );
 /** Stops a process group, and resolves once its leader has exited — or after five seconds. */
 const stop = (child) =>
@@ -211,14 +233,13 @@ try {
     // answers is not.
     for (let attempt = 0; ; attempt++) {
       try {
-        await session.send("WebDriver:Navigate", { url: `http://localhost:${PREVIEW}/fields` });
+        await session.send("WebDriver:Navigate", { url: `http://${HOST}:${PREVIEW}/fields` });
         // `--strictPort` makes a preview whose port is taken exit: a page served then is another
         // process's — one left from an earlier run, serving an older build.
-        if (preview.exitCode !== null)
-          throw new Error(`vite preview exited (${preview.exitCode}): port ${PREVIEW} is taken`);
+        if (preview.exitCode !== null) throw new Error(`vite preview exited (${preview.exitCode})`);
         break;
       } catch (error) {
-        if (attempt > 50 || /no answer|is taken/.test(error.message)) throw error;
+        if (attempt > 50 || preview.exitCode !== null || /no answer/.test(error.message)) throw error;
         await wait(200);
       }
     }
@@ -269,6 +290,9 @@ try {
 } catch (error) {
   failed = true;
   console.error(error);
+  console.error(
+    `vite preview, ${preview.exitCode === null ? "still running" : `exited ${preview.exitCode}`}, said:\n${previewSaid}`,
+  );
 } finally {
   await cleanUp(session);
 }

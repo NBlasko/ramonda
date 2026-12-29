@@ -69,7 +69,7 @@ npm create ramonda@latest my-app -- --mode ssr --add css,query,testing --no-git
 ```
 
 `--help` lists them all: `--mode`, `--add`, `--git`, `--install`, `--overwrite` and `--yes`. It needs
-Node 24 or newer.
+Node 24.15 or newer, but not 25.
 
 With `@ramonda/css`, `ramonda.css.ts` starts strict: every colour and every length but a percentage
 comes from a token it declares, a custom property cannot be made up on the spot, and a block styles only its own

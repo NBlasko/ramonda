@@ -83,7 +83,7 @@ describe("the published declarations", () => {
   };
 
   test("publishes the names it means to, and no others", () => {
-    const exported = [...declarations().matchAll(/^export \{([^}]*)\};?/gms)]
+    const exported = [...declarations().matchAll(/^export (?:type )?\{([^}]*)\};?/gms)]
       .flatMap(([, names]) => names.split(","))
       .map((name) => name.replace(/\btype\b/, "").trim())
       .filter(Boolean)

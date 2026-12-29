@@ -16,7 +16,7 @@ import {
 import { splitOf, tokensOf } from "../split";
 import { holdsVar } from "../holdsVar";
 import { valueMatchesGrammar } from "../validateValue";
-import { ENGINE_OPEN } from "../keywords.engine.generated";
+import { ENGINE_KEYWORDS, ENGINE_OPEN } from "../keywords.engine.generated";
 import { printedOf, propertyName } from "../normalise";
 import { type Declaration, type ValuePart, textOnly, textPartsOf } from "../ast";
 import { urlsIn, withoutQuery } from "../urlsIn";
@@ -664,6 +664,18 @@ export function unknownFunction(item: Declaration, findings: Finding[]): void {
       const prefix = /^(-[a-z]+-)/.exec(lowered)?.[1];
       if (prefix !== undefined && PREFIXES.includes(prefix)) continue;
 
+      if (lowered === "inherit") {
+        findings.push({
+          rule: "unknown-function",
+          at: part.at + index,
+          length: name.length,
+          message:
+            "Only WebKit has `inherit()`, so Chromium and Firefox drop this declaration. Set the value the parent " +
+            "holds under a second name, and read that with `var()`.",
+        });
+        continue;
+      }
+
       const meant = nearest(lowered, FUNCTIONS as string[]);
       findings.push({
         rule: "unknown-function",
@@ -777,6 +789,18 @@ export function unitOfTheWrongKindInItsLonghands(item: Declaration, findings: Fi
 }
 
 /**
+ * Whether a value is one word an engine was MEASURED taking, whatever the grammar says —
+ * `margin-trim: inline`, from an older WebKit.
+ *
+ * One word and no more, because one word is what was measured. `block inline` and `none inline` are
+ * refused by all three engines, and `margin-trim`'s type refused them too while it was a union.
+ */
+function isAnEngineWord(property: string, value: string): boolean {
+  const word = withoutImportant(value).trim().toLowerCase();
+  return ENGINE_KEYWORDS[property]?.some((one) => one.toLowerCase() === word) ?? false;
+}
+
+/**
  * A value its property's grammar cannot read — `rgb(1x 2 3)`, `linear-gradient(redx, blue)`,
  * `aspect-ratio: 16  9`. Asked last and only where no other rule spoke, so a fault a word gives away
  * is named by the rule that names it. See `validateValue.ts` for what was measured, and
@@ -798,6 +822,7 @@ export function invalidValue(item: Declaration, findings: Finding[]): void {
   if (property.startsWith("-") || UNION_TYPED.includes(property) || ENGINE_OPEN.includes(property)) return;
   if (/(?:^|[\s,(/])-(?:webkit|moz|ms|o|apple|epub)-/i.test(part.text)) return;
   if (valueMatchesGrammar(property, part.text) !== false) return;
+  if (isAnEngineWord(property, part.text)) return;
   const text = withoutImportant(part.text).trimEnd();
   const lead = text.length - text.trimStart().length;
   findings.push({
