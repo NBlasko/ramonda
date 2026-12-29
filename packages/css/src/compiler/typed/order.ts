@@ -160,7 +160,8 @@ export function orderAcrossBlocks(
           // Counted below: a value the build refuses is not written, and then not every answer is known.
           answers.set(shared, 0);
         } else if (shared !== undefined) shared = undefined;
-        else leave();
+        // A `match` with no arms has an end and nothing that began.
+        else if (levels[levels.length - 1].kind === "arm") leave();
         continue;
       }
       const kind = helper(element);

@@ -165,6 +165,16 @@ describe("override-out-of-order between two states of one weight", () => {
       "&:hover, &.on { color: red; } &:focus { color: blue; } &:hover:focus { color: pink; }",
     ],
     ["two lists with an arm in common", "&:hover, &.on { color: red; } &:hover, &.off { color: blue; }"],
+    ["a prefix and a longer one", `&[href^="http"] { color: red; } &[href^="https"] { color: blue; }`],
+    ["a prefix and an ending", `&[href^="http"] { color: red; } &[href$=".pdf"] { color: blue; }`],
+    [
+      "a rule that asks for more in a list",
+      "&:hover { color: red; } &:focus { color: blue; } &:hover:focus:is(b &) { color: pink; }",
+    ],
+    [
+      "a rule for one arm of an `:is()` only",
+      "&:is(:hover, :focus) { color: red; } &:active { color: blue; } &:hover:active { color: pink; }",
+    ],
     ["one property in two states", "&:hover { color: red; } &:focus { color: blue; }"],
     [
       "one property in a state and an attribute",
@@ -226,6 +236,22 @@ describe("override-out-of-order between two states of one weight", () => {
       "when $(x) { &:hover { color: red; } &:hover:focus { color: pink; } } &:focus { color: blue; }",
     ],
     ["a rule for both in the later one's list", "&:hover { color: red; } &:focus, &:hover:focus { color: blue; }"],
+    ["its own marker and one inside", "&::marker { color: red; } & ::marker { color: blue; }"],
+    ["two prefixes of one attribute", `&[href^="http"] { color: red; } &[href^="/"] { color: blue; }`],
+    ["two endings of one attribute", `&[href$=".pdf"] { color: red; } &[href$=".zip"] { color: blue; }`],
+    ["a value and a prefix it does not have", `&[href="/a"] { color: red; } &[href^="http"] { color: blue; }`],
+    [
+      "whole shorthands, and a rule for both that splits",
+      "&:hover { padding: var(--x); } &:focus { padding: var(--y); } &:hover:focus { padding: 4px; }",
+    ],
+    [
+      "a rule for both by what a state implies",
+      "&:hover { color: red; } &:focus-visible { color: blue; } &:hover:focus { color: pink; }",
+    ],
+    [
+      "a rule for both, one per arm of an `:is()`",
+      "&:is(:hover, :focus) { color: red; } &:active { color: blue; } &:hover:active { color: pink; } &:focus:active { color: pink; }",
+    ],
     ["an empty one and one with something in it", "&:empty { color: red; } &:has(.x) { color: blue; }"],
     ["now and before", "&:current { color: red; } &:past { color: blue; }"],
     ["a longhand after its shorthand", "&:hover { padding: 9px; } &:focus { padding-left: 2px; }"],
@@ -371,14 +397,15 @@ describe("override-out-of-order between two states of one weight", () => {
     ["& > a:hover { color: red; } & > a:focus { color: blue; }", "`& > a:hover:not(:focus)`"],
     ["&:hover { color: red; } &:not(:disabled) { color: blue; }", "`&:hover:disabled`"],
     ["&:hover { color: red; } &.on:focus-within { gap: 1px; } &.on { color: blue; }", "`&:hover:not(.on)`"],
-    ["&:hover { color: red; } when $(x) { &:focus { color: blue; } }", "Set `color` under `&:hover:focus` too"],
+    ["&:hover { color: red; } when $(x) { &:focus { color: blue; } }", "`&:hover:focus` too, in the same branch, for"],
+    ["&:hover ::before { color: red; } &:focus ::before { color: blue; }", "`&:hover:not(:focus) ::before`"],
     [
       "&:hover { color: red; } @media print { &:hover { gap: 1px; } } &:focus { color: blue; }",
       "`&:hover:not(:focus)`",
     ],
     [
       "@supports (display: grid) { &:hover { color: red; } } @supports (display: flex) { &:focus { color: blue; } }",
-      "Set `color` under `&:hover:focus` too",
+      "`&:hover:focus` too, under the same `@supports (display: flex)`, for when both hold.",
     ],
     [
       "&:hover { border-color: red; } &:focus { border-top: 1px solid blue; }",

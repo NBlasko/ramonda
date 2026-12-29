@@ -100,6 +100,40 @@ function exactValue(simple: string): readonly [string, string, boolean] | undefi
   return [found[1], found[2] ?? found[3] ?? found[4], found[5]?.toLowerCase() === "i"];
 }
 
+/** An attribute selector as its name, how it compares, and the value, in lower case. */
+function attributeOf(
+  simple: string,
+): { readonly name: string; readonly how: string; readonly value: string } | undefined {
+  const found = /^\[\s*([^\s~|^$*=\]]+)\s*([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*[is]?\s*\]$/i.exec(simple);
+  if (found === null) return undefined;
+  return { name: found[1], how: found[2], value: (found[3] ?? found[4] ?? found[5]).toLowerCase() };
+}
+
+/**
+ * Whether no value of one attribute satisfies both: two different values, `^="http"` and `^="/"`, or a value
+ * and a part it does not have. In any case: an `i` flag, and HTML for some attributes, match a value however
+ * it is capitalised.
+ */
+function valuesApart(one: string, other: string): boolean {
+  const a = attributeOf(one);
+  const b = attributeOf(other);
+  if (a === undefined || b === undefined || a.name !== b.name || a.value === "" || b.value === "") {
+    return (
+      a !== undefined && b !== undefined && a.name === b.name && a.how === "=" && b.how === "=" && a.value !== b.value
+    );
+  }
+  if (a.how === "=" || b.how === "=") {
+    const [{ value: whole }, part] = a.how === "=" ? [a, b] : [b, a];
+    if (part.how === "=") return whole !== part.value;
+    if (part.how === "^=") return !whole.startsWith(part.value);
+    if (part.how === "$=") return !whole.endsWith(part.value);
+    return part.how === "*=" && !whole.includes(part.value);
+  }
+  if (a.how !== b.how) return false;
+  if (a.how === "^=") return !a.value.startsWith(b.value) && !b.value.startsWith(a.value);
+  return a.how === "$=" && !a.value.endsWith(b.value) && !b.value.endsWith(a.value);
+}
+
 /** Whether denying `denied` denies `simple` too: the same text, the attribute at all, or its value in other quotes. */
 function deniesAlso(denied: string, simple: string): boolean {
   if (denied === simple) return true;
@@ -170,10 +204,7 @@ function excludes(one: string, other: string): boolean {
   // One element has one name.
   if (isName(one) && isName(other)) return one.toLowerCase() !== other.toLowerCase();
   if (EXCLUDE.some(([a, b]) => (one === a && other === b) || (one === b && other === a))) return true;
-  const a = exactValue(one);
-  const b = exactValue(other);
-  // In any case: an `i` flag, and HTML for some attributes, match a value however it is capitalised.
-  return a !== undefined && b !== undefined && a[0] === b[0] && a[1].toLowerCase() !== b[1].toLowerCase();
+  return valuesApart(one, other);
 }
 
 /** The argument of `:is(…)`, `:where(…)` or `:not(…)`, one entry per arm: its simple selectors, if it is one compound. */
@@ -277,7 +308,8 @@ function stepsOf(selector: string): Step[] {
       if (PSEUDO_ELEMENT.test(one)) out.push({ simples: [], reached: "" });
       out[out.length - 1].simples.push(one);
     }
-    return out.filter(({ simples }) => simples.length > 0);
+    // `& ::marker` is a marker of something INSIDE: the step to it is there though nothing names it.
+    return out.filter((step) => step.simples.length > 0 || step.reached !== "");
   });
 }
 
@@ -544,41 +576,60 @@ export function settledTogether<T extends Written>(
   const settling = all.filter(
     (one) =>
       (one.important === true) === (later.important === true) &&
-      [earlier, later].some((of) => one.property === of.property || covers(one.property, of.property)) &&
+      [earlier, later].some((of) => setNames(one).has(of.property)) &&
       one.conditions.every((each) => earlier.conditions.includes(each) || later.conditions.includes(each)),
   );
   const pairs = meetingArms(earlier, later);
-  // Each two arms by themselves: `&:hover:focus` and `&.on:focus` may be two rules, or one in each branch. And
-  // a rule that is there whenever ONE of the two is, is there whenever both are.
+  // Each two arms by themselves, and each way to match them: `&:hover:focus` and `&.on:focus` may be two
+  // rules, or one in each branch. A rule that is there whenever ONE of the two is, is there whenever both are.
   return (
     pairs.length > 0 &&
     pairs.every(([a, b]) => {
-      const both = settling.filter((one) =>
-        armsOf(withParent(one.selector, "&")).some(
-          // Heavier than the two, or it settles nothing: `&:hover` says all that two `&:hover` say.
-          ({ text, weight }) => heavier(weight, armsOf(a)[0].weight) && saysBoth(text, a, b),
-        ),
-      );
-      return answered(both, later, branches) || answered(both, earlier, branches);
+      const both = together(a, b);
+      if (both === undefined) return false;
+      const [{ weight: least }] = armsOf(a);
+      return waysOfPath(both).every((way) => {
+        const answers = settling.filter((one) =>
+          armsOf(withParent(one.selector, "&")).some(
+            // Heavier than the two, or it settles nothing: `&:hover` says all that two `&:hover` say.
+            ({ text, weight }) => heavier(weight, least) && holdsIn(text, way),
+          ),
+        );
+        return answered(answers, later, branches) || answered(answers, earlier, branches);
+      });
     })
   );
 }
 
-/** Whether one selector says what two others say together, and nothing more. */
-function saysBoth(selector: string, one: string, other: string): boolean {
-  const both = together(one, other);
-  const said = pathOf(selector);
-  if (both === undefined || said === undefined) return false;
-  const same = (a: readonly Step[], b: readonly Step[]) =>
-    a.length === b.length &&
-    a.every(({ simples, reached }, index) => {
-      const names = new Set(simples);
-      const against = new Set(b[index].simples);
-      return (
-        reached === b[index].reached && names.size === against.size && [...names].every((each) => against.has(each))
-      );
+/** Every way to match a path, its lists opened, but for those no element can be in. */
+function waysOfPath({ above, from }: Path): Path[] {
+  const open = (steps: readonly Step[]): Step[][] =>
+    steps.reduce<Step[][]>(
+      (all, { simples, reached }) => {
+        const ways = waysOf(simples).filter((way) => !impossible(way));
+        return all.length * ways.length > WAYS
+          ? all.map((way) => [...way, { simples, reached }])
+          : all.flatMap((way) => ways.map((one) => [...way, { simples: one, reached }]));
+      },
+      [[]],
+    );
+  return open(above).flatMap((one) => open(from).map((other) => ({ above: one, from: other })));
+}
+
+/** Whether a selector holds wherever a path does: it asks for nothing the path does not say, or imply. */
+function holdsIn(selector: string, path: Path): boolean {
+  const asked = pathOf(selector);
+  if (asked === undefined) return false;
+  const within = (steps: readonly Step[], said: readonly Step[], first: boolean) =>
+    steps.length === said.length &&
+    steps.every(({ simples, reached }, index) => {
+      if ((index > 0 || !first) && reached !== said[index].reached) return false;
+      const all = withImplied(said[index].simples);
+      // An arm of several elements is read as saying nothing, which here would be asking for nothing.
+      const open = !simples.some((one) => eitherOf(one)?.includes(undefined));
+      return (open ? waysOf(simples) : [simples]).some((way) => way.every((one) => all.includes(one)));
     });
-  return same(said.above, both.above) && same(said.from, both.from);
+  return within(asked.from, path.from, true) && (asked.above.length === 0 || within(asked.above, path.above, true));
 }
 
 /** Two selectors as one that says both, or nothing where they are not about one element the same way. */
@@ -641,6 +692,15 @@ function without(selector: string, others: readonly string[]): string | undefine
   return canBeWritten(steps) && others.every((other) => !mayMeet(text, other)) ? text : undefined;
 }
 
+/** Where a rule for both goes, when the second one is not always there: at the top it would say more. */
+function beside(later: Written, branches: Branches): string {
+  const places = [
+    ...(innermost(branches, later.at) === "" ? [] : ["in the same branch"]),
+    ...(later.conditions.length === 0 ? [] : [`under the same \`${later.conditions[later.conditions.length - 1]}\``]),
+  ];
+  return places.length === 0 ? "" : `${places.join(" and ")}, `;
+}
+
 /**
  * Why it will not win, and what to do — one sentence each.
  *
@@ -688,7 +748,7 @@ export function losesBecause<T extends Written>(
   if (steps.length > 0 && canBeWritten(steps)) {
     const selector = written(steps);
     if (losesNothing(later, selector, all, branches, (one) => one.at === earlier.at)) {
-      return `${why} Set \`${second}\` under \`${selector}\` too, for when both hold.`;
+      return `${why} Set \`${second}\` under \`${selector}\` too, ${beside(later, branches)}for when both hold.`;
     }
   }
   return `${why} Use \`:not()\` so that only one of the two holds.`;

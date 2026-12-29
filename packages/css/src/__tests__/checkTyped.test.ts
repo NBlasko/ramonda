@@ -1511,6 +1511,7 @@ describe("an override from another block that the sheet will not honour", () => 
       "...$(base); when $(on) { match $(k) { a => ( gap: 1px; ); _ => ( gap: 2px; ); } @media print { color: red; } } color: blue;",
       2,
     ],
+    ["a `match` with no arms", "...$(base); match $(k) { } color: blue;", 1],
     [
       "a `when` inside an arm",
       "match $(k) { a => ( when $(on) { gap: 1px; } ...$(base); ); _ => ( color: blue; ); }",
