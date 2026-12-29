@@ -460,6 +460,7 @@ describe("a narrower shorthand after a var() shorthand", () => {
       "two that overlap, and what they share after them",
       "border-color: var(--x); border-top: var(--y); border-top-color: red;",
     ],
+    ["one a split between them cleared", "border-top: var(--y); border: 1px solid red; border-color: var(--z);"],
     ["a prefixed one and its standard form", "-webkit-transition: var(--t); transition: var(--t);"],
     ["two in arms of one match", "match $(k) { a => ( border-color: var(--x); ); _ => ( border-top: var(--y); ); }"],
     ["two in branches of one when", "when $(x) { border-color: var(--x); } else { border-top: var(--y); }"],

@@ -5805,8 +5805,8 @@ Measured 2026-10-07 — each of these still compiles, or is still undecided:
   rules. No position is right for every block, so the pair is refused, as two conditions in one band are,
   and the message gives the spelling: `&:hover:not(:focus)`, or a rule for `&:hover:focus`. Measured in 205
   blocks of three apps: 4 had the pair, and all 4 were real. The advice was measured too: written into
-  random blocks, they look as the CSS first written in all three engines, but where a third rule for the
-  same property is heavier than the two and lighter than the one the advice adds.
+  random blocks, they look as the CSS first written in all three engines. A spelling is told only where it
+  turns no third rule round; elsewhere the message says `:not()` and leaves the choice to the author.
   Still open: two blocks merged at run time, which no check sees.
 
 - **CLOSED 2026-10-08: `windows-latest` in CI.** `toolIn` and `vscode-css/locate.js` looked for the

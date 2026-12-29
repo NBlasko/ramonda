@@ -164,6 +164,7 @@ describe("override-out-of-order between two states of one weight", () => {
       "a rule for both in one arm of a list only",
       "&:hover, &.on { color: red; } &:focus { color: blue; } &:hover:focus { color: pink; }",
     ],
+    ["two lists with an arm in common", "&:hover, &.on { color: red; } &:hover, &.off { color: blue; }"],
     ["one property in two states", "&:hover { color: red; } &:focus { color: blue; }"],
     [
       "one property in a state and an attribute",
@@ -220,6 +221,11 @@ describe("override-out-of-order between two states of one weight", () => {
       "states of a pseudo-element, denied on it",
       "&::-webkit-scrollbar-thumb:hover:not(:active) { color: red; } &::-webkit-scrollbar-thumb:active { color: blue; }",
     ],
+    [
+      "a rule for both in the first one's branch",
+      "when $(x) { &:hover { color: red; } &:hover:focus { color: pink; } } &:focus { color: blue; }",
+    ],
+    ["a rule for both in the later one's list", "&:hover { color: red; } &:focus, &:hover:focus { color: blue; }"],
     ["an empty one and one with something in it", "&:empty { color: red; } &:has(.x) { color: blue; }"],
     ["now and before", "&:current { color: red; } &:past { color: blue; }"],
     ["a longhand after its shorthand", "&:hover { padding: 9px; } &:focus { padding-left: 2px; }"],
@@ -401,11 +407,30 @@ describe("override-out-of-order between two states of one weight", () => {
     ]);
   });
 
+  /** A heavier selector wins over more than it did, and nothing reports what it turns round. */
+  test.each([
+    [
+      "a heavier state",
+      "&.on { color: red; } &:hover { color: blue; } &:focus { color: blue; } &.on:checked { color: pink; }",
+    ],
+    [
+      "the later one's own condition",
+      "&:hover { color: red; } &:focus { color: blue; @media print { color: black; } }",
+    ],
+  ])("nor is a spelling told that would win over %s", (_what, css) => {
+    for (const { message } of findings(css)) expect(message).not.toMatch(/ under `[^`]+` (?:instead|too)/);
+    expect(findings(css)).not.toEqual([]);
+  });
+
+  test("where `:not()` would win over its own longhand, a rule for both is told", () => {
+    const [found] = findings("&:hover { padding: 4px; padding-left: 8px; } &:focus { padding: 8px; }");
+    expect(found.message).toContain("Set `padding` under `&:hover:focus` too");
+  });
+
   /** `:not(:focus)` would make the first one heavier than the rule under the condition, which wins today. */
   test("nor is `:not()` offered where a later one wins by its condition", () => {
     const css = "&:hover { color: red; } &:focus { color: blue; } @media print { &:active { color: pink; } }";
-    const [first] = findings(css);
-    expect(first.message).toContain("Set `color` under `&:hover:focus` too");
+    expect(findings(css)[0].message).toContain("Use `:not()` so that only one of the two holds.");
   });
 
   test("it names both, and stands on the one that will not win", () => {

@@ -49,6 +49,16 @@ interface Setting {
   readonly node: ts.Node;
 }
 
+/** One level of choices in a list, as its marks are read: see `marks.ts`. */
+interface Level {
+  readonly around: ReadonlyMap<number, number>;
+  readonly kind: "list" | "branch" | "arm";
+  guard: number;
+  branch: number;
+  choice: number;
+  arm: number;
+}
+
 /** What a setting the block wrote ITSELF is filed under, so it is never compared with its own kind. */
 const OWN = "this block";
 const OWN_GROUP = -1;
@@ -109,38 +119,48 @@ export function orderAcrossBlocks(
     spread?: (argument: ts.Expression | undefined) => void,
   ): void => {
     let under = around;
-    let arm = 0;
-    let choice = 0;
-    /** The `when` being read, whose `else` may stand after its own end. */
-    let guard = 0;
-    let branch = 0;
+    /** The choices the list is inside, each with what stands around it, and the last `when` and `match` met there. */
+    const levels: Level[] = [{ around, kind: "list", guard: 0, branch: 0, choice: 0, arm: 0 }];
+    const enter = (kind: Level["kind"], choice: number, arm: number): void => {
+      under = new Map(under).set(choice, arm);
+      levels.push({ around: under, kind, guard: 0, branch: 0, choice: 0, arm: 0 });
+    };
+    const leave = (): void => {
+      levels.pop();
+      under = levels[levels.length - 1].around;
+    };
     /** The declaration every value of a choice belongs to, while its values are read. */
     let shared: number | undefined;
     for (const element of elements) {
       const mark = ts.isParenthesizedExpression(element) ? markIn(element.getText()) : undefined;
       if (mark !== undefined) {
         if (mark === "when" || mark === "else when" || mark === "else") {
+          const level = levels[levels.length - 1];
           if (mark === "when") {
-            guard = ++choices;
-            branch = 0;
+            level.guard = ++choices;
+            level.branch = 0;
           }
-          under = new Map(around).set(guard, ++branch);
-          if (mark === "else") arms.set(guard, branch);
-        } else if (mark === "branch end") under = around;
+          enter("branch", level.guard, ++level.branch);
+          if (mark === "else") arms.set(level.guard, level.branch);
+        } else if (mark === "branch end") leave();
         else if (mark === "arm") {
-          if (arm === 0) choice = ++choices;
-          under = new Map(around).set(choice, ++arm);
-          arms.set(choice, arm);
+          // The one before it ends where the next begins. A `match` is not written inside an arm.
+          const next = levels[levels.length - 1].kind === "arm";
+          if (next) leave();
+          const level = levels[levels.length - 1];
+          if (!next) {
+            level.choice = ++choices;
+            level.arm = 0;
+          }
+          enter("arm", level.choice, ++level.arm);
+          arms.set(level.choice, level.arm);
         } else if (mark === "answers") {
           shared = declarations++;
           taken.set(shared, under);
           // Counted below: a value the build refuses is not written, and then not every answer is known.
           answers.set(shared, 0);
         } else if (shared !== undefined) shared = undefined;
-        else {
-          under = around;
-          arm = 0;
-        }
+        else leave();
         continue;
       }
       const kind = helper(element);
@@ -245,6 +265,7 @@ export function orderAcrossBlocks(
         .find(
           (one) =>
             one.group !== later.group &&
+            !branches.apart(one.at, later.at) &&
             !(one.selector !== later.selector && pairs.has(pair(one, later))) &&
             loses(one, later) &&
             !answeredBelow(one, later, left.slice(index + 1), branches) &&

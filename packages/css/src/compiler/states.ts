@@ -475,6 +475,38 @@ export function losesUnderAState(earlier: UnderSelector, later: UnderSelector): 
   return meetingArms(earlier, later).length > 0;
 }
 
+const heavier = (a: Weight, b: Weight): boolean =>
+  a.classes === b.classes ? a.types > b.types : a.classes > b.classes;
+
+/**
+ * Whether a change the message would tell loses nothing: `moved`, written under `selector` instead, wins
+ * over more than it did. Anything that wins over it in CSS today, can meet the new selector and is no
+ * heavier than it would be turned round without a word.
+ */
+function losesNothing<T extends Written>(
+  moved: T,
+  selector: string,
+  all: readonly T[],
+  branches: Branches,
+  leave: (one: T) => boolean,
+): boolean {
+  const property = moved.from ?? moved.property;
+  const [to] = armsOf(withParent(selector, "&"));
+  const now = armsOf(withParent(moved.selector, "&"));
+  const at = all.indexOf(moved);
+  return !all.some((one, index) => {
+    if (one.at === moved.at || leave(one) || branches.apart(one.at, moved.at)) return false;
+    if ((one.important === true) !== (moved.important === true) || !overlap(property, one.property)) return false;
+    if (neverTogether(one.conditions, moved.conditions)) return false;
+    return armsOf(withParent(one.selector, "&")).some(({ text, weight }) => {
+      const winsToday = now.some(
+        (each) => heavier(weight, each.weight) || (index > at && sameWeight(weight, each.weight)),
+      );
+      return winsToday && !heavier(weight, to.weight) && mayMeet(text, to.text);
+    });
+  });
+}
+
 /** Everything two declarations have to be to fight, but for what their selectors say. */
 function couldFight(earlier: UnderSelector, later: UnderSelector): boolean {
   if (earlier.selector === "" || later.selector === "" || earlier.selector === later.selector) return false;
@@ -511,23 +543,24 @@ export function settledTogether<T extends Written>(
 ): boolean {
   const settling = all.filter(
     (one) =>
-      one.selector !== earlier.selector &&
-      one.selector !== later.selector &&
       (one.important === true) === (later.important === true) &&
       [earlier, later].some((of) => one.property === of.property || covers(one.property, of.property)) &&
       one.conditions.every((each) => earlier.conditions.includes(each) || later.conditions.includes(each)),
   );
   const pairs = meetingArms(earlier, later);
-  // Each two arms by themselves: `&:hover:focus` and `&.on:focus` may be two rules, or one in each branch.
+  // Each two arms by themselves: `&:hover:focus` and `&.on:focus` may be two rules, or one in each branch. And
+  // a rule that is there whenever ONE of the two is, is there whenever both are.
   return (
     pairs.length > 0 &&
-    pairs.every(([a, b]) =>
-      answered(
-        settling.filter((one) => armsOf(withParent(one.selector, "&")).some(({ text }) => saysBoth(text, a, b))),
-        later,
-        branches,
-      ),
-    )
+    pairs.every(([a, b]) => {
+      const both = settling.filter((one) =>
+        armsOf(withParent(one.selector, "&")).some(
+          // Heavier than the two, or it settles nothing: `&:hover` says all that two `&:hover` say.
+          ({ text, weight }) => heavier(weight, armsOf(a)[0].weight) && saysBoth(text, a, b),
+        ),
+      );
+      return answered(both, later, branches) || answered(both, earlier, branches);
+    })
   );
 }
 
@@ -614,7 +647,8 @@ function without(selector: string, others: readonly string[]): string | undefine
  * `:not()` on the first is right only where the second always sets as much: under no condition or branch
  * of its own, and as wide a property. It makes the first one heavier, so it denies EVERY later state the
  * first one fights, those that win today by a stronger condition too: with `:focus` alone denied, `&:hover:not(:focus)` would win over a later `&:active`
- * and nothing would be reported. Everywhere else what is missing is the rule for both.
+ * and nothing would be reported. Everywhere else what is missing is the rule for both. Either is told
+ * only where it {@link losesNothing}.
  */
 export function losesBecause<T extends Written>(
   earlier: T,
@@ -645,13 +679,17 @@ export function losesBecause<T extends Written>(
           rivals.map((one) => one.selector),
         )
       : undefined;
-  if (alone !== undefined) return `${why} Set the first \`${first}\` under \`${alone}\` instead.`;
+  if (alone !== undefined && losesNothing(earlier, alone, all, branches, () => false))
+    return `${why} Set the first \`${first}\` under \`${alone}\` instead.`;
 
   const one = armsOf(earlier.selector).length === 1 && armsOf(later.selector).length === 1;
   const both = one ? together(earlier.selector, later.selector) : undefined;
   const steps = both === undefined ? [] : [...both.above, ...both.from];
   if (steps.length > 0 && canBeWritten(steps)) {
-    return `${why} Set \`${second}\` under \`${written(steps)}\` too, for when both hold.`;
+    const selector = written(steps);
+    if (losesNothing(later, selector, all, branches, (one) => one.at === earlier.at)) {
+      return `${why} Set \`${second}\` under \`${selector}\` too, for when both hold.`;
+    }
   }
   return `${why} Use \`:not()\` so that only one of the two holds.`;
 }
@@ -764,6 +802,11 @@ function innermost(branches: Branches, at: number | undefined): string {
 /** A declaration with where it is written, which every piece of a split and every answer shares. */
 export type Written = UnderSelector & { readonly at?: number };
 
+/** Every name a declaration sets: its own, the shorthand it is a piece of, and what those cover. */
+function setNames({ property, from = property }: UnderSelector): Set<string> {
+  return new Set([property, from, ...(SHORTHANDS[property] ?? []), ...(SHORTHANDS[from] ?? [])]);
+}
+
 /** A declaration with what else is written at the same place — the pieces, and the answers. */
 function byPlace<T extends Written>(all: readonly T[]): T[][] {
   const out: T[][] = [];
@@ -795,7 +838,7 @@ export function standing<T extends Written>(all: readonly T[], branches: Branche
     const stays = together.filter((one) => {
       const place = `${one.important === true}|${one.selector}|${one.conditions.join("|")}|`;
       // A split says the shorthand it was too: `border: 1px solid red` clears a whole `border` before it.
-      for (const name of new Set([one.property, one.from ?? one.property, ...(SHORTHANDS[one.property] ?? [])])) {
+      for (const name of setNames(one)) {
         sets.set(place + name, (sets.get(place + name) ?? 0) + 1);
       }
       const gone = (name: string) => around.some((each) => cleared.has(`${each}|${place}${name}`));

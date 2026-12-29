@@ -1493,6 +1493,37 @@ describe("an override from another block that the sheet will not honour", () => 
     ).toHaveLength(reports);
   });
 
+  test.each([
+    // Two reports in the third and the fourth: over the spread, and over the block's own guarded rule.
+    ["a spread in one branch and the override in the other", "when $(on) { ...$(base); } else { color: blue; }", 0],
+    [
+      "the same beside a `when` inside the branch",
+      "when $(on) { when $(two) { gap: 1px; } ...$(base); } else { color: blue; }",
+      0,
+    ],
+    [
+      "a guarded one clears nothing outside it, below a `when` inside the branch",
+      "...$(base); when $(on) { when $(two) { gap: 1px; } @media print { color: red; } } color: blue;",
+      2,
+    ],
+    [
+      "and below a `match` inside the branch",
+      "...$(base); when $(on) { match $(k) { a => ( gap: 1px; ); _ => ( gap: 2px; ); } @media print { color: red; } } color: blue;",
+      2,
+    ],
+    [
+      "a `when` inside an arm",
+      "match $(k) { a => ( when $(on) { gap: 1px; } ...$(base); ); _ => ( color: blue; ); }",
+      0,
+    ],
+  ])("%s", (_what, card, reports) => {
+    expect(
+      found({
+        "Card.tsx": `declare const k: "a" | "b";\ndeclare const on: boolean;\ndeclare const two: boolean;\nconst base = @@( @media print { color: black; } );\nexport const card = @@( ${card} );\n`,
+      }),
+    ).toHaveLength(reports);
+  });
+
   test("a `when` inside a state does not end the reading of the block", () => {
     expect(
       found({
