@@ -6,7 +6,7 @@
  */
 import { neverTogether } from "../runtime/conditions";
 import { type BlockItem } from "./ast";
-import { SHORTHANDS } from "./keywords.generated";
+import { MAY_CLEAR, SHORTHANDS } from "./keywords.generated";
 import { branchOf } from "./read";
 import {
   HEAVIEST_CLASSES,
@@ -109,29 +109,38 @@ function attributeOf(
   return { name: found[1], how: found[2], value: (found[3] ?? found[4] ?? found[5]).toLowerCase() };
 }
 
+/** Whether a whole value is one that a test accepts: `/a` by `^="/"`. An empty part is in nothing, as in CSS. */
+function accepts(how: string, part: string, whole: string): boolean {
+  if (how === "=") return whole === part;
+  if (how === "|=") return whole === part || whole.startsWith(`${part}-`);
+  if (part === "") return false;
+  if (how === "^=") return whole.startsWith(part);
+  if (how === "$=") return whole.endsWith(part);
+  return how === "~=" ? whole.split(/\s+/).includes(part) : whole.includes(part);
+}
+
 /**
- * Whether no value of one attribute satisfies both: two different values, `^="http"` and `^="/"`, or a value
- * and a part it does not have. In any case: an `i` flag, and HTML for some attributes, match a value however
- * it is capitalised.
+ * Whether no value of one attribute satisfies both: two different values, `^="http"` and `^="/"`, two
+ * languages, or a value and a part it does not have. In any case: an `i` flag, and HTML for some
+ * attributes, match a value however it is capitalised.
  */
 function valuesApart(one: string, other: string): boolean {
   const a = attributeOf(one);
   const b = attributeOf(other);
-  if (a === undefined || b === undefined || a.name !== b.name || a.value === "" || b.value === "") {
-    return (
-      a !== undefined && b !== undefined && a.name === b.name && a.how === "=" && b.how === "=" && a.value !== b.value
-    );
-  }
-  if (a.how === "=" || b.how === "=") {
-    const [{ value: whole }, part] = a.how === "=" ? [a, b] : [b, a];
-    if (part.how === "=") return whole !== part.value;
-    if (part.how === "^=") return !whole.startsWith(part.value);
-    if (part.how === "$=") return !whole.endsWith(part.value);
-    return part.how === "*=" && !whole.includes(part.value);
-  }
-  if (a.how !== b.how) return false;
-  if (a.how === "^=") return !a.value.startsWith(b.value) && !b.value.startsWith(a.value);
-  return a.how === "$=" && !a.value.endsWith(b.value) && !b.value.endsWith(a.value);
+  if (a === undefined || b === undefined || a.name !== b.name) return false;
+  if (a.how === "=") return !accepts(b.how, b.value, a.value);
+  if (b.how === "=") return !accepts(a.how, a.value, b.value);
+  if ([a, b].some(({ how, value }) => value === "" && how !== "|=")) return true;
+  if (a.how === "$=" && b.how === "$=") return !a.value.endsWith(b.value) && !b.value.endsWith(a.value);
+  const start = (how: string) => how === "^=" || how === "|=";
+  if (!start(a.how) || !start(b.how)) return false;
+  // Each is a beginning, and `|=` ends its own with a `-` where the value goes on.
+  return !accepts(b.how, b.value, a.value) && !accepts(a.how, a.value, b.value) && !dashed(a, b) && !dashed(b, a);
+}
+
+/** Whether `|="en"` accepts a value that begins as the other asks: `^="en-g"`, and `^="en-"`. */
+function dashed(one: { how: string; value: string }, other: { how: string; value: string }): boolean {
+  return one.how === "|=" && other.how === "^=" && `${one.value}-`.startsWith(other.value);
 }
 
 /** Whether denying `denied` denies `simple` too: the same text, the attribute at all, or its value in other quotes. */
@@ -376,6 +385,17 @@ export function setsOf(written: string): readonly string[] {
   return [property, ...(SHORTHANDS[property] ?? [])];
 }
 
+/**
+ * Whether everything two properties both set is set, by `isSet` of one longhand. A logical side is one of
+ * the physical ones, which one being the writing mode's to say, so it is set where they all are: the four
+ * sides are a whole `padding`. Nothing shared, as with a prefixed name on its own, is no.
+ */
+function allShared(one: string, other: string, isSet: (name: string) => boolean): boolean {
+  const first = new Set(setsOf(one));
+  const shared = setsOf(other).filter((name) => first.has(name) && SHORTHANDS[name] === undefined);
+  return shared.length > 0 && shared.every((name) => isSet(name) || (MAY_CLEAR[name]?.every(isSet) ?? false));
+}
+
 /** Whether two properties set anything in common, as `border-color` and `border-top` do. */
 export function overlap(one: string, other: string): boolean {
   if (conflict(one, other)) return true;
@@ -417,20 +437,15 @@ export function* wholeClashes<T extends Written>(standing: readonly T[], branche
       ) {
         continue;
       }
-      if (branches.apart(earlier.at, later.at)) continue;
-      const first = new Set(setsOf(earlier.property));
-      const shared = setsOf(later.property).filter((one) => first.has(one) && SHORTHANDS[one] === undefined);
+      if (branches.apart(earlier.at, later.at) || clearedBeside(earlier, later, standing, branches)) continue;
       const below = standing.slice(index + 1).filter((one) => inOnePlace(one, later));
-      if (
-        shared.every((name) =>
-          answered(
-            below.filter((one) => one.property === name),
-            later,
-            branches,
-          ),
-        )
-      )
-        continue;
+      const isSet = (name: string) =>
+        answered(
+          below.filter((one) => one.property === name),
+          later,
+          branches,
+        );
+      if (allShared(earlier.property, later.property, isSet)) continue;
       yield [earlier, later];
     }
   }
@@ -576,9 +591,18 @@ export function settledTogether<T extends Written>(
   const settling = all.filter(
     (one) =>
       (one.important === true) === (later.important === true) &&
-      [earlier, later].some((of) => setNames(one).has(of.property)) &&
       one.conditions.every((each) => earlier.conditions.includes(each) || later.conditions.includes(each)),
   );
+  // One rule for both, or several that set everything the two disagree about: four sides are a `padding`.
+  const settles = (answers: readonly T[], by: T) => {
+    const isSet = (name: string) =>
+      answered(
+        answers.filter((one) => setNames(one).has(name)),
+        by,
+        branches,
+      );
+    return allShared(earlier.property, later.property, isSet) || (isSet(earlier.property) && isSet(later.property));
+  };
   const pairs = meetingArms(earlier, later);
   // Each two arms by themselves, and each way to match them: `&:hover:focus` and `&.on:focus` may be two
   // rules, or one in each branch. A rule that is there whenever ONE of the two is, is there whenever both are.
@@ -595,7 +619,7 @@ export function settledTogether<T extends Written>(
             ({ text, weight }) => heavier(weight, least) && holdsIn(text, way),
           ),
         );
-        return answered(answers, later, branches) || answered(answers, earlier, branches);
+        return settles(answers, later) || settles(answers, earlier);
       });
     })
   );
@@ -629,7 +653,9 @@ function holdsIn(selector: string, path: Path): boolean {
       const open = !simples.some((one) => eitherOf(one)?.includes(undefined));
       return (open ? waysOf(simples) : [simples]).some((way) => way.every((one) => all.includes(one)));
     });
-  return within(asked.from, path.from, true) && (asked.above.length === 0 || within(asked.above, path.above, true));
+  // `.dark > &` asks more than `.dark &`, so how the element is reached counts where something above is named.
+  if (asked.above.length === 0) return within(asked.from, path.from, true);
+  return within(asked.from, path.from, false) && within(asked.above, path.above, true);
 }
 
 /** Two selectors as one that says both, or nothing where they are not about one element the same way. */
@@ -931,6 +957,20 @@ function answered<T extends Written>(answers: readonly T[], later: T, branches: 
     times.set(one.at, now);
   }
   return false;
+}
+
+/**
+ * Whether the merge takes `earlier` away wherever `later` is: `when $(off) { &:hover { … } &:focus { … } }`
+ * under a `&:hover` clears that one in the branch the focus is in, though it stands outside it.
+ */
+export function clearedBeside<T extends Written>(earlier: T, later: T, all: readonly T[], branches: Branches): boolean {
+  const clearing = all
+    .slice(all.indexOf(earlier) + 1)
+    .filter((one) => one.at !== earlier.at && inOnePlace(one, earlier))
+    .filter(
+      (one) => setNames(one).has(earlier.property) || (one.property === "all" && covers("all", earlier.property)),
+    );
+  return answered(clearing, later, branches);
 }
 
 /** Whether what `later` loses to `earlier` is set again below, on every element that has `later`. */

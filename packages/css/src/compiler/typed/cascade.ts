@@ -44,6 +44,11 @@ export function readersFor(checker: ts.TypeChecker, helpers: Helpers | undefined
    */
   const valueOf = (value: ts.Expression): string | undefined => {
     if (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) return value.text;
+    // `opacity: 1` and `z-index: -1` are written as numbers, for the types to read.
+    if (ts.isNumericLiteral(value)) return value.text;
+    if (ts.isPrefixUnaryExpression(value) && ts.isNumericLiteral(value.operand)) {
+      return `${value.operator === ts.SyntaxKind.MinusToken ? "-" : ""}${value.operand.text}`;
+    }
     if (variable(value)) return "var(--a)";
     if (!ts.isTemplateExpression(value)) return undefined;
     let text = value.head.text;

@@ -165,6 +165,20 @@ describe("override-out-of-order between two states of one weight", () => {
       "&:hover, &.on { color: red; } &:focus { color: blue; } &:hover:focus { color: pink; }",
     ],
     ["two lists with an arm in common", "&:hover, &.on { color: red; } &:hover, &.off { color: blue; }"],
+    ["a language and a prefix of it", `&[lang|="en"] { color: red; } &[lang^="en-g"] { color: blue; }`],
+    ["a language and its start with a dash", `&[lang|="en"] { color: red; } &[lang^="en-"] { color: blue; }`],
+    [
+      "a rule another branch clears",
+      "&:hover { color: red; } when $(off) { &:hover { color: gray; } } &:focus { color: blue; }",
+    ],
+    [
+      "a rule for both by three sides of four",
+      "&:hover { padding: var(--a); } &:focus { padding: var(--b); } &:hover:focus { padding-top: 1px; padding-right: 1px; padding-bottom: 1px; }",
+    ],
+    [
+      "a rule for a direct child only",
+      ".dark & { padding-left: 2px; } &:hover { padding: 9px; } .dark > &:hover { padding: 9px; }",
+    ],
     ["a prefix and a longer one", `&[href^="http"] { color: red; } &[href^="https"] { color: blue; }`],
     ["a prefix and an ending", `&[href^="http"] { color: red; } &[href$=".pdf"] { color: blue; }`],
     [
@@ -236,6 +250,17 @@ describe("override-out-of-order between two states of one weight", () => {
       "when $(x) { &:hover { color: red; } &:hover:focus { color: pink; } } &:focus { color: blue; }",
     ],
     ["a rule for both in the later one's list", "&:hover { color: red; } &:focus, &:hover:focus { color: blue; }"],
+    ["an empty value and a prefix", `&[href^="http"] { color: red; } &[href=""] { color: blue; }`],
+    ["two languages by `|=`", `&[lang|="en"] { color: red; } &[lang|="fr"] { color: blue; }`],
+    ["a language and another by `|=`", `&[lang="en"] { color: red; } &[lang|="fr"] { color: blue; }`],
+    [
+      "a rule its branch clears",
+      "&:hover { color: red; } when $(off) { &:hover { color: gray; } &:focus { color: gray; } }",
+    ],
+    [
+      "a rule for both by its longhands",
+      "&:hover { padding: var(--a); } &:focus { padding: var(--b); } &:hover:focus { padding-top: 1px; padding-right: 1px; padding-bottom: 1px; padding-left: 1px; }",
+    ],
     ["its own marker and one inside", "&::marker { color: red; } & ::marker { color: blue; }"],
     ["two prefixes of one attribute", `&[href^="http"] { color: red; } &[href^="/"] { color: blue; }`],
     ["two endings of one attribute", `&[href$=".pdf"] { color: red; } &[href$=".zip"] { color: blue; }`],

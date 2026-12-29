@@ -17,6 +17,7 @@ import { neverTogether } from "../../runtime/conditions";
 import {
   type Branches,
   answeredBelow,
+  clearedBeside,
   losesBecause,
   losesUnderAState,
   wholeClashes,
@@ -140,6 +141,7 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
               !pairs.has(pair(one, later)) &&
               losesUnderAState(one, later) &&
               !branches.apart(one.at, later.at) &&
+              !clearedBeside(one, later, flat, branches) &&
               !answeredBelow(one, later, flat.slice(index + 1), branches) &&
               !settledTogether(one, later, flat, branches),
           );

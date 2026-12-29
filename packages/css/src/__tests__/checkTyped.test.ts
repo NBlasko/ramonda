@@ -1525,6 +1525,19 @@ describe("an override from another block that the sheet will not honour", () => 
     ).toHaveLength(reports);
   });
 
+  /** A bare number is a number in the virtual file, not a string, and it was read as a value nobody knows. */
+  test.each([
+    ["a shorthand of one number", "&:hover { padding: 0; }", "&:focus { padding: 8px; }", 1],
+    ["two numbers", "&:hover { flex: 1; }", "&:focus { flex: 2; }", 1],
+    ["a negative one", "&:hover { z-index: -1; }", "&:focus { z-index: 1; }", 1],
+    ["one number twice", "&:hover { opacity: 1; }", "&:focus { opacity: 1; }", 0],
+    ["one that splits after a whole shorthand", "margin: var(--a);", "margin-inline: 0;", 0],
+  ])("a number is read: %s", (_what, base, card, reports) => {
+    expect(
+      found({ "Card.tsx": `const base = @@( ${base} );\nexport const card = @@( ...$(base); ${card} );\n` }),
+    ).toHaveLength(reports);
+  });
+
   test("a `when` inside a state does not end the reading of the block", () => {
     expect(
       found({

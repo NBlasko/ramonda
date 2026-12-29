@@ -12,6 +12,7 @@ import { nested, selectorOf, standardFormOf, widthSlot } from "../flatten";
 import {
   branchesOf,
   answeredBelow,
+  clearedBeside,
   losesBecause,
   losesUnderAState,
   overlap,
@@ -269,6 +270,7 @@ export function orderAcrossBlocks(
             !branches.apart(one.at, later.at) &&
             !(one.selector !== later.selector && pairs.has(pair(one, later))) &&
             loses(one, later) &&
+            !clearedBeside(one, later, left, branches) &&
             !answeredBelow(one, later, left.slice(index + 1), branches) &&
             !settledTogether(one, later, left, branches),
         );
@@ -279,6 +281,8 @@ export function orderAcrossBlocks(
     }
     for (const [earlier, later] of wholeClashes(left, branches)) {
       if (earlier.group === later.group || said.has(later.at)) continue;
+      // A value nobody read may be one that splits, and pieces are stronger than a whole one.
+      if (earlier.unread || later.unread) continue;
       said.add(later.at);
       told(later, earlier, left, branches);
     }
