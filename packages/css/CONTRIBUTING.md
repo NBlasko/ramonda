@@ -168,7 +168,7 @@ pnpm check                           # the whole gate, from the repo root
 
 ## What is unfinished
 
-`split.ts` asks two tables and one hand-written file, and between them they answer **98 families** — every shorthand there is, but `all` and
+`split.ts` asks two tables and one hand-written file, and between them they answer **97 families** — every shorthand there is, but `all` and
 `-webkit-mask`, below.
 
 `SHAPES` answers a POSITIONAL family — how many values were written decides which longhand each one
@@ -182,11 +182,11 @@ leaf belongs to a longhand and carried in `grammarShapes.generated.ts`. **28 fam
 
 `splitByHand.ts` answers the families that fit neither, with CSS's own rules written out: a keyword
 standing for several longhands (`white-space: pre`, `flex: none`), a word that switches a longhand on
-(`font-synthesis: weight`), a number that sets two more besides itself (`line-clamp: 3`), a part copied into the parts left out (`grid-area: a`), and every form
+(`font-synthesis: weight`), a part copied into the parts left out (`grid-area: a`), and every form
 of `<position>` for `background-position`, `mask-position` and `-webkit-mask-position`, and
 `background` and `mask` layer by layer on top of it, `font`, the ranges of `animation-range` and
 `timeline-trigger` and its two halves, `grid` and `grid-template` with their area strings, `mask-border`, and the
-fallbacks of `position-try`. **41 by hand.**
+fallbacks of `position-try`. **40 by hand.**
 Eighteen of them are in a table too, and the hand rules win: a table is learned from sentinels, and
 a value no sentinel was ever like it read wrong or not at all. `grid-column: 2` set the end to `2`
 where every engine says `auto`; `animation-range: cover` ran to `normal`, not to `cover`; and
@@ -204,7 +204,9 @@ and `border-spacing`. Some engine holds each of them as a longhand — measured,
 Chromium and Firefox, `vertical-align` in Chromium and WebKit, `border-spacing` in Firefox — and the
 engines disagree about what they reset, so no split could write one page for all three.
 `build-shorthand-leaves.mjs` records them as `LONGHAND_IN_SOME_ENGINE` and `SHORTHANDS` leaves them
-out, so they sit in `u` with every other longhand.
+out, so they sit in `u` with every other longhand. `line-clamp` sits there too: WebKit alone has it
+and expands it, but its other name `-webkit-line-clamp` is a longhand in Chromium and Firefox, and
+two names for one property have to share a layer.
 
 **One is refused outright**: `-webkit-mask`. Chromium and Firefox reset `mask-clip`,
 `mask-composite` and `mask-mode` with it, and WebKit keeps them, so the author's own line renders

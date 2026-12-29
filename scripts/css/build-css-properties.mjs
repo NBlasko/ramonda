@@ -1328,10 +1328,27 @@ for (const name of named) {
  * what each of them said, so they were describing the engines all along.
  */
 const leavesOf = new Map();
+/**
+ * And the STANDARD form of a prefixed name some engine holds as a longhand, because the two are one
+ * property and have to sit in one layer. `line-clamp` is the case: WebKit alone has it and expands
+ * it, while `-webkit-line-clamp` is a longhand in Chromium and Firefox. With one of them a shorthand
+ * and the other not, whichever sat in the weaker layer lost to the other whatever was written — in
+ * `:hover`, after it, or holding a `var()` — each measured in WebKit (three review rounds).
+ */
+const heldAsLonghand = (name) =>
+  LONGHAND_IN_SOME_ENGINE.has(name) ||
+  [...LONGHAND_IN_SOME_ENGINE].some((one) => one.startsWith("-") && one.replace(/^-[a-z]+-/, "") === name);
 for (const name of named) {
-  const leaves = LONGHAND_IN_SOME_ENGINE.has(name) ? [] : (LEAVES[name] ?? []);
+  const leaves = heldAsLonghand(name) ? [] : (LEAVES[name] ?? []);
   leavesOf.set(name, new Set(leaves.length === 0 ? [name] : leaves));
 }
+/**
+ * `all` still clears a name held as a longhand only for its prefixed form's sake. The engines listed
+ * what `all` resets by their own longhands, and to the one engine with `line-clamp` it is not one.
+ */
+for (const name of named)
+  if (name !== "all" && heldAsLonghand(name) && (LEAVES[name] ?? []).every((leaf) => leavesOf.get("all").has(leaf)))
+    leavesOf.get("all").add(name);
 
 assertLogicalLeaves();
 

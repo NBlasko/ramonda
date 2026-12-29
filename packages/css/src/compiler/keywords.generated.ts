@@ -942,7 +942,6 @@ export const SHORTHANDS: Readonly<Record<string, readonly string[]>> = {
   "inset-block": ["inset-block-end","inset-block-start"],
   "inset-inline": ["inset-inline-end","inset-inline-start"],
   "interest-delay": ["interest-delay-end","interest-delay-start"],
-  "line-clamp": ["block-ellipsis","continue","max-lines"],
   "list-style": ["list-style-image","list-style-position","list-style-type"],
   "margin": ["margin-block","margin-block-end","margin-block-start","margin-bottom","margin-inline","margin-inline-end","margin-inline-start","margin-left","margin-right","margin-top"],
   "margin-block": ["margin-block-end","margin-block-start"],

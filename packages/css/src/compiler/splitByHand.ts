@@ -61,22 +61,6 @@ export const BY_HAND: Readonly<Record<string, (value: string) => Record<string, 
     return Object.fromEntries(SYNTHESIS.map((one) => [`font-synthesis-${one}`, on.has(one) ? "auto" : "none"]));
   },
 
-  /**
-   * `line-clamp: 3` is three things at once — how many lines, that the rest is dropped, and an
-   * ellipsis — and `none` takes all three back. The grammar says only `none | <integer>`, so read from
-   * it `3` set `max-lines` and nothing clamped, and `none` wrote `max-lines: none`, which WebKit, the
-   * one engine with the family, refuses.
-   */
-  "line-clamp": (value) => {
-    const tokens = tokensOf(value);
-    if (tokens.length !== 1) return undefined;
-    const [one] = tokens;
-    if (one.toLowerCase() === "none")
-      return { "max-lines": "auto", "block-ellipsis": "no-ellipsis", continue: "normal" };
-    if (!LINES.test(one)) return undefined;
-    return { "max-lines": one, "block-ellipsis": "ellipsis", continue: "collapse" };
-  },
-
   "-webkit-text-stroke": (value) => {
     const tokens = tokensOf(value);
     if (tokens.length === 0 || tokens.length > 2) return undefined;
@@ -641,8 +625,6 @@ const SYNTHESIS = ["weight", "style", "small-caps", "position"];
 const TRIM = ["none", "trim-start", "trim-end", "trim-both"];
 const LINE_STYLE = ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"];
 
-/** A whole number of lines, one or more: an engine refuses `0`, `3.0` and `1e1`. */
-const LINES = /^(\+?0*[1-9]\d*|(calc|min|max|clamp)\(.*\))$/i;
 const NUMBER = /^[+]?(\d+(?:\.\d*)?|\.\d+)(e[+-]?\d+)?$/i;
 const LENGTH = /^([+]?(\d+(?:\.\d*)?|\.\d+)[a-z]+|0|calc\(.*\))$/i;
 const LINE_WIDTH = /^(thin|medium|thick|0|[+]?(\d+(?:\.\d*)?|\.\d+)[a-z]+|calc\(.*\))$/i;

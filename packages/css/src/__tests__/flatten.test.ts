@@ -410,14 +410,15 @@ describe("how narrow a rule is", () => {
     });
 
     /**
-     * `line-clamp` goes out as `max-lines` and two more, and `-webkit-line-clamp` is never split, so it
-     * has to sit with them: in a layer below, `&:hover { -webkit-line-clamp: none; }` lost to a base
-     * `line-clamp: 3` whatever its specificity; in one above, it beat a `line-clamp` written after it.
+     * WebKit expands `line-clamp`, and Chromium and Firefox hold `-webkit-line-clamp` as a longhand. The
+     * two are one property, so neither is a shorthand here: with one split and the other whole, whichever
+     * sat in the weaker layer lost in `:hover`, after the other, or holding a `var()`.
      */
-    test("a prefixed name some engine holds as a longhand sits with the pieces of its standard form", () => {
-      expect(layerPathFor({ property: "-webkit-line-clamp" })).toEqual(
-        layerPathFor({ property: "max-lines", from: "line-clamp" }),
-      );
+    test("`line-clamp` and `-webkit-line-clamp` share a layer, whatever the value", () => {
+      expect(SHORTHANDS["line-clamp"]).toBeUndefined();
+      expect(SHORTHANDS["-webkit-line-clamp"]).toBeUndefined();
+      expect(layerPathFor({ property: "line-clamp" })).toEqual(layerPathFor({ property: "-webkit-line-clamp" }));
+      expect(SHORTHANDS.all).toEqual(expect.arrayContaining(["line-clamp", "-webkit-line-clamp"]));
     });
 
     /** A prefixed name with no standard form is nobody's alias and keeps its own breadth. */

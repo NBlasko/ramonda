@@ -32,8 +32,16 @@ describe("the words the engines added", () => {
     expect(found).toEqual([]);
   });
 
-  test("and a word no engine takes still is", () => {
-    const found = checkSource(`export const a = <div className={@@( margin-trim: inlin; )}>x</div>;\n`, "A.tsx");
+  /** Measured: all three engines refuse each of these. */
+  test.each([
+    ["margin-trim", "inlin"],
+    ["margin-trim", "3px"],
+    ["margin-trim", "#fff"],
+    ["margin-trim", "inline 3px"],
+    ["flex-wrap", "3px"],
+    ["flex-wrap", "wrap nowrap"],
+  ])("and %s: %s, which no engine takes, still is", (name, value) => {
+    const found = checkSource(`export const a = <div className={@@( ${name}: ${value}; )}>x</div>;\n`, "A.tsx");
     expect(found).toHaveLength(1);
   });
 });

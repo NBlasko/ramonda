@@ -2,7 +2,6 @@ import type { Block, BlockItem, ValuePart } from "./ast";
 import { nameFor } from "./dollar";
 import { HOLE, canonicalValue, collapse, propertyName } from "./normalise";
 import { MAY_CLEAR, PROPERTIES, SHORTHANDS } from "./keywords.generated";
-import { LONGHAND_IN_SOME_ENGINE } from "./leaves.generated";
 import { widthSlot } from "../runtime/conditions";
 import { SPREAD, branchOf, holeIn } from "./read";
 import { IMPORTANT, splitOf } from "./split";
@@ -130,19 +129,6 @@ function breadthOf(declaration: { property?: string }): number {
   if (property === undefined) return 0;
   const covered = SHORTHANDS[property] ?? SHORTHANDS[standardFormOf(property) ?? ""];
   return covered?.length ?? 0;
-}
-
-/**
- * Whether a name sits with the PIECES of its standard form, though it is never split itself.
- *
- * `-webkit-line-clamp` is that: a longhand in Chromium and Firefox, so it is written whole, while
- * `line-clamp` goes out as `max-lines` and two more. In a layer below them, `&:hover {
- * -webkit-line-clamp: none; }` lost to a base `line-clamp: 3` in WebKit whatever its specificity; in
- * the longhands' layer above, it beat the `line-clamp` written after it (review, both measured).
- */
-function besidePieces(property: string | undefined): boolean {
-  if (property === undefined || !LONGHAND_IN_SOME_ENGINE.includes(property)) return false;
-  return SHORTHANDS[standardFormOf(property) ?? ""] !== undefined;
 }
 
 export { exclusive, widthSlot } from "../runtime/conditions";
@@ -294,7 +280,7 @@ export function layerPathFor(declaration: {
   important?: boolean;
 }): string[] {
   const step =
-    declaration.from !== undefined || besidePieces(declaration.property)
+    declaration.from !== undefined
       ? PIECES
       : breadthOf(declaration) === 0
         ? "u"

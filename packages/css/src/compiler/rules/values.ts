@@ -777,6 +777,21 @@ export function unitOfTheWrongKindInItsLonghands(item: Declaration, findings: Fi
 }
 
 /**
+ * Whether a value is all WORDS of its property, one of them a word only an engine taught us.
+ *
+ * The grammar has no `inline` for `margin-trim`, so it can judge neither `inline` nor `block inline`,
+ * which the build served before the property's grammar grew past a union. Everything else it still
+ * judges: `margin-trim: 3px` holds no word, and `flex-wrap: wrap nowrap` none the grammar lacks.
+ */
+function holdsAWordTheGrammarLacks(property: string, value: string): boolean {
+  const lacking = ENGINE_KEYWORDS[property]?.filter((one) => valueMatchesGrammar(property, one) === false);
+  if (lacking === undefined || lacking.length === 0) return false;
+  const known = (KEYWORDS[property] ?? "").split(" ");
+  const words = tokensOf(withoutImportant(value).trim().toLowerCase());
+  return words.every((one) => known.includes(one)) && lacking.some((one) => words.includes(one.toLowerCase()));
+}
+
+/**
  * A value its property's grammar cannot read — `rgb(1x 2 3)`, `linear-gradient(redx, blue)`,
  * `aspect-ratio: 16  9`. Asked last and only where no other rule spoke, so a fault a word gives away
  * is named by the rule that names it. See `validateValue.ts` for what was measured, and
@@ -794,13 +809,11 @@ export function invalidValue(item: Declaration, findings: Finding[]): void {
   // row that has them; a union value of two words — `position: static relative` — the build still
   // serves, and only the types refuse.
   // And a property the ENGINES take more of than its grammar says — `column-rule-style: solid, dashed`
-  // — is one this cannot judge: `ENGINE_OPEN` is the measured list. So is one an engine was measured to
-  // take WORDS of that its grammar lacks: `margin-trim` has no `inline` there, nor the pair `block
-  // inline`. Its words are `unknownValue`'s.
+  // — is one this cannot judge: `ENGINE_OPEN` is the measured list.
   if (property.startsWith("-") || UNION_TYPED.includes(property) || ENGINE_OPEN.includes(property)) return;
-  if (ENGINE_KEYWORDS[property] !== undefined) return;
   if (/(?:^|[\s,(/])-(?:webkit|moz|ms|o|apple|epub)-/i.test(part.text)) return;
   if (valueMatchesGrammar(property, part.text) !== false) return;
+  if (holdsAWordTheGrammarLacks(property, part.text)) return;
   const text = withoutImportant(part.text).trimEnd();
   const lead = text.length - text.trimStart().length;
   findings.push({

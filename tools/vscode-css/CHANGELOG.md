@@ -7,7 +7,7 @@
   checks to such a project: a keyword in another case (`position: Absolute`) is reported with the
   spelling to write, `hardcoded: false` set on a property's name or on `"*"` is enforced, a package's
   `ramonda.css.ts` may declare `needs`, and it reads what the newest Chromium, Firefox and WebKit
-  report — `line-clamp` is a shorthand there now, and the properties they added are known.
+  report — the properties they added are known, and `all` clears them.
 - **Format-on-save no longer freezes the editor on a file over 64KB.** The buffer went to
   `ramonda-css format` through the synchronous writer Node offers, which on macOS left about one
   save in fifty waiting until the ten-second limit, and the file unformatted. It is handed over as a
