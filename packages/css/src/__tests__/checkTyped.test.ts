@@ -1334,6 +1334,21 @@ describe("an override from another block that the sheet will not honour", () => 
     test.each([
       ["the same state, wider, which the merge clears", "&:hover { padding-left: 2px; }", "&:hover { padding: 9px; }"],
       [
+        "two shorthands that split, which the order settles",
+        "&:hover { border-top: 1px solid red; }",
+        "&:focus { border: 2px solid blue; }",
+      ],
+      [
+        "a state read only as far as a `when`",
+        "&:hover { padding-left: 2px; }",
+        "&:focus { padding: 9px; when $(x) { color: red; } padding-left: 9px; }",
+      ],
+      [
+        "breakpoints that never hold together",
+        "@media (min-width: 64rem) { &:hover { color: red; } }",
+        "@media (max-width: 40rem) { &:hover { color: blue; } }",
+      ],
+      [
         "what the later block sets again",
         "&:hover { padding-left: 2px; }",
         "&:focus { padding: 9px; padding-left: 9px; }",

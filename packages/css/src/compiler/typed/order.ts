@@ -7,10 +7,19 @@
 import { type Helpers, calls } from "./shared";
 import { readersFor } from "./cascade";
 import { IMPORTANT, splitOf } from "../split";
-import { SHORTHANDS } from "../keywords.generated";
 import { type TypedFinding } from "./index";
 import { nested, selectorOf, standardFormOf, widthSlot } from "../flatten";
-import { clears, losesBecause, losesUnderAState, placeWithin, setAgain, sheetPuts } from "../states";
+import {
+  NO_BRANCHES,
+  answeredBelow,
+  losesBecause,
+  losesUnderAState,
+  overlap,
+  placeWithin,
+  sheetPuts,
+  standing,
+} from "../states";
+import { neverTogether } from "../../runtime/conditions";
 import ts from "typescript";
 
 /** One declaration a block sets, with the conditions it is under, as the author wrote it. */
@@ -22,6 +31,10 @@ interface Setting {
   readonly selector: string;
   /** The shorthand a split takes apart, which puts its pieces in a weaker layer — see `layerPathFor`. */
   readonly from?: string;
+  /** Whether the value could not be read, so nobody can say whether it splits. */
+  readonly unread: boolean;
+  /** Which declaration it is, shared by every piece of a split. */
+  readonly at: number;
   /** Where it is written, for a report about it. */
   readonly node: ts.Node;
 }
@@ -29,20 +42,6 @@ interface Setting {
 /** What a setting the block wrote ITSELF is filed under, so it is never compared with its own kind. */
 const OWN = "this block";
 const OWN_GROUP = -1;
-
-/** Every property a declaration sets: itself, and every longhand when it is a shorthand. */
-const setsOf = (written: string): readonly string[] => {
-  // By its standard form: a prefixed name sets what that one does, and the tables list no prefixed one.
-  const property = standardFormOf(written) ?? written;
-  return [property, ...(SHORTHANDS[property] ?? [])];
-};
-
-/** Whether two declarations set any one property in common — what the merge's warning groups by. */
-const touch = (one: string, other: string): boolean => {
-  if (one === other) return true;
-  const sets = new Set(setsOf(one));
-  return setsOf(other).some((each) => sets.has(each));
-};
 
 /**
  * `override-out-of-order` across blocks — a spread, or `mergeClassNames(a, b)`.
@@ -78,6 +77,9 @@ export function orderAcrossBlocks(
   report: (node: ts.Node, finding: Omit<TypedFinding, "file" | "at" | "length">) => void,
 ): void {
   const { blockOf, valueOf, helper } = readersFor(checker, helpers);
+  let declarations = 0;
+  /** The selectors whose group was read only as far as a `when`: what it clears below is not known. */
+  let cut = new Set<string>();
 
   /**
    * One block's settings, in order: its spreads first where they stand, its condition groups with
@@ -119,18 +121,25 @@ export function orderAcrossBlocks(
         if (ts.isArrayLiteralExpression(property.initializer)) {
           const under = nested(selector, selectorOf(written));
           // A `when` inside ends that group's list and no further: what follows the group is read on.
-          read(property.initializer.elements, conditions, each, path, under);
+          if (!read(property.initializer.elements, conditions, each, path, under)) cut.add(under);
           continue;
         }
         const value = valueOf(property.initializer);
-        each({
-          property: written,
-          important: value !== undefined && IMPORTANT.test(value),
-          conditions,
-          selector,
-          from: value !== undefined && splitOf(written, value) !== undefined ? written : undefined,
-          node: property.name,
-        });
+        const at = declarations++;
+        const pieces = value === undefined ? undefined : splitOf(written, value);
+        // As the sheet receives it, piece by piece, which is how the compiler compares its own.
+        for (const piece of pieces === undefined ? [written] : Object.keys(pieces)) {
+          each({
+            property: piece,
+            important: value !== undefined && IMPORTANT.test(value),
+            conditions,
+            selector,
+            from: pieces === undefined ? undefined : written,
+            unread: value === undefined,
+            at,
+            node: property.name,
+          });
+        }
       }
     }
     return true;
@@ -143,9 +152,13 @@ export function orderAcrossBlocks(
   type Filed = Setting & { readonly via: string; readonly group: number };
 
   const loses = (earlier: Setting, later: Setting): boolean => {
-    if (earlier.selector !== later.selector) return losesUnderAState(earlier, later);
-    if (earlier.important !== later.important || !touch(earlier.property, later.property)) return false;
+    if (earlier.selector !== later.selector) {
+      // A value nobody can read is taken as one that splits, the stronger of the two it can be.
+      return losesUnderAState(earlier, later.unread ? { ...later, from: later.property } : later);
+    }
+    if (earlier.important !== later.important || !overlap(earlier.property, later.property)) return false;
     if (!sameConditions(earlier, later)) {
+      if (neverTogether(earlier.conditions, later.conditions)) return false;
       return widthSlot(earlier.conditions) > widthSlot(later.conditions);
     }
     // In one place the merge has settled it, but for a prefixed shorthand, whose longhands it does not know.
@@ -154,35 +167,39 @@ export function orderAcrossBlocks(
 
   /**
    * Every setting against those before it from ANOTHER group — what one group sets among itself is
-   * its own block's business — of which the merge has cleared none, and which nothing below sets again.
+   * its own block's business — once the merge has cleared what it clears.
    */
   const compare = (all: readonly Filed[], told: (later: Filed, earlier: Filed) => void): void => {
-    let standing: Filed[] = [];
-    for (const [index, later] of all.entries()) {
-      const below = all.slice(index + 1);
-      // One the merge takes off below overrides nothing.
-      const stays = !below.some((one) => clears(one, later));
-      const earlier = !stays
-        ? undefined
-        : standing.find(
-            (one) =>
-              one.group !== later.group &&
-              loses(one, later) &&
-              !below.some((again) => clears(again, one) || setAgain(one, later, again)),
-          );
-      if (earlier !== undefined) told(later, earlier);
-      standing = standing.filter((one) => !clears(later, one));
-      standing.push(later);
+    const left = standing(all, NO_BRANCHES);
+    const read = ({ selector }: Setting) => ![...cut].some((one) => selector.includes(one));
+    const said = new Set<number>();
+    for (const [index, later] of left.entries()) {
+      if (said.has(later.at) || !read(later)) continue;
+      const earlier = left
+        .slice(0, index)
+        .find(
+          (one) =>
+            one.group !== later.group &&
+            read(one) &&
+            loses(one, later) &&
+            !answeredBelow(one, later, left.slice(index + 1), NO_BRANCHES),
+        );
+      if (earlier === undefined) continue;
+      said.add(later.at);
+      told(later, earlier);
     }
+    cut = new Set();
   };
+
+  const nameOf = (one: Setting): string => one.from ?? one.property;
 
   const said = (node: ts.Node, later: Setting, earlier: Setting, via: string): void => {
     if (earlier.selector !== later.selector) {
       report(node, {
         rule: "override-out-of-order",
         message:
-          `\`${later.property}\` under \`${later.selector}\` is written to override the ` +
-          `\`${earlier.property}\` that ${via} sets under \`${earlier.selector}\`, and it will not: ` +
+          `\`${nameOf(later)}\` under \`${later.selector}\` is written to override the ` +
+          `\`${nameOf(earlier)}\` that ${via} sets under \`${earlier.selector}\`, and it will not: ` +
           losesBecause(earlier, later),
       });
       return;
@@ -191,7 +208,7 @@ export function orderAcrossBlocks(
       report(node, {
         rule: "override-out-of-order",
         message:
-          `\`${later.property}\` is written to override the \`${earlier.property}\` that ${via} sets, and it ` +
+          `\`${nameOf(later)}\` is written to override the \`${nameOf(earlier)}\` that ${via} sets, and it ` +
           `will not: the stylesheet puts ${sheetPuts(earlier, later)}`,
       });
       return;
@@ -199,10 +216,10 @@ export function orderAcrossBlocks(
     report(node, {
       rule: "override-out-of-order",
       message:
-        `\`${later.property}\` is written to override the \`${earlier.property}\` that ${via} sets under ` +
+        `\`${nameOf(later)}\` is written to override the \`${nameOf(earlier)}\` that ${via} sets under ` +
         `\`${earlier.conditions.join(" ")}\`, and it will not — the stylesheet emits the stronger ` +
         `condition last, so that one wins wherever both apply. Set it under that condition too, or ` +
-        `do not take \`${earlier.property}\` from there.`,
+        `do not take \`${nameOf(earlier)}\` from there.`,
     });
   };
 

@@ -14,10 +14,8 @@ import {
   standardFormOf,
   widthSlot,
 } from "../flatten";
-import { type BlockItem as WrittenItem } from "../ast";
-import { branchOf } from "../read";
-import { SHORTHANDS } from "../keywords.generated";
-import { type UnderSelector, losesBecause, losesUnderAState, setAgain } from "../states";
+import { neverTogether } from "../../runtime/conditions";
+import { type Branches, answeredBelow, losesBecause, losesUnderAState, overlap, setsOf, standing } from "../states";
 import { type Block, type BlockItem } from "./shared";
 import { type Finding } from "./index";
 import { declarationOutOfPlace, propertyNotAName, repeated, ruleOutOfPlace, unknownProperty } from "./properties";
@@ -106,59 +104,6 @@ export function narrowerAfterAWholeShorthand(block: Block, findings: Finding[]):
   }
 }
 
-/** The branches a block's declarations are in, asked by where each is written. */
-export interface Branches {
-  /** Whether only one of the two is ever taken: arms of one `match`, or of one `when … else …`. */
-  readonly apart: (one: number | undefined, other: number | undefined) => boolean;
-  /** Every branch it is in, outermost first, beginning with `""` — the block, which is always there. */
-  readonly around: (at: number | undefined) => readonly string[];
-}
-
-/**
- * Reads the branches off the block as WRITTEN, since the rules see a `match` as groups. No element
- * carries two arms of one choice, so neither overrides the other.
- */
-export function branchesIn(items: readonly WrittenItem[]): Branches {
-  const taken = new Map<number, ReadonlyMap<number, number>>();
-  let choices = 0;
-  const read = (inside: readonly WrittenItem[], under: ReadonlyMap<number, number>): void => {
-    let choice = 0;
-    let arm = 0;
-    for (const item of inside) {
-      if (item.kind === "declaration") {
-        if (item.at !== undefined && under.size > 0) taken.set(item.at, under);
-      } else if (item.kind === "match") {
-        const id = ++choices;
-        item.arms.forEach((one, index) => read(one.items, new Map(under).set(id, index)));
-      } else {
-        const branch = branchOf(item.prelude);
-        if (branch === undefined) read(item.items, under);
-        else {
-          if (branch.kind === "when") choice = ++choices;
-          read(item.items, new Map(under).set(choice, ++arm));
-        }
-      }
-    }
-  };
-  read(items, new Map());
-
-  const apart: Branches["apart"] = (one, other) => {
-    const a = one === undefined ? undefined : taken.get(one);
-    const b = other === undefined ? undefined : taken.get(other);
-    if (a === undefined || b === undefined) return false;
-    for (const [choice, arm] of a) if (b.has(choice) && b.get(choice) !== arm) return true;
-    return false;
-  };
-  const around: Branches["around"] = (at) => {
-    const out = [""];
-    for (const [choice, arm] of (at === undefined ? undefined : taken.get(at)) ?? []) {
-      out.push(`${out[out.length - 1]}${choice},${arm};`);
-    }
-    return out;
-  };
-  return { apart, around };
-}
-
 /**
  * The same fault between two selectors of one weight — `&:hover { padding-left: 2px; }` and then
  * `&:focus { padding: 9px; }`.
@@ -184,23 +129,16 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
     if (later.selector === "") continue;
     const earlier = told.has(later.at)
       ? undefined
-      : rivalsOf(later.property)
+      : rivalNames(later.property)
           .flatMap((name) => met.get(name) ?? [])
           .find(
             (one) =>
               one.at !== later.at &&
               losesUnderAState(one, later) &&
               !branches.apart(one.at, later.at) &&
-              !flat
-                .slice(index + 1)
-                .some(
-                  (below) =>
-                    branches.around(later.at).includes(innermost(branches, below.at)) && setAgain(one, later, below),
-                ),
+              !answeredBelow(one, later, flat.slice(index + 1), branches),
           );
-    file(later.property, later);
-    const standard = standardFormOf(later.property);
-    if (standard !== undefined) file(aliasKey(standard), later);
+    for (const name of filedUnder(later.property)) file(name, later);
     if (earlier === undefined) continue;
 
     told.add(later.at);
@@ -216,31 +154,15 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
   }
 }
 
-/** The branch a declaration is written in. */
-function innermost(branches: Branches, at: number | undefined): string {
-  const around = branches.around(at);
-  return around[around.length - 1];
+/** The names a declaration is filed under: its own, and everything it sets, so two that overlap meet. */
+function filedUnder(property: string): Iterable<string> {
+  const standard = standardFormOf(property);
+  return new Set([property, ...setsOf(property), ...(standard === undefined ? [] : [aliasKey(standard)])]);
 }
 
-/**
- * What the merge leaves of a block: a declaration cleared by a later one in the same place never
- * reaches the element, so it overrides nothing and nothing has to override it. One in a branch clears
- * only what is in that branch too, since it may not be there.
- *
- * Read from the end, each looked up under its own name and its shorthands', so a long block costs
- * what its length costs.
- */
-function standing<T extends UnderSelector & { readonly at?: number }>(all: readonly T[], branches: Branches): T[] {
-  const cleared = new Set<string>();
-  const out: T[] = [];
-  for (let index = all.length - 1; index >= 0; index--) {
-    const one = all[index];
-    const branch = innermost(branches, one.at);
-    const place = `${one.important === true}|${one.selector}|${one.conditions.join("|")}|`;
-    if (!branches.around(one.at).some((each) => cleared.has(`${each}|${place}${one.property}`))) out.push(one);
-    for (const name of [one.property, ...(SHORTHANDS[one.property] ?? [])]) cleared.add(`${branch}|${place}${name}`);
-  }
-  return out.reverse();
+/** The names to look an earlier rival of a declaration up under. */
+function rivalNames(property: string): string[] {
+  return [...new Set([...setsOf(property), ...rivalsOf(property)])];
 }
 
 export function overrideOutOfOrder(block: Block, branches: Branches, findings: Finding[]): void {
@@ -276,16 +198,19 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
     let under = met.get(later.selector);
     if (under === undefined) met.set(later.selector, (under = new Map()));
     const candidates: number[] = [];
-    for (const name of rivalsOf(later.property)) for (const one of under.get(name) ?? []) candidates.push(one);
-    file(under, later.property, index);
-    const standard = standardFormOf(later.property);
-    if (standard !== undefined) file(under, aliasKey(standard), index);
+    for (const name of rivalNames(later.property)) for (const one of under.get(name) ?? []) candidates.push(one);
+    for (const name of filedUnder(later.property)) file(under, name, index);
 
     for (const earlier of [...new Set(candidates)].sort((a, b) => a - b).map((one) => flat[one] as Declaration)) {
       // The same key is the same thing set twice, and the merge already keeps the later one.
       if (earlier.key === later.key) continue;
-      if (!conflict(earlier.property, later.property)) continue;
-      if (branches.apart(earlier.at, later.at)) continue;
+      // Importance is asked before anything the sheet orders, so one of each never fight.
+      if ((earlier.important === true) !== (later.important === true)) continue;
+      // Two that only overlap fight too, but in one place that is `narrower-after-a-whole-shorthand`'s.
+      if (!conflict(earlier.property, later.property)) {
+        if (context(earlier) === context(later) || !overlap(earlier.property, later.property)) continue;
+      }
+      if (branches.apart(earlier.at, later.at) || neverTogether(earlier.conditions, later.conditions)) continue;
 
       /**
        * The merge settles it, so the sheet never gets to. A later shorthand CLEARS its own

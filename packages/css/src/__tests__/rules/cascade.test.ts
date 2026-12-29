@@ -478,3 +478,20 @@ describe("a prefixed shorthand and the family of its standard form", () => {
     expect(reported(css)).toEqual([]);
   });
 });
+
+/** Importance is asked first: `padding: 1px !important` wins over any condition, so there is nothing to order. */
+test("an important declaration and an ordinary one are not compared", () => {
+  const rules = (css: string) => checkNamedFree(css).map((one) => one.rule);
+  expect(rules("@media (min-width: 40rem) { padding-left: 1px; }\npadding-left: 2px !important;")).toEqual([]);
+  expect(rules("@media (min-width: 40rem) { padding-left: 1px !important; }\npadding: 2px;")).toEqual([]);
+  expect(rules("@media (min-width: 40rem) { gap: 1px !important; }\ngap: 2px !important;")).toEqual([
+    "override-out-of-order",
+  ]);
+});
+
+/** Neither covers the other, and both set `border-top-color`: the condition's one kept it, silently. */
+test("two shorthands that only overlap are compared under different conditions", () => {
+  const rules = (css: string) => checkNamedFree(css).map((one) => one.rule);
+  expect(rules("@media print { border-top: 1px solid red; }\nborder-color: blue;")).toEqual(["override-out-of-order"]);
+  expect(rules("border-top: 1px solid red;\nborder-color: blue;")).toEqual([]);
+});

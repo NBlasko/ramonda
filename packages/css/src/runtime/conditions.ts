@@ -43,7 +43,7 @@ function pixelsOf(text: string): number | undefined {
  * and the slot is a sort order rather than a measurement — two breakpoints that close a pixel apart
  * tie, which is honest, and the colon form already ties with itself the same way.
  */
-function* widthsStated(condition: string): Generator<{ which: "min" | "max"; pixels: number }> {
+function* widthsStated(condition: string): Generator<{ which: "min" | "max"; pixels: number; open?: boolean }> {
   // The colon form, which may name the feature `min-width` or `max-width`.
   for (const [, which, text] of condition.matchAll(/\((min|max)-width\s*:([^)]*)\)/gi)) {
     const pixels = pixelsOf(text);
@@ -68,7 +68,7 @@ function* widthsStated(condition: string): Generator<{ which: "min" | "max"; pix
       if (pixels === undefined) continue;
       // `40rem <= width` bounds width from BELOW; `width <= 40rem` bounds it from above.
       const lower = side === "before" ? operator.startsWith("<") : operator.startsWith(">");
-      yield { which: lower ? "min" : "max", pixels };
+      yield { which: lower ? "min" : "max", pixels, open: !operator.endsWith("=") };
     }
   }
 }
@@ -221,14 +221,25 @@ export function neverTogether(a: readonly string[], b: readonly string[]): boole
   for (const [subject, mine] of bySubject(a)) {
     const against = theirs.get(subject);
     if (against === undefined) continue;
-    const one = widthsIn(mine);
-    const other = widthsIn(against);
-    if (one.min !== undefined && other.max !== undefined && one.min > other.max) return true;
-    if (other.min !== undefined && one.max !== undefined && other.min > one.max) return true;
+    if (widthsApart([...mine, ...against])) return true;
     const unbounded = (all: readonly string[]) => all.map((text) => text.replace(/\((?:min|max)-[^()]*\)/gi, ""));
     if (exclusive(unbounded(mine), unbounded(against))) return true;
   }
   return false;
+}
+
+/** Whether no width is inside every bound stated. `width >= 40rem` and `width < 40rem` share none. */
+function widthsApart(conditions: readonly string[]): boolean {
+  const bounds = conditions.flatMap((condition) => [...widthsStated(condition)]);
+  return bounds.some(
+    (low) =>
+      low.which === "min" &&
+      bounds.some(
+        (high) =>
+          high.which === "max" &&
+          (low.pixels > high.pixels || (low.pixels === high.pixels && (low.open === true || high.open === true))),
+      ),
+  );
 }
 
 /** Conditions by what they ask about: `media`, or a container and its name. */

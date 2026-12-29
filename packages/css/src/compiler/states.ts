@@ -5,6 +5,9 @@
  * written twice is how they would come to disagree.
  */
 import { neverTogether } from "../runtime/conditions";
+import { type BlockItem } from "./ast";
+import { SHORTHANDS } from "./keywords.generated";
+import { branchOf } from "./read";
 import { conflict, covers, layerPathFor, sheetRank, standardFormOf, withParent } from "./flatten";
 import { type Weight, armsOf } from "./specificity";
 
@@ -16,6 +19,9 @@ const EXCLUDE: readonly (readonly [string, string])[] = [
   [":required", ":optional"],
   [":read-only", ":read-write"],
   [":link", ":visited"],
+  [":dir(ltr)", ":dir(rtl)"],
+  [":user-valid", ":user-invalid"],
+  [":playing", ":paused"],
 ];
 
 /** Walks a selector at its top level: outside brackets, arguments and quotes. */
@@ -77,22 +83,10 @@ function simplesOf(compound: string): string[] {
 
 /** `[data-size="s"]` as its name and value, when it asks for one value exactly. */
 function exactValue(simple: string): readonly [string, string] | undefined {
-  const equals = simple.indexOf("=");
-  if (!simple.startsWith("[") || equals === -1 || /[~|^$*]/.test(simple[equals - 1])) return undefined;
-  return [
-    simple.slice(1, equals).trim(),
-    simple
-      .slice(equals + 1, -1)
-      .trim()
-      .replace(/["']/g, ""),
-  ];
-}
-
-/** Whether `one` is a `:not()` that names `other`, alone or in a list — or the attribute `other` asks a value of. */
-function denies(one: string, other: string): boolean {
-  if (!one.startsWith(":not(")) return false;
-  const attribute = /^\[\s*([^\s~|^$*=\]]+)/.exec(other)?.[1];
-  return armsOf(one.slice(5, -1)).some(({ text }) => text === other || text === `[${attribute}]`);
+  const found = /^\[\s*([^\s~|^$*=\]]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*(?:[is]\s*)?\]$/i.exec(simple);
+  if (found === null) return undefined;
+  // Case is left out of it: an `i` flag, and HTML for some attributes, match a value in any case.
+  return [found[1], (found[2] ?? found[3] ?? found[4]).toLowerCase()];
 }
 
 /** `:nth-child(2n+1)` as the function, its step and its offset — `odd`, `even` and `:first-child` too. */
@@ -130,11 +124,53 @@ function countApart(one: string, other: string): boolean {
 }
 
 function excludes(one: string, other: string): boolean {
-  if (denies(one, other) || denies(other, one) || countApart(one, other)) return true;
+  if (countApart(one, other)) return true;
   if (EXCLUDE.some(([a, b]) => (one === a && other === b) || (one === b && other === a))) return true;
   const a = exactValue(one);
   const b = exactValue(other);
   return a !== undefined && b !== undefined && a[0] === b[0] && a[1] !== b[1];
+}
+
+/** The argument of `:is(…)`, `:where(…)` or `:not(…)`, one entry per arm: its simple selectors, if it is one compound. */
+function armsWithin(simple: string, name: string): (readonly string[] | undefined)[] | undefined {
+  if (!simple.startsWith(`${name}(`)) return undefined;
+  return armsOf(simple.slice(name.length + 1, -1)).map(({ text }) => {
+    const compounds = compoundsOf(text);
+    return compounds.length === 1 ? simplesOf(compounds[0].text) : undefined;
+  });
+}
+
+const eitherOf = (simple: string) => armsWithin(simple, ":is") ?? armsWithin(simple, ":where");
+
+/** Every simple selector a `:not()` denies on its own, `:not(:is(a, b))` read as `:not(a, b)`. */
+function deniedBy(arms: readonly (readonly string[] | undefined)[]): string[] {
+  return arms.flatMap((arm) => {
+    if (arm === undefined || arm.length !== 1) return [];
+    const inner = eitherOf(arm[0]);
+    return inner === undefined ? [...arm] : deniedBy(inner);
+  });
+}
+
+/** How many `:is()` lists are opened before nothing is claimed: each multiplies the ways to match. */
+const LISTS = 6;
+
+/**
+ * Whether no element can match all of these at once. An `:is()` is read arm by arm, and has to be
+ * impossible in every one.
+ */
+function impossible(simples: readonly string[], opened = 0): boolean {
+  const at = simples.findIndex((one) => eitherOf(one) !== undefined);
+  if (at !== -1) {
+    if (opened === LISTS) return false;
+    const rest = simples.filter((_, index) => index !== at);
+    return (eitherOf(simples[at]) ?? []).every((arm) => impossible([...rest, ...(arm ?? [])], opened + 1));
+  }
+  const denied = new Set(simples.flatMap((one) => deniedBy(armsWithin(one, ":not") ?? [])));
+  return simples.some((one, index) => {
+    const attribute = /^\[\s*([^\s~|^$*=\]]+)/.exec(one)?.[1];
+    if (denied.has(one) || (attribute !== undefined && denied.has(`[${attribute}]`))) return true;
+    return simples.slice(index + 1).some((other) => excludes(one, other));
+  });
 }
 
 /** The four pseudo-elements CSS still reads with one colon, and every one with two. */
@@ -154,11 +190,33 @@ function isOwn(simples: readonly string[]): boolean {
   );
 }
 
-/** A selector from the block's own element on: its simple selectors, and those of each step to the subject. */
-function pathFromOwn(selector: string): { readonly simples: readonly string[]; readonly reached: string }[] {
+interface Step {
+  readonly simples: readonly string[];
+  readonly reached: string;
+}
+
+/** A selector as the steps above the block's own element, and those from it to the subject. */
+function pathOf(selector: string): { readonly above: readonly Step[]; readonly from: readonly Step[] } | undefined {
   const all = compoundsOf(selector).map(({ text, reached }) => ({ simples: simplesOf(text), reached }));
   const own = all.findIndex(({ simples }) => isOwn(simples));
-  return own === -1 ? [] : all.slice(own);
+  return own === -1 ? undefined : { above: all.slice(0, own), from: all.slice(own) };
+}
+
+/** Whether two rows of steps name the same elements, and in states that can hold together. */
+function sameSteps(a: readonly Step[], b: readonly Step[], own: boolean): boolean {
+  if (a.length !== b.length) return false;
+  return a.every(({ simples, reached }, index) => {
+    const against = b[index];
+    const isElement = own && index === 0;
+    // The block's own element is one whatever is said of it. Any other is the one its names say.
+    const named = (all: readonly string[]) =>
+      all
+        .filter((each) => PSEUDO_ELEMENT.test(each) || (!isElement && !each.startsWith(":")))
+        .sort()
+        .join("");
+    if (index > 0 && reached !== against.reached) return false;
+    return named(simples) === named(against.simples) && !impossible([...simples, ...against.simples]);
+  });
 }
 
 /**
@@ -168,22 +226,13 @@ function pathFromOwn(selector: string): { readonly simples: readonly string[]; r
  * same names, classes and attributes. Only STATES may differ, and then not two that exclude each other.
  * `& .header .title` and `& .footer .title` may be one element and hardly ever are, so nothing is said
  * about them: a report would refuse correct CSS, and silence is what the file's order already gives.
+ * So for what stands above: `[data-theme="dark"] &` and `[data-theme="light"] &` are two pages.
  */
 function mayMeet(one: string, other: string): boolean {
-  const a = pathFromOwn(one);
-  const b = pathFromOwn(other);
-  if (a.length === 0 || a.length !== b.length) return false;
-  return a.every(({ simples, reached }, step) => {
-    const against = b[step];
-    const named = (all: readonly string[]) =>
-      all
-        .filter((each) => PSEUDO_ELEMENT.test(each) || (step > 0 && !each.startsWith(":")))
-        .sort()
-        .join("");
-    if (step > 0 && reached !== against.reached) return false;
-    if (named(simples) !== named(against.simples)) return false;
-    return !simples.some((each) => against.simples.some((every) => excludes(each, every)));
-  });
+  const a = pathOf(one);
+  const b = pathOf(other);
+  if (a === undefined || b === undefined || !sameSteps(a.from, b.from, true)) return false;
+  return a.above.length === 0 || b.above.length === 0 || sameSteps(a.above, b.above, false);
 }
 
 /** Whether two declarations stand in one place, where the merge lets the later clear the earlier. */
@@ -195,18 +244,25 @@ function sameContext(one: UnderSelector, other: UnderSelector): boolean {
   );
 }
 
-/** Whether `later` takes `earlier` off the element: the same thing set again, or a shorthand of it. */
-export function clears(later: UnderSelector, earlier: UnderSelector): boolean {
-  return (
-    sameContext(earlier, later) && (earlier.property === later.property || covers(later.property, earlier.property))
-  );
+/** Every longhand a property sets, by its standard form: the tables list no prefixed name. */
+export function setsOf(written: string): readonly string[] {
+  const property = standardFormOf(written) ?? written;
+  return [property, ...(SHORTHANDS[property] ?? [])];
+}
+
+/** Whether two properties set anything in common, as `border-color` and `border-top` do. */
+export function overlap(one: string, other: string): boolean {
+  if (conflict(one, other)) return true;
+  if (one.startsWith("--") || other.startsWith("--")) return false;
+  const sets = new Set(setsOf(one));
+  return setsOf(other).some((each) => sets.has(each));
 }
 
 /**
  * Whether what `later` loses to `earlier` is set again below it, by one that does not lose:
  * `&:focus { padding: 9px; padding-left: 9px; }` after a hover's `padding-left`.
  */
-export function setAgain(earlier: UnderSelector, later: UnderSelector, below: UnderSelector): boolean {
+function setAgain(earlier: UnderSelector, later: UnderSelector, below: UnderSelector): boolean {
   return (
     sameContext(later, below) &&
     (below.property === earlier.property || covers(below.property, earlier.property)) &&
@@ -247,8 +303,7 @@ export function placeWithin(one: UnderSelector): string {
 export function losesUnderAState(earlier: UnderSelector, later: UnderSelector): boolean {
   if (earlier.selector === "" || later.selector === "" || earlier.selector === later.selector) return false;
   if ((earlier.important === true) !== (later.important === true)) return false;
-  // By the names the author wrote: a piece of `transition` and a whole `-webkit-transition` meet there.
-  if (!conflict(earlier.from ?? earlier.property, later.from ?? later.property)) return false;
+  if (!overlap(earlier.property, later.property)) return false;
   if (neverTogether(earlier.conditions, later.conditions)) return false;
   if (placeWithin(later) >= placeWithin(earlier)) return false;
 
@@ -278,4 +333,137 @@ export function sheetPuts(earlier: UnderSelector, later: UnderSelector): string 
     return "a vendor prefix before the standard property. Write it above.";
   }
   return "a wider property before a narrower one. Write it above, or set the longhands you mean.";
+}
+
+/** The branches a block's declarations are in, asked by where each is written. */
+export interface Branches {
+  /** Whether only one of the two is ever taken: arms of one `match`, or of one `when … else …`. */
+  readonly apart: (one: number | undefined, other: number | undefined) => boolean;
+  /** How many answers its value chooses between: `$(t) ? 4px : 8px` is two, and one of them is there. */
+  readonly answers: (at: number | undefined) => number;
+  /** Every branch it is in, outermost first, beginning with `""` — the block, which is always there. */
+  readonly around: (at: number | undefined) => readonly string[];
+}
+
+/**
+ * Reads the branches off the block as WRITTEN, since the rules see a `match` as groups. No element
+ * carries two arms of one choice, so neither overrides the other.
+ */
+export function branchesIn(items: readonly BlockItem[]): Branches {
+  const taken = new Map<number, ReadonlyMap<number, number>>();
+  const answers = new Map<number, number>();
+  let choices = 0;
+  const read = (inside: readonly BlockItem[], under: ReadonlyMap<number, number>): void => {
+    let choice = 0;
+    let arm = 0;
+    for (const item of inside) {
+      if (item.kind === "declaration") {
+        if (item.at === undefined) continue;
+        if (under.size > 0) taken.set(item.at, under);
+        for (const part of item.value) {
+          if (part.kind === "match") answers.set(item.at, part.arms.length);
+          if (part.kind === "choice") answers.set(item.at, part.branches.length + 1);
+        }
+      } else if (item.kind === "match") {
+        const id = ++choices;
+        item.arms.forEach((one, index) => read(one.items, new Map(under).set(id, index)));
+      } else {
+        const branch = branchOf(item.prelude);
+        if (branch === undefined) read(item.items, under);
+        else {
+          if (branch.kind === "when") choice = ++choices;
+          read(item.items, new Map(under).set(choice, ++arm));
+        }
+      }
+    }
+  };
+  read(items, new Map());
+
+  const apart: Branches["apart"] = (one, other) => {
+    const a = one === undefined ? undefined : taken.get(one);
+    const b = other === undefined ? undefined : taken.get(other);
+    if (a === undefined || b === undefined) return false;
+    for (const [choice, arm] of a) if (b.has(choice) && b.get(choice) !== arm) return true;
+    return false;
+  };
+  const around: Branches["around"] = (at) => {
+    const out = [""];
+    for (const [choice, arm] of (at === undefined ? undefined : taken.get(at)) ?? []) {
+      out.push(`${out[out.length - 1]}${choice},${arm};`);
+    }
+    return out;
+  };
+  return { apart, around, answers: (at) => answers.get(at ?? -1) ?? 1 };
+}
+
+/** A block with no branches in it, for one that is read past its logic. */
+export const NO_BRANCHES: Branches = { apart: () => false, around: () => [""], answers: () => 1 };
+
+/** The branch a declaration is written in. */
+function innermost(branches: Branches, at: number | undefined): string {
+  const around = branches.around(at);
+  return around[around.length - 1];
+}
+
+/** A declaration with where it is written, which every piece of a split and every answer shares. */
+export type Written = UnderSelector & { readonly at?: number };
+
+/** A declaration with what else is written at the same place — the pieces, and the answers. */
+function byPlace<T extends Written>(all: readonly T[]): T[][] {
+  const out: T[][] = [];
+  for (const one of all) {
+    const last = out[out.length - 1];
+    if (last !== undefined && one.at !== undefined && last[0].at === one.at) last.push(one);
+    else out.push([one]);
+  }
+  return out;
+}
+
+/**
+ * What the merge leaves of a block: a declaration cleared by a later one in the same place never
+ * reaches the element, so it overrides nothing and nothing has to override it. One in a branch clears
+ * only what is in that branch too, since it may not be there — and one that chooses between answers
+ * clears what every answer sets.
+ *
+ * Read from the end, each looked up under its own name and its shorthands', so a long block costs
+ * what its length costs.
+ */
+export function standing<T extends Written>(all: readonly T[], branches: Branches): T[] {
+  const cleared = new Set<string>();
+  const out: T[] = [];
+  for (const together of byPlace(all).reverse()) {
+    const { at } = together[0];
+    const branch = innermost(branches, at);
+    const around = branches.around(at);
+    const sets = new Map<string, number>();
+    const stays = together.filter((one) => {
+      const place = `${one.important === true}|${one.selector}|${one.conditions.join("|")}|`;
+      for (const name of [one.property, ...(SHORTHANDS[one.property] ?? [])]) {
+        sets.set(place + name, (sets.get(place + name) ?? 0) + 1);
+      }
+      const gone = (name: string) => around.some((each) => cleared.has(`${each}|${place}${name}`));
+      return !gone(one.property) && !(covers("all", one.property) && gone("all"));
+    });
+    out.push(...stays.reverse());
+    for (const [name, times] of sets) if (times >= branches.answers(at)) cleared.add(`${branch}|${name}`);
+  }
+  return out.reverse();
+}
+
+/** Whether what `later` loses to `earlier` is set again below, on every element that has `later`. */
+export function answeredBelow<T extends Written>(
+  earlier: T,
+  later: T,
+  below: readonly T[],
+  branches: Branches,
+): boolean {
+  const around = branches.around(later.at);
+  const times = new Map<number | undefined, number>();
+  for (const one of below) {
+    if (!around.includes(innermost(branches, one.at)) || !setAgain(earlier, later, one)) continue;
+    const now = (times.get(one.at) ?? 0) + 1;
+    if (now >= branches.answers(one.at)) return true;
+    times.set(one.at, now);
+  }
+  return false;
 }

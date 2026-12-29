@@ -9,7 +9,8 @@ import { nearest } from "../nearest";
 import { endOfString, missingSemicolon, unclosedCall } from "./text";
 import { blockMatchArms, holeNotAllowed, matchArms, spreadOutOfPlace } from "./logic";
 import { asGroups, type Block, type BlockItem, declarationsIn } from "./shared";
-import { branchesIn, narrowerAfterAWholeShorthand, overrideOutOfOrder, statesOutOfOrder, walk } from "./cascade";
+import { branchesIn } from "../states";
+import { narrowerAfterAWholeShorthand, overrideOutOfOrder, statesOutOfOrder, walk } from "./cascade";
 import { resetsDifferAcrossEngines, valueDiffersAcrossEngines } from "./engines";
 import {
   holeAsAVariableName,
@@ -417,7 +418,8 @@ export function checkBlock(written: AnyBlock, options: CheckOptions = {}): Findi
   walk(block.items, findings, at === undefined ? undefined : at.toLowerCase());
   const branches = branchesIn(written.items);
   overrideOutOfOrder(block, branches, findings);
-  statesOutOfOrder(block, branches, findings);
+  // A frame is a moment and not a selector: it has no weight, and the later one does win.
+  if (at === undefined) statesOutOfOrder(block, branches, findings);
   narrowerAfterAWholeShorthand(block, findings);
   resetsDifferAcrossEngines(block, findings);
   valueDiffersAcrossEngines(block, findings);

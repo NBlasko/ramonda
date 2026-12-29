@@ -94,6 +94,17 @@ describe("override-out-of-order between two states of one weight", () => {
       "two breakpoints that hold together",
       "@media (min-width: 40rem) { &:hover { color: red; } } @media (min-width: 20rem) { &:focus { color: blue; } }",
     ],
+    [
+      "two shorthands that overlap",
+      "@media (min-width: 40rem) { &:hover { border-color: red; } } &:focus { border-top: 1px solid blue; }",
+    ],
+    ["two that overlap, one of them whole", "&:hover { border-color: red; } &:focus { border-top: var(--b); }"],
+    [
+      "a value chosen in code, whichever answer comes first",
+      "&:hover { padding: $(t) ? 4px : var(--p); } &:focus { padding: var(--q); }",
+    ],
+    ["and the other way round", "&:hover { padding: $(t) ? var(--p) : 4px; } &:focus { padding: var(--q); }"],
+    ["one attribute in any case", `&[data-x="a" i] { padding-left: 2px; } &[data-x="A"] { padding: 9px; }`],
     ["a wider whole shorthand", "&:hover { border-top: var(--a); } &:focus { border: var(--b); }"],
     ["a prefix after the standard name", "&:hover { transform: none; } &:focus { -webkit-transform: scale(2); }"],
     ["a state in a list of states", "&:hover, &.on { &:focus { padding-left: 2px; } } &.a:active { padding: 9px; }"],
@@ -138,6 +149,26 @@ describe("override-out-of-order between two states of one weight", () => {
     ["a child in two states of the element", "&:disabled b { padding-left: 2px; } &:enabled b { padding: 9px; }"],
     ["odd and even", "&:nth-child(odd) { padding-left: 2px; } &:nth-child(even) { padding: 9px; }"],
     ["the first and an even one", "&:first-child { padding-left: 2px; } &:nth-child(2n) { padding: 9px; }"],
+    [
+      "breakpoints that share an edge",
+      "@media (width >= 40rem) { &:hover { color: red; } } @media (width < 40rem) { &:focus { color: blue; } }",
+    ],
+    [
+      "one state under breakpoints that never hold together",
+      "@media (min-width: 64rem) { &:hover { color: red; } } @media (max-width: 40rem) { &:hover { color: blue; } }",
+    ],
+    ["the two directions", "&:dir(ltr) { padding-left: 2px; } &:dir(rtl) { padding: 9px; }"],
+    [
+      "values of one attribute in a list",
+      `&:is([data-size="s"], [data-size="xs"]) { padding-left: 2px; } &[data-size="m"] { padding: 9px; }`,
+    ],
+    ["a list denied inside a list", "&:not(:is(:hover, :focus)) { padding-left: 2px; } &:hover { padding: 9px; }"],
+    ["two themes above it", `[data-theme="dark"] & { padding-left: 2px; } [data-theme="light"] & { padding: 9px; }`],
+    ["a prefixed name `all` cleared", "&:hover { -webkit-transition: none; all: unset; } &:focus { all: unset; }"],
+    [
+      "one set again by every answer",
+      "&:hover { padding-left: 2px; } &:focus { padding: 9px; padding-left: $(t) ? 1px : 3px; }",
+    ],
     ["the first and the rest", "&:first-child { padding-left: 2px; } &:nth-child(n+2) { padding: 9px; }"],
     ["the first three and the rest", "&:nth-child(-n+3) { padding-left: 2px; } &:nth-child(n+4) { padding: 9px; }"],
     [
@@ -194,6 +225,14 @@ describe("override-out-of-order between two states of one weight", () => {
     ["two in one branch", "when $(t) { &:hover { padding-left: 2px; } &:focus { padding: 9px; } }"],
   ])("%s are", (_what, css) => {
     expect(rules(css)).toEqual(["override-out-of-order"]);
+  });
+
+  /** A frame is a moment: it has no weight, and frames are written out in order. */
+  test("and frames are not compared", () => {
+    const source = "const a = @@keyframes( from, to { padding-left: 2px; } to { padding: 9px; } );";
+    const [site] = findBlocks(source);
+    const { block } = readBlock(source, site.open, "Card.tsx", { tolerant: true });
+    expect(checkBlock(block, { at: "keyframes" })).toEqual([]);
   });
 
   test("it names both, and stands on the one that will not win", () => {
