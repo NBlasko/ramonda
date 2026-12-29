@@ -201,6 +201,39 @@ export const PAIRS = [
   },
   {
     // A state the test has to drive.
+    // The layer is read before the selector, so without one of its own the state's shorthand lost to
+    // the element's longhand.
+    name: "a shorthand in a state over the element's longhand",
+    hand: `.a { background: #ddd; padding-left: 4px; border-left: 4px solid red; } .a:hover { padding: 20px; border-color: blue; }`,
+    blocks: {
+      a: "background: #ddd; padding-left: 4px; border-left: 4px solid red; &:hover { padding: 20px; border-color: blue; }",
+    },
+    markup: `<div class="a" id="hovered" style="${BOX}">hover me</div>`,
+    hover: "#hovered",
+  },
+  {
+    name: "a state over a condition",
+    hand: `.a { background: #ddd; } .a:hover { background: #9cf; } @media (min-width: 1px) { .a { background: red; } }`,
+    blocks: { a: "&:hover { background: #9cf; } @media (min-width: 1px) { background: red; }" },
+    markup: `<div class="a" id="hovered" style="${BOX}">hover me</div>`,
+    hover: "#hovered",
+  },
+  {
+    // The rule is about a child, and a block on the child itself weighs less than it.
+    name: "a parent's rule for a child over the child's own block",
+    hand: `.b { padding-left: 4px; background: #ddd; } .a > b { padding: 12px; display: block; }`,
+    blocks: { a: "& > b { padding: 12px; display: block; }", b: "padding-left: 4px; background: #ddd;" },
+    markup: `<div class="a" style="${BOX}"><b class="b">child</b></div>`,
+  },
+  {
+    // As text, the inner selector was joined to the last arm of the list alone.
+    name: "a rule nested in a list of selectors",
+    hand: `.a { background: #ddd; } .a:hover b, .a.on b { background: #9cf; padding: 8px; }`,
+    blocks: { a: "background: #ddd; &:hover, &.on { & b { background: #9cf; padding: 8px; } }" },
+    markup: `<div class="a" id="hovered" style="${BOX}"><b>child</b></div>`,
+    hover: "#hovered",
+  },
+  {
     name: "a hover state",
     hand: `.a { background: #ddd; padding: 4px; } .a:hover { background: #9cf; padding-left: 20px; }`,
     blocks: { a: "background: #ddd; padding: 4px; &:hover { background: #9cf; padding-left: 20px; }" },

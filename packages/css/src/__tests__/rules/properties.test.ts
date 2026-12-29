@@ -314,7 +314,7 @@ describe("a spelling that is the same CSS and a different class", () => {
     ["a canonical pseudo-element", '  &::before { content: ""; }'],
     ["a canonical condition", "  @media (min-width: 40rem) { color: red; }"],
     ["a class, which is the author's own", "  &.Open { color: red; }"],
-    ["an id", "  &#Main { color: red; }"],
+    ["a name inside a function", "  &:not(.Main) { color: red; }"],
     ["an attribute value", '  &[data-x="Y"] { color: red; }'],
     ["a container name", "  @container Card (width > 40rem) { color: red; }"],
     ["a range condition, which has no colon", "  @media (width > 40rem) { color: red; }"],

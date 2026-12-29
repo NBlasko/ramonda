@@ -68,10 +68,13 @@ import {
   DIGIT_LAYERS,
   IMPORTANT_LAYER,
   LAYER_ORDER,
+  STATES,
+  WEIGHT_LAYERS,
   layerPathFor,
   sheetRank,
   withParent,
 } from "./flatten";
+import { byWeight } from "./specificity";
 import { keyIn } from "../runtime/key";
 import { escapeClass, keyTextOf } from "./names";
 import { sourceMapFor } from "./cssMap";
@@ -182,33 +185,52 @@ interface Level {
 const level = (): Level => ({ own: [], under: new Map() });
 
 /**
- * The names a level's children MAY hold, in order — which is what two files have to agree on.
+ * What a level of the tree IS, which is what says the names its children MAY hold — and that is what
+ * two files have to agree on.
  *
- * Counted from the DEPTH, never read off the children's names: a step name can share an initial
+ * Followed from the top down, never read off the children's names: a step name can share an initial
  * with the digit levels under `c` (`d0`…`d9`), and telling them apart by the first child's initial
  * would declare a level with the wrong list — so a name its own statement never saw. That is the
  * fault {@link LAYER_ORDER} exists to prevent, one level down.
  *
- * `digits` is how many digit levels are still to come: 5 on entering `c`, counted down, and `0` at
- * the level that holds the breadth step. The top level needs no statement at all, because {@link
- * LAYER_ORDER} declares those fully qualified at the very start of the stylesheet.
+ * A number is how many digit levels are still to come, itself included.
  */
-function namesUnder(under: Map<string, Level>, digits: number, mirrored: boolean): readonly string[] {
-  if (digits < 0 || under.size === 0) return [];
-  if (digits > 0) return mirrored ? [...DIGIT_LAYERS].reverse() : DIGIT_LAYERS;
+type Kind = "top" | "important" | "states" | "weight" | "breadth" | number;
+
+/** How many digit levels sit under `c`. */
+const DIGITS_UNDER_C = 5;
+
+/** The names under a level of this kind, weakest first. */
+function namesOf(kind: Kind): readonly string[] {
+  if (typeof kind === "number") return DIGIT_LAYERS;
+  // {@link LAYER_ORDER} declares the top fully qualified, at the very start of the stylesheet.
+  if (kind === "top") return [];
+  if (kind === "states") return WEIGHT_LAYERS;
   /**
-   * Backwards under {@link IMPORTANT_LAYER}, because CSS reads layer order backwards for important
-   * declarations: among them the layer declared FIRST wins. Reversing the list is what makes the
-   * same declaration win in both, so an author sees one answer rather than two.
-   *
-   * **`c` is in the mirrored list and not in the ordinary one.** At the top {@link LAYER_ORDER}
-   * names `ramonda.c` itself, so nothing below has to. Inside `i` there is no such statement, so
-   * without `c` here a conditional rule would sit in a name its level never declared, be appended,
-   * and under the reversal an appended name is the WEAKEST — a `@media` would lose to the
-   * unconditional rule it was written to override. Deeper levels hold no `c` and declaring one
-   * there costs a name nobody uses.
+   * `c`, and `s` under `i`, are declared here because nothing above declares them: at the top
+   * {@link LAYER_ORDER} names both itself. Left out, a conditional rule would sit in a name its level
+   * never declared and be appended — and under the reversal below an appended name is the WEAKEST, so
+   * a `@media` would lose to the unconditional rule it was written to override.
    */
-  return mirrored ? [...BREADTH_LAYERS, "c"].reverse() : BREADTH_LAYERS;
+  if (kind === "weight") return [...BREADTH_LAYERS, "c"];
+  if (kind === "important") return [...BREADTH_LAYERS, "c", STATES];
+  return BREADTH_LAYERS;
+}
+
+/** What the level under `step` is. */
+function kindUnder(kind: Kind, step: string): Kind {
+  if (typeof kind === "number") return kind > 1 ? kind - 1 : "breadth";
+  if (kind === "states") return "weight";
+  if (step === IMPORTANT_LAYER) return "important";
+  if (step === STATES) return "states";
+  return step === "c" ? DIGITS_UNDER_C : "breadth";
+}
+
+/** A block as a rule per weight of its selector — one, unless a list's arms weigh differently. */
+function oneWeightEach(block: EmittedBlock): readonly EmittedBlock[] {
+  if (block.at !== undefined || block.selector === undefined || !block.selector.includes(",")) return [block];
+  const groups = byWeight(withParent(block.selector, "&"));
+  return groups.length === 1 ? [block] : groups.map(({ selector }) => ({ ...block, selector }));
 }
 
 /**
@@ -229,47 +251,39 @@ function wrap<T extends { block: EmittedBlock }>(rules: readonly [string, T][]):
 
   const root = level();
   for (const [className, rule] of rules) {
-    let here = root;
-    for (const step of layerPathFor(rule.block)) {
-      let next = here.under.get(step);
-      if (next === undefined) {
-        next = level();
-        here.under.set(step, next);
+    for (const block of oneWeightEach(rule.block)) {
+      let here = root;
+      for (const step of layerPathFor(block)) {
+        let next = here.under.get(step);
+        if (next === undefined) {
+          next = level();
+          here.under.set(step, next);
+        }
+        here = next;
       }
-      here = next;
+      here.own.push(write(className, block));
     }
-    here.own.push(write(className, rule.block));
   }
 
-  /** How many digit levels sit under a step: five under `c`, none under anything else. */
-  const DIGITS_UNDER_C = 5;
-
-  const written = (here: Level, digits: number, mirrored = false): string => {
+  /**
+   * `mirrored` is everything under {@link IMPORTANT_LAYER}, where every list is declared backwards:
+   * CSS reads layer order backwards for important declarations — among them the layer declared FIRST
+   * wins — so reversing the list is what makes the same declaration win in both, and an author sees
+   * one answer rather than two.
+   */
+  const written = (here: Level, kind: Kind, mirrored: boolean): string => {
     let out = here.own.join("");
     if (here.under.size === 0) return out;
 
-    const names = namesUnder(here.under, digits, mirrored);
-    if (names.length > 0) out += `@layer ${names.join(",")};\n`;
+    const names = namesOf(kind);
+    if (names.length > 0) out += `@layer ${(mirrored ? [...names].reverse() : names).join(",")};\n`;
     for (const [step, under] of here.under) {
-      const inside = step === IMPORTANT_LAYER || mirrored;
-      /**
-       * `i` holds a whole tree of its own, and it starts at a BREADTH level rather than at the top.
-       * {@link LAYER_ORDER} names `ramonda.i` and nothing inside it, so the level below it has to
-       * declare its own names — `-1` would mean "the top level, already declared" and leave
-       * everything under `i` undeclared.
-       */
-      const below =
-        step === IMPORTANT_LAYER
-          ? 0
-          : (mirrored || digits < 0) && step === "c"
-            ? DIGITS_UNDER_C
-            : Math.max(digits - 1, 0);
-      out += `@layer ${step} {\n${written(under, below, inside)}}\n`;
+      out += `@layer ${step} {\n${written(under, kindUnder(kind, step), mirrored || step === IMPORTANT_LAYER)}}\n`;
     }
     return out;
   };
 
-  return `${LAYER_ORDER}\n@layer ramonda {\n${written(root, -1)}}\n`;
+  return `${LAYER_ORDER}\n@layer ramonda {\n${written(root, "top", false)}}\n`;
 }
 
 /**

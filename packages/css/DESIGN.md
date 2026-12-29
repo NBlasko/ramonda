@@ -1511,6 +1511,28 @@ silent rather than about taste: a base block carries the theme and the block reu
 breakpoint, and only the runtime can see that pair at all. Which is why `compose` warns about it in
 development, and why that warning is measured to cost nothing in a production build.
 
+**A selector's WEIGHT is a layer too, because the layers had taken specificity away.** A browser
+compares layers before it weighs selectors, so `padding-left: 4px; &:hover { padding: 8px; }` kept 4px
+on hover: the split piece sat in `p`, the longhand in `u`. Random blocks against the same CSS written by
+hand, in three engines: 74 of 500 wrong for one element, 91 of 457 for a parent and a child, 144 of 800
+composed. So a rule under a selector goes to `ramonda.s`, then to one of 24 names, `w<classes><types>`,
+and only then to the breadths and the conditions. With it: 0 of 700, 0 of 448 and 0 of 700, and no case
+that was right before is wrong.
+
+- **`s` is LAST in the statement**, so an older package's statement, which does not name it, has it
+  appended where it belongs. Under `i` the order is mirrored and an appended name is in the wrong place:
+  an `!important` under a selector is wrong beside an older package loaded first, until that package is
+  built again.
+- **The weight is what the selector ADDS to the class.** `& > *` adds nothing and stays with the plain
+  rules, where the child's own block is.
+- **A list whose arms weigh differently is one rule per weight**, under one class.
+- **What has no name is refused**, `selector-weight`: an id, `:where()` on the element itself, and more
+  than five classes or three types. Each has another spelling, and the names must be a list that ends.
+- **Two selectors of one weight share a layer**, so there the condition and the breadth decide, and the
+  file's order after them. Where CSS would give the pair to the later one and the sheet cannot,
+  `override-out-of-order` says so — in a block and across a spread. A number per position inside the
+  weight was tried and dropped: it is right for one block and wrong for two composed ones.
+
 **The thing this buys is not that dev matches the build.** Measured on a real dev server against a
 real `vite preview` of the same app: before the layers the two already agreed, and both were wrong.
 What moved is that a rule's place in the cascade is a function of the RULE — not of which files are
@@ -5777,6 +5799,12 @@ Measured 2026-10-07 — each of these still compiles, or is still undecided:
   `override-out-of-order` sees equal rank and says nothing, and so does the dev warning across a
   spread. Either the table grows to name them, or a slot is derived from the condition's own text
   with a report when the author's order disagrees.
+
+- **Two selectors of one weight setting one property.** `&:hover { color: red; } &:focus { color: blue; }`
+  is right on its own. An earlier block in the file that uses the same `:focus` rule, or a second file with the
+  same `:hover` rule loaded later, reverses it.
+  The merge cannot help: the two are different things set. Older than the layer for selectors, which
+  leaves it as it was — 11 of 700 random blocks.
 
 - **CLOSED 2026-10-08: `windows-latest` in CI.** `toolIn` and `vscode-css/locate.js` looked for the
   `.bin` shims, plain name first — on Windows a shell script, and next to it a `.cmd` that Node 20.12

@@ -374,10 +374,12 @@ const CSS_LINES = {
     "a block inside a template literal's `${ … }`, where nothing can see it — use `mergeClassNames`",
   "block-as-a-jsx-attribute": "`className=@@( … )` — a block is a value, so it goes in the braces",
   "declaration-out-of-place": "a declaration where only a rule belongs",
-  "rule-out-of-place": "a nested rule where only declarations belong",
+  "rule-out-of-place": "a nested rule where only declarations belong, or in a list that names a pseudo-element",
   "at-rule-out-of-place": "an at-rule that names something for the whole stylesheet",
   "layer-in-a-block": "`@layer` inside a block, which the sheet already decides",
   "root-in-a-block": "`:root` or `html` inside a block, which puts the root under the element — it applies nowhere",
+  "selector-weight":
+    "a selector whose weight the stylesheet has no place for — an id, `:where()` on the element, or more than five classes",
   "hole-out-of-place": "a hole where CSS needs text, like a property name",
   "hole-as-a-custom-property-name": "a hole naming a custom property rather than holding a value",
   "hole-in-a-named-block": "a hole in `@@keyframes( … )` and its kind, which have no element",

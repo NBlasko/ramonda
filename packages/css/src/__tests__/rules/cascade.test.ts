@@ -450,3 +450,92 @@ describe("a narrower shorthand after a var() shorthand", () => {
     expect(found(css)).not.toContain("narrower-after-a-whole-shorthand");
   });
 });
+
+/**
+ * A PREFIXED shorthand reaches the sheet whole and shares a name with none of the longhands it sets.
+ * Measured in three engines: `transition-duration: 1s; -webkit-transition: none;` kept 1s, silently.
+ */
+describe("a prefixed shorthand and the family of its standard form", () => {
+  const reported = (css: string) => checkNamedFree(css).map((one) => one.rule);
+
+  test.each([
+    ["after a longhand it sets", "transition-duration: 1s;\n-webkit-transition: none;"],
+    ["after a state's longhand", "&:hover { transition-duration: 1s; }\n&:focus { -webkit-transition: none; }"],
+    ["under a condition, then `all`", "@media (min-width: 40rem) { -webkit-transition: none; }\nall: unset;"],
+  ])("%s is reported", (_what, css) => {
+    expect(reported(css)).toEqual(["override-out-of-order"]);
+  });
+
+  test.each([
+    ["before a longhand it sets", "-webkit-transition: none;\ntransition-duration: 1s;"],
+    [
+      "between a longhand and the standard form that clears it",
+      "transition-duration: 1s;\n-webkit-transition: color 2s;\ntransition: color 2s;",
+    ],
+    ["before `all`, which clears it", "-webkit-transition: none;\nall: unset;"],
+    ["another family", "margin-left: 1px;\n-webkit-transition: none;"],
+  ])("%s is not", (_what, css) => {
+    expect(reported(css)).toEqual([]);
+  });
+});
+
+/** Importance is asked first: `padding: 1px !important` wins over any condition, so there is nothing to order. */
+test("an important declaration and an ordinary one are not compared", () => {
+  const rules = (css: string) => checkNamedFree(css).map((one) => one.rule);
+  expect(rules("@media (min-width: 40rem) { padding-left: 1px; }\npadding-left: 2px !important;")).toEqual([]);
+  expect(rules("@media (min-width: 40rem) { padding-left: 1px !important; }\npadding: 2px;")).toEqual([]);
+  expect(rules("@media (min-width: 40rem) { gap: 1px !important; }\ngap: 2px !important;")).toEqual([
+    "override-out-of-order",
+  ]);
+});
+
+/** Neither covers the other, and both set `border-top-color`: the condition's one kept it, silently. */
+test("two shorthands that only overlap are compared under different conditions", () => {
+  const rules = (css: string) => checkNamedFree(css).map((one) => one.rule);
+  expect(rules("@media print { border-top: 1px solid red; }\nborder-color: blue;")).toEqual(["override-out-of-order"]);
+  expect(rules("border-top: 1px solid red;\nborder-color: blue;")).toEqual([]);
+});
+
+/** A laptop with a touch screen has both pointers, and a `p3` screen is an `srgb` one too. */
+test.each([
+  ["any-pointer: fine", "any-pointer: coarse"],
+  ["color-gamut: p3", "color-gamut: srgb"],
+  ["-webkit-min-device-pixel-ratio: 2", "-webkit-min-device-pixel-ratio: 1.5"],
+  ["resolution: 2dppx", "resolution: 192dpi"],
+  ["height: 640px", "height: 40rem"],
+  ["orientation: portrait", "orientation: PORTRAIT"],
+  ["min-height: calc(1px + 2px)", "min-height: calc(1px + 3px)"],
+])("`(%s)` and `(%s)` can both hold", (one, other) => {
+  const css = `@media (${one}) { color: red; }\n@media (min-width: 40rem) and (${other}) { color: blue; }`;
+  expect(checkNamedFree(css).map((each) => each.rule)).toEqual(["override-out-of-order"]);
+});
+
+/** A `rem` is as wide as the reader's font says: at 20px, 40rem is 800px and both hold at 700. */
+test("two widths in two units may both hold", () => {
+  const css = (min: string) =>
+    `@media (min-width: ${min}) { padding-left: 1px; }\n@media (max-width: 40rem) { padding: 2px; }`;
+  expect(checkNamedFree(css("641px")).map((one) => one.rule)).toEqual(["override-out-of-order"]);
+  expect(checkNamedFree(css("41rem")).map((one) => one.rule)).toEqual([]);
+});
+
+/** The last line answers for the one above it wherever the first one holds. */
+test("a longhand set again under the shorthand's condition is not reported", () => {
+  const rules = (css: string) => checkNamedFree(css).map((one) => one.rule);
+  const first = "@media print { padding: 1px; }\npadding-left: 2px;";
+  expect(rules(first)).toEqual(["override-out-of-order"]);
+  expect(rules(`${first}\n@media print { padding-left: 3px; }`)).toEqual([]);
+});
+
+/** `Dark` and `dark` are two values of a custom property, and one of a feature. */
+test("a style query keeps the case of its value", () => {
+  const css = "@container style(--x: Dark) { color: red; }\n@container style(--x: dark) { color: blue; }";
+  expect(checkNamedFree(css).map((one) => one.rule)).toEqual([]);
+});
+
+/** A query finds the nearest container that can answer all of it, so these two may ask two boxes. */
+test("two container queries about different features may both hold", () => {
+  const css = (second: string) =>
+    `@container (min-width: 40rem) { padding-left: 1px; }\n@container (max-width: 30rem)${second} { padding: 2px; }`;
+  expect(checkNamedFree(css(" and (min-height: 1px)")).map((one) => one.rule)).toEqual(["override-out-of-order"]);
+  expect(checkNamedFree(css("")).map((one) => one.rule)).toEqual([]);
+});

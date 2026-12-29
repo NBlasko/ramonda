@@ -5,6 +5,7 @@ import { MAY_CLEAR, PROPERTIES, SHORTHANDS } from "./keywords.generated";
 import { widthSlot } from "../runtime/conditions";
 import { SPREAD, branchOf, holeIn } from "./read";
 import { IMPORTANT, splitOf } from "./split";
+import { addedWeight, armsOf } from "./specificity";
 
 /**
  * One declaration, taken out of the block it was written in.
@@ -262,7 +263,14 @@ const WHOLE = "v";
  * a shorthand that stays whole   v                weaker than every longhand
  * `all`                          a                weaker than every shorthand there can be
  * anything conditional           c.d0.d5.…  + the same last step
+ * under a selector               s.w10.…    + everything above
  * ```
+ *
+ * **A selector comes first, because in CSS it does.** `&:hover` is heavier than the class alone
+ * whatever condition the class is under, so `s` is declared after `c`, and under it one name per
+ * weight: `w10` for one class added, `w01` for one type. Inside a weight the order is the ordinary
+ * one. A selector that adds nothing — `& > *`, `& :where(p)` — stays with the plain rules, which is
+ * the weight CSS gives it. Measured in all three engines against the same blocks as hand-written CSS.
  *
  * **Every longhand shares one layer, and that is what splitting buys.** Names that index the table
  * of distinct breadths would move whenever CSS adds a property — `padding` from `u09` to `u10` —
@@ -278,6 +286,8 @@ export function layerPathFor(declaration: {
   conditions?: readonly string[];
   from?: string;
   important?: boolean;
+  /** One selector, or a list whose arms weigh the same — see `byWeight`. */
+  selector?: string;
 }): string[] {
   const step =
     declaration.from !== undefined
@@ -288,7 +298,8 @@ export function layerPathFor(declaration: {
           ? EVERYTHING
           : WHOLE;
   const slot = widthSlot(declaration.conditions);
-  const path =
+  const context = weightLayer(declaration.selector);
+  const within =
     slot === 0
       ? [step]
       : [
@@ -299,6 +310,7 @@ export function layerPathFor(declaration: {
             .map((digit) => `d${digit}`),
           step,
         ];
+  const path = context === undefined ? within : [STATES, context, ...within];
 
   /**
    * An IMPORTANT declaration goes under {@link IMPORTANT_LAYER}, whose every level is declared in
@@ -325,6 +337,37 @@ export function layerPathFor(declaration: {
  */
 export const IMPORTANT_LAYER = "i";
 
+/**
+ * Everything written under a selector, declared LAST of all: a selector outweighs a condition.
+ *
+ * Last is also what lets a new application read an older package's stylesheet first: CSS appends a
+ * name it has not seen to the end, and the end is where this one goes.
+ */
+export const STATES = "s";
+
+/** The most a selector in a block may add, one digit each: `w53` is the heaviest name there is. */
+export const HEAVIEST_CLASSES = 5;
+export const HEAVIEST_TYPES = 3;
+
+/** One name per weight a selector can add, lightest first — `w01` … `w53`. */
+export const WEIGHT_LAYERS: readonly string[] = [...Array(HEAVIEST_CLASSES + 1).keys()].flatMap((classes) =>
+  [...Array(HEAVIEST_TYPES + 1).keys()].filter((types) => classes + types > 0).map((types) => `w${classes}${types}`),
+);
+
+/**
+ * The weight layer of a selector, or nothing where it adds nothing.
+ *
+ * A weight with no name of its own is refused by `selector-weight`; with that rule off it goes in the
+ * heaviest there is, which is the nearest a name can say.
+ */
+function weightLayer(selector: string | undefined): string | undefined {
+  if (selector === undefined || selector === "") return undefined;
+  const { ids, classes, types } = addedWeight(withParent(selector, "&"));
+  if (ids > 0) return WEIGHT_LAYERS[WEIGHT_LAYERS.length - 1];
+  if (classes < 0 || classes + types === 0) return undefined;
+  return `w${Math.min(classes, HEAVIEST_CLASSES)}${Math.min(types, HEAVIEST_TYPES)}`;
+}
+
 /** The names one level of the digit path may hold, in order. */
 export const DIGIT_LAYERS: readonly string[] = [...Array(10).keys()].map((one) => `d${one}`);
 
@@ -347,11 +390,15 @@ export const LAYER_ORDER = `@layer ${[
   `ramonda.${IMPORTANT_LAYER}`,
   ...BREADTH_LAYERS.map((one) => `ramonda.${one}`),
   "ramonda.c",
+  `ramonda.${STATES}`,
 ].join(",")};`;
 
 /** Whether a shorthand sets everything another property sets, so a later one CLEARS it in the merge. */
 export function covers(shorthand: string, other: string): boolean {
-  return SHORTHANDS[shorthand]?.includes(other) ?? false;
+  // `all` resets a prefixed name with everything else, and the table lists standard names.
+  const covered = SHORTHANDS[shorthand];
+  if (covered === undefined) return false;
+  return covered.includes(other) || (shorthand === "all" && covered.includes(standardFormOf(other) ?? ""));
 }
 
 /**
@@ -380,9 +427,18 @@ function alias(a: string, b: string): boolean {
   return standardFormOf(a) === b || standardFormOf(b) === a;
 }
 
-/** Whether two properties fight over anything — the same one, one covering the other, or an alias. */
+/**
+ * Whether two properties fight over anything — the same one, one covering the other, or an alias.
+ *
+ * A PREFIXED shorthand sets what its standard form sets: `-webkit-transition` reaches the sheet whole
+ * and `transition-duration` does not share its name, so `transition-duration: 1s; -webkit-transition:
+ * none;` kept 1s in every engine and nothing said so.
+ */
 export function conflict(a: string, b: string): boolean {
-  return a === b || alias(a, b) || covers(a, b) || covers(b, a) || mayCover(a, b) || mayCover(b, a);
+  if (a === b || alias(a, b) || covers(a, b) || covers(b, a) || mayCover(a, b) || mayCover(b, a)) return true;
+  const one = standardFormOf(a) ?? a;
+  const other = standardFormOf(b) ?? b;
+  return (one !== a || other !== b) && (covers(one, other) || covers(other, one));
 }
 
 /**
@@ -405,7 +461,9 @@ export function rivalsOf(property: string): readonly string[] {
       ...new Set([
         property,
         aliasKey(property),
-        ...(standard === undefined ? [] : [standard]),
+        ...(standard === undefined ? [] : familyOf(standard)),
+        // The prefixed forms of this property's family, which any vendor may spell — see `aliasKey`.
+        ...familyOf(standard ?? property).map(aliasKey),
         ...(SHORTHANDS[property] ?? []),
         ...(inverse(SHORTHANDS).get(property) ?? []),
         ...(MAY_CLEAR[property] ?? []),
@@ -415,6 +473,11 @@ export function rivalsOf(property: string): readonly string[] {
     rivals.set(property, found);
   }
   return found;
+}
+
+/** A property, what it covers, and what covers it. */
+function familyOf(property: string): readonly string[] {
+  return [property, ...(SHORTHANDS[property] ?? []), ...(inverse(SHORTHANDS).get(property) ?? [])];
 }
 
 /** Where a prefixed property is filed beside its own name: under its standard form, as an alias. */
@@ -894,8 +957,18 @@ const same = (a: readonly Guard[], b: readonly Guard[]) =>
  *
  * At the top there is no outer selector, and the inner one is already written against the element.
  */
-function nested(outer: string, inner: string): string {
-  return outer === "" ? inner : withParent(inner, outer);
+export function nested(outer: string, inner: string): string {
+  // `& { … }` says nothing the block did not, so it is the block: kept as a selector, the same
+  // declaration would have two keys and the merge would leave both on the element.
+  if (inner === "&") return outer;
+  if (outer === "") return inner;
+  /**
+   * A LIST is the parent as one thing, which is CSS nesting's `:is()`. Written in as text, the inner
+   * selector reached the last arm alone: `&:hover, &.on { & b { … } }` came out as
+   * `.r-x:hover, .r-x.on b`, and the hover styled the element instead of its `b`.
+   */
+  // `:is()` takes no pseudo-element, so a rule under a list that names one is refused — `ruleUnderAList`.
+  return withParent(inner, armsOf(outer).length > 1 ? `:is(${outer})` : outer);
 }
 
 /**
@@ -951,7 +1024,12 @@ function atRuleName(condition: string): string {
  */
 export function selectorOf(prelude: string): string {
   const written = collapse(prelude);
-  return holdsParent(written) ? written : `& ${written}`;
+  if (!written.includes(",")) return holdsParent(written) ? written : `& ${written}`;
+  // Each arm of a list is relative on its own: `&:hover, b` came out as `.r-x:hover, b`, and the `b`
+  // styled every `b` on the page. Untouched when every arm names the parent, so its class does not move.
+  const arms = armsOf(written).map((one) => one.text);
+  if (arms.every((one) => one === "" || holdsParent(one))) return written;
+  return arms.map((one) => (one === "" || holdsParent(one) ? one : `& ${one}`)).join(", ");
 }
 
 /**

@@ -320,6 +320,40 @@ describe.each(VITES)("on %s", (_name, create) => {
   });
 
   /**
+   * Vite asks for a stylesheet by itself, in the background, so the request can land while a save is
+   * being handled: after the text on disk changed and before the hook compiled it. Vite 8 KEEPS that
+   * answer, being newer than the update, and the page wore the previous save's rules until the next one.
+   *
+   * Two saves a round: the first drops the stylesheet from Vite's cache, so the second finds it asked for.
+   */
+  test("a stylesheet asked for while a save is handled has the new rules", async () => {
+    const source = (px: number) =>
+      `const a = @@( padding-top: ${px}px; );\nexport default a;\nif (import.meta.hot) import.meta.hot.accept();\n`;
+    const { server, save, fetchBoth, firstLoad } = await serve(source(0));
+    await firstLoad();
+    for (let px = 2; px <= 10; px += 2) {
+      await save(source(px - 1));
+      const saved = save(source(px));
+      const early = server.transformRequest("/src/main.ts.ramonda-css.css");
+      await saved;
+      await early;
+      expect((await fetchBoth()).css).toEqual([`r-pt-${px}px`]);
+    }
+  });
+
+  /** An editor may empty a file before it writes it, and a request landing between the two reads nothing. */
+  test("a stylesheet asked for while its file is empty keeps its rules", async () => {
+    const { server, firstLoad } = await serve(`const a = @@( color: red; );\nexport default a;\n`);
+    await firstLoad();
+    writeFileSync(join(server.config.root, "src", "main.ts"), "");
+    const graph = server.environments.client.moduleGraph;
+    const sheet = await graph.getModuleByUrl("/src/main.ts.ramonda-css.css");
+    if (sheet !== undefined) graph.invalidateModule(sheet);
+    const css = await server.transformRequest("/src/main.ts.ramonda-css.css");
+    expect(defined(css?.code ?? "")).toEqual(["r-c-red"]);
+  });
+
+  /**
    * A long editing session, which is the shape a stale rule hides in.
    *
    * Every save makes a new atom and abandons the last one, and a page still carrying `padding: 0px`

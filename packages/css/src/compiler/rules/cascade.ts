@@ -14,6 +14,8 @@ import {
   standardFormOf,
   widthSlot,
 } from "../flatten";
+import { neverTogether } from "../../runtime/conditions";
+import { type Branches, answeredBelow, losesBecause, losesUnderAState, overlap, setsOf, standing } from "../states";
 import { type Block, type BlockItem } from "./shared";
 import { type Finding } from "./index";
 import { declarationOutOfPlace, propertyNotAName, repeated, ruleOutOfPlace, unknownProperty } from "./properties";
@@ -46,15 +48,16 @@ import { runOn } from "./text";
  * |---|---|---|
  * | `@media { padding: 40px }` then `padding: 8px` | 8px | **40px** |
  * | `@media { padding: 40px }` then `padding-left: 8px` | left 8px | **left 40px** |
- * | `@media { &:hover { … } }` then a plain one | same | same — a selector adds specificity |
+ * | `@media { &:hover { … } }` then a plain one | same | same — a selector has its own layer |
  * | two under the SAME condition | same | same — the rank does not separate them |
  *
  * The merge cannot answer it: two different keys are two classes, both land, and the sheet breaks
  * the tie. Reported rather than silently reordered, because the sheet's order is what makes every
  * other block right and a page nobody edited must not move.
  *
- * Only the SELECTOR has to match, because a selector adds specificity and that beats source order
- * on its own — measured, and it is why the rule would otherwise report correct CSS.
+ * Only the SELECTOR has to match: of two different weights the heavier one wins in the sheet as in
+ * CSS, because the weight is a layer — see `layerPathFor`. Two selectors of ONE weight are
+ * {@link statesOutOfOrder}'s question.
  */
 /**
  * A narrower shorthand written after a wider one, in the same context, when both reach the sheet
@@ -101,8 +104,69 @@ export function narrowerAfterAWholeShorthand(block: Block, findings: Finding[]):
   }
 }
 
-export function overrideOutOfOrder(block: Block, findings: Finding[]): void {
-  const flat = flatten(block);
+/**
+ * The same fault between two selectors of one weight — `&:hover { padding-left: 2px; }` and then
+ * `&:focus { padding: 9px; }`.
+ *
+ * CSS lets the later one win. The stylesheet has one layer for the weight and orders it by condition
+ * and breadth, so the longhand stays. Asked of the declarations SPLIT, as the sheet receives them, and
+ * said once per declaration the author wrote.
+ */
+export function statesOutOfOrder(block: Block, branches: Branches, findings: Finding[]): void {
+  const flat = standing(
+    segments(block, { split: true }).flatMap((one) => (one.kind === "declarations" ? one.items : [])),
+    branches,
+  );
+  const met = new Map<string, (typeof flat)[number][]>();
+  const file = (name: string, one: (typeof flat)[number]) => {
+    const list = met.get(name);
+    if (list === undefined) met.set(name, [one]);
+    else list.push(one);
+  };
+  const told = new Set<number | undefined>();
+
+  for (const [index, later] of flat.entries()) {
+    if (later.selector === "") continue;
+    const earlier = told.has(later.at)
+      ? undefined
+      : rivalNames(later.property)
+          .flatMap((name) => met.get(name) ?? [])
+          .find(
+            (one) =>
+              one.at !== later.at &&
+              losesUnderAState(one, later) &&
+              !branches.apart(one.at, later.at) &&
+              !answeredBelow(one, later, flat.slice(index + 1), branches),
+          );
+    for (const name of filedUnder(later.property)) file(name, later);
+    if (earlier === undefined) continue;
+
+    told.add(later.at);
+    const written = later.from ?? later.property;
+    findings.push({
+      rule: "override-out-of-order",
+      at: later.at ?? 0,
+      length: written.length,
+      message:
+        `\`${written}\` under \`${later.selector}\` is written to override \`${earlier.from ?? earlier.property}\` ` +
+        `under \`${earlier.selector}\`, and it will not: ${losesBecause(earlier, later)}`,
+    });
+  }
+}
+
+/** The names a declaration is filed under: its own, and everything it sets, so two that overlap meet. */
+function filedUnder(property: string): Iterable<string> {
+  const standard = standardFormOf(property);
+  return new Set([property, ...setsOf(property), ...(standard === undefined ? [] : [aliasKey(standard)])]);
+}
+
+/** The names to look an earlier rival of a declaration up under. */
+function rivalNames(property: string): string[] {
+  return [...new Set([...setsOf(property), ...rivalsOf(property)])];
+}
+
+export function overrideOutOfOrder(block: Block, branches: Branches, findings: Finding[]): void {
+  const flat = standing(flatten(block), branches);
   // Each asked once per declaration rather than once per pair — a rank parses the conditions — and
   // only of the few that get that far.
   type Declaration = (typeof flat)[number];
@@ -134,15 +198,20 @@ export function overrideOutOfOrder(block: Block, findings: Finding[]): void {
     let under = met.get(later.selector);
     if (under === undefined) met.set(later.selector, (under = new Map()));
     const candidates: number[] = [];
-    for (const name of rivalsOf(later.property)) for (const one of under.get(name) ?? []) candidates.push(one);
-    file(under, later.property, index);
-    const standard = standardFormOf(later.property);
-    if (standard !== undefined) file(under, aliasKey(standard), index);
+    for (const name of rivalNames(later.property)) for (const one of under.get(name) ?? []) candidates.push(one);
+    for (const name of filedUnder(later.property)) file(under, name, index);
 
     for (const earlier of [...new Set(candidates)].sort((a, b) => a - b).map((one) => flat[one] as Declaration)) {
       // The same key is the same thing set twice, and the merge already keeps the later one.
       if (earlier.key === later.key) continue;
-      if (!conflict(earlier.property, later.property)) continue;
+      // Importance is asked before anything the sheet orders, so one of each never fight.
+      if ((earlier.important === true) !== (later.important === true)) continue;
+      // Two that only overlap fight too, but in one place that is `narrower-after-a-whole-shorthand`'s.
+      if (!conflict(earlier.property, later.property)) {
+        if (context(earlier) === context(later) || !overlap(earlier.property, later.property)) continue;
+      }
+      if (branches.apart(earlier.at, later.at) || neverTogether(earlier.conditions, later.conditions)) continue;
+      if (rank(later) < rank(earlier) && answeredBelow(earlier, later, flat.slice(index + 1), branches)) continue;
 
       /**
        * The merge settles it, so the sheet never gets to. A later shorthand CLEARS its own

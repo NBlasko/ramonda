@@ -245,6 +245,16 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   >();
 
   /**
+   * The text on disk each file's rules were last answered for.
+   *
+   * It is how `load` knows a save it has not been told of. Vite may ask for a stylesheet between the
+   * write and {@link CssPluginLike.hotUpdate}, and Vite 8 keeps what it gets — measured, the previous
+   * save's rules in 23 of 25. Not asked of `compiled`, whose source is what the TRANSFORM was handed: a
+   * plugin before this one may have changed it, and the disk would then look new on every request.
+   */
+  const answeredFor = new Map<string, string>();
+
+  /**
    * What a file compiles to, and the only place the sheet is told.
    *
    * `undefined` for a file with no blocks — which is still told to the sheet, and only if it had
@@ -355,6 +365,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
     // A file that has never held a block, and does not now, has nothing here to be stale.
     if (!styled.has(file) && !mayHoldABlock(code)) return undefined;
 
+    answeredFor.set(file, code);
     try {
       compile(file, code);
     } catch {
@@ -584,6 +595,16 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
         content = readFileSync(file, "utf8");
       } catch {
         content = undefined;
+      }
+      // Empty is a file an editor has cleared and not written yet, and its rules are not gone.
+      if (content !== undefined && content !== "") {
+        const before = answeredFor.get(file);
+        answeredFor.set(file, content);
+        try {
+          if (before !== undefined && before !== content) compile(file, content);
+        } catch {
+          // The file's own transform reports it, at the author's line.
+        }
       }
       const { css, map } = sheet.cssWithMapFor(file, content);
       return { code: css, map: forVite(map) };

@@ -9,7 +9,8 @@ import { nearest } from "../nearest";
 import { endOfString, missingSemicolon, unclosedCall } from "./text";
 import { blockMatchArms, holeNotAllowed, matchArms, spreadOutOfPlace } from "./logic";
 import { asGroups, type Block, type BlockItem, declarationsIn } from "./shared";
-import { narrowerAfterAWholeShorthand, overrideOutOfOrder, walk } from "./cascade";
+import { branchesIn } from "../states";
+import { narrowerAfterAWholeShorthand, overrideOutOfOrder, statesOutOfOrder, walk } from "./cascade";
 import { resetsDifferAcrossEngines, valueDiffersAcrossEngines } from "./engines";
 import {
   holeAsAVariableName,
@@ -25,6 +26,7 @@ import {
   mediaValues,
   malformedMedia,
   rootInABlock,
+  selectorWeight,
   stylesAnotherElement,
   supportsAMediaFeature,
   supportsNeverTrue,
@@ -168,6 +170,8 @@ export const RULE_IDS = [
   "layer-in-a-block",
   // `:root` or `html` as a descendant of the element, which nothing is. See `rootInABlock`.
   "root-in-a-block",
+  // An id, or `:where()` on the element: a weight the stylesheet has no layer for. See `selectorWeight`.
+  "selector-weight",
   "spread-out-of-place",
   "hole-in-a-named-block",
   "unknown-named-block",
@@ -412,7 +416,10 @@ export function checkBlock(written: AnyBlock, options: CheckOptions = {}): Findi
   matchArms(written, findings);
   const block: Block = { items: asGroups(written.items) };
   walk(block.items, findings, at === undefined ? undefined : at.toLowerCase());
-  overrideOutOfOrder(block, findings);
+  const branches = branchesIn(written.items);
+  overrideOutOfOrder(block, branches, findings);
+  // A frame is a moment and not a selector: it has no weight, and the later one does win.
+  if (at === undefined) statesOutOfOrder(block, branches, findings);
   narrowerAfterAWholeShorthand(block, findings);
   resetsDifferAcrossEngines(block, findings);
   valueDiffersAcrossEngines(block, findings);
@@ -426,6 +433,8 @@ export function checkBlock(written: AnyBlock, options: CheckOptions = {}): Findi
   spelling(block, findings);
   layerInABlock(block, findings);
   rootInABlock(block, findings);
+  // A `@@keyframes` frame is not a selector, and a named site has no element to weigh one against.
+  if (at === undefined) selectorWeight(block, findings);
   spreadOutOfPlace(block, findings);
   if (at !== undefined) holeInANamedBlock(block, at, findings);
   if (at !== undefined) compositionInANamedBlock(block, at, findings);

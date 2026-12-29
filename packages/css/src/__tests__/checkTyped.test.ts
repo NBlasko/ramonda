@@ -1305,6 +1305,156 @@ describe("an override from another block that the sheet will not honour", () => 
     expect(findings).toHaveLength(1);
   });
 
+  /**
+   * Under a SELECTOR too. The rule left selectors out, on the reasoning that specificity settles them —
+   * which it does not between two of one weight, nor between one selector and itself.
+   */
+  describe("under a selector", () => {
+    const after = (base: string, own: string) =>
+      found({ "Card.tsx": `const base = @@( ${base} );\nexport const card = @@( ...$(base); ${own} );\n` });
+
+    test.each([
+      ["a wider property in a state as heavy", "&:hover { padding-left: 2px; }", "&:focus { padding: 9px; }"],
+      [
+        "the same state with no condition",
+        "@media (min-width: 60rem) { &:hover { color: red; } }",
+        "&:hover { color: blue; }",
+      ],
+      [
+        "a state as heavy with no condition",
+        "@media (min-width: 60rem) { &:hover { color: red; } }",
+        "&:focus { color: blue; }",
+      ],
+    ])("%s", (_what, base, own) => {
+      const findings = after(base, own);
+      expect(findings).toHaveLength(1);
+      expect(findings[0].line).toBe(2);
+    });
+
+    test.each([
+      ["the same state, wider, which the merge clears", "&:hover { padding-left: 2px; }", "&:hover { padding: 9px; }"],
+      [
+        "two shorthands that split, which the order settles",
+        "&:hover { border-top: 1px solid red; }",
+        "&:focus { border: 2px solid blue; }",
+      ],
+      [
+        "a state read only as far as a `when`",
+        "&:hover { padding-left: 2px; }",
+        "&:focus { padding: 9px; when $(x) { color: red; } padding-left: 9px; }",
+      ],
+      [
+        "breakpoints that never hold together",
+        "@media (min-width: 64rem) { &:hover { color: red; } }",
+        "@media (max-width: 40rem) { &:hover { color: blue; } }",
+      ],
+      ["a value chosen at run time", "&:hover { color: red; }", "&:focus { color: $(x ? 'red' : 'blue'); }"],
+      [
+        "a rule nested in a state read only as far as a `when`",
+        "&:hover b { padding-left: 2px; }",
+        "&:focus { & b { padding: 9px; } when $(x) { color: red; } & b { padding-left: 3px; } }",
+      ],
+      [
+        "two states, each with its own under one condition",
+        "&:hover { color: red; @media print { color: pink; } }",
+        "&:focus { color: blue; @media print { color: cyan; } }",
+      ],
+      [
+        "what the later block sets again",
+        "&:hover { padding-left: 2px; }",
+        "&:focus { padding: 9px; padding-left: 9px; }",
+      ],
+      ["what its own block cleared", "&:hover { padding-left: 2px; padding: 4px; }", "&:focus { padding: 9px; }"],
+      [
+        "a state over a condition, which it outweighs",
+        "@media (min-width: 60rem) { color: red; }",
+        "&:hover { color: blue; }",
+      ],
+      ["the same property in another state", "&:hover { color: red; }", "&:focus { color: blue; }"],
+      ["a heavier state", "&:hover { padding-left: 2px; }", "&.on:focus { padding: 9px; }"],
+      ["no selector after a state, which loses in CSS too", "&:hover { padding-left: 2px; }", "padding: 9px;"],
+    ])("but not %s", (_what, base, own) => {
+      expect(after(base, own)).toHaveLength(0);
+    });
+  });
+
+  /** Only one arm of a `match` is ever there, so none clears or answers for another. */
+  test.each([
+    [
+      "one arm loses, whatever another sets",
+      "@media (min-width: 40rem) { padding: 2px; }",
+      "match $(k) { a => ( padding: 3px; ); _ => ( @media (min-width: 40rem) { padding: 4px; } ); }",
+      1,
+    ],
+    [
+      "one arm loses in a state",
+      "&:hover { padding-left: 2px; }",
+      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( &:focus { padding-left: 3px; } ); }",
+      1,
+    ],
+    [
+      "what is set again below every arm",
+      "&:hover { padding-left: 2px; }",
+      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( gap: 1px; ); } &:focus { padding-left: 3px; }",
+      0,
+    ],
+    [
+      "a longhand set again in every arm",
+      "&:hover { padding-left: 2px; }",
+      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 1px; } ); _ => ( &:focus { padding-left: 3px; } ); }",
+      0,
+    ],
+    [
+      "a longhand set again in one arm only",
+      "&:hover { padding-left: 2px; }",
+      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 1px; } ); _ => ( gap: 3px; ); }",
+      1,
+    ],
+    [
+      "a value set again by every answer",
+      "&:hover { padding-left: 2px; }",
+      "&:focus { padding: 9px; padding-left: match $(k) { a => 1px; _ => 3px; }; }",
+      0,
+    ],
+    [
+      "a `when` in `&` ends the block's own list",
+      "@media print { padding: 2px; }",
+      "& { when $(on) { gap: 1px; } } padding: 8px;",
+      0,
+    ],
+    [
+      "a `when` in a state says nothing about one whose name begins the same",
+      "&.one { padding-left: 2px; }",
+      "&.on { when $(on) { gap: 1px; } } &.two { padding: 9px; }",
+      1,
+    ],
+  ])("%s", (_what, base, own, reports) => {
+    expect(
+      found({
+        "Card.tsx": `declare const k: "a" | "b";\ndeclare const on: boolean;\nconst base = @@( ${base} );\nexport const card = @@( ...$(base); ${own} );\n`,
+      }),
+    ).toHaveLength(reports);
+  });
+
+  test("a `when` inside a state does not end the reading of the block", () => {
+    expect(
+      found({
+        "Card.tsx": `${BASE}declare const on: boolean;\nexport const a = @@( ...$(card); &:hover { when $(on) { color: red; } } border-top-color: blue; );\n`,
+      }),
+    ).toHaveLength(1);
+  });
+
+  test.each([
+    ["after a longhand it sets", "transition-duration: 1s;", "-webkit-transition: none;", 1],
+    ["under a condition, then `all`", "@media print { -webkit-transition: none; }", "all: unset;", 1],
+    ["before a longhand it sets", "-webkit-transition: none;", "transition-duration: 1s;", 0],
+    ["before the standard form", "-webkit-transition: none;", "transition: none;", 0],
+  ])("a prefixed shorthand %s", (_what, base, own, reports) => {
+    expect(
+      found({ "Card.tsx": `const base = @@( ${base} );\nexport const card = @@( ...$(base); ${own} );\n` }),
+    ).toHaveLength(reports);
+  });
+
   // And the block's own two declarations are the COMPILER's to compare — said once, not twice.
   test("but two of the block's own declarations are reported once, by the compiler", () => {
     expect(

@@ -6,10 +6,22 @@
  */
 import { type Helpers, calls } from "./shared";
 import { readersFor } from "./cascade";
-import { IMPORTANT } from "../split";
-import { SHORTHANDS } from "../keywords.generated";
+import { IMPORTANT, splitOf } from "../split";
 import { type TypedFinding } from "./index";
-import { covers, widthSlot } from "../flatten";
+import { nested, selectorOf, standardFormOf, widthSlot } from "../flatten";
+import {
+  branchesOf,
+  answeredBelow,
+  losesBecause,
+  losesUnderAState,
+  overlap,
+  placeWithin,
+  sheetPuts,
+  standing,
+} from "../states";
+import { neverTogether } from "../../runtime/conditions";
+import { SHORTHANDS } from "../keywords.generated";
+import { markIn } from "../marks";
 import ts from "typescript";
 
 /** One declaration a block sets, with the conditions it is under, as the author wrote it. */
@@ -17,22 +29,29 @@ interface Setting {
   readonly property: string;
   readonly important: boolean;
   readonly conditions: readonly string[];
+  /** The selector it is under, `""` for the element itself. */
+  readonly selector: string;
+  /** The shorthand a split takes apart, which puts its pieces in a weaker layer — see `layerPathFor`. */
+  readonly from?: string;
+  /** Whether the value could not be read, so nobody can say whether it splits. */
+  readonly unread: boolean;
+  /** Which declaration it is, shared by every piece of a split. */
+  readonly at: number;
   /** Where it is written, for a report about it. */
   readonly node: ts.Node;
 }
 
+/** Whether a selector is `outer`, or was nested under it: `outer` stands in it whole, `&.on` not in `&.one`. */
+function isWithin(selector: string, outer: string): boolean {
+  for (let at = selector.indexOf(outer); at !== -1; at = selector.indexOf(outer, at + 1)) {
+    if (!/[\w-]/.test(selector[at + outer.length] ?? "")) return true;
+  }
+  return false;
+}
+
 /** What a setting the block wrote ITSELF is filed under, so it is never compared with its own kind. */
 const OWN = "this block";
-
-/** Every property a declaration sets: itself, and every longhand when it is a shorthand. */
-const setsOf = (property: string): readonly string[] => [property, ...(SHORTHANDS[property] ?? [])];
-
-/** Whether two declarations set any one property in common — what the merge's warning groups by. */
-const touch = (one: string, other: string): boolean => {
-  if (one === other) return true;
-  const sets = new Set(setsOf(one));
-  return setsOf(other).some((each) => sets.has(each));
-};
+const OWN_GROUP = -1;
 
 /**
  * `override-out-of-order` across blocks — a spread, or `mergeClassNames(a, b)`.
@@ -48,8 +67,9 @@ const touch = (one: string, other: string): boolean => {
  * This asks the merge's own question, with the merge's own answer to "stronger" — `widthSlot`, which
  * is also what orders the sheet — and its own boundaries, each measured where the merge's were:
  *
- * - **a rule under a selector is not compared.** A selector adds specificity, which settles the pair
- *   before source order does; the merge registers no slot for one.
+ * - **a rule under a selector is compared with one under the same selector, or under another of the
+ *   same weight.** Of two weights the heavier wins in the sheet as in CSS, whatever the conditions —
+ *   see `states.ts`. The merge registers no slot for a selector, so this is the only report there is.
  * - **importance decides first**, whatever the conditions, so an important and an ordinary
  *   declaration are never compared.
  * - **a block that sets the property itself, under the same conditions, clears the spread's**, as the
@@ -67,10 +87,19 @@ export function orderAcrossBlocks(
   report: (node: ts.Node, finding: Omit<TypedFinding, "file" | "at" | "length">) => void,
 ): void {
   const { blockOf, valueOf, helper } = readersFor(checker, helpers);
+  let declarations = 0;
+  /** The selectors whose group was read only as far as a `when`: what it clears below is not known. */
+  let cut = new Set<string>();
+  /** The arm of a `match` each declaration is in, and how many values it chooses between. */
+  let taken = new Map<number, ReadonlyMap<number, number>>();
+  let answers = new Map<number, number>();
+  /** The arms of each `match`, one of which is always taken. */
+  const arms = new Map<number, number>();
+  let choices = 0;
 
   /**
    * One block's settings, in order: its spreads first where they stand, its condition groups with
-   * their condition, its selector groups left out. False when a guarded group ended the walk.
+   * their condition and its selector groups with their selector. False when a guarded group ended the walk.
    * `path` stops a cycle of spreads and nothing else.
    */
   const read = (
@@ -78,15 +107,40 @@ export function orderAcrossBlocks(
     conditions: readonly string[],
     each: (setting: Setting) => void,
     path: Set<ts.Node>,
+    selector = "",
+    around: ReadonlyMap<number, number> = new Map(),
   ): boolean => {
+    let under = around;
+    let arm = 0;
+    let choice = 0;
+    /** The declaration every value of a choice belongs to, while its values are read. */
+    let shared: number | undefined;
     for (const element of elements) {
+      const mark = ts.isParenthesizedExpression(element) ? markIn(element.getText()) : undefined;
+      if (mark !== undefined) {
+        if (mark === "arm") {
+          if (arm === 0) choice = ++choices;
+          under = new Map(around).set(choice, ++arm);
+          arms.set(choice, arm);
+        } else if (mark === "answers") {
+          shared = declarations++;
+          taken.set(shared, under);
+          // Counted below: a value the build refuses is not written, and then not every answer is known.
+          answers.set(shared, 0);
+        } else if (shared !== undefined) shared = undefined;
+        else {
+          under = around;
+          arm = 0;
+        }
+        continue;
+      }
       const kind = helper(element);
       if (kind === "cond") return false;
       if (kind === "from") {
         const inner = blockOf((element as ts.CallExpression).arguments[0]);
         if (inner === undefined || path.has(inner)) continue;
         path.add(inner);
-        const went = read(inner.elements, conditions, each, path);
+        const went = read(inner.elements, conditions, each, path, selector, under);
         path.delete(inner);
         if (!went) return false;
         continue;
@@ -97,19 +151,41 @@ export function orderAcrossBlocks(
         const written = ts.isStringLiteral(property.name) ? property.name.text : property.name.getText();
         if (written.startsWith("@")) {
           const inner = property.initializer;
-          if (ts.isArrayLiteralExpression(inner) && !read(inner.elements, [...conditions, written], each, path))
+          if (
+            ts.isArrayLiteralExpression(inner) &&
+            !read(inner.elements, [...conditions, written], each, path, selector, under)
+          )
             return false;
           continue;
         }
-        // A selector group, and anything else that is not a declaration.
-        if (written.startsWith("&") || ts.isArrayLiteralExpression(property.initializer)) continue;
+        if (ts.isArrayLiteralExpression(property.initializer)) {
+          const within = nested(selector, selectorOf(written));
+          if (!read(property.initializer.elements, conditions, each, path, within, under)) {
+            // `& { … }` is the level around it, and ends as that does.
+            if (within === selector) return false;
+            // Any other ends its own list and no further: what follows the group is read on.
+            cut.add(within);
+          }
+          continue;
+        }
         const value = valueOf(property.initializer);
-        each({
-          property: written,
-          important: value !== undefined && IMPORTANT.test(value),
-          conditions,
-          node: property.name,
-        });
+        const at = shared ?? declarations++;
+        if (shared === undefined) taken.set(at, under);
+        else answers.set(at, (answers.get(at) ?? 0) + 1);
+        const pieces = value === undefined ? undefined : splitOf(written, value);
+        // As the sheet receives it, piece by piece, which is how the compiler compares its own.
+        for (const piece of pieces === undefined ? [written] : Object.keys(pieces)) {
+          each({
+            property: piece,
+            important: value !== undefined && IMPORTANT.test(value),
+            conditions,
+            selector,
+            from: pieces === undefined ? undefined : written,
+            unread: value === undefined,
+            at,
+            node: property.name,
+          });
+        }
       }
     }
     return true;
@@ -118,109 +194,132 @@ export function orderAcrossBlocks(
   const sameConditions = (one: Setting, other: Setting): boolean =>
     one.conditions.join("|") === other.conditions.join("|");
 
-  /** What a later setting is checked against, and what it clears, as the merge does. */
-  const against = <S extends Setting>(
-    standing: S[],
-    later: Setting,
-    told: (earlier: S) => void,
-    /** Earlier settings this one is not compared with — it still clears them. */
-    skip: (earlier: S) => boolean = () => false,
-  ): void => {
-    const slot = widthSlot(later.conditions);
-    const loses = standing.find(
-      (earlier) =>
-        !skip(earlier) &&
-        earlier.important === later.important &&
-        !sameConditions(earlier, later) &&
-        touch(earlier.property, later.property) &&
-        widthSlot(earlier.conditions) > slot,
-    );
-    if (loses !== undefined) told(loses);
-    for (let at = standing.length - 1; at >= 0; at--) {
-      const earlier = standing[at];
-      if (
-        earlier.important === later.important &&
-        sameConditions(earlier, later) &&
-        (earlier.property === later.property || covers(later.property, earlier.property))
-      )
-        standing.splice(at, 1);
+  /** A setting, and which spread, argument or block brought it. */
+  type Filed = Setting & { readonly via: string; readonly group: number };
+
+  const loses = (earlier: Setting, later: Setting): boolean => {
+    if (earlier.selector !== later.selector) {
+      // A shorthand whose value nobody can read is taken as one that splits, the stronger of the two it can be.
+      return losesUnderAState(
+        earlier,
+        later.unread && SHORTHANDS[later.property] !== undefined ? { ...later, from: later.property } : later,
+      );
     }
+    if (earlier.important !== later.important || !overlap(earlier.property, later.property)) return false;
+    if (!sameConditions(earlier, later)) {
+      if (neverTogether(earlier.conditions, later.conditions)) return false;
+      return widthSlot(earlier.conditions) > widthSlot(later.conditions);
+    }
+    // In one place the merge has settled it, but for a prefixed shorthand, whose longhands it does not know.
+    return standardFormOf(later.property) !== undefined && placeWithin(earlier) > placeWithin(later);
   };
 
-  const said = (node: ts.Node, later: Setting, earlier: Setting, via: string): void =>
+  /**
+   * Every setting against those before it from ANOTHER group — what one group sets among itself is
+   * its own block's business — once the merge has cleared what it clears.
+   */
+  const compare = (all: readonly Filed[], told: (later: Filed, earlier: Filed) => void): void => {
+    const branches = branchesOf(
+      taken,
+      (at) => answers.get(at) ?? 1,
+      (choice) => arms.get(choice),
+    );
+    const left = standing(all, branches);
+    const read = ({ selector }: Setting) => ![...cut].some((one) => isWithin(selector, one));
+    const said = new Set<number>();
+    for (const [index, later] of left.entries()) {
+      if (said.has(later.at) || !read(later)) continue;
+      const earlier = left
+        .slice(0, index)
+        .find(
+          (one) =>
+            one.group !== later.group &&
+            read(one) &&
+            loses(one, later) &&
+            !answeredBelow(one, later, left.slice(index + 1), branches),
+        );
+      if (earlier === undefined) continue;
+      said.add(later.at);
+      told(later, earlier);
+    }
+    cut = new Set();
+    taken = new Map();
+    answers = new Map();
+  };
+
+  const nameOf = (one: Setting): string => one.from ?? one.property;
+
+  const said = (node: ts.Node, later: Setting, earlier: Setting, via: string): void => {
+    if (earlier.selector !== later.selector) {
+      report(node, {
+        rule: "override-out-of-order",
+        message:
+          `\`${nameOf(later)}\` under \`${later.selector}\` is written to override the ` +
+          `\`${nameOf(earlier)}\` that ${via} sets under \`${earlier.selector}\`, and it will not: ` +
+          losesBecause(earlier, later),
+      });
+      return;
+    }
+    if (sameConditions(earlier, later)) {
+      report(node, {
+        rule: "override-out-of-order",
+        message:
+          `\`${nameOf(later)}\` is written to override the \`${nameOf(earlier)}\` that ${via} sets, and it ` +
+          `will not: the stylesheet puts ${sheetPuts(earlier, later)}`,
+      });
+      return;
+    }
     report(node, {
       rule: "override-out-of-order",
       message:
-        `\`${later.property}\` is written to override the \`${earlier.property}\` that ${via} sets under ` +
+        `\`${nameOf(later)}\` is written to override the \`${nameOf(earlier)}\` that ${via} sets under ` +
         `\`${earlier.conditions.join(" ")}\`, and it will not — the stylesheet emits the stronger ` +
         `condition last, so that one wins wherever both apply. Set it under that condition too, or ` +
-        `do not take \`${earlier.property}\` from there.`,
+        `do not take \`${nameOf(earlier)}\` from there.`,
     });
+  };
 
   const visit = (node: ts.Node): void => {
     // A block of THIS file: what its spreads set, against what it writes below them.
     if (helpers !== undefined && calls(node, helpers.block)) {
       const [array] = node.arguments;
       if (ts.isArrayLiteralExpression(array) && array.elements.some((one) => helper(one) === "from")) {
-        const standing: (Setting & { via: string })[] = [];
-        // Which spread, as written in this block, brought what is being read now.
-        let via = "";
+        const all: Filed[] = [];
+        const spreads = new Map<number, ts.Expression>();
         const top = new Set<ts.Node>([array]);
-        for (const element of array.elements) {
+        for (const [group, element] of array.elements.entries()) {
           const kind = helper(element);
           if (kind === "cond") break;
           if (kind === "from") {
             const argument = (element as ts.CallExpression).arguments[0];
-            via = `\`...$(${argument.getText().replace(/^\((.*)\)$/s, "$1")})\``;
+            const via = `\`...$(${argument.getText().replace(/^\((.*)\)$/s, "$1")})\``;
             const inner = blockOf(argument);
             if (inner === undefined) continue;
-            /**
-             * Against what EARLIER spreads left, too, told once at this spread. Found by review: two
-             * spreads were never compared with each other. What this spread sets among itself is
-             * its own block's business, so its settings join `standing` only after.
-             */
-            const mine: (Setting & { via: string })[] = [];
-            let told = false;
+            spreads.set(group, argument);
             top.add(inner);
-            const went = read(
-              inner.elements,
-              [],
-              (one) => {
-                mine.push({ ...one, via });
-                against(standing, one, (earlier) => {
-                  // At the name itself: the parentheses around it are the virtual file's, and a place
-                  // in them maps to nowhere in the author's text.
-                  let at: ts.Expression = argument;
-                  while (ts.isParenthesizedExpression(at)) at = at.expression;
-                  if (!told) said(at, one, earlier, earlier.via);
-                  told = true;
-                });
-              },
-              top,
-            );
+            const went = read(inner.elements, [], (one) => all.push({ ...one, via, group }), top);
             top.delete(inner);
-            standing.push(...mine);
             if (!went) break;
             continue;
           }
-          const went = read(
-            [element],
-            [],
-            (later) => {
-              // Against what a SPREAD left only: two of the block's own are the compiler's question.
-              against(
-                standing,
-                later,
-                (earlier) => said(later.node, later, earlier, earlier.via),
-                (earlier) => earlier.via === OWN,
-              );
-              // Kept, so a spread BELOW it is compared with it — found by review, they were dropped.
-              standing.push({ ...later, via: OWN });
-            },
-            top,
-          );
-          if (!went) break;
+          // Up to the next spread in one go, since the arms of a `match` are several elements in a row.
+          if (group > 0 && helper(array.elements[group - 1]) !== "from") continue;
+          const next = array.elements.findIndex((one, index) => index > group && helper(one) === "from");
+          const own = array.elements.slice(group, next === -1 ? undefined : next);
+          if (!read(own, [], (one) => all.push({ ...one, via: OWN, group: OWN_GROUP }), top)) break;
         }
+        const told = new Set<number>();
+        compare(all, (later, earlier) => {
+          let at: ts.Node | undefined = spreads.get(later.group);
+          if (at !== undefined) {
+            if (told.has(later.group)) return;
+            told.add(later.group);
+            // At the name itself: the parentheses around it are the virtual file's, and a place in
+            // them maps to nowhere in the author's text.
+            while (ts.isParenthesizedExpression(at)) at = at.expression;
+          }
+          said(at ?? later.node, later, earlier, earlier.via);
+        });
       }
     }
     // And a merge at a call site, argument by argument, told at the argument.
@@ -229,26 +328,19 @@ export function orderAcrossBlocks(
       if (symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
       const origin = symbol?.declarations?.[0]?.getSourceFile().fileName ?? "";
       if (symbol?.name === "mergeClassNames" && /[\\/](@ramonda[\\/]css|packages[\\/]css)[\\/]/.test(origin)) {
-        const standing: (Setting & { via: string })[] = [];
-        for (const argument of node.arguments) {
+        const all: Filed[] = [];
+        for (const [group, argument] of node.arguments.entries()) {
           const block = blockOf(argument);
           if (block === undefined) continue;
-          const mine: (Setting & { via: string })[] = [];
-          let told = false;
-          read(
-            block.elements,
-            [],
-            (later) => {
-              mine.push({ ...later, via: `\`${argument.getText()}\`` });
-              against(standing, later, (earlier) => {
-                if (!told) said(argument, later, earlier, earlier.via);
-                told = true;
-              });
-            },
-            new Set([block]),
-          );
-          standing.push(...mine);
+          const via = `\`${argument.getText()}\``;
+          read(block.elements, [], (one) => all.push({ ...one, via, group }), new Set([block]));
         }
+        const told = new Set<number>();
+        compare(all, (later, earlier) => {
+          if (told.has(later.group)) return;
+          told.add(later.group);
+          said(node.arguments[later.group], later, earlier, earlier.via);
+        });
       }
     }
     ts.forEachChild(node, visit);

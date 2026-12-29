@@ -43,11 +43,13 @@ function pixelsOf(text: string): number | undefined {
  * and the slot is a sort order rather than a measurement — two breakpoints that close a pixel apart
  * tie, which is honest, and the colon form already ties with itself the same way.
  */
-function* widthsStated(condition: string): Generator<{ which: "min" | "max"; pixels: number }> {
+function* widthsStated(
+  condition: string,
+): Generator<{ which: "min" | "max"; pixels: number; unit: string; open?: boolean }> {
   // The colon form, which may name the feature `min-width` or `max-width`.
   for (const [, which, text] of condition.matchAll(/\((min|max)-width\s*:([^)]*)\)/gi)) {
     const pixels = pixelsOf(text);
-    if (pixels !== undefined) yield { which: which.toLowerCase() as "min" | "max", pixels };
+    if (pixels !== undefined) yield { which: which.toLowerCase() as "min" | "max", pixels, unit: unitOf(text) };
   }
 
   // The range form. Only a group that holds a comparison, so an ordinary condition is skipped.
@@ -68,7 +70,7 @@ function* widthsStated(condition: string): Generator<{ which: "min" | "max"; pix
       if (pixels === undefined) continue;
       // `40rem <= width` bounds width from BELOW; `width <= 40rem` bounds it from above.
       const lower = side === "before" ? operator.startsWith("<") : operator.startsWith(">");
-      yield { which: lower ? "min" : "max", pixels };
+      yield { which: lower ? "min" : "max", pixels, unit: unitOf(value), open: !operator.endsWith("=") };
     }
   }
 }
@@ -179,7 +181,12 @@ const AFTER_WIDTHS = WIDEST_MIN + WIDEST + 1;
  * Conservative on purpose. Saying two conditions exclude each other when they do not would leave a
  * page whose appearance depends on which file the build read first — the fault this answers.
  */
-export function exclusive(a: readonly string[], b: readonly string[]): boolean {
+export function exclusive(
+  a: readonly string[],
+  b: readonly string[],
+  /** The only features whose two values are taken to exclude each other. All of them, when left out. */
+  among?: RegExp,
+): boolean {
   const one = a.join(" ");
   const other = b.join(" ");
   // `@supports` asks about capability, so two of them hold together however they are written.
@@ -194,15 +201,101 @@ export function exclusive(a: readonly string[], b: readonly string[]): boolean {
     new Map(
       // The value is trimmed below, not by spaces in the pattern: two runs of `\s` around `[^)]+` share
       // every space, and a pair that never closed was quadratic in them.
-      [...text.matchAll(/\(\s*([a-z-]+)\s*:([^)]+)\)/gi)].map(([, name, value]) => [name.toLowerCase(), value.trim()]),
+      [...text.matchAll(/\(\s*([a-z-]+)\s*:([^)]+)\)/gi)].map(([, name, value]) => [
+        name.toLowerCase(),
+        name.startsWith("--") ? value.trim() : value.trim().toLowerCase(),
+      ]),
     );
+  // CSS reads a keyword in any case, and the value of a custom property as it is written.
   const mine = featuresOf(one);
   const theirs = featuresOf(other);
   for (const [name, value] of mine) {
     const against = theirs.get(name);
-    if (against !== undefined && against !== value) return true;
+    if (against !== undefined && against !== value && among?.test(name) !== false) return true;
   }
   return false;
+}
+
+/**
+ * Whether two sets of conditions can never hold together, asked where a wrong *yes* hides a fault.
+ *
+ * {@link exclusive} calls `min-width: 40rem` and `min-width: 20rem` exclusive, being one feature with
+ * two values, and a wide screen is under both. So only a feature with {@link ONE_VALUE} is asked
+ * that question, and a width is answered by its number: a `min-width` above the other's `max-width`.
+ *
+ * Like is compared with like: the viewport with the viewport, a container with the one of its name.
+ * A condition with a comma, an `or` or a `not` holds in more places than its text names, and says
+ * nothing here.
+ */
+export function neverTogether(a: readonly string[], b: readonly string[]): boolean {
+  const theirs = bySubject(b);
+  for (const [subject, mine] of bySubject(a)) {
+    const against = theirs.get(subject);
+    if (against === undefined) continue;
+    if (widthsApart([...mine, ...against])) return true;
+    if (exclusive(mine, against, ONE_VALUE)) return true;
+  }
+  return false;
+}
+
+/** The unit of a width {@link pixelsOf} has read, which is one of three. */
+function unitOf(text: string): string {
+  const written = text.trim().toLowerCase();
+  return ["px", "rem", "em"].find((unit) => written.endsWith(unit)) ?? "";
+}
+
+/**
+ * Whether no width is inside every bound stated. `width >= 40rem` and `width < 40rem` share none.
+ *
+ * In one unit only: a `rem` is as wide as the reader's font says, so `641px` and `40rem` may meet.
+ */
+function widthsApart(conditions: readonly string[]): boolean {
+  const bounds = conditions.flatMap((condition) => [...widthsStated(condition)]);
+  return bounds.some(
+    (low) =>
+      low.which === "min" &&
+      bounds.some(
+        (high) =>
+          high.which === "max" &&
+          low.unit === high.unit &&
+          (low.pixels > high.pixels || (low.pixels === high.pixels && (low.open === true || high.open === true))),
+      ),
+  );
+}
+
+/**
+ * The features that have ONE value at a time, so two values never match together — a list of what is
+ * known rather than of what is not. A `min-` bound, `any-pointer`, `color-gamut` and a container's
+ * `scrollable` all match several; a number is one length in many spellings, `640px` and `40rem`; and a
+ * feature CSS adds tomorrow has to be read before it is trusted.
+ */
+const ONE_VALUE =
+  /^(?:prefers-[a-z-]+|orientation|hover|pointer|forced-colors|inverted-colors|display-mode|scripting|update|scan|grid|overflow-block|overflow-inline|--.*)$/;
+
+/** What a container has to be able to answer to be the one a query finds. */
+const ASKED = /\b(?:width|height|inline-size|block-size|aspect-ratio|orientation|style|scroll-state)\b/gi;
+
+/**
+ * Conditions by what they ask about: `media`, or a container, its name and the features asked of it. A
+ * query finds the nearest container that can answer ALL of it, so one about the width and one about the
+ * width and the height may be about two boxes.
+ */
+function bySubject(conditions: readonly string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const condition of conditions) {
+    const found = /^@(media|container)\b([^(]*)/i.exec(condition);
+    if (found === null || /,|\b(?:or|not|all)\b/i.test(condition)) continue;
+    const media = found[1].toLowerCase() === "media";
+    const subject = media ? "media" : `container ${found[2].trim()} ${featuresAsked(condition)}`;
+    const list = out.get(subject);
+    if (list === undefined) out.set(subject, [condition]);
+    else list.push(condition);
+  }
+  return out;
+}
+
+function featuresAsked(condition: string): string {
+  return [...new Set(condition.toLowerCase().match(ASKED))].sort().join(" ");
 }
 
 export function widthSlot(conditions: readonly string[] | undefined): number {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { type EmittedBlock, transform } from "../compiler/transform";
 import { CssBlockError } from "../compiler/errors";
-import { BREADTH_LAYERS, LAYER_ORDER, layerPathFor } from "../compiler/flatten";
+import { BREADTH_LAYERS, LAYER_ORDER, WEIGHT_LAYERS, layerPathFor } from "../compiler/flatten";
 import { SHORTHANDS } from "../compiler/keywords.generated";
 import { forget, mergeClassNames, shorthands } from "../runtime/merge";
 
@@ -331,6 +331,49 @@ describe("the layers", () => {
   });
 
   /**
+   * A selector is a layer of its own, because a browser asks for the layer before it weighs the
+   * selector: without one, `padding-left: 4px; &:hover { padding: 8px; }` kept 4px on hover.
+   */
+  describe("a rule under a selector", () => {
+    const under = (selector: string, more: object = {}) => layerOf({ property: "color", selector, ...more });
+
+    test.each([
+      ["a state", "&:hover", {}, "s.w10.u"],
+      ["a child", "& > b", {}, "s.w01.u"],
+      ["a state of a pseudo-element", "&.on::before", {}, "s.w11.u"],
+      [
+        "under a condition",
+        "&:hover",
+        { conditions: ["@supports (display: grid)"] },
+        `s.w10.${layerOf({ property: "color", conditions: ["@supports (display: grid)"] })}`,
+      ],
+      ["a piece of a split", "&:hover", { from: "border-color" }, "s.w10.p"],
+      ["important, whose lists are read backwards", "&:hover", { important: true }, "i.s.w10.u"],
+      ["what adds nothing stays with the plain rules", "& > *", {}, "u"],
+    ])("%s", (_what, selector, more, expected) => {
+      expect(under(selector, more)).toBe(expected);
+    });
+
+    test("every weight there can be is declared, whichever one a file uses", () => {
+      const sheet = new Sheet();
+      sheet.add("a.tsx", [{ ...FLEX, property: "display", selector: "&:hover" }]);
+      const css = sheet.cssFor("a.tsx");
+      expect(css).toContain(`@layer ${WEIGHT_LAYERS.join(",")};`);
+      expect(css).toContain("@layer w10 {\n@layer a,v,p,u,c;\n@layer u {");
+    });
+
+    test("a list whose arms weigh differently is a rule per weight, under one class", () => {
+      const sheet = new Sheet();
+      sheet.add("a.tsx", [{ ...FLEX, property: "display", selector: "&:hover, &:focus .title" }]);
+      const css = sheet.cssFor("a.tsx");
+      expect(css).toContain("@layer w10 {\n@layer a,v,p,u,c;\n@layer u {\n.r-1111111111111111:hover { display:flex; }");
+      expect(css).toContain(
+        "@layer w20 {\n@layer a,v,p,u,c;\n@layer u {\n.r-1111111111111111:focus .title { display:flex; }",
+      );
+    });
+  });
+
+  /**
    * The statement is what makes the order the same in every stylesheet, and a file declares the
    * WHOLE list rather than what it uses.
    *
@@ -348,12 +391,14 @@ describe("the layers", () => {
     // Every name a shorthand's count can be, then the ONE the longhands share, then the
     // conditional one. The range is pre-declared whole so a later release cannot introduce a name
     // an earlier one never listed.
-    // Every breadth name, plus `c` for the conditional ones and `i` for the important ones.
-    expect(declared.split(",")).toHaveLength(BREADTH_LAYERS.length + 2);
+    // Every breadth name, plus `c` for the conditional ones, `s` for those under a selector, and `i`
+    // for the important ones.
+    expect(declared.split(",")).toHaveLength(BREADTH_LAYERS.length + 3);
     expect(declared).toContain("ramonda.i,");
     expect(declared.match(/ramonda\.u\b/g)).toHaveLength(1);
     expect(declared).toContain("ramonda.a,");
-    expect(declared).toContain("ramonda.c;");
+    // Last, so an older package's statement, which does not name it, leaves it where it belongs.
+    expect(declared).toContain("ramonda.c,ramonda.s;");
   });
 
   /**
