@@ -8,11 +8,13 @@
  *
  * **And everything else a page substitutes**, which is the same unknown: a custom function
  * (`--pad()`) returns whatever tokens its `@function` says, and `attr()` whatever the attribute
- * holds — `1px 2px` on one longhand is two values, invalid, and dropped.
+ * holds — `1px 2px` on one longhand is two values, invalid, and dropped. `inherit(--x)` is the parent's
+ * `var()`, and `if()` and `random-item()` choose among whole values: WebKit takes all three and
+ * Chromium the `if()`, measured.
  *
  * Its own module because both halves ask it: the compiler, and the merge's development warning,
  * which ships to a browser and must not pull the splitter's tables in with it.
  */
 export function holdsVar(value: string): boolean {
-  return /(^|[^\w-])(var|attr)\(|(^|[^\w-])--[\w-]+\(/i.test(value);
+  return /(^|[^\w-])(var|attr|inherit|if|random-item)\(|(^|[^\w-])--[\w-]+\(/i.test(value);
 }

@@ -1,3 +1,4 @@
+import { holdsVar } from "./holdsVar";
 import { PROPERTY_GRAMMAR, TYPE_GRAMMAR } from "./grammars.generated";
 import { UNIT_TYPE } from "./keywords.generated";
 import { matchValue, readingsBegun } from "./matchValue";
@@ -500,7 +501,7 @@ export const valueMatchesGrammar: (property: string, value: string) => boolean |
 function readAgainstGrammar(property: string, value: string): boolean | undefined {
   // `withoutImportant`, not a pattern: `\s*!\s*important\s*$` was quadratic in a run of spaces.
   const bare = withoutImportant(value).trim();
-  if (bare === "" || /\b(?:var|env|attr)\(/i.test(bare)) return undefined;
+  if (bare === "" || holdsVar(bare) || /\benv\(/i.test(bare)) return undefined;
   const source = propertyGrammar(property.toLowerCase());
   if (source === undefined) return undefined;
   if (WIDE.has(bare.toLowerCase())) return true;

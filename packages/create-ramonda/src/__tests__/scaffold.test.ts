@@ -23,7 +23,7 @@ import type { ScaffoldOptions } from "../index";
  * happened.
  */
 let scaffold: (options: ScaffoldOptions) => { replaced: string[]; kept: string[] };
-let nodeIsOldEnough: (version: string) => boolean;
+let nodeIsSupported: (version: string) => boolean;
 let MIN_NODE: string;
 
 beforeAll(async () => {
@@ -31,11 +31,11 @@ beforeAll(async () => {
   if (!existsSync(dist)) throw new Error("run `npm run build` first — these tests check the built CLI");
   const built = (await import(dist)) as {
     scaffold: typeof scaffold;
-    nodeIsOldEnough: typeof nodeIsOldEnough;
+    nodeIsSupported: typeof nodeIsSupported;
     MIN_NODE: string;
   };
   scaffold = built.scaffold;
-  nodeIsOldEnough = built.nodeIsOldEnough;
+  nodeIsSupported = built.nodeIsSupported;
   MIN_NODE = built.MIN_NODE;
 });
 
@@ -872,28 +872,32 @@ describe("the generated project can resolve everything its scripts import", () =
  * 22.9.0: it printed the message, exited 1, and wrote no files.
  */
 describe("the Node floor", () => {
-  test("accepts the pinned version and rejects anything older", () => {
+  test("accepts the pinned version, and rejects anything older and 25", () => {
     // jsdom, which the testing add-on installs, declares `^24.15.0` (measured: 30.1 and 31.3), so a
     // 24.0–24.14 got a project whose tests run on a jsdom that does not support it (review).
     expect(MIN_NODE).toBe("24.15");
-    expect(nodeIsOldEnough("24.15.0")).toBe(true);
-    expect(nodeIsOldEnough("24.16.2")).toBe(true);
-    expect(nodeIsOldEnough("26.0.0")).toBe(true);
-    expect(nodeIsOldEnough("28.1.0")).toBe(true);
+    expect(nodeIsSupported("24.15.0")).toBe(true);
+    expect(nodeIsSupported("24.16.2")).toBe(true);
+    expect(nodeIsSupported("26.0.0")).toBe(true);
+    expect(nodeIsSupported("28.1.0")).toBe(true);
 
-    expect(nodeIsOldEnough("24.14.1")).toBe(false);
-    expect(nodeIsOldEnough("24.0.0")).toBe(false);
+    expect(nodeIsSupported("24.14.1")).toBe(false);
+    expect(nodeIsSupported("24.0.0")).toBe(false);
 
-    expect(nodeIsOldEnough("23.11.0")).toBe(false);
-    expect(nodeIsOldEnough("22.9.0")).toBe(false);
-    expect(nodeIsOldEnough("18.20.4")).toBe(false);
+    // An odd major jsdom and vitest leave out by name: `^24 || >=26`.
+    expect(nodeIsSupported("25.0.0")).toBe(false);
+    expect(nodeIsSupported("25.9.1")).toBe(false);
+
+    expect(nodeIsSupported("23.11.0")).toBe(false);
+    expect(nodeIsSupported("22.9.0")).toBe(false);
+    expect(nodeIsSupported("18.20.4")).toBe(false);
   });
 
   test("agrees with the engines field, so the advisory and the refusal cannot disagree", () => {
     const pkg = JSON.parse(readFileSync(join(here, "..", "..", "package.json"), "utf8")) as {
       engines?: { node?: string };
     };
-    expect(pkg.engines?.node).toBe(`>=${MIN_NODE}`);
+    expect(pkg.engines?.node).toBe(`^${MIN_NODE}.0 || >=26.0.0`);
   });
 });
 

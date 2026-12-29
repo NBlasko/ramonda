@@ -43,3 +43,15 @@ describe("the words the engines added", () => {
     expect(found).toHaveLength(1);
   });
 });
+
+/** What a page substitutes, no grammar can read. Measured in WebKit, which takes each. */
+describe("a value the page substitutes", () => {
+  test.each([
+    "width: inherit(--x)",
+    "margin: inherit(--x) 2px",
+    "color: inherit(--x)",
+    "width: random-item(--a, 1px, 2px)",
+  ])("%s is not reported", (written) => {
+    expect(checkSource(`export const a = <div className={@@( ${written}; )}>x</div>;\n`, "A.tsx")).toEqual([]);
+  });
+});
