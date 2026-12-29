@@ -4,7 +4,8 @@
  * Its own module because two rules ask it — inside a block, and across a spread — and one answer
  * written twice is how they would come to disagree.
  */
-import { conflict, exclusive, layerPathFor, withParent } from "./flatten";
+import { neverTogether } from "../runtime/conditions";
+import { conflict, covers, layerPathFor, withParent } from "./flatten";
 import { type Weight, armsOf } from "./specificity";
 
 /** The pseudo-classes no element is in at once. */
@@ -34,13 +35,26 @@ function topLevel(selector: string, each: (char: string, index: number) => void)
   }
 }
 
+/** A selector as its compounds, one per element it names. */
+function compoundsOf(selector: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  const upTo = (to: number) => {
+    const one = selector.slice(from, to).trim();
+    if (one !== "") out.push(one);
+  };
+  topLevel(selector, (char, index) => {
+    if (!/[\s>+~]/.test(char)) return;
+    upTo(index);
+    from = index + 1;
+  });
+  upTo(selector.length);
+  return out;
+}
+
 /** The last compound of a selector — the element it styles. */
 export function subjectOf(selector: string): string {
-  let last = 0;
-  topLevel(selector, (char, index) => {
-    if (/[\s>+~]/.test(char)) last = index + 1;
-  });
-  return selector.slice(last).trim();
+  return compoundsOf(selector).pop() ?? "";
 }
 
 /** A compound as its simple selectors: `b.on:hover` is `b`, `.on`, `:hover`. */
@@ -65,8 +79,41 @@ function exactValue(simple: string): readonly [string, string] | undefined {
   ];
 }
 
+/** Whether `one` is a `:not()` that names `other`, alone or in a list. */
+function denies(one: string, other: string): boolean {
+  return one.startsWith(":not(") && armsOf(one.slice(5, -1)).some(({ text }) => text === other);
+}
+
+/** `:nth-child(2n+1)` as the function, its step and its offset — `odd`, `even` and `:first-child` too. */
+function placeOf(simple: string): readonly [string, number, number] | undefined {
+  if (simple === ":first-child") return [":nth-child", 0, 1];
+  if (simple === ":last-child") return [":nth-last-child", 0, 1];
+  if (simple === ":first-of-type") return [":nth-of-type", 0, 1];
+  if (simple === ":last-of-type") return [":nth-last-of-type", 0, 1];
+  const found = /^(:nth-[a-z-]+)\(([^()]*)\)$/i.exec(simple);
+  if (found === null) return undefined;
+  const written = found[2].replace(/\s/g, "").toLowerCase();
+  if (written === "odd") return [found[1], 2, 1];
+  if (written === "even") return [found[1], 2, 0];
+  const parts = /^(?:([+-]?\d*)n)?([+-]?\d+)?$/.exec(written);
+  if (parts === null || written === "") return undefined;
+  const step = parts[1] === undefined ? 0 : /\d/.test(parts[1]) ? Number(parts[1]) : Number(`${parts[1]}1`);
+  return [found[1], step, Number(parts[2] ?? 0)];
+}
+
+/** Whether no child is counted by both, as `odd` and `even` never are. */
+function countApart(one: string, other: string): boolean {
+  const a = placeOf(one);
+  const b = placeOf(other);
+  if (a === undefined || b === undefined || a[0] !== b[0]) return false;
+  let step = Math.abs(a[1]);
+  for (let rest = Math.abs(b[1]); rest !== 0; ) [step, rest] = [rest, step % rest];
+  const between = a[2] - b[2];
+  return step === 0 ? between !== 0 : between % step !== 0;
+}
+
 function excludes(one: string, other: string): boolean {
-  if (one === `:not(${other})` || other === `:not(${one})`) return true;
+  if (denies(one, other) || denies(other, one) || countApart(one, other)) return true;
   if (EXCLUDE.some(([a, b]) => (one === a && other === b) || (one === b && other === a))) return true;
   const a = exactValue(one);
   const b = exactValue(other);
@@ -95,7 +142,42 @@ function mayMeet(one: string, other: string): boolean {
         .join("");
     if (named(a) !== named(b)) return false;
   }
-  return !a.some((each) => b.some((against) => excludes(each, against)));
+  // And the block's own element, wherever it stands: a child of `&:enabled` is not one of `&:disabled`.
+  const states = (selector: string) =>
+    compoundsOf(selector)
+      .map(simplesOf)
+      .find((all) => all.includes("&")) ?? [];
+  const apart = (of: readonly string[], against: readonly string[]) =>
+    of.some((each) => against.some((every) => excludes(each, every)));
+  return !apart(a, b) && !apart(states(one), states(other));
+}
+
+/** Whether two declarations stand in one place, where the merge lets the later clear the earlier. */
+function sameContext(one: UnderSelector, other: UnderSelector): boolean {
+  return (
+    one.selector === other.selector &&
+    (one.important === true) === (other.important === true) &&
+    one.conditions.join("|") === other.conditions.join("|")
+  );
+}
+
+/** Whether `later` takes `earlier` off the element: the same thing set again, or a shorthand of it. */
+export function clears(later: UnderSelector, earlier: UnderSelector): boolean {
+  return (
+    sameContext(earlier, later) && (earlier.property === later.property || covers(later.property, earlier.property))
+  );
+}
+
+/**
+ * Whether what `later` loses to `earlier` is set again below it, by one that does not lose:
+ * `&:focus { padding: 9px; padding-left: 9px; }` after a hover's `padding-left`.
+ */
+export function setAgain(earlier: UnderSelector, later: UnderSelector, below: UnderSelector): boolean {
+  return (
+    sameContext(later, below) &&
+    (below.property === earlier.property || covers(below.property, earlier.property)) &&
+    !losesUnderAState(earlier, below)
+  );
 }
 
 const sameWeight = (a: Weight, b: Weight): boolean => a.ids === b.ids && a.classes === b.classes && a.types === b.types;
@@ -129,7 +211,7 @@ export function losesUnderAState(earlier: UnderSelector, later: UnderSelector): 
   if ((earlier.important === true) !== (later.important === true)) return false;
   // By the names the author wrote: a piece of `transition` and a whole `-webkit-transition` meet there.
   if (!conflict(earlier.from ?? earlier.property, later.from ?? later.property)) return false;
-  if (exclusive(earlier.conditions, later.conditions)) return false;
+  if (neverTogether(earlier.conditions, later.conditions)) return false;
   if (placeWithin(later) >= placeWithin(earlier)) return false;
 
   const a = armsOf(withParent(earlier.selector, "&"));

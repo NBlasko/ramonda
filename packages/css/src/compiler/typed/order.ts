@@ -9,8 +9,8 @@ import { readersFor } from "./cascade";
 import { IMPORTANT, splitOf } from "../split";
 import { SHORTHANDS } from "../keywords.generated";
 import { type TypedFinding } from "./index";
-import { covers, nested, selectorOf, widthSlot } from "../flatten";
-import { losesBecause, losesUnderAState } from "../states";
+import { nested, selectorOf, widthSlot } from "../flatten";
+import { clears, losesBecause, losesUnderAState, setAgain } from "../states";
 import ts from "typescript";
 
 /** One declaration a block sets, with the conditions it is under, as the author wrote it. */
@@ -28,6 +28,7 @@ interface Setting {
 
 /** What a setting the block wrote ITSELF is filed under, so it is never compared with its own kind. */
 const OWN = "this block";
+const OWN_GROUP = -1;
 
 /** Every property a declaration sets: itself, and every longhand when it is a shorthand. */
 const setsOf = (property: string): readonly string[] => [property, ...(SHORTHANDS[property] ?? [])];
@@ -130,37 +131,38 @@ export function orderAcrossBlocks(
     return true;
   };
 
-  const sameConditions = (one: Setting, other: Setting): boolean =>
-    one.selector === other.selector && one.conditions.join("|") === other.conditions.join("|");
+  /** A setting, and which spread, argument or block brought it. */
+  type Filed = Setting & { readonly via: string; readonly group: number };
 
-  /** What a later setting is checked against, and what it clears, as the merge does. */
-  const against = <S extends Setting>(
-    standing: S[],
-    later: Setting,
-    told: (earlier: S) => void,
-    /** Earlier settings this one is not compared with — it still clears them. */
-    skip: (earlier: S) => boolean = () => false,
-  ): void => {
-    const slot = widthSlot(later.conditions);
-    const loses = standing.find(
-      (earlier) =>
-        !skip(earlier) &&
-        (losesUnderAState(earlier, later) ||
-          (earlier.selector === later.selector &&
-            earlier.important === later.important &&
-            !sameConditions(earlier, later) &&
-            touch(earlier.property, later.property) &&
-            widthSlot(earlier.conditions) > slot)),
-    );
-    if (loses !== undefined) told(loses);
-    for (let at = standing.length - 1; at >= 0; at--) {
-      const earlier = standing[at];
-      if (
-        earlier.important === later.important &&
-        sameConditions(earlier, later) &&
-        (earlier.property === later.property || covers(later.property, earlier.property))
-      )
-        standing.splice(at, 1);
+  const loses = (earlier: Setting, later: Setting): boolean =>
+    losesUnderAState(earlier, later) ||
+    (earlier.selector === later.selector &&
+      earlier.important === later.important &&
+      earlier.conditions.join("|") !== later.conditions.join("|") &&
+      touch(earlier.property, later.property) &&
+      widthSlot(earlier.conditions) > widthSlot(later.conditions));
+
+  /**
+   * Every setting against those before it from ANOTHER group — what one group sets among itself is
+   * its own block's business — of which the merge has cleared none, and which nothing below sets again.
+   */
+  const compare = (all: readonly Filed[], told: (later: Filed, earlier: Filed) => void): void => {
+    let standing: Filed[] = [];
+    for (const [index, later] of all.entries()) {
+      const below = all.slice(index + 1);
+      // One the merge takes off below overrides nothing.
+      const stays = !below.some((one) => clears(one, later));
+      const earlier = !stays
+        ? undefined
+        : standing.find(
+            (one) =>
+              one.group !== later.group &&
+              loses(one, later) &&
+              !below.some((again) => clears(again, one) || setAgain(one, later, again)),
+          );
+      if (earlier !== undefined) told(later, earlier);
+      standing = standing.filter((one) => !clears(later, one));
+      standing.push(later);
     }
   };
 
@@ -190,65 +192,38 @@ export function orderAcrossBlocks(
     if (helpers !== undefined && calls(node, helpers.block)) {
       const [array] = node.arguments;
       if (ts.isArrayLiteralExpression(array) && array.elements.some((one) => helper(one) === "from")) {
-        const standing: (Setting & { via: string })[] = [];
-        // Which spread, as written in this block, brought what is being read now.
-        let via = "";
+        const all: Filed[] = [];
+        const spreads = new Map<number, ts.Expression>();
         const top = new Set<ts.Node>([array]);
-        for (const element of array.elements) {
+        for (const [group, element] of array.elements.entries()) {
           const kind = helper(element);
           if (kind === "cond") break;
           if (kind === "from") {
             const argument = (element as ts.CallExpression).arguments[0];
-            via = `\`...$(${argument.getText().replace(/^\((.*)\)$/s, "$1")})\``;
+            const via = `\`...$(${argument.getText().replace(/^\((.*)\)$/s, "$1")})\``;
             const inner = blockOf(argument);
             if (inner === undefined) continue;
-            /**
-             * Against what EARLIER spreads left, too, told once at this spread. Found by review: two
-             * spreads were never compared with each other. What this spread sets among itself is
-             * its own block's business, so its settings join `standing` only after.
-             */
-            const mine: (Setting & { via: string })[] = [];
-            let told = false;
+            spreads.set(group, argument);
             top.add(inner);
-            const went = read(
-              inner.elements,
-              [],
-              (one) => {
-                mine.push({ ...one, via });
-                against(standing, one, (earlier) => {
-                  // At the name itself: the parentheses around it are the virtual file's, and a place
-                  // in them maps to nowhere in the author's text.
-                  let at: ts.Expression = argument;
-                  while (ts.isParenthesizedExpression(at)) at = at.expression;
-                  if (!told) said(at, one, earlier, earlier.via);
-                  told = true;
-                });
-              },
-              top,
-            );
+            const went = read(inner.elements, [], (one) => all.push({ ...one, via, group }), top);
             top.delete(inner);
-            standing.push(...mine);
             if (!went) break;
             continue;
           }
-          const went = read(
-            [element],
-            [],
-            (later) => {
-              // Against what a SPREAD left only: two of the block's own are the compiler's question.
-              against(
-                standing,
-                later,
-                (earlier) => said(later.node, later, earlier, earlier.via),
-                (earlier) => earlier.via === OWN,
-              );
-              // Kept, so a spread BELOW it is compared with it — found by review, they were dropped.
-              standing.push({ ...later, via: OWN });
-            },
-            top,
-          );
-          if (!went) break;
+          if (!read([element], [], (one) => all.push({ ...one, via: OWN, group: OWN_GROUP }), top)) break;
         }
+        const told = new Set<number>();
+        compare(all, (later, earlier) => {
+          let at: ts.Node | undefined = spreads.get(later.group);
+          if (at !== undefined) {
+            if (told.has(later.group)) return;
+            told.add(later.group);
+            // At the name itself: the parentheses around it are the virtual file's, and a place in
+            // them maps to nowhere in the author's text.
+            while (ts.isParenthesizedExpression(at)) at = at.expression;
+          }
+          said(at ?? later.node, later, earlier, earlier.via);
+        });
       }
     }
     // And a merge at a call site, argument by argument, told at the argument.
@@ -257,26 +232,19 @@ export function orderAcrossBlocks(
       if (symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
       const origin = symbol?.declarations?.[0]?.getSourceFile().fileName ?? "";
       if (symbol?.name === "mergeClassNames" && /[\\/](@ramonda[\\/]css|packages[\\/]css)[\\/]/.test(origin)) {
-        const standing: (Setting & { via: string })[] = [];
-        for (const argument of node.arguments) {
+        const all: Filed[] = [];
+        for (const [group, argument] of node.arguments.entries()) {
           const block = blockOf(argument);
           if (block === undefined) continue;
-          const mine: (Setting & { via: string })[] = [];
-          let told = false;
-          read(
-            block.elements,
-            [],
-            (later) => {
-              mine.push({ ...later, via: `\`${argument.getText()}\`` });
-              against(standing, later, (earlier) => {
-                if (!told) said(argument, later, earlier, earlier.via);
-                told = true;
-              });
-            },
-            new Set([block]),
-          );
-          standing.push(...mine);
+          const via = `\`${argument.getText()}\``;
+          read(block.elements, [], (one) => all.push({ ...one, via, group }), new Set([block]));
         }
+        const told = new Set<number>();
+        compare(all, (later, earlier) => {
+          if (told.has(later.group)) return;
+          told.add(later.group);
+          said(node.arguments[later.group], later, earlier, earlier.via);
+        });
       }
     }
     ts.forEachChild(node, visit);

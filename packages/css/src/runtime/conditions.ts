@@ -205,6 +205,22 @@ export function exclusive(a: readonly string[], b: readonly string[]): boolean {
   return false;
 }
 
+/**
+ * Whether two sets of conditions can never hold together, asked where a wrong *yes* hides a fault.
+ *
+ * {@link exclusive} calls `min-width: 40rem` and `min-width: 20rem` exclusive, being one feature with
+ * two values, and a wide screen is under both. So a `min-`/`max-` bound is left out of that question
+ * and answered by its number: a `min-width` above the other's `max-width`.
+ */
+export function neverTogether(a: readonly string[], b: readonly string[]): boolean {
+  const one = widthsIn(a);
+  const other = widthsIn(b);
+  if (one.min !== undefined && other.max !== undefined && one.min > other.max) return true;
+  if (other.min !== undefined && one.max !== undefined && other.min > one.max) return true;
+  const unbounded = (all: readonly string[]) => all.map((text) => text.replace(/\((?:min|max)-[^()]*\)/gi, ""));
+  return exclusive(unbounded(a), unbounded(b));
+}
+
 export function widthSlot(conditions: readonly string[] | undefined): number {
   if (conditions === undefined || conditions.length === 0) return 0;
 

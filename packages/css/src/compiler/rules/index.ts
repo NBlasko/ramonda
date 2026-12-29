@@ -415,9 +415,9 @@ export function checkBlock(written: AnyBlock, options: CheckOptions = {}): Findi
   matchArms(written, findings);
   const block: Block = { items: asGroups(written.items) };
   walk(block.items, findings, at === undefined ? undefined : at.toLowerCase());
-  const neverTogether = branchesIn(written.items);
-  overrideOutOfOrder(block, neverTogether, findings);
-  statesOutOfOrder(block, neverTogether, findings);
+  const branches = branchesIn(written.items);
+  overrideOutOfOrder(block, branches, findings);
+  statesOutOfOrder(block, branches, findings);
   narrowerAfterAWholeShorthand(block, findings);
   resetsDifferAcrossEngines(block, findings);
   valueDiffersAcrossEngines(block, findings);

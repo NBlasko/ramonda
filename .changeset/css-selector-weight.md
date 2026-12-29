@@ -8,4 +8,5 @@ A rule under a selector wins by the selector's weight, as in plain CSS:
 - `selector-weight` is a new rule. It refuses a selector whose weight the stylesheet has no layer for: one with an id, `:where()` on the element itself, and one with more than five classes, attributes and states or more than three elements. Write a class or an attribute.
 - `override-out-of-order` also compares two selectors of one weight. `&:hover { padding-left: 2px; } &:focus { padding: 9px; }` is refused, in a block and across a spread, because the stylesheet cannot let the later one win.
 - A rule nested in a list, such as `&:hover, &.on { & b { … } }`, applies under every selector in the list. Before, it applied under the last one only.
+- An arm of a list that does not name the element, such as `b` in `&:hover, b { … }`, is about a `b` inside the element, as in CSS nesting. Before, it styled every `b` on the page.
 - `all` clears a prefixed property written before it, such as `-webkit-transition`, and a prefixed shorthand written after a longhand it sets is reported.

@@ -42,6 +42,8 @@ describe("selector-weight", () => {
     ["a list whose arms weigh differently", "&:hover, &:focus-within .title { color: red; }"],
     ["as heavy as there are layers", "&.a.b.c.d.e { color: red; }"],
     ["the element alone, which is the block", "& { color: red; }"],
+    ["a list whose arms do not name the element", "b, i { color: red; }"],
+    ["a list where one arm does not", "&:hover, b { color: red; }"],
     ["a list in a list", "&:hover, &.on { & b, & i { color: red; } }"],
   ])("%s is not", (_what, css) => {
     expect(rules(css)).toEqual([]);
@@ -69,6 +71,10 @@ describe("override-out-of-order between two states of one weight", () => {
     ],
     ["an ancestor's state", "&:hover { padding-left: 2px; } .dark & { padding: 9px; }"],
     ["the same child in two states", "& b:hover { padding-left: 2px; } & b:focus { padding: 9px; }"],
+    [
+      "two breakpoints that hold together",
+      "@media (min-width: 40rem) { &:hover { color: red; } } @media (min-width: 20rem) { &:focus { color: blue; } }",
+    ],
     ["one arm of a list", "&:hover, &:focus b { padding-left: 2px; } &:focus { padding: 9px; }"],
   ])("%s is reported", (_what, css) => {
     expect(rules(css)).toEqual(["override-out-of-order"]);
@@ -91,6 +97,27 @@ describe("override-out-of-order between two states of one weight", () => {
         "@media (prefers-color-scheme: light) { &:focus { padding: 9px; } }",
     ],
     ["importance, which decides first", "&:hover { padding-left: 2px !important; } &:focus { padding: 9px; }"],
+    [
+      "breakpoints that never hold together",
+      "@media (min-width: 64rem) { &:hover { color: red; } } @media (max-width: 40rem) { &:focus { color: blue; } }",
+    ],
+    [
+      "a child in two values of the element's attribute",
+      `&[data-size="s"] .title { padding-left: 2px; } &[data-size="l"] .title { padding: 9px; }`,
+    ],
+    ["a child in two states of the element", "&:disabled b { padding-left: 2px; } &:enabled b { padding: 9px; }"],
+    ["odd and even", "&:nth-child(odd) { padding-left: 2px; } &:nth-child(even) { padding: 9px; }"],
+    ["the first and an even one", "&:first-child { padding-left: 2px; } &:nth-child(2n) { padding: 9px; }"],
+    ["a list denied", "&:not(.on, .off) { padding-left: 2px; } &.on { padding: 9px; }"],
+    [
+      "a longhand set again under the later one",
+      "&:hover { padding-left: 2px; } &:focus { padding: 9px; padding-left: 9px; }",
+    ],
+    ["a longhand its own state cleared", "&:hover { padding-left: 2px; padding: 4px; } &:focus { padding: 9px; }"],
+    [
+      "one cleared in the same branch",
+      "when $(t) { &:hover { padding-left: 2px; padding: 4px; } } &:focus { padding: 9px; }",
+    ],
     ["properties that do not meet", "&:hover { padding-left: 2px; } &:focus { margin: 9px; }"],
   ])("%s is not", (_what, css) => {
     expect(rules(css)).toEqual([]);
@@ -116,6 +143,11 @@ describe("override-out-of-order between two states of one weight", () => {
       "when $(t) { &:hover { padding-left: 2px; } } when $(u) { &:focus { padding: 9px; } }",
     ],
     ["a branch and what is above it", "&:hover { padding-left: 2px; } when $(t) { &:focus { padding: 9px; } }"],
+    [
+      "one cleared in another arm",
+      "match $(t) { a => ( &:hover { padding-left: 2px; } ); _ => ( &:hover { padding: 4px; } ); } &:focus { padding: 9px; }",
+    ],
+    ["children counted by both", "&:nth-child(2n) { padding-left: 2px; } &:nth-child(3n) { padding: 9px; }"],
     ["two in one branch", "when $(t) { &:hover { padding-left: 2px; } &:focus { padding: 9px; } }"],
   ])("%s are", (_what, css) => {
     expect(rules(css)).toEqual(["override-out-of-order"]);

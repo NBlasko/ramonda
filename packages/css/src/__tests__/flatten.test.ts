@@ -91,6 +91,21 @@ describe("a selector nested in a list", () => {
     expect(selectorsOfBlock("&:hover, &.on { & b { color: red; } }")).toEqual([":is(&:hover, &.on) b"]);
   });
 
+  /** `:is()` drops a pseudo-element, so the rule matched nothing. */
+  test("a parent list with a pseudo-element is written out", () => {
+    expect(selectorsOfBlock("&::before, &::after { &:hover { color: red; } }")).toEqual([
+      "&::before:hover, &::after:hover",
+    ]);
+    expect(selectorsOfBlock("&::before, &.on { & b { color: red; } }")).toEqual(["&.on b"]);
+  });
+
+  /** It came out as `.r-x:hover, b`, which styled every `b` on the page. */
+  test("each arm that does not name the element is about something inside it", () => {
+    expect(selectorsOfBlock("&:hover, b { color: red; }")).toEqual(["&:hover, & b"]);
+    expect(selectorsOfBlock("b, > i { color: red; }")).toEqual(["& b, & > i"]);
+    expect(selectorsOfBlock(".on & b, &:is(b, i) { color: red; }")).toEqual([".on & b, &:is(b, i)"]);
+  });
+
   test("a parent of one arm is written in as it is", () => {
     expect(selectorsOfBlock("&:is(.a, .b) { & b { color: red; } }")).toEqual(["&:is(.a, .b) b"]);
   });

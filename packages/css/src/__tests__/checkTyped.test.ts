@@ -1334,6 +1334,12 @@ describe("an override from another block that the sheet will not honour", () => 
     test.each([
       ["the same state, wider, which the merge clears", "&:hover { padding-left: 2px; }", "&:hover { padding: 9px; }"],
       [
+        "what the later block sets again",
+        "&:hover { padding-left: 2px; }",
+        "&:focus { padding: 9px; padding-left: 9px; }",
+      ],
+      ["what its own block cleared", "&:hover { padding-left: 2px; padding: 4px; }", "&:focus { padding: 9px; }"],
+      [
         "a state over a condition, which it outweighs",
         "@media (min-width: 60rem) { color: red; }",
         "&:hover { color: blue; }",

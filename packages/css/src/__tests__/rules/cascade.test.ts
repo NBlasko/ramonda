@@ -468,6 +468,10 @@ describe("a prefixed shorthand and the family of its standard form", () => {
 
   test.each([
     ["before a longhand it sets", "-webkit-transition: none;\ntransition-duration: 1s;"],
+    [
+      "between a longhand and the standard form that clears it",
+      "transition-duration: 1s;\n-webkit-transition: color 2s;\ntransition: color 2s;",
+    ],
     ["before `all`, which clears it", "-webkit-transition: none;\nall: unset;"],
     ["another family", "margin-left: 1px;\n-webkit-transition: none;"],
   ])("%s is not", (_what, css) => {

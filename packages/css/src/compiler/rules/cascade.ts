@@ -16,7 +16,8 @@ import {
 } from "../flatten";
 import { type BlockItem as WrittenItem } from "../ast";
 import { branchOf } from "../read";
-import { losesBecause, losesUnderAState } from "../states";
+import { SHORTHANDS } from "../keywords.generated";
+import { type UnderSelector, losesBecause, losesUnderAState, setAgain } from "../states";
 import { type Block, type BlockItem } from "./shared";
 import { type Finding } from "./index";
 import { declarationOutOfPlace, propertyNotAName, repeated, ruleOutOfPlace, unknownProperty } from "./properties";
@@ -105,14 +106,19 @@ export function narrowerAfterAWholeShorthand(block: Block, findings: Finding[]):
   }
 }
 
-/** Whether two declarations, by where each is written, are in branches of which only one is taken. */
-export type NeverTogether = (one: number | undefined, other: number | undefined) => boolean;
+/** The branches a block's declarations are in, asked by where each is written. */
+export interface Branches {
+  /** Whether only one of the two is ever taken: arms of one `match`, or of one `when … else …`. */
+  readonly apart: (one: number | undefined, other: number | undefined) => boolean;
+  /** The branch itself, `""` for a declaration that is always there. */
+  readonly of: (at: number | undefined) => string;
+}
 
 /**
- * Reads {@link NeverTogether} off the block as written: the arms of one `match`, and of one
- * `when … else …`. No element ever carries both, so neither overrides the other.
+ * Reads the branches off the block as WRITTEN, since the rules see a `match` as groups. No element
+ * carries two arms of one choice, so neither overrides the other.
  */
-export function branchesIn(items: readonly WrittenItem[]): NeverTogether {
+export function branchesIn(items: readonly WrittenItem[]): Branches {
   const taken = new Map<number, ReadonlyMap<number, number>>();
   let choices = 0;
   const read = (inside: readonly WrittenItem[], under: ReadonlyMap<number, number>): void => {
@@ -136,13 +142,15 @@ export function branchesIn(items: readonly WrittenItem[]): NeverTogether {
   };
   read(items, new Map());
 
-  return (one, other) => {
+  const apart: Branches["apart"] = (one, other) => {
     const a = one === undefined ? undefined : taken.get(one);
     const b = other === undefined ? undefined : taken.get(other);
     if (a === undefined || b === undefined) return false;
     for (const [choice, arm] of a) if (b.has(choice) && b.get(choice) !== arm) return true;
     return false;
   };
+  const of: Branches["of"] = (at) => [...((at === undefined ? undefined : taken.get(at)) ?? [])].join(";");
+  return { apart, of };
 }
 
 /**
@@ -153,9 +161,10 @@ export function branchesIn(items: readonly WrittenItem[]): NeverTogether {
  * and breadth, so the longhand stays. Asked of the declarations SPLIT, as the sheet receives them, and
  * said once per declaration the author wrote.
  */
-export function statesOutOfOrder(block: Block, neverTogether: NeverTogether, findings: Finding[]): void {
-  const flat = segments(block, { split: true }).flatMap((one) =>
-    one.kind === "declarations" ? one.items : one.kind === "match" ? one.arms.flatMap((arm) => arm.items) : [],
+export function statesOutOfOrder(block: Block, branches: Branches, findings: Finding[]): void {
+  const flat = standing(
+    segments(block, { split: true }).flatMap((one) => (one.kind === "declarations" ? one.items : [])),
+    branches,
   );
   const met = new Map<string, (typeof flat)[number][]>();
   const file = (name: string, one: (typeof flat)[number]) => {
@@ -165,13 +174,23 @@ export function statesOutOfOrder(block: Block, neverTogether: NeverTogether, fin
   };
   const told = new Set<number | undefined>();
 
-  for (const later of flat) {
+  for (const [index, later] of flat.entries()) {
     if (later.selector === "") continue;
     const earlier = told.has(later.at)
       ? undefined
       : rivalsOf(later.property)
           .flatMap((name) => met.get(name) ?? [])
-          .find((one) => one.at !== later.at && losesUnderAState(one, later) && !neverTogether(one.at, later.at));
+          .find(
+            (one) =>
+              one.at !== later.at &&
+              losesUnderAState(one, later) &&
+              !branches.apart(one.at, later.at) &&
+              !flat
+                .slice(index + 1)
+                .some(
+                  (below) => ["", branches.of(later.at)].includes(branches.of(below.at)) && setAgain(one, later, below),
+                ),
+          );
     file(later.property, later);
     const standard = standardFormOf(later.property);
     if (standard !== undefined) file(aliasKey(standard), later);
@@ -190,8 +209,29 @@ export function statesOutOfOrder(block: Block, neverTogether: NeverTogether, fin
   }
 }
 
-export function overrideOutOfOrder(block: Block, neverTogether: NeverTogether, findings: Finding[]): void {
-  const flat = flatten(block);
+/**
+ * What the merge leaves of a block: a declaration cleared by a later one in the same place never
+ * reaches the element, so it overrides nothing and nothing has to override it. One in a branch clears
+ * only its own branch, since it may not be there.
+ *
+ * Read from the end, each looked up under its own name and its shorthands', so a long block costs
+ * what its length costs.
+ */
+function standing<T extends UnderSelector & { readonly at?: number }>(all: readonly T[], branches: Branches): T[] {
+  const cleared = new Set<string>();
+  const out: T[] = [];
+  for (let index = all.length - 1; index >= 0; index--) {
+    const one = all[index];
+    const branch = branches.of(one.at);
+    const place = `${one.important === true}|${one.selector}|${one.conditions.join("|")}|`;
+    if (!cleared.has(`|${place}${one.property}`) && !cleared.has(`${branch}|${place}${one.property}`)) out.push(one);
+    for (const name of [one.property, ...(SHORTHANDS[one.property] ?? [])]) cleared.add(`${branch}|${place}${name}`);
+  }
+  return out.reverse();
+}
+
+export function overrideOutOfOrder(block: Block, branches: Branches, findings: Finding[]): void {
+  const flat = standing(flatten(block), branches);
   // Each asked once per declaration rather than once per pair — a rank parses the conditions — and
   // only of the few that get that far.
   type Declaration = (typeof flat)[number];
@@ -232,7 +272,7 @@ export function overrideOutOfOrder(block: Block, neverTogether: NeverTogether, f
       // The same key is the same thing set twice, and the merge already keeps the later one.
       if (earlier.key === later.key) continue;
       if (!conflict(earlier.property, later.property)) continue;
-      if (neverTogether(earlier.at, later.at)) continue;
+      if (branches.apart(earlier.at, later.at)) continue;
 
       /**
        * The merge settles it, so the sheet never gets to. A later shorthand CLEARS its own
