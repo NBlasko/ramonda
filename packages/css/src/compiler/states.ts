@@ -8,7 +8,16 @@ import { neverTogether } from "../runtime/conditions";
 import { type BlockItem } from "./ast";
 import { SHORTHANDS } from "./keywords.generated";
 import { branchOf } from "./read";
-import { conflict, covers, layerPathFor, sheetRank, standardFormOf, withParent } from "./flatten";
+import {
+  HEAVIEST_CLASSES,
+  HEAVIEST_TYPES,
+  conflict,
+  covers,
+  layerPathFor,
+  sheetRank,
+  standardFormOf,
+  withParent,
+} from "./flatten";
 import { type Weight, armsOf } from "./specificity";
 
 /** The pseudo-classes no element is in at once. */
@@ -328,6 +337,15 @@ export interface UnderSelector {
   readonly conditions: readonly string[];
   readonly important?: boolean;
   readonly from?: string;
+  /** The declaration as the sheet has it, when it is known: two that say the same never disagree. */
+  readonly canonical?: string;
+  readonly holes?: readonly unknown[];
+}
+
+/** Whether two declarations set the same property to the same value, so either may win. */
+function saysTheSame(one: UnderSelector, other: UnderSelector): boolean {
+  if ((one.holes?.length ?? 0) > 0 || (other.holes?.length ?? 0) > 0) return false;
+  return one.canonical !== undefined && one.canonical === other.canonical;
 }
 
 /**
@@ -342,46 +360,168 @@ export function placeWithin(one: UnderSelector): string {
 }
 
 /**
- * Whether `later` was written to win over `earlier` and the sheet will not let it, the two standing
+ * Whether `later` was written to win over `earlier` and the sheet does not say so, the two standing
  * under DIFFERENT selectors of one weight.
  *
  * CSS gives that pair to the one written later. The sheet has one layer for the weight, and inside it
- * the condition and the breadth decide. Of different weights the layer settles it as CSS does, and at
- * the same place inside the weight the file's own order stands.
+ * the condition and the breadth decide. Where those are the same too, the rules stand in the order the
+ * build met them — and it may have met the later one first, in another block: measured, a `:focus` rule
+ * another block had used already stood above this block's `:hover` one, and `:hover` won.
+ *
+ * Of different weights the layer settles it as CSS does.
  */
 export function losesUnderAState(earlier: UnderSelector, later: UnderSelector): boolean {
   if (earlier.selector === "" || later.selector === "" || earlier.selector === later.selector) return false;
   if ((earlier.important === true) !== (later.important === true)) return false;
-  if (!overlap(earlier.property, later.property)) return false;
+  if (!overlap(earlier.property, later.property) || saysTheSame(earlier, later)) return false;
   if (neverTogether(earlier.conditions, later.conditions)) return false;
-  if (placeWithin(later) >= placeWithin(earlier)) return false;
+  if (placeWithin(later) > placeWithin(earlier)) return false;
+  return meetingArms(earlier, later).length > 0;
+}
 
+/** The arms of two selectors that weigh the same and can hold on one element. */
+function meetingArms(earlier: UnderSelector, later: UnderSelector): (readonly [string, string])[] {
   const a = armsOf(withParent(earlier.selector, "&"));
   const b = armsOf(withParent(later.selector, "&"));
-  return a.some((one) =>
-    b.some(
-      (other) =>
-        one.weight.classes + one.weight.types > 0 &&
-        sameWeight(one.weight, other.weight) &&
-        mayMeet(one.text, other.text),
-    ),
+  return a.flatMap((one) =>
+    b
+      .filter(
+        (other) =>
+          one.weight.classes + one.weight.types > 0 &&
+          sameWeight(one.weight, other.weight) &&
+          mayMeet(one.text, other.text),
+      )
+      .map((other) => [one.text, other.text] as const),
   );
 }
 
-/** Why it will not win, and what to do — one sentence each. */
-export function losesBecause(earlier: UnderSelector, later: UnderSelector): string {
-  return `the two selectors weigh the same, and the stylesheet then puts ${sheetPuts(earlier, later)}`;
+/**
+ * Whether a third rule says what holds when both do: `&:hover:focus { … }` beside `&:hover` and `&:focus`.
+ * It weighs more than either, so it wins wherever it is written.
+ */
+export function settledTogether<T extends Written>(
+  earlier: T,
+  later: T,
+  all: readonly T[],
+  branches: Branches,
+): boolean {
+  const around = branches.around(later.at);
+  const wanted = meetingArms(earlier, later);
+  return all.some((one) => {
+    if (one.selector === earlier.selector || one.selector === later.selector) return false;
+    if ((one.important === true) !== (later.important === true)) return false;
+    if (![earlier, later].some((of) => one.property === of.property || covers(one.property, of.property))) return false;
+    if (!one.conditions.every((each) => earlier.conditions.includes(each) || later.conditions.includes(each))) {
+      return false;
+    }
+    if (!around.includes(innermost(branches, one.at))) return false;
+    const arms = armsOf(withParent(one.selector, "&"));
+    return wanted.every(([a, b]) => arms.some(({ text }) => saysBoth(text, a, b)));
+  });
 }
 
-/** What the stylesheet puts after what, and what to do about it. */
+/** The compounds of a selector, each as its simple selectors. */
+const stepsOf = (selector: string) =>
+  compoundsOf(selector).map(({ text, reached }) => ({ simples: simplesOf(text), reached }));
+
+/** Whether a selector says, step by step, everything two others say and nothing more. */
+function saysBoth(selector: string, one: string, other: string): boolean {
+  const [all, a, b] = [selector, one, other].map(stepsOf);
+  if (all.length !== a.length || a.length !== b.length) return false;
+  return all.every(({ simples, reached }, index) => {
+    if (reached !== a[index].reached || reached !== b[index].reached) return false;
+    const said = new Set([...a[index].simples, ...b[index].simples]);
+    return said.size === new Set(simples).size && simples.every((each) => said.has(each));
+  });
+}
+
+/** `:not(:focus)` for `:focus`, and `:disabled` for what already is `:not(:disabled)`. */
+function denying(simples: readonly string[]): string {
+  const [inner, ...others] = simples.length === 1 ? (armsWithin(simples[0], ":not") ?? []) : [];
+  if (inner !== undefined && others.length === 0) return inner.join("");
+  return `:not(${simples.join("")})`;
+}
+
+/** What to write so that two selectors are never both there, or so that their meeting has a rule. */
+interface Spelling {
+  /** The first one without the moments the second is there: `&:hover:not(:focus)`. */
+  readonly without?: string;
+  /** Both at once: `&:hover:focus`. */
+  readonly together?: string;
+}
+
+function spellingFor(earlier: UnderSelector, later: UnderSelector): Spelling {
+  if (armsOf(earlier.selector).length !== 1 || armsOf(later.selector).length !== 1) return {};
+  const a = stepsOf(earlier.selector);
+  const b = stepsOf(later.selector);
+  if (a.length !== b.length) return {};
+  const more = b.map(({ simples }, index) => simples.filter((one) => !a[index].simples.includes(one)));
+  const at = more.findIndex((one) => one.length > 0);
+  if (at === -1 || more.some((one, index) => index !== at && one.length > 0)) return {};
+
+  const written = (added: string) =>
+    a
+      .map(({ simples, reached }, index) => {
+        const ends = simples.findIndex((one) => PSEUDO_ELEMENT.test(one));
+        const cut = ends === -1 ? simples.length : ends;
+        const text =
+          index === at ? [...simples.slice(0, cut), added, ...simples.slice(cut)].join("") : simples.join("");
+        return index === 0 ? text : `${reached === " " ? " " : ` ${reached} `}${text}`;
+      })
+      .join("");
+  const fits = (selector: string) => {
+    const [{ weight }] = armsOf(withParent(selector, "&"));
+    return weight.classes <= HEAVIEST_CLASSES && weight.types <= HEAVIEST_TYPES;
+  };
+  // A name cannot be written after a state, and a second name on one element is not one either.
+  const names = more[at].some(isName);
+  const without = names ? undefined : written(denying(more[at]));
+  const together = names ? undefined : written(more[at].join(""));
+  return {
+    without: without !== undefined && fits(without) && !mayMeet(without, later.selector) ? without : undefined,
+    together: together !== undefined && fits(together) ? together : undefined,
+  };
+}
+
+/**
+ * Why it will not win, and what to do — one sentence each.
+ *
+ * `:not()` on the first is right only where the second always sets as much: under no condition or branch
+ * of its own, and as wide a property. Everywhere else what is missing is the rule for both.
+ */
+export function losesBecause(earlier: Written, later: Written, branches: Branches, own: boolean): string {
+  const why =
+    placeWithin(later) === placeWithin(earlier)
+      ? "may not: the two selectors weigh the same, so another block can decide which one wins."
+      : `will not: the two selectors weigh the same, and the stylesheet then puts ${puts(earlier, later)}.`;
+
+  const [first, second] = [earlier.from ?? earlier.property, later.from ?? later.property];
+  const always =
+    own &&
+    (first === second || covers(second, first)) &&
+    later.conditions.every((one) => earlier.conditions.includes(one)) &&
+    branches.around(earlier.at).includes(innermost(branches, later.at));
+  const { without, together } = spellingFor(earlier, later);
+  if (always && without !== undefined) return `${why} Set the first \`${first}\` under \`${without}\` instead.`;
+  if (together !== undefined) return `${why} Set \`${second}\` under \`${together}\` too, for when both hold.`;
+  return `${why} Use \`:not()\` so that only one of the two holds.`;
+}
+
+/** What the stylesheet puts after what. */
+function puts(earlier: UnderSelector, later: UnderSelector): string {
+  if (earlier.conditions.join(" ") !== later.conditions.join(" ")) return "the stronger condition last";
+  if (standardFormOf(later.property) !== undefined) return "a vendor prefix before the standard property";
+  return "a wider property before a narrower one";
+}
+
+/** What the stylesheet puts after what, and what to do about it where both stand in one place. */
 export function sheetPuts(earlier: UnderSelector, later: UnderSelector): string {
+  const what = puts(earlier, later);
   if (earlier.conditions.join(" ") !== later.conditions.join(" ")) {
-    return "the stronger condition last. Put both under one condition, or write it above.";
+    return `${what}. Put both under one condition, or write it above.`;
   }
-  if (standardFormOf(later.property) !== undefined) {
-    return "a vendor prefix before the standard property. Write it above.";
-  }
-  return "a wider property before a narrower one. Write it above, or set the longhands you mean.";
+  if (standardFormOf(later.property) !== undefined) return `${what}. Write it above.`;
+  return `${what}. Write it above, or set the longhands you mean.`;
 }
 
 /** The branches a block's declarations are in, asked by where each is written. */

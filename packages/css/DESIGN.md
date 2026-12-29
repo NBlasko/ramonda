@@ -5800,11 +5800,14 @@ Measured 2026-10-07 — each of these still compiles, or is still undecided:
   spread. Either the table grows to name them, or a slot is derived from the condition's own text
   with a report when the author's order disagrees.
 
-- **Two selectors of one weight setting one property.** `&:hover { color: red; } &:focus { color: blue; }`
-  is right on its own. An earlier block in the file that uses the same `:focus` rule, or a second file with the
-  same `:hover` rule loaded later, reverses it.
-  The merge cannot help: the two are different things set. Older than the layer for selectors, which
-  leaves it as it was — 11 of 700 random blocks.
+- **CLOSED 2026-12-29: two selectors of one weight setting one property.** `&:hover { color: red; }
+  &:focus { color: blue; }` turned round when an earlier block, or a file loaded later, used one of the two
+  rules. No position is right for every block, so the pair is refused, as two conditions in one band are,
+  and the message gives the spelling: `&:hover:not(:focus)`, or a rule for `&:hover:focus`. Measured in 205
+  blocks of three apps: 4 had the pair, and all 4 were real. The advice was measured too: written into
+  random blocks, they look as the CSS first written in all three engines, but where a third rule for the
+  same property is heavier than the two and lighter than the one the advice adds.
+  Still open: two blocks merged at run time, which no check sees.
 
 - **CLOSED 2026-10-08: `windows-latest` in CI.** `toolIn` and `vscode-css/locate.js` looked for the
   `.bin` shims, plain name first — on Windows a shell script, and next to it a `.cmd` that Node 20.12

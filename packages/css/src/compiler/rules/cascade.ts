@@ -15,7 +15,16 @@ import {
   widthSlot,
 } from "../flatten";
 import { neverTogether } from "../../runtime/conditions";
-import { type Branches, answeredBelow, losesBecause, losesUnderAState, overlap, setsOf, standing } from "../states";
+import {
+  type Branches,
+  answeredBelow,
+  losesBecause,
+  losesUnderAState,
+  overlap,
+  settledTogether,
+  setsOf,
+  standing,
+} from "../states";
 import { type Block, type BlockItem } from "./shared";
 import { type Finding } from "./index";
 import { declarationOutOfPlace, propertyNotAName, repeated, ruleOutOfPlace, unknownProperty } from "./properties";
@@ -124,6 +133,9 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
     else list.push(one);
   };
   const told = new Set<number | undefined>();
+  /** One word per declaration and rival state: a shorthand and its longhand need the same change. */
+  const pair = (one: (typeof flat)[number], other: (typeof flat)[number]) => `${one.at}|${other.selector}`;
+  const pairs = new Set<string>();
 
   for (const [index, later] of flat.entries()) {
     if (later.selector === "") continue;
@@ -134,14 +146,17 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
           .find(
             (one) =>
               one.at !== later.at &&
+              !pairs.has(pair(one, later)) &&
               losesUnderAState(one, later) &&
               !branches.apart(one.at, later.at) &&
-              !answeredBelow(one, later, flat.slice(index + 1), branches),
+              !answeredBelow(one, later, flat.slice(index + 1), branches) &&
+              !settledTogether(one, later, flat, branches),
           );
     for (const name of filedUnder(later.property)) file(name, later);
     if (earlier === undefined) continue;
 
     told.add(later.at);
+    pairs.add(pair(earlier, later));
     const written = later.from ?? later.property;
     findings.push({
       rule: "override-out-of-order",
@@ -149,7 +164,7 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
       length: written.length,
       message:
         `\`${written}\` under \`${later.selector}\` is written to override \`${earlier.from ?? earlier.property}\` ` +
-        `under \`${earlier.selector}\`, and it will not: ${losesBecause(earlier, later)}`,
+        `under \`${earlier.selector}\`, and it ${losesBecause(earlier, later, branches, true)}`,
     });
   }
 }

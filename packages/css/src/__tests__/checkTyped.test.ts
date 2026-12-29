@@ -1331,12 +1331,18 @@ describe("an override from another block that the sheet will not honour", () => 
       expect(findings[0].line).toBe(2);
     });
 
+    test("the same property in another state, with the rule to write here", () => {
+      const [finding, ...others] = after("&:hover { color: red; }", "&:focus { color: blue; }");
+      expect(others).toEqual([]);
+      expect(finding.message).toContain("Set `color` under `&:hover:focus` too, for when both hold.");
+    });
+
     test.each([
       ["the same state, wider, which the merge clears", "&:hover { padding-left: 2px; }", "&:hover { padding: 9px; }"],
       [
-        "two shorthands that split, which the order settles",
+        "two shorthands that split, and a rule for both",
         "&:hover { border-top: 1px solid red; }",
-        "&:focus { border: 2px solid blue; }",
+        "&:focus { border: 2px solid blue; } &:hover:focus { border: 2px solid blue; }",
       ],
       [
         "a state read only as far as a `when`",
@@ -1348,29 +1354,28 @@ describe("an override from another block that the sheet will not honour", () => 
         "@media (min-width: 64rem) { &:hover { color: red; } }",
         "@media (max-width: 40rem) { &:hover { color: blue; } }",
       ],
-      ["a value chosen at run time", "&:hover { color: red; }", "&:focus { color: $(x ? 'red' : 'blue'); }"],
+      [
+        "a value chosen at run time, and a rule for both",
+        "&:hover { color: red; }",
+        "&:focus { color: $(x ? 'red' : 'blue'); } &:hover:focus { color: pink; }",
+      ],
+      ["one value in two states", "&:hover { color: red; }", "&:focus { color: red; }"],
       [
         "a rule nested in a state read only as far as a `when`",
         "&:hover b { padding-left: 2px; }",
         "&:focus { & b { padding: 9px; } when $(x) { color: red; } & b { padding-left: 3px; } }",
       ],
       [
-        "two states, each with its own under one condition",
-        "&:hover { color: red; @media print { color: pink; } }",
-        "&:focus { color: blue; @media print { color: cyan; } }",
-      ],
-      [
         "what the later block sets again",
         "&:hover { padding-left: 2px; }",
-        "&:focus { padding: 9px; padding-left: 9px; }",
+        "&:focus { padding: 9px; padding-left: 2px; }",
       ],
-      ["what its own block cleared", "&:hover { padding-left: 2px; padding: 4px; }", "&:focus { padding: 9px; }"],
+      ["what its own block cleared", "&:hover { padding-left: 2px; padding: 4px; }", "&:focus { padding: 4px; }"],
       [
         "a state over a condition, which it outweighs",
         "@media (min-width: 60rem) { color: red; }",
         "&:hover { color: blue; }",
       ],
-      ["the same property in another state", "&:hover { color: red; }", "&:focus { color: blue; }"],
       ["a heavier state", "&:hover { padding-left: 2px; }", "&.on:focus { padding: 9px; }"],
       ["no selector after a state, which loses in CSS too", "&:hover { padding-left: 2px; }", "padding: 9px;"],
     ])("but not %s", (_what, base, own) => {
@@ -1389,31 +1394,31 @@ describe("an override from another block that the sheet will not honour", () => 
     [
       "one arm loses in a state",
       "&:hover { padding-left: 2px; }",
-      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( &:focus { padding-left: 3px; } ); }",
+      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( &:focus { padding-left: 2px; } ); }",
       1,
     ],
     [
       "what is set again below every arm",
       "&:hover { padding-left: 2px; }",
-      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( gap: 1px; ); } &:focus { padding-left: 3px; }",
+      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( gap: 1px; ); } &:focus { padding-left: 2px; }",
       0,
     ],
     [
       "a longhand set again in every arm",
       "&:hover { padding-left: 2px; }",
-      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 1px; } ); _ => ( &:focus { padding-left: 3px; } ); }",
+      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 2px; } ); _ => ( &:focus { padding-left: 2px; } ); }",
       0,
     ],
     [
       "a longhand set again in one arm only",
       "&:hover { padding-left: 2px; }",
-      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 1px; } ); _ => ( gap: 3px; ); }",
+      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 2px; } ); _ => ( gap: 3px; ); }",
       1,
     ],
     [
       "a value set again by every answer",
       "&:hover { padding-left: 2px; }",
-      "&:focus { padding: 9px; padding-left: match $(k) { a => 1px; _ => 3px; }; }",
+      "&:focus { padding: 9px; padding-left: match $(k) { a => 2px; _ => 2px; }; }",
       0,
     ],
     [

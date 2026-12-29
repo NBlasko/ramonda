@@ -17,6 +17,8 @@ import {
   overlap,
   placeWithin,
   sheetPuts,
+  settledTogether,
+  type Branches,
   standing,
 } from "../states";
 import { neverTogether } from "../../runtime/conditions";
@@ -35,6 +37,8 @@ interface Setting {
   readonly from?: string;
   /** Whether the value could not be read, so nobody can say whether it splits. */
   readonly unread: boolean;
+  /** The property and its value, when the value could be read. */
+  readonly canonical?: string;
   /** Which declaration it is, shared by every piece of a split. */
   readonly at: number;
   /** Where it is written, for a report about it. */
@@ -182,6 +186,7 @@ export function orderAcrossBlocks(
             selector,
             from: pieces === undefined ? undefined : written,
             unread: value === undefined,
+            canonical: value === undefined ? undefined : `${piece}:${pieces?.[piece] ?? value}`,
             at,
             node: property.name,
           });
@@ -218,7 +223,7 @@ export function orderAcrossBlocks(
    * Every setting against those before it from ANOTHER group — what one group sets among itself is
    * its own block's business — once the merge has cleared what it clears.
    */
-  const compare = (all: readonly Filed[], told: (later: Filed, earlier: Filed) => void): void => {
+  const compare = (all: readonly Filed[], told: (later: Filed, earlier: Filed, branches: Branches) => void): void => {
     const branches = branchesOf(
       taken,
       (at) => answers.get(at) ?? 1,
@@ -227,6 +232,8 @@ export function orderAcrossBlocks(
     const left = standing(all, branches);
     const read = ({ selector }: Setting) => ![...cut].some((one) => isWithin(selector, one));
     const said = new Set<number>();
+    const pair = (one: Filed, other: Filed) => `${one.at}|${other.selector}`;
+    const pairs = new Set<string>();
     for (const [index, later] of left.entries()) {
       if (said.has(later.at) || !read(later)) continue;
       const earlier = left
@@ -235,12 +242,15 @@ export function orderAcrossBlocks(
           (one) =>
             one.group !== later.group &&
             read(one) &&
+            !(one.selector !== later.selector && pairs.has(pair(one, later))) &&
             loses(one, later) &&
-            !answeredBelow(one, later, left.slice(index + 1), branches),
+            !answeredBelow(one, later, left.slice(index + 1), branches) &&
+            !settledTogether(one, later, left, branches),
         );
       if (earlier === undefined) continue;
       said.add(later.at);
-      told(later, earlier);
+      pairs.add(pair(earlier, later));
+      told(later, earlier, branches);
     }
     cut = new Set();
     taken = new Map();
@@ -249,14 +259,14 @@ export function orderAcrossBlocks(
 
   const nameOf = (one: Setting): string => one.from ?? one.property;
 
-  const said = (node: ts.Node, later: Setting, earlier: Setting, via: string): void => {
+  const said = (node: ts.Node, later: Setting, earlier: Setting, via: string, branches: Branches): void => {
     if (earlier.selector !== later.selector) {
       report(node, {
         rule: "override-out-of-order",
         message:
           `\`${nameOf(later)}\` under \`${later.selector}\` is written to override the ` +
-          `\`${nameOf(earlier)}\` that ${via} sets under \`${earlier.selector}\`, and it will not: ` +
-          losesBecause(earlier, later),
+          `\`${nameOf(earlier)}\` that ${via} sets under \`${earlier.selector}\`, and it ` +
+          losesBecause(earlier, later, branches, false),
       });
       return;
     }
@@ -309,7 +319,7 @@ export function orderAcrossBlocks(
           if (!read(own, [], (one) => all.push({ ...one, via: OWN, group: OWN_GROUP }), top)) break;
         }
         const told = new Set<number>();
-        compare(all, (later, earlier) => {
+        compare(all, (later, earlier, branches) => {
           let at: ts.Node | undefined = spreads.get(later.group);
           if (at !== undefined) {
             if (told.has(later.group)) return;
@@ -318,7 +328,7 @@ export function orderAcrossBlocks(
             // them maps to nowhere in the author's text.
             while (ts.isParenthesizedExpression(at)) at = at.expression;
           }
-          said(at ?? later.node, later, earlier, earlier.via);
+          said(at ?? later.node, later, earlier, earlier.via, branches);
         });
       }
     }
@@ -336,10 +346,10 @@ export function orderAcrossBlocks(
           read(block.elements, [], (one) => all.push({ ...one, via, group }), new Set([block]));
         }
         const told = new Set<number>();
-        compare(all, (later, earlier) => {
+        compare(all, (later, earlier, branches) => {
           if (told.has(later.group)) return;
           told.add(later.group);
-          said(node.arguments[later.group], later, earlier, earlier.via);
+          said(node.arguments[later.group], later, earlier, earlier.via, branches);
         });
       }
     }

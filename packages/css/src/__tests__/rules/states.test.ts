@@ -155,13 +155,46 @@ describe("override-out-of-order between two states of one weight", () => {
       "a longhand set again in two branches of three",
       "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { padding-left: 1px; } else when $(y) { color: red; } else { padding-left: 3px; } }",
     ],
+    ["one property in two states", "&:hover { color: red; } &:focus { color: blue; }"],
+    [
+      "one property in a state and an attribute",
+      `&:focus-visible { color: red; } &[aria-invalid="true"] { color: blue; }`,
+    ],
+    [
+      "a third rule under a condition",
+      "&:hover { color: red; } &:focus { color: blue; } @media print { &:hover:focus { color: pink; } }",
+    ],
+    [
+      "a third rule in a branch",
+      "&:hover { color: red; } &:focus { color: blue; } when $(x) { &:hover:focus { color: pink; } }",
+    ],
+    [
+      "a third rule about more",
+      "&:hover { color: red; } &:focus { color: blue; } &:hover:focus:active { color: pink; }",
+    ],
+    [
+      "a third rule that sets less",
+      "&:hover { padding: 1px; } &:focus { padding: 2px; } &:hover:focus { padding-top: 3px; }",
+    ],
     ["one arm of a list", "&:hover, &:focus b { padding-left: 2px; } &:focus { padding: 9px; }"],
   ])("%s is reported", (_what, css) => {
     expect(rules(css)).toEqual(["override-out-of-order"]);
   });
 
   test.each([
-    ["one property, which keeps the order written", "&:hover { color: red; } &:focus { color: blue; }"],
+    ["one value in two states", "&:hover { color: red; } &:focus { color: red; }"],
+    [
+      "a third rule for when both hold",
+      "&:hover { color: red; } &:focus { color: blue; } &:hover:focus { color: pink; }",
+    ],
+    [
+      "a third rule in a list, above them",
+      "&:focus:hover, &.on.big { padding: 1px; } &:hover { padding-left: 2px; } &:focus { padding: 9px; }",
+    ],
+    [
+      "three states with `:not()`",
+      "&:hover:not(:focus):not(:active) { color: red; } &:focus:not(:active) { color: blue; } &:active { color: pink; }",
+    ],
     ["a longhand after its shorthand", "&:hover { padding: 9px; } &:focus { padding-left: 2px; }"],
     ["a heavier one after", "&:hover { padding-left: 2px; } &.on:focus { padding: 9px; }"],
     ["a lighter one after, which loses in CSS too", "&.on:hover { padding-left: 2px; } &:focus { padding: 9px; }"],
@@ -206,7 +239,7 @@ describe("override-out-of-order between two states of one weight", () => {
     ["a prefixed name `all` cleared", "&:hover { -webkit-transition: none; all: unset; } &:focus { all: unset; }"],
     [
       "one set again by every answer",
-      "&:hover { padding-left: 2px; } &:focus { padding: 9px; padding-left: $(t) ? 1px : 3px; }",
+      "@media print { padding-left: 2px; } padding: 9px; @media print { padding-left: $(t) ? 1px : 3px; }",
     ],
     [
       "a value and its negation in other quotes",
@@ -224,16 +257,12 @@ describe("override-out-of-order between two states of one weight", () => {
     ],
     ["a focus ring and no focus", "&:focus-visible { padding-left: 1px; } &:not(:focus) { padding: 2px; }"],
     [
-      "two states, each with its own under one condition",
-      "&:hover { color: red; @media print { color: pink; } } &:focus { color: blue; @media print { color: cyan; } }",
-    ],
-    [
       "a longhand set again in both branches",
-      "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { padding-left: 1px; } else { padding-left: 3px; } }",
+      "@media print { padding-left: 2px; } padding: 9px; when $(x) { @media print { padding-left: 1px; } } else { @media print { padding-left: 3px; } }",
     ],
     [
       "a longhand set again however two choices fall",
-      "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { when $(y) { padding-left: 1px; } else { padding-left: 4px; } } else { padding-left: 3px; } }",
+      "@media print { padding-left: 2px; } padding: 9px; when $(x) { when $(y) { @media print { padding-left: 1px; } } else { @media print { padding-left: 4px; } } } else { @media print { padding-left: 3px; } }",
     ],
     ["the first and the rest", "&:first-child { padding-left: 2px; } &:nth-child(n+2) { padding: 9px; }"],
     ["the first three and the rest", "&:nth-child(-n+3) { padding-left: 2px; } &:nth-child(n+4) { padding: 9px; }"],
@@ -246,17 +275,17 @@ describe("override-out-of-order between two states of one weight", () => {
     ["two attributes that name", "& [data-title] { padding-left: 2px; } & [data-body] { padding: 9px; }"],
     [
       "one cleared in the branch around it",
-      "when $(t) { when $(u) { &:hover { padding-left: 2px; } } &:hover { padding: 4px; } } &:focus { padding: 9px; }",
+      "when $(t) { when $(u) { &:hover { padding-left: 2px; } } &:hover { padding: 4px; } } &:focus { padding: 4px; }",
     ],
     ["a list denied", "&:not(.on, .off) { padding-left: 2px; } &.on { padding: 9px; }"],
     [
       "a longhand set again under the later one",
-      "&:hover { padding-left: 2px; } &:focus { padding: 9px; padding-left: 9px; }",
+      "&:hover { padding-left: 2px; } &:focus { padding: 9px; padding-left: 2px; }",
     ],
-    ["a longhand its own state cleared", "&:hover { padding-left: 2px; padding: 4px; } &:focus { padding: 9px; }"],
+    ["a longhand its own state cleared", "&:hover { padding-left: 2px; padding: 4px; } &:focus { padding: 4px; }"],
     [
       "one cleared in the same branch",
-      "when $(t) { &:hover { padding-left: 2px; padding: 4px; } } &:focus { padding: 9px; }",
+      "when $(t) { &:hover { padding-left: 2px; padding: 4px; } } &:focus { padding: 4px; }",
     ],
     ["properties that do not meet", "&:hover { padding-left: 2px; } &:focus { margin: 9px; }"],
   ])("%s is not", (_what, css) => {
@@ -299,6 +328,35 @@ describe("override-out-of-order between two states of one weight", () => {
     const [site] = findBlocks(source);
     const { block } = readBlock(source, site.open, "Card.tsx", { tolerant: true });
     expect(checkBlock(block, { at: "keyframes" })).toEqual([]);
+  });
+
+  /** The change to write, which is right wherever the second one always sets as much as the first. */
+  test.each([
+    ["&:hover { color: red; } &:focus { color: blue; }", "Set the first `color` under `&:hover:not(:focus)` instead."],
+    ["&:hover { padding-left: 2px; } &:focus { padding: 9px; }", "first `padding-left` under `&:hover:not(:focus)`"],
+    ["&:hover::before { color: red; } &:focus::before { color: blue; }", "`&:hover:not(:focus)::before`"],
+    ["& > a:hover { color: red; } & > a:focus { color: blue; }", "`& > a:hover:not(:focus)`"],
+    ["&:hover { color: red; } &:not(:disabled) { color: blue; }", "`&:hover:disabled`"],
+    ["&:hover { color: red; } &.on:focus-within { gap: 1px; } &.on { color: blue; }", "`&:hover:not(.on)`"],
+    ["&:hover { color: red; } when $(x) { &:focus { color: blue; } }", "Set `color` under `&:hover:focus` too"],
+    [
+      "&:hover { color: red; } @media print { &:hover { gap: 1px; } } &:focus { color: blue; }",
+      "`&:hover:not(:focus)`",
+    ],
+    [
+      "@supports (display: grid) { &:hover { color: red; } } @supports (display: flex) { &:focus { color: blue; } }",
+      "Set `color` under `&:hover:focus` too",
+    ],
+    [
+      "&:hover { border-color: red; } &:focus { border-top: 1px solid blue; }",
+      "Set `border-top` under `&:hover:focus` too",
+    ],
+    ["&:hover, &.on { color: red; } &:focus { color: blue; }", "Use `:not()`"],
+    ["&.a.b.c.d:hover { color: red; } &.a.b.c.d:focus { color: blue; }", "Use `:not()`"],
+  ])("`%s` is told what to write", (css, advice) => {
+    const found = findings(css);
+    expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
+    expect(found[0].message).toContain(advice);
   });
 
   test("it names both, and stands on the one that will not win", () => {

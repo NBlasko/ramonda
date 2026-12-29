@@ -112,40 +112,42 @@ const card = @@(
 
 Hovered, the element has `8px` on the left at every width.
 
-**Two selectors that weigh the same** go by the order you wrote them, so `:focus` wins here when both
-hold:
-
-```tsx
-const card = @@(
-  &:hover { color: red; }
-  &:focus { color: blue; }
-);
-```
-
-**One limit.** The stylesheet holds each rule once, and every block that uses it shares it. If another
-block already uses `&:focus { color: blue; }`, the rule may stand above your `:hover` one, and then
-`:hover` wins. Where it matters, leave no moment when both hold:
-
-```tsx
-const card = @@(
-  &:hover:not(:focus) { color: red; }
-  &:focus { color: blue; }
-);
-```
-
-The stylesheet cannot give the order at all when the later one is the *wider* property, or has no condition
-where the earlier one has. Then it is refused:
+**Two selectors that weigh the same** cannot set one property to two values if both can hold at once:
 
 ```tsx expect-report:override-out-of-order
-const card = @@(
-  &:hover { padding-left: 2px; }
-  &:focus { padding: 9px; }
+const field = @@(
+  &:focus-visible { border-color: green; }
+  &[aria-invalid="true"] { border-color: red; }
 );
 ```
 
-> `padding` under `&:focus` is written to override `padding-left` under `&:hover`, and it will not:
-> the two selectors weigh the same, and the stylesheet then puts a wider property before a narrower one. Write
-> it above, or set the longhands you mean.
+> `border-color` under `&[aria-invalid="true"]` is written to override `border-color` under
+> `&:focus-visible`, and it may not: the two selectors weigh the same, so another block can decide which
+> one wins. Set the first `border-color` under `&:focus-visible:not([aria-invalid="true"])` instead.
+
+In plain CSS the later one wins. Here the stylesheet holds each rule once, for every block that uses it, so
+the order of two rules is not one block's to decide. Say which state wins, with `:not()` on the other:
+
+```tsx
+const field = @@(
+  &:focus-visible:not([aria-invalid="true"]) { border-color: green; }
+  &[aria-invalid="true"] { border-color: red; }
+);
+```
+
+Or give the moment when both hold a rule of its own. It is heavier than the two, so it wins wherever you
+write it:
+
+```tsx
+const link = @@(
+  &:hover { color: red; }
+  &:focus { color: blue; }
+  &:hover:focus { color: purple; }
+);
+```
+
+Two states that never hold together, such as `:enabled` and `:disabled`, need neither. Nor do two that set
+the same value.
 
 **Three kinds of selector are refused**, because the stylesheet has no place for their weight:
 
