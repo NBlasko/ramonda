@@ -81,12 +81,22 @@ function simplesOf(compound: string): string[] {
   return cuts.map((from, at) => compound.slice(from, cuts[at + 1])).filter((one) => one !== "");
 }
 
-/** `[data-size="s"]` as its name and value, when it asks for one value exactly. */
-function exactValue(simple: string): readonly [string, string] | undefined {
-  const found = /^\[\s*([^\s~|^$*=\]]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*(?:[is]\s*)?\]$/i.exec(simple);
+/** `[data-size="s"]` as its name, its value, and whether it asks for one in any case — when it asks for one exactly. */
+function exactValue(simple: string): readonly [string, string, boolean] | undefined {
+  const found = /^\[\s*([^\s~|^$*=\]]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*([is])?\s*\]$/i.exec(simple);
   if (found === null) return undefined;
-  // Case is left out of it: an `i` flag, and HTML for some attributes, match a value in any case.
-  return [found[1], (found[2] ?? found[3] ?? found[4]).toLowerCase()];
+  return [found[1], found[2] ?? found[3] ?? found[4], found[5]?.toLowerCase() === "i"];
+}
+
+/** Whether denying `denied` denies `simple` too: the same text, the attribute at all, or its value in other quotes. */
+function deniesAlso(denied: string, simple: string): boolean {
+  if (denied === simple) return true;
+  const attribute = /^\[\s*([^\s~|^$*=\]]+)/.exec(simple)?.[1];
+  if (attribute !== undefined && denied === `[${attribute}]`) return true;
+  const a = exactValue(denied);
+  const b = exactValue(simple);
+  if (a === undefined || b === undefined || a[0] !== b[0]) return false;
+  return a[2] ? a[1].toLowerCase() === b[1].toLowerCase() : a[1] === b[1] && !b[2];
 }
 
 /** `:nth-child(2n+1)` as the function, its step and its offset — `odd`, `even` and `:first-child` too. */
@@ -128,7 +138,8 @@ function excludes(one: string, other: string): boolean {
   if (EXCLUDE.some(([a, b]) => (one === a && other === b) || (one === b && other === a))) return true;
   const a = exactValue(one);
   const b = exactValue(other);
-  return a !== undefined && b !== undefined && a[0] === b[0] && a[1] !== b[1];
+  // In any case: an `i` flag, and HTML for some attributes, match a value however it is capitalised.
+  return a !== undefined && b !== undefined && a[0] === b[0] && a[1].toLowerCase() !== b[1].toLowerCase();
 }
 
 /** The argument of `:is(…)`, `:where(…)` or `:not(…)`, one entry per arm: its simple selectors, if it is one compound. */
@@ -165,10 +176,9 @@ function impossible(simples: readonly string[], opened = 0): boolean {
     const rest = simples.filter((_, index) => index !== at);
     return (eitherOf(simples[at]) ?? []).every((arm) => impossible([...rest, ...(arm ?? [])], opened + 1));
   }
-  const denied = new Set(simples.flatMap((one) => deniedBy(armsWithin(one, ":not") ?? [])));
+  const denied = simples.flatMap((one) => deniedBy(armsWithin(one, ":not") ?? []));
   return simples.some((one, index) => {
-    const attribute = /^\[\s*([^\s~|^$*=\]]+)/.exec(one)?.[1];
-    if (denied.has(one) || (attribute !== undefined && denied.has(`[${attribute}]`))) return true;
+    if (denied.some((each) => deniesAlso(each, one))) return true;
     return simples.slice(index + 1).some((other) => excludes(one, other));
   });
 }

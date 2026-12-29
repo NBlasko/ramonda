@@ -79,8 +79,8 @@ export function stylesAnotherElement(block: Block, findings: Finding[]): void {
  * this as nothing*, which leaves the rule tied with the element's own declarations and the answer to
  * whichever stylesheet loads last.
  *
- * `:where()` about ANOTHER element is not this: `& :where(p)` weighs what `& > *` does, and is how a
- * parent gives its children a default.
+ * `:where()` about ANOTHER element is not this: `& :where(p)` weighs what `& > *` does. It ties with
+ * the block on that element, as it does in CSS, and there is nothing lighter to write instead.
  */
 export function selectorWeight(block: Block, findings: Finding[]): void {
   const walkItems = (items: readonly BlockItem[], outer: string): void => {
@@ -136,8 +136,14 @@ function weightFault(selector: string): string | undefined {
     if (ids > 0) {
       return "names an id, which outweighs any number of classes, and a block has no place for that. Use a class or an attribute.";
     }
+    if (text === "") return "has an empty place in its list, and a browser drops the whole rule. Take the comma out.";
     if (classes < 0 || (classes + types === 0 && text !== "&" && subjectOf(text).includes("&"))) {
-      return "adds no weight to the element, so the stylesheet that loads last decides whether it wins. Write it without `:where()`.";
+      return (
+        "adds no weight to the element, so the stylesheet that loads last decides whether it wins. " +
+        (text.includes(":where(")
+          ? "Write it without `:where()`."
+          : "Say it with a class, an attribute or a state, such as `&:not(:first-child)` for `* + &`.")
+      );
     }
     if (classes > HEAVIEST_CLASSES || types > HEAVIEST_TYPES) {
       return (

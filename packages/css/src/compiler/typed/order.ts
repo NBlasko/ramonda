@@ -20,6 +20,7 @@ import {
   standing,
 } from "../states";
 import { neverTogether } from "../../runtime/conditions";
+import { SHORTHANDS } from "../keywords.generated";
 import { markIn } from "../marks";
 import ts from "typescript";
 
@@ -187,8 +188,11 @@ export function orderAcrossBlocks(
 
   const loses = (earlier: Setting, later: Setting): boolean => {
     if (earlier.selector !== later.selector) {
-      // A value nobody can read is taken as one that splits, the stronger of the two it can be.
-      return losesUnderAState(earlier, later.unread ? { ...later, from: later.property } : later);
+      // A shorthand whose value nobody can read is taken as one that splits, the stronger of the two it can be.
+      return losesUnderAState(
+        earlier,
+        later.unread && SHORTHANDS[later.property] !== undefined ? { ...later, from: later.property } : later,
+      );
     }
     if (earlier.important !== later.important || !overlap(earlier.property, later.property)) return false;
     if (!sameConditions(earlier, later)) {

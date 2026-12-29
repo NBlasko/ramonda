@@ -1348,6 +1348,7 @@ describe("an override from another block that the sheet will not honour", () => 
         "@media (min-width: 64rem) { &:hover { color: red; } }",
         "@media (max-width: 40rem) { &:hover { color: blue; } }",
       ],
+      ["a value chosen at run time", "&:hover { color: red; }", "&:focus { color: $(x ? 'red' : 'blue'); }"],
       [
         "what the later block sets again",
         "&:hover { padding-left: 2px; }",

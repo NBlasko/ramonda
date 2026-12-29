@@ -43,11 +43,13 @@ function pixelsOf(text: string): number | undefined {
  * and the slot is a sort order rather than a measurement — two breakpoints that close a pixel apart
  * tie, which is honest, and the colon form already ties with itself the same way.
  */
-function* widthsStated(condition: string): Generator<{ which: "min" | "max"; pixels: number; open?: boolean }> {
+function* widthsStated(
+  condition: string,
+): Generator<{ which: "min" | "max"; pixels: number; unit: string; open?: boolean }> {
   // The colon form, which may name the feature `min-width` or `max-width`.
   for (const [, which, text] of condition.matchAll(/\((min|max)-width\s*:([^)]*)\)/gi)) {
     const pixels = pixelsOf(text);
-    if (pixels !== undefined) yield { which: which.toLowerCase() as "min" | "max", pixels };
+    if (pixels !== undefined) yield { which: which.toLowerCase() as "min" | "max", pixels, unit: unitOf(text) };
   }
 
   // The range form. Only a group that holds a comparison, so an ordinary condition is skipped.
@@ -68,7 +70,7 @@ function* widthsStated(condition: string): Generator<{ which: "min" | "max"; pix
       if (pixels === undefined) continue;
       // `40rem <= width` bounds width from BELOW; `width <= 40rem` bounds it from above.
       const lower = side === "before" ? operator.startsWith("<") : operator.startsWith(">");
-      yield { which: lower ? "min" : "max", pixels, open: !operator.endsWith("=") };
+      yield { which: lower ? "min" : "max", pixels, unit: unitOf(value), open: !operator.endsWith("=") };
     }
   }
 }
@@ -182,8 +184,8 @@ const AFTER_WIDTHS = WIDEST_MIN + WIDEST + 1;
 export function exclusive(
   a: readonly string[],
   b: readonly string[],
-  /** Features whose two values say nothing, being able to match together. */
-  several?: RegExp,
+  /** The only features whose two values are taken to exclude each other. All of them, when left out. */
+  among?: RegExp,
 ): boolean {
   const one = a.join(" ");
   const other = b.join(" ");
@@ -205,7 +207,7 @@ export function exclusive(
   const theirs = featuresOf(other);
   for (const [name, value] of mine) {
     const against = theirs.get(name);
-    if (against !== undefined && against !== value && several?.test(name) !== true) return true;
+    if (against !== undefined && against !== value && among?.test(name) !== false) return true;
   }
   return false;
 }
@@ -214,7 +216,7 @@ export function exclusive(
  * Whether two sets of conditions can never hold together, asked where a wrong *yes* hides a fault.
  *
  * {@link exclusive} calls `min-width: 40rem` and `min-width: 20rem` exclusive, being one feature with
- * two values, and a wide screen is under both. So what can match {@link SEVERAL} values is left out of
+ * two values, and a wide screen is under both. So only a feature with {@link ONE_VALUE} is asked
  * that question, and a width is answered by its number: a `min-width` above the other's `max-width`.
  *
  * Like is compared with like: the viewport with the viewport, a container with the one of its name.
@@ -227,12 +229,22 @@ export function neverTogether(a: readonly string[], b: readonly string[]): boole
     const against = theirs.get(subject);
     if (against === undefined) continue;
     if (widthsApart([...mine, ...against])) return true;
-    if (exclusive(mine, against, SEVERAL)) return true;
+    if (exclusive(mine, against, ONE_VALUE)) return true;
   }
   return false;
 }
 
-/** Whether no width is inside every bound stated. `width >= 40rem` and `width < 40rem` share none. */
+/** The unit of a width {@link pixelsOf} has read, which is one of three. */
+function unitOf(text: string): string {
+  const written = text.trim().toLowerCase();
+  return ["px", "rem", "em"].find((unit) => written.endsWith(unit)) ?? "";
+}
+
+/**
+ * Whether no width is inside every bound stated. `width >= 40rem` and `width < 40rem` share none.
+ *
+ * In one unit only: a `rem` is as wide as the reader's font says, so `641px` and `40rem` may meet.
+ */
 function widthsApart(conditions: readonly string[]): boolean {
   const bounds = conditions.flatMap((condition) => [...widthsStated(condition)]);
   return bounds.some(
@@ -241,16 +253,19 @@ function widthsApart(conditions: readonly string[]): boolean {
       bounds.some(
         (high) =>
           high.which === "max" &&
+          low.unit === high.unit &&
           (low.pixels > high.pixels || (low.pixels === high.pixels && (low.open === true || high.open === true))),
       ),
   );
 }
 
 /**
- * The features that match more than one value at once: a `min-`/`max-` bound, the capabilities a device
- * can have several of, and the ones where a wide answer includes the narrow — a `p3` screen is `srgb` too.
+ * The features that have ONE value at a time, so two values never match together — a list of what is
+ * known rather than of what is not. A `min-` bound, `any-pointer`, `color-gamut` and a container's
+ * `scrollable` all match several, and a feature CSS adds tomorrow has to be read before it is trusted.
  */
-const SEVERAL = /^(?:min-|max-|any-|color-gamut$|video-color-gamut$|dynamic-range$|video-dynamic-range$)/;
+const ONE_VALUE =
+  /^(?:prefers-[a-z-]+|orientation|hover|pointer|forced-colors|inverted-colors|display-mode|scripting|update|scan|grid|overflow-block|overflow-inline|width|height|aspect-ratio|resolution|--.*)$/;
 
 /** Conditions by what they ask about: `media`, or a container and its name. */
 function bySubject(conditions: readonly string[]): Map<string, string[]> {

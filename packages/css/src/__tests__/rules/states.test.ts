@@ -49,6 +49,17 @@ describe("selector-weight", () => {
     expect(rules(css)).toEqual([]);
   });
 
+  test("what adds no weight is told what to write, and only `:where()` is told to go", () => {
+    expect(findings("&:where(.on) { color: red; }")[0].message).toContain("without `:where()`");
+    for (const css of ["* + & { color: red; }", "&:has(> *) { color: red; }"]) {
+      const [found] = findings(css);
+      expect(found.rule).toBe("selector-weight");
+      expect(found.message).not.toContain(":where()");
+      expect(found.message).toContain("&:not(:first-child)");
+    }
+    expect(findings("&:hover, { color: red; }")[0].message).toContain("Take the comma out");
+  });
+
   test("nested, it is said once and at the selector that made it so", () => {
     const found = findings("&:hover { &#main { &:focus { color: red; } } }");
     expect(found.map((one) => one.rule)).toEqual(["selector-weight"]);
@@ -168,6 +179,10 @@ describe("override-out-of-order between two states of one weight", () => {
     [
       "one set again by every answer",
       "&:hover { padding-left: 2px; } &:focus { padding: 9px; padding-left: $(t) ? 1px : 3px; }",
+    ],
+    [
+      "a value and its negation in other quotes",
+      `&[data-open="true"] { padding-left: 2px; } &:not([data-open=true]) { padding: 9px; }`,
     ],
     ["the first and the rest", "&:first-child { padding-left: 2px; } &:nth-child(n+2) { padding: 9px; }"],
     ["the first three and the rest", "&:nth-child(-n+3) { padding-left: 2px; } &:nth-child(n+4) { padding: 9px; }"],

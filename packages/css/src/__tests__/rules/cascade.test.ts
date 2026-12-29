@@ -500,8 +500,17 @@ test("two shorthands that only overlap are compared under different conditions",
 test.each([
   ["any-pointer: fine", "any-pointer: coarse"],
   ["color-gamut: p3", "color-gamut: srgb"],
+  ["-webkit-min-device-pixel-ratio: 2", "-webkit-min-device-pixel-ratio: 1.5"],
   ["min-height: calc(1px + 2px)", "min-height: calc(1px + 3px)"],
 ])("`(%s)` and `(%s)` can both hold", (one, other) => {
   const css = `@media (${one}) { color: red; }\n@media (min-width: 40rem) and (${other}) { color: blue; }`;
   expect(checkNamedFree(css).map((each) => each.rule)).toEqual(["override-out-of-order"]);
+});
+
+/** A `rem` is as wide as the reader's font says: at 20px, 40rem is 800px and both hold at 700. */
+test("two widths in two units may both hold", () => {
+  const css = (min: string) =>
+    `@media (min-width: ${min}) { padding-left: 1px; }\n@media (max-width: 40rem) { padding: 2px; }`;
+  expect(checkNamedFree(css("641px")).map((one) => one.rule)).toEqual(["override-out-of-order"]);
+  expect(checkNamedFree(css("41rem")).map((one) => one.rule)).toEqual([]);
 });

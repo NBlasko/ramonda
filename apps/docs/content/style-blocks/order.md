@@ -141,13 +141,14 @@ const card = @@(
 | written | write instead |
 |---|---|
 | `&#main`, `#app &` — an id | a class or an attribute |
-| `&:where(.on)`, `:where(.dark) &` — a selector on the element that adds no weight | the same without `:where()` |
+| `&:where(.on)`, `:where(.dark) &`, `* + &` — a selector on the element that adds no weight | the same without `:where()`, or a state such as `&:not(:first-child)` |
 | more than five classes, attributes and states, or more than three elements | a class, or a block, on the element itself |
 
 A rule nested in a list that names a pseudo-element, such as `&::before, &::after { &:hover { … } }`,
 is refused too, because a browser drops those selectors there. Write it under each one.
 
-`& :where(p)` is fine: it is about another element, and gives it a default that its own block overrides.
+`& :where(p)` is allowed, because it is about another element. It weighs the same as that element's
+own block, so set there only what the child does not set itself.
 
 ## A condition your code decides
 
