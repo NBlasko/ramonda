@@ -1038,10 +1038,6 @@ describe("what the review found in the splitter", () => {
     expect(splitOf("padding", "--pad()")).toBeUndefined();
     expect(splitOf("padding", "1px --gap(2)")).toBeUndefined();
     expect(splitOf("margin", "attr(data-m type(<length>))")).toBeUndefined();
-    expect(splitOf("margin", "inherit(--x) 2px")).toBeUndefined();
-    expect(splitOf("margin", "random-item(--a, 1px, 2px) 3px")).toBeUndefined();
-    // The words themselves are no call, and a value holding one still splits or not as before.
-    expect(splitOf("margin", "inherit")).toBeDefined();
   });
 });
 

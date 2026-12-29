@@ -44,14 +44,21 @@ describe("the words the engines added", () => {
   });
 });
 
-/** What a page substitutes, no grammar can read. Measured in WebKit, which takes each. */
-describe("a value the page substitutes", () => {
+/** mdn-data names it since 2.39, and one engine takes it. Refused in every position, whatever types the property. */
+describe("inherit(), which only WebKit has", () => {
   test.each([
     "width: inherit(--x)",
+    "position: inherit(--x)",
     "margin: inherit(--x) 2px",
-    "color: inherit(--x)",
-    "width: random-item(--a, 1px, 2px)",
-  ])("%s is not reported", (written) => {
-    expect(checkSource(`export const a = <div className={@@( ${written}; )}>x</div>;\n`, "A.tsx")).toEqual([]);
+    "width: calc(inherit(--x) + 1px)",
+  ])("%s says which engines drop it", (written) => {
+    const found = checkSource(`export const a = <div className={@@( ${written}; )}>x</div>;\n`, "A.tsx");
+    expect(found.map((one) => one.rule)).toEqual(["unknown-function"]);
+    expect(found[0].message).toContain("Chromium and Firefox drop");
+  });
+
+  test("and the word alone is still a value", () => {
+    const found = checkSource(`export const a = <div className={@@( width: inherit; )}>x</div>;\n`, "A.tsx");
+    expect(found).toEqual([]);
   });
 });

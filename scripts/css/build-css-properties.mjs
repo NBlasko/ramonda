@@ -1860,6 +1860,13 @@ const MORE_FUNCTIONS = [
   "url",
 ];
 
+/**
+ * In `mdn-data` since 2.39, and only WebKit 27.2 takes it: Chromium 161 and Firefox 162 drop the
+ * declaration, measured. Offered, it would also have to be read by every rule that reads a `var()` —
+ * the names it uses, what its fallback holds. `unknownFunction` refuses it and says which engine has it.
+ */
+const ONE_ENGINE_FUNCTIONS = ["inherit"];
+
 /** Every function name in a grammar `mdn-data` has — properties, types and at-rules — plus the measured supplement, lowered. */
 const allFunctions = (() => {
   const names = new Set(MORE_FUNCTIONS);
@@ -1878,6 +1885,7 @@ const allFunctions = (() => {
     scan(rule.syntax);
     for (const descriptor of Object.values(rule.descriptors ?? {})) scan(descriptor.syntax);
   }
+  for (const one of ONE_ENGINE_FUNCTIONS) names.delete(one);
   return [...names].sort();
 })();
 

@@ -664,6 +664,18 @@ export function unknownFunction(item: Declaration, findings: Finding[]): void {
       const prefix = /^(-[a-z]+-)/.exec(lowered)?.[1];
       if (prefix !== undefined && PREFIXES.includes(prefix)) continue;
 
+      if (lowered === "inherit") {
+        findings.push({
+          rule: "unknown-function",
+          at: part.at + index,
+          length: name.length,
+          message:
+            "Only WebKit has `inherit()`, so Chromium and Firefox drop this declaration. Set the value the parent " +
+            "holds under a second name, and read that with `var()`.",
+        });
+        continue;
+      }
+
       const meant = nearest(lowered, FUNCTIONS as string[]);
       findings.push({
         rule: "unknown-function",
