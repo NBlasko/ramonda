@@ -341,6 +341,18 @@ describe.each(VITES)("on %s", (_name, create) => {
     }
   });
 
+  /** An editor may empty a file before it writes it, and a request landing between the two reads nothing. */
+  test("a stylesheet asked for while its file is empty keeps its rules", async () => {
+    const { server, firstLoad } = await serve(`const a = @@( color: red; );\nexport default a;\n`);
+    await firstLoad();
+    writeFileSync(join(server.config.root, "src", "main.ts"), "");
+    const graph = server.environments.client.moduleGraph;
+    const sheet = await graph.getModuleByUrl("/src/main.ts.ramonda-css.css");
+    if (sheet !== undefined) graph.invalidateModule(sheet);
+    const css = await server.transformRequest("/src/main.ts.ramonda-css.css");
+    expect(defined(css?.code ?? "")).toEqual(["r-c-red"]);
+  });
+
   /**
    * A long editing session, which is the shape a stale rule hides in.
    *

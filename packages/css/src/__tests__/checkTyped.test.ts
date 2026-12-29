@@ -1399,6 +1399,18 @@ describe("an override from another block that the sheet will not honour", () => 
       0,
     ],
     [
+      "a longhand set again in every arm",
+      "&:hover { padding-left: 2px; }",
+      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 1px; } ); _ => ( &:focus { padding-left: 3px; } ); }",
+      0,
+    ],
+    [
+      "a longhand set again in one arm only",
+      "&:hover { padding-left: 2px; }",
+      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 1px; } ); _ => ( gap: 3px; ); }",
+      1,
+    ],
+    [
       "a value set again by every answer",
       "&:hover { padding-left: 2px; }",
       "&:focus { padding: 9px; padding-left: match $(k) { a => 1px; _ => 3px; }; }",

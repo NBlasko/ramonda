@@ -147,6 +147,14 @@ describe("override-out-of-order between two states of one weight", () => {
       "one set again under a condition of its own",
       "@media print { &:hover { color: red; } } &:focus { color: blue; @media (min-width: 40rem) { color: cyan; } }",
     ],
+    [
+      "a longhand set again in a `when` with no `else`",
+      "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { padding-left: 1px; } }",
+    ],
+    [
+      "a longhand set again in two branches of three",
+      "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { padding-left: 1px; } else when $(y) { color: red; } else { padding-left: 3px; } }",
+    ],
     ["one arm of a list", "&:hover, &:focus b { padding-left: 2px; } &:focus { padding: 9px; }"],
   ])("%s is reported", (_what, css) => {
     expect(rules(css)).toEqual(["override-out-of-order"]);
@@ -218,6 +226,14 @@ describe("override-out-of-order between two states of one weight", () => {
     [
       "two states, each with its own under one condition",
       "&:hover { color: red; @media print { color: pink; } } &:focus { color: blue; @media print { color: cyan; } }",
+    ],
+    [
+      "a longhand set again in both branches",
+      "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { padding-left: 1px; } else { padding-left: 3px; } }",
+    ],
+    [
+      "a longhand set again however two choices fall",
+      "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { when $(y) { padding-left: 1px; } else { padding-left: 4px; } } else { padding-left: 3px; } }",
     ],
     ["the first and the rest", "&:first-child { padding-left: 2px; } &:nth-child(n+2) { padding: 9px; }"],
     ["the first three and the rest", "&:nth-child(-n+3) { padding-left: 2px; } &:nth-child(n+4) { padding: 9px; }"],

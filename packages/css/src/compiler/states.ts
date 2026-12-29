@@ -392,6 +392,8 @@ export interface Branches {
   readonly answers: (at: number | undefined) => number;
   /** Every branch it is in, outermost first, beginning with `""` — the block, which is always there. */
   readonly around: (at: number | undefined) => readonly string[];
+  /** How many arms a choice has when one of them is always taken, and nothing for a `when` with no `else`. */
+  readonly arms: (choice: number) => number | undefined;
 }
 
 /**
@@ -401,6 +403,7 @@ export interface Branches {
 export function branchesIn(items: readonly BlockItem[]): Branches {
   const taken = new Map<number, ReadonlyMap<number, number>>();
   const answers = new Map<number, number>();
+  const arms = new Map<number, number>();
   let choices = 0;
   const read = (inside: readonly BlockItem[], under: ReadonlyMap<number, number>): void => {
     let choice = 0;
@@ -415,26 +418,36 @@ export function branchesIn(items: readonly BlockItem[]): Branches {
         }
       } else if (item.kind === "match") {
         const id = ++choices;
-        item.arms.forEach((one, index) => read(one.items, new Map(under).set(id, index)));
+        arms.set(id, item.arms.length);
+        item.arms.forEach((one, index) => read(one.items, new Map(under).set(id, index + 1)));
       } else {
         const branch = branchOf(item.prelude);
         if (branch === undefined) read(item.items, under);
         else {
-          if (branch.kind === "when") choice = ++choices;
+          if (branch.kind === "when") {
+            choice = ++choices;
+            arm = 0;
+          }
           read(item.items, new Map(under).set(choice, ++arm));
+          if (branch.kind === "else") arms.set(choice, arm);
         }
       }
     }
   };
   read(items, new Map());
 
-  return branchesOf(taken, (at) => answers.get(at) ?? 1);
+  return branchesOf(
+    taken,
+    (at) => answers.get(at) ?? 1,
+    (choice) => arms.get(choice),
+  );
 }
 
 /** {@link Branches} from what each declaration is under: the choices around it, outermost first, and its arm of each. */
 export function branchesOf(
   taken: ReadonlyMap<number, ReadonlyMap<number, number>>,
   answers: (at: number) => number,
+  arms: Branches["arms"],
 ): Branches {
   const apart: Branches["apart"] = (one, other) => {
     const a = one === undefined ? undefined : taken.get(one);
@@ -450,7 +463,7 @@ export function branchesOf(
     }
     return out;
   };
-  return { apart, around, answers: (at) => (at === undefined ? 1 : answers(at)) };
+  return { apart, around, arms, answers: (at) => (at === undefined ? 1 : answers(at)) };
 }
 
 /** The branch a declaration is written in. */
@@ -512,11 +525,22 @@ export function answeredBelow<T extends Written>(
   branches: Branches,
 ): boolean {
   const around = branches.around(later.at);
+  const answered = new Set<string>();
+  /** Notes an answer in a branch. When every arm of its choice has one, so does what the choice is in. */
+  const answersAll = (branch: string): boolean => {
+    if (around.includes(branch)) return true;
+    answered.add(branch);
+    const [, outer, choice] = /^(.*;|)(\d+),\d+;$/.exec(branch) ?? [];
+    const arms = choice === undefined ? undefined : branches.arms(Number(choice));
+    if (arms === undefined) return false;
+    for (let arm = 1; arm <= arms; arm++) if (!answered.has(`${outer}${choice},${arm};`)) return false;
+    return answersAll(outer);
+  };
   const times = new Map<number | undefined, number>();
   for (const one of below) {
-    if (!around.includes(innermost(branches, one.at)) || !setAgain(earlier, later, one)) continue;
+    if (!setAgain(earlier, later, one)) continue;
     const now = (times.get(one.at) ?? 0) + 1;
-    if (now >= branches.answers(one.at)) return true;
+    if (now >= branches.answers(one.at) && answersAll(innermost(branches, one.at))) return true;
     times.set(one.at, now);
   }
   return false;

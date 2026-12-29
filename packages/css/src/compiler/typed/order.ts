@@ -93,6 +93,8 @@ export function orderAcrossBlocks(
   /** The arm of a `match` each declaration is in, and how many values it chooses between. */
   let taken = new Map<number, ReadonlyMap<number, number>>();
   let answers = new Map<number, number>();
+  /** The arms of each `match`, one of which is always taken. */
+  const arms = new Map<number, number>();
   let choices = 0;
 
   /**
@@ -119,6 +121,7 @@ export function orderAcrossBlocks(
         if (mark === "arm") {
           if (arm === 0) choice = ++choices;
           under = new Map(around).set(choice, ++arm);
+          arms.set(choice, arm);
         } else if (mark === "answers") {
           shared = declarations++;
           taken.set(shared, under);
@@ -216,7 +219,11 @@ export function orderAcrossBlocks(
    * its own block's business — once the merge has cleared what it clears.
    */
   const compare = (all: readonly Filed[], told: (later: Filed, earlier: Filed) => void): void => {
-    const branches = branchesOf(taken, (at) => answers.get(at) ?? 1);
+    const branches = branchesOf(
+      taken,
+      (at) => answers.get(at) ?? 1,
+      (choice) => arms.get(choice),
+    );
     const left = standing(all, branches);
     const read = ({ selector }: Setting) => ![...cut].some((one) => isWithin(selector, one));
     const said = new Set<number>();

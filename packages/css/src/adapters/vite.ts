@@ -596,7 +596,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       } catch {
         content = undefined;
       }
-      if (content !== undefined) {
+      // Empty is a file an editor has cleared and not written yet, and its rules are not gone.
+      if (content !== undefined && content !== "") {
         const before = answeredFor.get(file);
         answeredFor.set(file, content);
         try {
