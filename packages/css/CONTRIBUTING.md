@@ -177,16 +177,16 @@ takes a negative and a percentage, asked of the engines: `scroll-margin` takes n
 of `scroll-margin: 10% 5px` would set the `5px` a browser drops with the rest.
 
 Everything else is read against the family's own grammar, opened by `openGrammar.ts` until every
-leaf belongs to a longhand and carried in `grammarShapes.generated.ts`. **29 families**, including
+leaf belongs to a longhand and carried in `grammarShapes.generated.ts`. **28 families**, including
 `animation`, `transition` and `font-variant`, none of which a flat list of slots can hold.
 
 `splitByHand.ts` answers the families that fit neither, with CSS's own rules written out: a keyword
 standing for several longhands (`white-space: pre`, `flex: none`), a word that switches a longhand on
-(`font-synthesis: weight`), a part copied into the parts left out (`grid-area: a`), and every form
+(`font-synthesis: weight`), a number that sets two more besides itself (`line-clamp: 3`), a part copied into the parts left out (`grid-area: a`), and every form
 of `<position>` for `background-position`, `mask-position` and `-webkit-mask-position`, and
 `background` and `mask` layer by layer on top of it, `font`, the ranges of `animation-range` and
 `timeline-trigger` and its two halves, `grid` and `grid-template` with their area strings, `mask-border`, and the
-fallbacks of `position-try`. **40 by hand.**
+fallbacks of `position-try`. **41 by hand.**
 Eighteen of them are in a table too, and the hand rules win: a table is learned from sentinels, and
 a value no sentinel was ever like it read wrong or not at all. `grid-column: 2` set the end to `2`
 where every engine says `auto`; `animation-range: cover` ran to `normal`, not to `cover`; and

@@ -64,6 +64,7 @@ const MUST = {
   animation: ["spin 1s linear infinite", "fade 0.3s ease-out both", "spin 1s, fade 2s"],
   offset: ["none", "path('M0 0 L10 10')"],
   "white-space": ["nowrap", "pre-wrap"],
+  "line-clamp": ["3", "none", "1"],
   "interest-delay": ["normal normal", "1s", "1s 2s"],
   "timeline-trigger": ["--a --b", "--a --b cover", "--a view()"],
   // Line names spelled like keywords: a name keeps its case, and `[None]` is not `[none]`.

@@ -20,8 +20,14 @@ describe("the words the engines added", () => {
     expect(row.split(" ")).toContain(word.toLowerCase());
   });
 
-  test("margin-trim: inline is not reported", () => {
-    const found = checkSource(`export const a = <div className={@@( margin-trim: inline; )}>x</div>;\n`, "A.tsx");
-    expect(JSON.stringify(found)).not.toContain("unknown-value");
+  /** Asked for NO finding, not for one rule's silence: past `unknown-value`, `invalid-value` refused it. */
+  test.each(pairs)("%s: %s is not reported at all", (name, word) => {
+    const found = checkSource(`export const a = <div className={@@( ${name}: ${word}; )}>x</div>;\n`, "A.tsx");
+    expect(found).toEqual([]);
+  });
+
+  test("and a word no engine takes still is", () => {
+    const found = checkSource(`export const a = <div className={@@( margin-trim: inlin; )}>x</div>;\n`, "A.tsx");
+    expect(found).toHaveLength(1);
   });
 });

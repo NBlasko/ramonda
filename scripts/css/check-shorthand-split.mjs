@@ -135,6 +135,11 @@ for (const engine of ["chromium", "firefox", "webkit"]) {
           const seen = getComputedStyle(a);
           const ours = getComputedStyle(b);
           const differ = [];
+          // `b` is blank, so a longhand the engine DROPS leaves the initial value and compares equal,
+          // while on a real element it would leave whatever an earlier class set.
+          for (const [longhand, held] of Object.entries(mine))
+            if (ours.getPropertyValue(longhand) !== "" && !CSS.supports(longhand, held))
+              differ.push(`${longhand}: ${held} is refused`);
           for (let index = 0; index < seen.length; index++) {
             const one = seen[index];
             if (seen.getPropertyValue(one) !== ours.getPropertyValue(one))

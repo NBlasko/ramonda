@@ -16,7 +16,7 @@ import {
 import { splitOf, tokensOf } from "../split";
 import { holdsVar } from "../holdsVar";
 import { valueMatchesGrammar } from "../validateValue";
-import { ENGINE_OPEN } from "../keywords.engine.generated";
+import { ENGINE_KEYWORDS, ENGINE_OPEN } from "../keywords.engine.generated";
 import { printedOf, propertyName } from "../normalise";
 import { type Declaration, type ValuePart, textOnly, textPartsOf } from "../ast";
 import { urlsIn, withoutQuery } from "../urlsIn";
@@ -799,6 +799,9 @@ export function invalidValue(item: Declaration, findings: Finding[]): void {
   if (/(?:^|[\s,(/])-(?:webkit|moz|ms|o|apple|epub)-/i.test(part.text)) return;
   if (valueMatchesGrammar(property, part.text) !== false) return;
   const text = withoutImportant(part.text).trimEnd();
+  // A word an engine was measured taking is a value, whatever the grammar says: `margin-trim: inline`.
+  const word = text.trim().toLowerCase();
+  if (ENGINE_KEYWORDS[property]?.some((one) => one.toLowerCase() === word)) return;
   const lead = text.length - text.trimStart().length;
   findings.push({
     rule: "invalid-value",

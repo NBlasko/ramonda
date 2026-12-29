@@ -91,6 +91,7 @@ const SAMPLES = {
   angle: ["45deg", "90deg"],
   number: ["3", "5"],
   integer: ["2", "6"],
+  "number-token": ["3", "5"],
   "custom-ident": ["zzz", "yyy"],
   "dashed-ident": ["--zz", "--yy"],
   url: ["url(a.png)", "url(b.png)"],
@@ -373,6 +374,15 @@ for (const engine of ENGINES) {
       }, shape.longhands);
       if (!has) continue; // This engine does not have the family, so it says nothing about it.
 
+      // A leaf nothing samples is a leaf nothing checked: `line-clamp: 3` was never asked, for want of a
+      // `number-token` here, and its split clamped nothing (review).
+      const unasked = shape.leaves.find((leaf) => samplesFor(leaf).length === 0);
+      if (unasked !== undefined) {
+        why(name, `no sample for a leaf that takes ${unasked.types.join(", ")}`);
+        rejected.push(name);
+        continue;
+      }
+
       const settled = await settle(tab, name, shape);
       if (settled === undefined) {
         rejected.push(name);
@@ -421,6 +431,14 @@ for (const engine of ENGINES) {
             for (const [longhand, held] of Object.entries(mapped)) y.style.setProperty(longhand, held);
             const wrote = getComputedStyle(x);
             const ours = getComputedStyle(y);
+            /**
+             * And every longhand must be TAKEN, where the engine has it. `y` is blank, so a declaration
+             * the engine drops leaves the initial value and compares equal: `line-clamp: none` split
+             * into `max-lines: none`, which WebKit refuses (its word is `auto`), and an earlier
+             * `line-clamp: 3` stayed on the element (review).
+             */
+            for (const [longhand, held] of Object.entries(mapped))
+              if (ours.getPropertyValue(longhand) !== "" && !CSS.supports(longhand, held)) return longhand;
             for (let index = 0; index < wrote.length; index++) {
               const held = wrote[index];
               if (wrote.getPropertyValue(held) !== ours.getPropertyValue(held)) return held;
