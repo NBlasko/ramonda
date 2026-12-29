@@ -20,6 +20,8 @@ import {
   answeredBelow,
   losesBecause,
   losesUnderAState,
+  wholesClash,
+  wholesClashBecause,
   overlap,
   settledTogether,
   setsOf,
@@ -69,9 +71,9 @@ import { runOn } from "./text";
  * {@link statesOutOfOrder}'s question.
  */
 /**
- * A narrower shorthand written after a wider one, in the same context, when both reach the sheet
- * WHOLE — `border: var(--x)` then `border-top: var(--y)`, or `font: caption` then `font-variant:
- * var(--v)`.
+ * A shorthand written after a wider one, or after one it only overlaps, in the same context, when both
+ * reach the sheet WHOLE — `border: var(--x)` then `border-top: var(--y)`, `border-color: var(--x)` then
+ * `border-top: var(--y)`, or `font: caption` then `font-variant: var(--v)`.
  *
  * Both are in the word layer `v`, and nothing puts the narrower one above: through the merge both
  * classes stay, since a narrower shorthand does not clear a wider one, and the stylesheet decides
@@ -95,7 +97,7 @@ export function narrowerAfterAWholeShorthand(block: Block, findings: Finding[]):
     for (const earlier of flat.slice(0, index)) {
       if (!whole(earlier)) continue;
       if (earlier.selector !== later.selector || earlier.conditions.join("|") !== later.conditions.join("|")) continue;
-      if (!covers(earlier.property, later.property)) continue;
+      if (!wholesClash(earlier.property, later.property)) continue;
       // Of DIFFERENT importance they are in different layers — the important one under the mirrored
       // `i` — and that layer decides, as in CSS. Only two of the same importance share `v`.
       if ((earlier.important === true) !== (later.important === true)) continue;
@@ -104,9 +106,7 @@ export function narrowerAfterAWholeShorthand(block: Block, findings: Finding[]):
         rule: "narrower-after-a-whole-shorthand",
         at: later.at ?? 0,
         length: later.property.length,
-        message:
-          `\`${later.property}\` comes after \`${earlier.property}\`, and both reach the stylesheet whole, so no ` +
-          `order keeps \`${later.property}\` winning on every page. Set its longhands instead.`,
+        message: wholesClashBecause(earlier.property, later.property),
       });
       break;
     }

@@ -1187,6 +1187,14 @@ describe("a narrower whole shorthand after a wider one from another block", () =
     "node_modules/@ramonda/css/package.json": `{ "name": "@ramonda/css", "types": "index.d.ts" }\n`,
   };
 
+  test("two that only overlap, through a spread", () => {
+    expect(
+      codes({
+        "Card.tsx": `const base = @@( border-color: var(--x); );\nexport const card = @@( ...$(base); border-top: var(--y); );\n`,
+      }),
+    ).toContain("narrower-after-a-whole-shorthand");
+  });
+
   test("but not through an app's own function that happens to share the name", () => {
     expect(
       codes({

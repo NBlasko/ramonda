@@ -254,7 +254,7 @@ function slotOf(key: string): number | undefined {
  * Said once per pair, because a render loop would otherwise say it a thousand times.
  */
 /**
- * A narrower shorthand composed after a wider one when both are WHOLE —
+ * A shorthand composed after a wider one, or one it overlaps, when both are WHOLE —
  * `narrower-after-a-whole-shorthand`, which the compiler refuses inside one block, for the blocks it
  * cannot see together.
  *
@@ -276,7 +276,9 @@ function warnAboutWholeShorthands(chosen: ReadonlyMap<string, string>): void {
 
     const covered = new Set(clearedBy(key));
     for (const [laterKey, later] of entries.slice(index + 1)) {
-      if (!covered.has(laterKey) || !whole(laterKey, later)) continue;
+      if (!whole(laterKey, later)) continue;
+      // Wider, or only overlapping: `border-color` and `border-top` both set `border-top-color`.
+      if (!covered.has(laterKey) && !clearedBy(laterKey).some((one) => covered.has(one))) continue;
       const message =
         `[@ramonda/css] \`${later}\` is composed after \`${className}\`, and both reach the stylesheet ` +
         `whole, so no order keeps the later one winning on every page. Set its longhands instead.`;

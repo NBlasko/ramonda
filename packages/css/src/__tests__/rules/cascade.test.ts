@@ -431,6 +431,8 @@ describe("a narrower shorthand after a var() shorthand", () => {
     ["two var() shorthands", "border: var(--x); border-top: var(--y);"],
     ["a family and its own member", "background: var(--b); background-position: var(--q);"],
     ["the same inside a condition", "@media (min-width: 40rem) { border: var(--x); border-top: var(--y); }"],
+    ["two that only overlap", "border-color: var(--x); border-top: var(--y);"],
+    ["two that only overlap, the other way", "border-top: var(--y); border-color: var(--x);"],
     ["a wider one a split refuses, with no var() in it", "font: caption; font-variant: var(--v);"],
   ])("%s is reported", (_what, css) => {
     expect(found(css)).toContain("narrower-after-a-whole-shorthand");
@@ -445,6 +447,9 @@ describe("a narrower shorthand after a var() shorthand", () => {
       "background: red url(a.png); background-position: var(--p);",
     ],
     ["under different conditions", "border: var(--x); @media (min-width: 40rem) { border-top: var(--y); }"],
+    ["two that overlap, and one after them that covers both", "border-top: var(--y); border: var(--x);"],
+    ["two sides", "border-top: var(--y); border-left: var(--x);"],
+    ["two that overlap, the later one split", "border-color: var(--x); border-top: 1px solid red;"],
     ["two families that do not cover each other", "border: var(--x); padding: var(--p);"],
   ])("%s is not", (_what, css) => {
     expect(found(css)).not.toContain("narrower-after-a-whole-shorthand");

@@ -195,7 +195,7 @@ A typo in one of these ids is caught too: writing `unknown-unti` in
 | `value-not-allowed` | a value outside the closed list your `ramonda.css.ts` gave this property |
 | `shorthand-not-allowed` | a shorthand your `ramonda.css.ts` switched off — write its longhands |
 | `word-out-of-its-longhand` | a word one longhand of a shorthand has no place for — CSS drops the whole declaration |
-| `narrower-after-a-whole-shorthand` | a narrower shorthand after a wider one, both reaching the stylesheet whole — no order keeps it winning |
+| `narrower-after-a-whole-shorthand` | a shorthand after a wider one, or one it overlaps, both reaching the stylesheet whole — no order keeps it winning |
 | `resets-differ-across-engines` | a shorthand browsers reset differently, like `-webkit-mask` — the line renders two ways; write `mask` |
 | `value-differs-across-engines` | a value browsers read differently, like `animation: auto` — the line renders two ways |
 | `string-not-allowed` | a quoted value where the property takes a keyword |

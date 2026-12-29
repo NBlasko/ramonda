@@ -313,6 +313,23 @@ export function overlap(one: string, other: string): boolean {
 }
 
 /**
+ * Whether two WHOLE shorthands in one place leave the answer to the order the build met them in:
+ * `border: var(--x)` then `border-top: var(--y)`, or `border-color: var(--x)` then `border-top: var(--y)`.
+ * A wider one written after clears the one before it, and nothing is left to ask.
+ */
+export function wholesClash(earlier: string, later: string): boolean {
+  return earlier !== later && !covers(later, earlier) && overlap(earlier, later);
+}
+
+/** What is said of such a pair, in a block and across a spread. */
+export function wholesClashBecause(earlier: string, later: string): string {
+  return (
+    `\`${later}\` comes after \`${earlier}\`, and both reach the stylesheet whole, so no order keeps ` +
+    `\`${later}\` winning on every page. Set its longhands instead.`
+  );
+}
+
+/**
  * Whether what `later` loses to `earlier` is set again below it, by one that is there whenever both are
  * and does not lose: `&:focus { padding: 9px; padding-left: 9px; }` after a hover's `padding-left`, or
  * `&:focus { color: blue; @media print { color: cyan; } }` after a hover's color under `print`.

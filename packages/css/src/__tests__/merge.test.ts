@@ -759,6 +759,15 @@ describe("a narrower shorthand composed after a whole one", () => {
     expect(said[0]).toContain(top);
   });
 
+  test("and for two that only overlap, either way round", () => {
+    const color = classOf("border-color", "var(--c)");
+    mergeClassNames(color, top);
+    mergeClassNames(top, color);
+    expect(said).toHaveLength(2);
+    mergeClassNames(top, classOf("border-left", "var(--l)"));
+    expect(said).toHaveLength(2);
+  });
+
   test("and not the other way round, which the merge settles by clearing", () => {
     expect(mergeClassNames(top, border)).toBe(border);
     expect(said).toEqual([]);

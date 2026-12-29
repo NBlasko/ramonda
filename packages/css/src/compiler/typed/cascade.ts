@@ -4,6 +4,7 @@
  *
  * A typed rule — see `index.ts` for what separates these from the rules in `rules/`.
  */
+import { wholesClash, wholesClashBecause } from "../states";
 import { type Helpers, calls, isBlock } from "./shared";
 import { IMPORTANT, splitOf } from "../split";
 import { SHORTHANDS } from "../keywords.generated";
@@ -157,7 +158,7 @@ export function wholeAcrossBlocks(
         const important = IMPORTANT.test(value);
         const isWhole = whole(property, value);
         if (isWhole) {
-          const covering = standing.find((one) => one.important === important && covers(one.property, property));
+          const covering = standing.find((one) => one.important === important && wholesClash(one.property, property));
           if (covering !== undefined) found(where, property, covering);
         }
         for (let at = standing.length - 1; at >= 0; at--) {
@@ -174,9 +175,7 @@ export function wholeAcrossBlocks(
   const said = (node: ts.Node, narrower: string, wider: string): void =>
     report(node, {
       rule: "narrower-after-a-whole-shorthand",
-      message:
-        `\`${narrower}\` comes after \`${wider}\`, and both reach the stylesheet whole, so no order keeps ` +
-        `\`${narrower}\` winning on every page. Set its longhands instead.`,
+      message: wholesClashBecause(wider, narrower),
     });
 
   const visit = (node: ts.Node): void => {
