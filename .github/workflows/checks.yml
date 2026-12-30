@@ -113,6 +113,7 @@ jobs:
           SELFTEST=ignored node scripts/check-changesets.mjs
           SELFTEST=floor node scripts/check-changesets.mjs
           SELFTEST=scaffold node scripts/check-changesets.mjs
+          SELFTEST=version node scripts/check-changesets.mjs
           node scripts/check-changesets.mjs
 
       # The gates that read SOURCE and nothing else. They ran only in `pnpm check` until now, which
