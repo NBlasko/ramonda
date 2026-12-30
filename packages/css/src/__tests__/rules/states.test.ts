@@ -166,6 +166,10 @@ describe("override-out-of-order between two states of one weight", () => {
       "a rule for any descendant that is not for both",
       ".dark &:hover { color: red; } .dark > &:focus { color: blue; } .dark &:hover:active { color: pink; }",
     ],
+    [
+      "a rule for both by one logical axis",
+      "&:hover { padding: 1px; } &:focus { padding: 2px; } &:hover:focus { padding-inline: 3px; }",
+    ],
     ["two whole shorthands, the wider one first", "&:hover { border: var(--a); } &:focus { border-top: var(--b); }"],
     ["one property by its two names", "&:hover { -webkit-appearance: none; } &:focus { appearance: auto; }"],
     ["a longer prefix denied", `&:not([href^="https"]) { color: red; } &[href^="http"] { color: blue; }`],
@@ -293,6 +297,18 @@ describe("override-out-of-order between two states of one weight", () => {
     [
       "a rule for a child, where one is about any descendant",
       ".dark &:hover { color: red; } .dark > &:focus { color: blue; } .dark > &:hover:focus { color: pink; }",
+    ],
+    [
+      "a rule for both by its logical sides",
+      "&:hover { padding: 1px; } &:focus { padding: 2px; } &:hover:focus { padding-inline: 3px; padding-block: 2px; }",
+    ],
+    [
+      "a rule for both that quotes a value otherwise",
+      `&[data-x="a"] { color: red; } &:hover { color: blue; } &[data-x='a']:hover { color: green; }`,
+    ],
+    [
+      "a rule for both that counts a child otherwise",
+      "&:first-child { color: red; } &:hover { color: blue; } &:nth-child(1):hover { color: green; }",
     ],
     ["a prefix denied, and a longer one", `&:not([href^="http"]) { color: red; } &[href^="https"] { color: blue; }`],
     [
@@ -502,6 +518,12 @@ describe("override-out-of-order between two states of one weight", () => {
     ],
     [".dark & { color: white; } &:hover { color: blue; }", "`.dark &:not(:hover)`"],
     ["&:hover { color: white; } .dark & { color: blue; }", "Set `color` under `.dark &:hover` too"],
+    // `:focus-visible:not(:focus)` is nothing: the ring would be gone for good, and nobody told.
+    ["&:focus-visible { color: red; } &:focus { color: blue; }", "Set `color` under `&:focus-visible:focus` too"],
+    [
+      "&:nth-child(2) { color: red; } &:nth-child(even) { color: blue; }",
+      "Set `color` under `&:nth-child(2):nth-child(even)` too",
+    ],
     [".dark & { color: red; } .dark > & { color: blue; }", "Set `color` under `.dark > &` too"],
     [
       "&:hover { color: red; } &:-moz-focusring { color: blue; }",

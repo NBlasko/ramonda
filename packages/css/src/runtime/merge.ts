@@ -278,12 +278,11 @@ function warnAboutWholeShorthands(chosen: ReadonlyMap<string, string>): void {
     for (const [laterKey, later] of entries.slice(index + 1)) {
       if (!whole(laterKey, later)) continue;
       // Wider, or only overlapping: `border-color` and `border-top` both set `border-top-color`.
-      if (!covered.has(laterKey)) {
-        const both = clearedBy(laterKey).filter((one) => covered.has(one) && clearedBy(one).length === 0);
-        // A longhand composed after the two is in a stronger layer, and answers for them.
-        const after = new Set(entries.slice(index + 1).map(([each]) => each));
-        if (both.every((one) => after.has(one))) continue;
-      }
+      const both = clearedBy(laterKey).filter((one) => covered.has(one) && clearedBy(one).length === 0);
+      if (both.length === 0 && !covered.has(laterKey)) continue;
+      // What the two share, composed after them, is in a stronger layer and answers for them.
+      const after = new Set(entries.slice(index + 1).map(([each]) => each));
+      if (both.length > 0 && both.every((one) => after.has(one))) continue;
       const message =
         `[@ramonda/css] \`${later}\` is composed after \`${className}\`, and both reach the stylesheet ` +
         `whole, so no order keeps the later one winning on every page. Set its longhands instead.`;

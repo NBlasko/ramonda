@@ -1298,6 +1298,22 @@ describe("an override from another block that the sheet will not honour", () => 
     expect(findings[0].line).toBe(4);
   });
 
+  /** Told once per argument AND per rule, or an ignore on the first would hide the second. */
+  test("two faults of one argument are two reports", () => {
+    const { findings } = check({
+      "node_modules/@ramonda/css/index.d.ts": `export declare function mergeClassNames(...parts: unknown[]): string;\n`,
+      "node_modules/@ramonda/css/package.json": `{ "name": "@ramonda/css", "types": "index.d.ts" }\n`,
+      "Card.tsx":
+        `import { mergeClassNames } from "@ramonda/css";\n` +
+        `const base = @@( border: var(--a, red); @media print { color: red; } );\n` +
+        `const top = @@( border-top: var(--b, red); color: blue; );\n` +
+        `export const a = <div className={mergeClassNames(base, top)}>x</div>;\n`,
+    });
+    const codes = findings.map((one) => one.code);
+    expect(codes).toContain("override-out-of-order");
+    expect(codes).toContain("narrower-after-a-whole-shorthand");
+  });
+
   // Found by review: two spreads were never compared with each other, only a spread with what the
   // block writes itself — and the merge's dev warning, with no line, was all that was left.
   test("between two spreads in one block, at the later spread", () => {

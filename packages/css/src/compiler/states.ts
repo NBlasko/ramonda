@@ -432,15 +432,33 @@ export function setsOf(written: string): readonly string[] {
   return [property, ...(SHORTHANDS[property] ?? [])];
 }
 
+/** The logical longhands that may be a physical one: `padding-top` is one of the four logical sides. */
+function logicalOf(physical: string): readonly string[] {
+  let found = LOGICAL.get(physical);
+  if (found === undefined) {
+    found = Object.keys(MAY_CLEAR).filter(
+      (name) => !name.startsWith("-") && SHORTHANDS[name] === undefined && MAY_CLEAR[name].includes(physical),
+    );
+    LOGICAL.set(physical, found);
+  }
+  return found;
+}
+
+const LOGICAL = new Map<string, readonly string[]>();
+
 /**
  * Whether everything two properties both set is set, by `isSet` of one longhand. A logical side is one of
  * the physical ones, which one being the writing mode's to say, so it is set where they all are: the four
- * sides are a whole `padding`. Nothing shared, as with a prefixed name on its own, is no.
+ * sides are a whole `padding`. And the four logical ones are too. Nothing shared, as with a prefixed name on its own, is no.
  */
 function allShared(one: string, other: string, isSet: (name: string) => boolean): boolean {
   const first = new Set(setsOf(one));
   const shared = setsOf(other).filter((name) => first.has(name) && SHORTHANDS[name] === undefined);
-  return shared.length > 0 && shared.every((name) => isSet(name) || (MAY_CLEAR[name]?.every(isSet) ?? false));
+  const byOthers = (name: string) => {
+    const others = MAY_CLEAR[name] ?? logicalOf(name);
+    return others.length > 0 && others.every(isSet);
+  };
+  return shared.length > 0 && shared.every((name) => isSet(name) || byOthers(name));
 }
 
 /** Whether two properties set anything in common, as `border-color` and `border-top` do. */
@@ -745,7 +763,7 @@ function holdsIn(selector: string, path: Path): boolean {
       // Asked for a descendant, a child will do.
       if ((index > 0 || !first) && stricter(reached, said[index].reached) !== said[index].reached) return false;
       const all = withImplied(said[index].simples);
-      return waysOf(simples).some((way) => way.every((one) => all.includes(one)));
+      return waysOf(simples).some((way) => way.every((one) => all.some((said) => deniesAlso(one, said))));
     });
   // `.dark > &` asks more than `.dark &`, so how the element is reached counts where something above is named.
   if (asked.above.length === 0) return within(asked.from, path.from, true);
@@ -813,6 +831,8 @@ function without(selector: string, others: readonly string[]): string | undefine
     const denied = denying(more[at]);
     if (!steps[at + offset].simples.includes(denied)) steps[at + offset].simples.push(denied);
   }
+  // `:focus-visible` is a `:focus`: denying what the first state implies leaves a rule that never applies.
+  if (steps.some(({ simples }) => waysOf(simples).every(impossible))) return undefined;
   const text = written(steps);
   return canBeWritten(steps) && others.every((other) => !mayMeet(text, other)) ? text : undefined;
 }

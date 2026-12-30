@@ -771,6 +771,17 @@ describe("a narrower shorthand composed after a whole one", () => {
     expect(said).toHaveLength(2);
   });
 
+  test("and not where every longhand the two share is composed after them", () => {
+    const fresh = [classOf("border", "var(--all)"), classOf("border-top", "var(--one)")];
+    const sides = ["color", "width", "style"].map((one, at) =>
+      classOf(`border-top-${one}`, ["red", "1px", "solid"][at]),
+    );
+    mergeClassNames(...fresh, ...sides);
+    expect(said).toEqual([]);
+    mergeClassNames(...fresh, sides[0]);
+    expect(said).toHaveLength(1);
+  });
+
   test("and not the other way round, which the merge settles by clearing", () => {
     expect(mergeClassNames(top, border)).toBe(border);
     expect(said).toEqual([]);

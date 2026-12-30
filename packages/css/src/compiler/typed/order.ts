@@ -287,20 +287,36 @@ export function orderAcrossBlocks(
       pairs.add(earlier, later);
       told(later, earlier, left, branches);
     }
+    // A fault of its own, and told beside the other: an ignore on one must not hide it.
+    const clashing = new Set<number>();
     for (const [earlier, later] of wholeClashes(left, branches)) {
-      if (earlier.group === later.group || said.has(later.at)) continue;
+      if (earlier.group === later.group || clashing.has(later.at)) continue;
       // A value nobody read may be one that splits, and pieces are stronger than a whole one.
       if (earlier.unread || later.unread) continue;
-      said.add(later.at);
+      clashing.add(later.at);
       told(later, earlier, left, branches);
     }
     taken = new Map();
     answers = new Map();
   };
 
+  const clash = (later: Filed, earlier: Filed): boolean =>
+    isWhole(earlier) && isWhole(later) && inOnePlace(earlier, later);
+
+  /** One word per spread or argument, and per rule. */
+  const once = (): ((later: Filed, earlier: Filed) => boolean) => {
+    const told = new Set<string>();
+    return (later, earlier) => {
+      const key = `${later.group}|${clash(later, earlier)}`;
+      if (told.has(key)) return false;
+      told.add(key);
+      return true;
+    };
+  };
+
   const said = (node: ts.Node, later: Filed, earlier: Filed, left: readonly Filed[], branches: Branches): void => {
     const { via } = earlier;
-    if (isWhole(earlier) && isWhole(later) && inOnePlace(earlier, later)) {
+    if (clash(later, earlier)) {
       report(node, {
         rule: "narrower-after-a-whole-shorthand",
         message: wholesClashBecause(earlier.property, later.property),
@@ -377,12 +393,11 @@ export function orderAcrossBlocks(
             if (argument !== undefined) spreads.push(argument);
           },
         );
-        const told = new Set<number>();
+        const first = once();
         compare(all, (later, earlier, left, branches) => {
           let at: ts.Node | undefined = spreads[later.group];
           if (at !== undefined) {
-            if (told.has(later.group)) return;
-            told.add(later.group);
+            if (!first(later, earlier)) return;
             // At the name itself: the parentheses around it are the virtual file's, and a place in
             // them maps to nowhere in the author's text.
             while (ts.isParenthesizedExpression(at)) at = at.expression;
@@ -404,10 +419,9 @@ export function orderAcrossBlocks(
           const via = `\`${argument.getText()}\``;
           read(block.elements, [], (one) => all.push({ ...one, via, group }), new Set([block]));
         }
-        const told = new Set<number>();
+        const first = once();
         compare(all, (later, earlier, left, branches) => {
-          if (told.has(later.group)) return;
-          told.add(later.group);
+          if (!first(later, earlier)) return;
           said(node.arguments[later.group], later, earlier, left, branches);
         });
       }
