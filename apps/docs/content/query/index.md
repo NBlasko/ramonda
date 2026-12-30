@@ -179,4 +179,5 @@ gc` is the state worth knowing about, and it is the one people ask a panel for.
 - [Mutations](/query/mutations) — writing, optimistically.
 - [On the server](/query/server) — what crosses the boundary, and how.
 - [Saving between visits](/query/saving) — the last answer at once, from `localStorage` or IndexedDB.
+- [GraphQL](/query/graphql) — queries and mutations over one endpoint, and what refetches after a write.
 - [Testing queries](/query/testing) — which of `act` and `waitFor`, and why a fresh client per test.

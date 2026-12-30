@@ -98,10 +98,9 @@ function queries(mode: IDBTransactionMode): Promise<IDBObjectStore> {
 export function kept<T>(fetch: QueryFetcher<T>): QueryFetcher<T> {
   return async (context) => {
     const data = await fetch(context);
-    // As text: in development the key is guarded against changes, and a database cannot copy the guard.
-    const key = JSON.stringify(context.key);
+    const saved = { key: context.key, data, updatedAt: Date.now() };
     queries("readwrite").then(
-      (store) => store.put({ key, data, updatedAt: Date.now() }, key),
+      (store) => store.put(saved, JSON.stringify(context.key)),
       () => {},
     );
     return data;
@@ -114,7 +113,7 @@ export async function restore(client: QueryClient): Promise<void> {
     read.onsuccess = resolve;
     read.onerror = () => reject(read.error);
   });
-  for (const { key, data, updatedAt } of read.result) client.seed(JSON.parse(key), data, updatedAt);
+  for (const { key, data, updatedAt } of read.result) client.seed(key, data, updatedAt);
 }
 ```
 
