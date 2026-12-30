@@ -198,7 +198,7 @@ it shows on the first render and is refreshed immediately.
 
 Pass `initialDataUpdatedAt` when the data is not new. Without it, seeded data looks freshly
 fetched, so a one-minute `staleTime` would keep a value from `localStorage` for a minute
-before checking.
+before checking. To keep many queries, see [saving between visits](/query/saving).
 
 **`placeholderData` never touches the cache.** It is a stand-in *this* component shows
 instead of a spinner, and it is gone the moment the fetch lands:

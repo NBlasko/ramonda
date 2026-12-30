@@ -41,11 +41,11 @@ declare global {
     peek<T>(key: unknown[]): { data?: T } | undefined;
     setData<T>(key: unknown[], value: T | ((previous: T | undefined) => T)): void;
     invalidate(key: unknown[]): void;
-    remove(key: unknown[]): void;
+    remove(key?: unknown[]): void;
   };
   /** An IndexedDB read, for the example of data only the browser has. */
   const readFromIndexedDb: () => Promise<string[]>;
-  const loadTodos: (...args: any[]) => any;
+  const loadTodos: (...args: any[]) => Promise<Todo[]>;
   const loadThing: (...args: any[]) => any;
   /**
    * Returns a real `Promise<User>` rather than `any`, because one example turns on what a fetcher's
