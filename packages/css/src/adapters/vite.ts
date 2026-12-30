@@ -100,6 +100,7 @@ export interface HotUpdate {
 
 /** What a hook's `this.environment` offers, from Vite 6 on. */
 interface EnvironmentLike {
+  name?: string;
   moduleGraph?: { getModuleById(id: string): { url: string } | undefined };
   transformRequest?(url: string): Promise<unknown>;
 }
@@ -269,18 +270,23 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
    * The disk's own text among them says no earlier plugin rewrites it, so the disk says what the rules are.
    * That is what `load` needs to know: a request may read a file before a save and compile it after. Vite
    * drops its answer, but the sheet is ours and took the old rules back.
+   *
+   * One set per environment, because a plugin may rewrite a file for the browser and not for the server.
    */
   const handed = new Map<string, Set<string>>();
 
-  function noteHanded(file: string, code: string): void {
-    const texts = handed.get(file) ?? new Set<string>();
+  const inEnvironment = (hook: unknown, file: string) =>
+    `${(hook as { environment?: EnvironmentLike } | undefined)?.environment?.name ?? ""}\0${file}`;
+
+  function noteHanded(key: string, code: string): void {
+    const texts = handed.get(key) ?? new Set<string>();
     texts.delete(code);
     texts.add(code);
     for (const oldest of texts) {
       if (texts.size <= 10) break;
       texts.delete(oldest);
     }
-    handed.set(file, texts);
+    handed.set(key, texts);
   }
 
   function onDisk(file: string): string | undefined {
@@ -292,13 +298,13 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   }
 
   /** A file's stylesheet as the dev server serves it, made from the text `content` where the disk may say. */
-  function served(file: string, content: string | undefined): { code: string; map: ViteMap } {
+  function served(key: string, file: string, content: string | undefined): { code: string; map: ViteMap } {
     // Empty is a file an editor has cleared and not written yet, and its rules are not gone.
     if (content !== undefined && content !== "") {
       const before = answeredFor.get(file);
       answeredFor.set(file, content);
       try {
-        if (handed.get(file)?.has(content) || (before !== undefined && before !== content)) compile(file, content);
+        if (handed.get(key)?.has(content) || (before !== undefined && before !== content)) compile(file, content);
       } catch {
         // The file's own transform reports it, at the author's line.
       }
@@ -654,7 +660,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       const file = id.slice(0, -SUFFIX.length);
       if (production || building) return sheet.cssFor(file);
       const content = onDisk(file);
-      if (content === undefined || content === "" || handed.get(file)?.has(content)) return served(file, content);
+      const key = inEnvironment(this, file);
+      if (content === undefined || content === "" || handed.get(key)?.has(content)) return served(key, file, content);
       /**
        * Not handed to the transform yet, so the file's JavaScript goes first: it says whether an earlier
        * plugin rewrites this text. A browser asks for both at once after a save, and the stylesheet used to
@@ -662,11 +669,11 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
        */
       const environment = (this as { environment?: EnvironmentLike } | undefined)?.environment;
       const url = environment?.moduleGraph?.getModuleById(file)?.url;
-      if (url === undefined || environment?.transformRequest === undefined) return served(file, content);
+      if (url === undefined || environment?.transformRequest === undefined) return served(key, file, content);
       return environment.transformRequest(url).then(
         // Read again: the file may have been saved while its JavaScript was on the way.
-        () => served(file, onDisk(file)),
-        () => served(file, onDisk(file)),
+        () => served(key, file, onDisk(file)),
+        () => served(key, file, onDisk(file)),
       );
     },
 
@@ -714,7 +721,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
           }
         };
         if (mayHoldABlock(code)) watchConfigs();
-        noteHanded(file, code);
+        noteHanded(inEnvironment(this, file), code);
 
         let result: ReturnType<typeof compile>;
         try {

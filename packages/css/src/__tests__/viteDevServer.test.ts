@@ -462,6 +462,24 @@ describe.each(VITES)("on %s", (_name, create) => {
     }
   });
 
+  test("a file rewritten for the browser only keeps those rules, though the server read it as written", async () => {
+    const brand = {
+      name: "brand-in-the-browser",
+      enforce: "pre",
+      transform: {
+        order: "pre",
+        handler: (code: string, _id: string, options?: { ssr?: boolean }) =>
+          options?.ssr ? null : code.replace("display: flex", "display: grid"),
+      },
+    };
+    const { save, firstLoad, server } = await serve(withDisplay("flex"), undefined, undefined, [brand]);
+    await server.transformRequest("/src/main.ts", { ssr: true });
+    expect(await firstLoad()).toEqual({ css: ["r-disp-grid"], js: ["r-disp-grid"] });
+    await save(`${withDisplay("flex")}// saved\n`);
+    await server.transformRequest("/src/main.ts", { ssr: true });
+    expect(await firstLoad()).toEqual({ css: ["r-disp-grid"], js: ["r-disp-grid"] });
+  });
+
   test("a save that puts an earlier text back serves that text's rules", async () => {
     const { save, firstLoad, fetchBoth } = await serve(withDisplay("flex"));
     await firstLoad();
