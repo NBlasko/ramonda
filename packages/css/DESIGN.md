@@ -5794,17 +5794,30 @@ Measured 2026-10-07 — each of these still compiles, or is still undecided:
   `supports-a-media-feature` (`@supports (min-width: 40rem)` always true, `(orientation: landscape)`
   never). See `build-number-properties.mjs` and `build-media-values.mjs`.
 
-- **Two conditions the mode table does not name.** `@media (min-height: …)` against `@media (hover:
-  hover)` share its last slot, so the file's own order decides and another file can reverse it;
-  `override-out-of-order` sees equal rank and says nothing, and so does the dev warning across a
-  spread. Either the table grows to name them, or a slot is derived from the condition's own text
-  with a report when the author's order disagrees.
+- **A physical side that a `match` sets, and a logical one after a spread of it.** `padding-left: match …`
+  in the block spread and `padding-inline: 4px` below it is not reported, and in one block it is.
+- **One choice in two states, across a spread.** `$(on) ? red : blue` in both is one value in a block. In two
+  blocks `on` may be two things, so there the pair is refused.
+- **The merge's warning in development does not know that four physical sides are the logical ones too.** It
+  warns about `padding: var(--a)`, `padding-inline: var(--b)` and the four sides after them, which is right.
+- **A rule for both states, where the two hold on two different ancestors.** With a card in a card,
+  `.card:hover &` can hold by the outer one and `.card:focus-within &` by the inner. The rule for both,
+  `.card:hover:focus-within &`, asks for one card with the two, so there the pair is still a tie, and
+  nothing is reported. `:not()` is not told for an ancestor, since it asks for SOME card without the state.
+- **Two values of one feature the mode table does not name.** `@media (min-height: 20rem)` against
+  `(min-height: 40rem)`, or `(min-width: 640px)` against `(min-width: 40rem)`, share a slot and both hold
+  on a tall screen, so another file can reverse them. `exclusive` takes two values of one feature as
+  excluding each other, so nothing is said, in a block and across a spread. The way out
+  for the author is there: `neverTogether` reads the bounds of every measured feature. Two DIFFERENT features in one slot are refused in both places.
 
-- **Two selectors of one weight setting one property.** `&:hover { color: red; } &:focus { color: blue; }`
-  is right on its own. An earlier block in the file that uses the same `:focus` rule, or a second file with the
-  same `:hover` rule loaded later, reverses it.
-  The merge cannot help: the two are different things set. Older than the layer for selectors, which
-  leaves it as it was — 11 of 700 random blocks.
+- **CLOSED 2026-12-29: two selectors of one weight setting one property.** `&:hover { color: red; }
+  &:focus { color: blue; }` turned round when an earlier block, or a file loaded later, used one of the two
+  rules. No position is right for every block, so the pair is refused, as two conditions in one band are,
+  and the message gives the spelling: `&:hover:not(:focus)`, or a rule for `&:hover:focus`. Measured in 205
+  blocks of three apps: 4 had the pair, and all 4 were real. The advice was measured too: written into
+  random blocks, they look as the CSS first written in all three engines. A spelling is told only where it
+  turns no third rule round; elsewhere the message says `:not()` and leaves the choice to the author.
+  Still open: two blocks merged at run time, which no check sees.
 
 - **CLOSED 2026-10-08: `windows-latest` in CI.** `toolIn` and `vscode-css/locate.js` looked for the
   `.bin` shims, plain name first — on Windows a shell script, and next to it a `.cmd` that Node 20.12

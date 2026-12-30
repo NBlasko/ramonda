@@ -43,13 +43,11 @@ function pixelsOf(text: string): number | undefined {
  * and the slot is a sort order rather than a measurement — two breakpoints that close a pixel apart
  * tie, which is honest, and the colon form already ties with itself the same way.
  */
-function* widthsStated(
-  condition: string,
-): Generator<{ which: "min" | "max"; pixels: number; unit: string; open?: boolean }> {
+function* widthsStated(condition: string): Generator<{ which: "min" | "max"; pixels: number }> {
   // The colon form, which may name the feature `min-width` or `max-width`.
   for (const [, which, text] of condition.matchAll(/\((min|max)-width\s*:([^)]*)\)/gi)) {
     const pixels = pixelsOf(text);
-    if (pixels !== undefined) yield { which: which.toLowerCase() as "min" | "max", pixels, unit: unitOf(text) };
+    if (pixels !== undefined) yield { which: which.toLowerCase() as "min" | "max", pixels };
   }
 
   // The range form. Only a group that holds a comparison, so an ordinary condition is skipped.
@@ -70,7 +68,7 @@ function* widthsStated(
       if (pixels === undefined) continue;
       // `40rem <= width` bounds width from BELOW; `width <= 40rem` bounds it from above.
       const lower = side === "before" ? operator.startsWith("<") : operator.startsWith(">");
-      yield { which: lower ? "min" : "max", pixels, unit: unitOf(value), open: !operator.endsWith("=") };
+      yield { which: lower ? "min" : "max", pixels };
     }
   }
 }
@@ -221,44 +219,162 @@ export function exclusive(
  *
  * {@link exclusive} calls `min-width: 40rem` and `min-width: 20rem` exclusive, being one feature with
  * two values, and a wide screen is under both. So only a feature with {@link ONE_VALUE} is asked
- * that question, and a width is answered by its number: a `min-width` above the other's `max-width`.
+ * that question, and a {@link MEASURED} one is answered by its number: a `min-` above the other's `max-`.
  *
  * Like is compared with like: the viewport with the viewport, a container with the one of its name.
  * A condition with a comma, an `or` or a `not` holds in more places than its text names, and says
- * nothing here.
+ * nothing here, but for a `not` beside the very thing it denies — see {@link denies}.
  */
 export function neverTogether(a: readonly string[], b: readonly string[]): boolean {
+  if (denies(a, b) || denies(b, a)) return true;
   const theirs = bySubject(b);
   for (const [subject, mine] of bySubject(a)) {
     const against = theirs.get(subject);
     if (against === undefined) continue;
-    if (widthsApart([...mine, ...against])) return true;
+    if (boundsApart([...mine, ...against])) return true;
     if (exclusive(mine, against, ONE_VALUE)) return true;
   }
   return false;
 }
 
-/** The unit of a width {@link pixelsOf} has read, which is one of three. */
-function unitOf(text: string): string {
-  const written = text.trim().toLowerCase();
-  return ["px", "rem", "em"].find((unit) => written.endsWith(unit)) ?? "";
+/** Whether a `not` of the first says that what the second asks for is not so: `not (hover: hover)`. */
+function denies(a: readonly string[], b: readonly string[]): boolean {
+  return a.some((one) => {
+    // `not` takes the whole query, and a list or an `or` on either side says less than its parts.
+    const found = /^(@media|@supports|@container(?: [\w-]+)?) not (.*)$/i.exec(one);
+    if (found === null) return false;
+    const [, rule, query] = found;
+    // `not ((a) or (b))` is not `(a) or (b)`, whatever is in it.
+    if (
+      !/^@media/i.test(rule) &&
+      b.some((other) => query === `(${other.slice(rule.length + 1)})` && other.startsWith(`${rule} `))
+    )
+      return true;
+    if (isLoose(query)) return false;
+    const box = /^@container/i.test(rule);
+    const asked = new Set(
+      b
+        .filter((other) => other.startsWith(`${rule} `) && !isLoose(other))
+        // Two queries about different features may find two boxes, as {@link bySubject} says.
+        .filter((other) => !box || featuresAsked(other) === featuresAsked(one))
+        .map((other) => other.slice(rule.length + 1))
+        // `card (…)` is about the box of that name, and a query with no name about the nearest.
+        .filter((other) => !box || !/^[\w-]+ /.test(other))
+        // A query with a `not` of its own asks for none of its parts.
+        .filter((other) => !/^not\b/i.test(other))
+        .flatMap(partsOf),
+    );
+    return partsOf(query).every((part) => asked.has(part) || part === "all");
+  });
+}
+
+/** Whether a condition may hold where one of its parts does not. What is in brackets is one part: `color-mix(a, b)`. */
+function isLoose(query: string): boolean {
+  let depth = 0;
+  for (let index = 0; index < query.length; index++) {
+    if (query[index] === "(") depth++;
+    else if (query[index] === ")") depth--;
+    else if (
+      depth === 0 &&
+      (query[index] === "," || /^\bor\b/i.test(query.slice(Math.max(index - 1, 0), index + 3).trim()))
+    )
+      return true;
+  }
+  return false;
+}
+
+/** `(a) and (b)` as its parts — a group is not opened, so one with an `and` in it is one part. */
+function partsOf(written: string): string[] {
+  // `only screen` is `screen`: the word hides a query from browsers that read none.
+  const query = written.replace(/^only\s/i, "");
+  const out: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let index = 0; index < query.length; index++) {
+    if (query[index] === "(") depth++;
+    else if (query[index] === ")") depth--;
+    else if (depth === 0 && /^ and /i.test(query.slice(index, index + 5))) {
+      out.push(query.slice(from, index));
+      from = index + 5;
+      index += 4;
+    }
+  }
+  return [...out, query.slice(from)].map((one) => one.trim());
+}
+
+/** The features measured by a number, each with one value at a time: a `min-` of one above its `max-` never holds. */
+const MEASURED =
+  /^(?:(?:device-)?(?:width|height|aspect-ratio)|inline-size|block-size|resolution|color|color-index|monochrome)$/;
+
+interface Bound {
+  readonly feature: string;
+  readonly low: boolean;
+  readonly value: number;
+  readonly unit: string;
+  readonly open: boolean;
+}
+
+/** `40rem`, `2dppx`, `3` or `16 / 9` as a number and its unit; a `calc()` is none. */
+function measured(text: string): { value: number; unit: string } | undefined {
+  const [top, bottom, ...more] = text.split("/").map((one) => one.trim().toLowerCase());
+  const found = /^([+-]?(?:\d*\.)?\d+)([a-z]*)$/.exec(top);
+  if (found === null || more.length > 0) return undefined;
+  if (bottom === undefined) return { value: Number(found[1]), unit: found[2] === "x" ? "dppx" : found[2] };
+  return /^(?:\d*\.)?\d+$/.test(bottom) && found[2] === ""
+    ? { value: Number(found[1]) / Number(bottom), unit: "" }
+    : undefined;
+}
+
+/** Every bound a condition states, in both spellings: `(min-height: 40rem)` and `(20rem <= height < 40rem)`. */
+function boundsStated(condition: string): Bound[] {
+  const out: Bound[] = [];
+  const add = (feature: string, text: string, low: boolean, open: boolean) => {
+    const read = MEASURED.test(feature) ? measured(text) : undefined;
+    if (read !== undefined) out.push({ feature, low, open, ...read });
+  };
+  for (const [, inside] of condition.matchAll(/\(([^()]*)\)/g)) {
+    const colon = inside.indexOf(":");
+    if (colon !== -1) {
+      const name = inside.slice(0, colon).trim().toLowerCase();
+      const feature = name.replace(/^(?:min|max)-/, "");
+      if (!name.startsWith("max-")) add(feature, inside.slice(colon + 1), true, false);
+      if (!name.startsWith("min-")) add(feature, inside.slice(colon + 1), false, false);
+      continue;
+    }
+    const parts = inside.split(/(<=|>=|<|>|=)/).map((one) => one.trim());
+    const at = parts.findIndex((one) => MEASURED.test(one.toLowerCase()));
+    if (at === -1) continue;
+    const feature = parts[at].toLowerCase();
+    // `20rem <= height` bounds it from below, and `height <= 20rem` from above.
+    for (const [text, sign, below] of [
+      [parts[at - 2], parts[at - 1], "<"],
+      [parts[at + 2], parts[at + 1], ">"],
+    ]) {
+      if (text === undefined || sign === undefined) continue;
+      const open = !sign.includes("=");
+      if (sign === "=" || sign.startsWith(below)) add(feature, text, true, open);
+      if (sign === "=" || !sign.startsWith(below)) add(feature, text, false, open);
+    }
+  }
+  return out;
 }
 
 /**
- * Whether no width is inside every bound stated. `width >= 40rem` and `width < 40rem` share none.
+ * Whether no value of one feature is inside every bound stated. `width >= 40rem` and `width < 40rem` share none.
  *
  * In one unit only: a `rem` is as wide as the reader's font says, so `641px` and `40rem` may meet.
  */
-function widthsApart(conditions: readonly string[]): boolean {
-  const bounds = conditions.flatMap((condition) => [...widthsStated(condition)]);
+function boundsApart(conditions: readonly string[]): boolean {
+  const bounds = conditions.flatMap(boundsStated);
   return bounds.some(
-    (low) =>
-      low.which === "min" &&
+    (from) =>
+      from.low &&
       bounds.some(
-        (high) =>
-          high.which === "max" &&
-          low.unit === high.unit &&
-          (low.pixels > high.pixels || (low.pixels === high.pixels && (low.open === true || high.open === true))),
+        (to) =>
+          !to.low &&
+          from.feature === to.feature &&
+          from.unit === to.unit &&
+          (from.value > to.value || (from.value === to.value && (from.open || to.open))),
       ),
   );
 }

@@ -759,6 +759,37 @@ describe("a narrower shorthand composed after a whole one", () => {
     expect(said[0]).toContain(top);
   });
 
+  test("and for two that only overlap, either way round", () => {
+    const color = classOf("border-color", "var(--c)");
+    mergeClassNames(color, top);
+    mergeClassNames(top, color);
+    expect(said).toHaveLength(2);
+    mergeClassNames(top, classOf("border-left", "var(--l)"));
+    // What the two share is composed after them, or one is the other's prefixed form.
+    mergeClassNames(color, top, classOf("border-top-color", "red"));
+    mergeClassNames(classOf("-webkit-transition", "var(--t)"), classOf("transition", "var(--t)"));
+    expect(said).toHaveLength(2);
+  });
+
+  test("and not where every longhand the two share is composed after them", () => {
+    const fresh = [classOf("border", "var(--all)"), classOf("border-top", "var(--one)")];
+    const sides = ["color", "width", "style"].map((one, at) =>
+      classOf(`border-top-${one}`, ["red", "1px", "solid"][at]),
+    );
+    mergeClassNames(...fresh, ...sides);
+    expect(said).toEqual([]);
+    mergeClassNames(...fresh, sides[0]);
+    expect(said).toHaveLength(1);
+  });
+
+  test("nor where one of them is important, or has a prefixed twin", () => {
+    const wide = classOf("border-color", "var(--c)");
+    const start = classOf("border-block-start", "var(--s)");
+    mergeClassNames(wide, start, classOf("border-block-start-color", "red"));
+    mergeClassNames(classOf("border-top-color", "red !important", { important: true }), wide, top);
+    expect(said).toEqual([]);
+  });
+
   test("and not the other way round, which the merge settles by clearing", () => {
     expect(mergeClassNames(top, border)).toBe(border);
     expect(said).toEqual([]);

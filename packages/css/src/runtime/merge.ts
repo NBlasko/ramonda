@@ -254,7 +254,7 @@ function slotOf(key: string): number | undefined {
  * Said once per pair, because a render loop would otherwise say it a thousand times.
  */
 /**
- * A narrower shorthand composed after a wider one when both are WHOLE —
+ * A shorthand composed after a wider one, or one it overlaps, when both are WHOLE —
  * `narrower-after-a-whole-shorthand`, which the compiler refuses inside one block, for the blocks it
  * cannot see together.
  *
@@ -276,7 +276,16 @@ function warnAboutWholeShorthands(chosen: ReadonlyMap<string, string>): void {
 
     const covered = new Set(clearedBy(key));
     for (const [laterKey, later] of entries.slice(index + 1)) {
-      if (!covered.has(laterKey) || !whole(laterKey, later)) continue;
+      if (!whole(laterKey, later)) continue;
+      // Wider, or only overlapping: `border-color` and `border-top` both set `border-top-color`.
+      const both = clearedBy(laterKey).filter((one) => covered.has(one) && clearedBy(one).length === 0);
+      if (both.length === 0 && !covered.has(laterKey)) continue;
+      // What the two share, composed after them, is in a stronger layer and answers for them.
+      // An important longhand answers from anywhere, and nobody writes a prefixed twin beside a standard one.
+      const after = new Set(entries.slice(index + 1).map(([each]) => each));
+      const answers = (one: string) => after.has(one) || (!one.startsWith("!.") && chosen.has(`!.${one}`));
+      const standard = both.filter((one) => !partsOf(one).property.startsWith("_"));
+      if (both.length > 0 && (standard.length > 0 ? standard : both).every(answers)) continue;
       const message =
         `[@ramonda/css] \`${later}\` is composed after \`${className}\`, and both reach the stylesheet ` +
         `whole, so no order keeps the later one winning on every page. Set its longhands instead.`;

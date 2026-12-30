@@ -5,7 +5,7 @@ import { expressionFor, isIdentifier } from "./dollar";
 import { collapse, propertyName } from "./normalise";
 import type { Span } from "./read";
 import { readBlock } from "./read";
-import { ANSWERS, ARM, ARMS_END } from "./marks";
+import { ANSWERS, ARM, ARMS_END, BRANCH_END, ELSE, ELSE_WHEN, WHEN } from "./marks";
 import { NAMED_BLOCKS } from "./rules";
 import { type BlockSite, afterShebang, findBlocks, mayHoldABlock } from "./scan";
 import { type Imported, namedSites } from "./references";
@@ -700,8 +700,8 @@ export function virtualFile(source: string, options: VirtualFileOptions = {}): V
        * **Measured, and it is why the encoding is this and not the obvious one:** writing a group as
        * `__when(condition, [ … ])` meant a wrong condition HID every fault under it, because the
        * failed inference degrades the whole call. Beside rather than around, everything comes back
-       * at once. The grouping itself is written down nowhere, because nothing about it is a type
-       * question — a declaration inside a group is checked exactly like one outside it.
+       * at once. The grouping is only MARKED, because nothing about it is a type question — a
+       * declaration inside a group is checked exactly like one outside it — and which one wins is.
        */
       /**
        * A branch of a chain is checked exactly as a `when` is: its condition beside it, and its
@@ -723,7 +723,9 @@ export function virtualFile(source: string, options: VirtualFileOptions = {}): V
           expression(holes[guard]);
           write("),");
         }
+        if (!single) write(branch.kind === "when" ? WHEN : branch.kind === "else" ? ELSE : ELSE_WHEN);
         items(item.items, holes, keepLine, single);
+        if (!single) write(BRANCH_END);
         continue;
       }
 
@@ -778,6 +780,7 @@ export function virtualFile(source: string, options: VirtualFileOptions = {}): V
             ...choice.branches.map((one) => ({ value: one.value, at: one.at, length: one.length })),
             { value: choice.otherwise, at: undefined, length: undefined },
           ];
+          write(ANSWERS);
           for (const one of branches) {
             // A runtime value is `hole-in-a-match-arm`'s to report; the type would say it again.
             if (one.value.length === 0 || one.value.some((part) => part.kind === "hole")) continue;
@@ -796,6 +799,7 @@ export function virtualFile(source: string, options: VirtualFileOptions = {}): V
             value(one.value, from, to, holes);
             write("},");
           }
+          write(ARMS_END);
         }
         keepLine(item.end);
         continue;

@@ -328,7 +328,7 @@ const CSS_LINES = {
   "allow-list-not-css": "a value in an allow-list that is not CSS — every caller sending it is refused",
   "cast-to-a-block": "a value cast to a style block, which skips every check a block prop makes",
   "narrower-after-a-whole-shorthand":
-    "a narrower shorthand after a wider one, both reaching the stylesheet whole — no order keeps it winning",
+    "a shorthand after a wider one, or one it overlaps, both reaching the stylesheet whole — no order keeps it winning",
   "hardcoded-not-allowed": "a value written out where your `ramonda.css.ts` takes that kind from tokens",
   "declaration-does-nothing":
     "a declaration another one on the same element switches off — valid CSS the browser ignores",

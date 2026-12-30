@@ -60,7 +60,7 @@ shows the layers that give that answer.
 
 ### Two whole shorthands
 
-The one case the layers cannot settle is a **narrower whole shorthand after a wider one**:
+The one case the layers cannot settle is a whole shorthand after **a wider one, or one it overlaps**:
 
 ```tsx expect-report:narrower-after-a-whole-shorthand
 const box = @@(
@@ -71,7 +71,8 @@ const box = @@(
 
 Both reach the stylesheet whole and sit in the same layer, so no order keeps `border-top` winning on
 every page. It is refused; set the longhands of the second one instead — `border-top-width`,
-`border-top-style`, `border-top-color`.
+`border-top-style`, `border-top-color`. `border-color: var(--a)` and then `border-top: var(--b)` is refused
+for the same reason: both set `border-top-color`.
 
 The check follows a spread, a `mergeClassNames` call and a `$` token across blocks and files. What
 it cannot see — a block chosen at run time — the merge warns about in development.

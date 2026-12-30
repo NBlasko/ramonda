@@ -3,7 +3,7 @@ import { checkBlock } from "../../compiler/rules";
 import { describe, expect, test } from "vitest";
 import { findBlocks } from "../../compiler/scan";
 import { readBlock } from "../../compiler/read";
-import { checkNamedFree } from "./helpers";
+import { checkNamed, checkNamedFree, messages } from "./helpers";
 
 /**
  * The shorthand table, which composition needs and nothing before it did.
@@ -386,8 +386,54 @@ describe("an override the sheet's order will not honour", () => {
     ).toEqual([]);
   });
 
+  test.each([
+    ["a wider whole shorthand", "border-top: var(--a);", "border: var(--b);"],
+    ["a prefixed name", "user-select: none;", "-webkit-user-select: text;"],
+  ])("%s under a second height, which one file alone puts first", (_what, first, second) => {
+    const found = checkNamedFree(`@media (min-height: 20rem) { ${first} }\n@media (min-height: 40rem) { ${second} }`);
+    expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
+  });
+
+  /** A `not` denies what stands beside it, and these two can both hold. */
+  test.each([
+    ["a query that is itself a `not`", "@media not (hover: hover)", "@media not screen and (hover: hover)"],
+    [
+      "a container of a name, which may be another box",
+      "@container card (min-width: 10rem) and (max-width: 40rem)",
+      "@container not (max-width: 40rem)",
+    ],
+    [
+      "a container asked for more, which may be another box",
+      "@container (min-width: 40rem) and (min-height: 20rem)",
+      "@container not (min-width: 40rem)",
+    ],
+  ])("a `not` beside %s", (_what, first, second) => {
+    const found = checkNamedFree(`${first} { color: red; }\n${second} { color: blue; }`);
+    expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
+  });
+
+  /** Measured in Chromium in both load orders: pieces stand above every shorthand that stays whole. */
+  test.each([
+    ["two whole ones, the later one narrower", "border: var(--a);", "border-top: var(--b);"],
+    ["two that split, the later one narrower", "border: 1px solid red;", "border-top: 2px solid blue;"],
+    ["one that splits, then a whole one inside it", "border: 1px solid red;", "border-top: var(--b);"],
+    ["one that splits, then a whole one across it", "border-color: red;", "border-top: var(--b);"],
+  ])("two conditions as strong, %s", (_what, first, second) => {
+    const found = checkNamedFree(`@supports (display: grid) { ${first} }\n@supports (display: flex) { ${second} }`);
+    expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
+    expect(found[0].message).not.toMatch(/`border-top-(?:color|style|width)`/);
+  });
+
   describe("what it must not report, because the sheet and the author agree", () => {
     test.each([
+      [
+        "one in a state that an important one decides",
+        "@media print { &:hover { padding-left: 1px; padding-left: 2px !important; } }\n&:hover { padding: 0; }",
+      ],
+      [
+        "a whole one, then one that splits, under conditions as strong",
+        "@supports (display: grid) { border: var(--x); }\n@supports (display: flex) { border: 1px solid red; }",
+      ],
       [
         "the ordinary shape — a condition BELOW what it overrides",
         "padding: 8px;\n@media (min-width: 40rem) { padding: 40px; }",
@@ -427,10 +473,29 @@ describe("a narrower shorthand after a var() shorthand", () => {
     return checkBlock(read.block, {}).map((one) => one.rule);
   };
 
+  /** A frame is written out in order and in no layer, so the later one wins there. */
   test.each([
+    "from { border-color: var(--a); border-top: var(--b); }",
+    "from { border: var(--a); border-top: var(--b); }",
+    "from { margin: 1px 2px; margin-inline: var(--x); }",
+    "from { margin-left: 1px; margin-inline: 2px; }",
+  ])("is not a fault in a keyframe: %s", (css) => {
+    expect(checkNamed("keyframes", css)).toEqual([]);
+  });
+
+  test.each([
+    ["a logical one and a physical side", "border-block: var(--b); border-top: var(--a);"],
+    ["a physical side and a logical one", "border-left: var(--a); border-inline: var(--b);"],
     ["two var() shorthands", "border: var(--x); border-top: var(--y);"],
     ["a family and its own member", "background: var(--b); background-position: var(--q);"],
     ["the same inside a condition", "@media (min-width: 40rem) { border: var(--x); border-top: var(--y); }"],
+    ["two that only overlap", "border-color: var(--x); border-top: var(--y);"],
+    [
+      "what they share set again in one branch only",
+      "border-color: var(--x); border-top: var(--y); when $(x) { border-top-color: red; }",
+    ],
+    ["a wider one and a narrower in a branch", "border: var(--x); when $(x) { border-top: var(--y); }"],
+    ["two that only overlap, the other way", "border-top: var(--y); border-color: var(--x);"],
     ["a wider one a split refuses, with no var() in it", "font: caption; font-variant: var(--v);"],
   ])("%s is reported", (_what, css) => {
     expect(found(css)).toContain("narrower-after-a-whole-shorthand");
@@ -445,6 +510,37 @@ describe("a narrower shorthand after a var() shorthand", () => {
       "background: red url(a.png); background-position: var(--p);",
     ],
     ["under different conditions", "border: var(--x); @media (min-width: 40rem) { border-top: var(--y); }"],
+    [
+      "two that overlap, and one after them that covers both",
+      "border-top: var(--y); border-color: var(--x); border: var(--z);",
+    ],
+    [
+      "two that overlap, and what they share after them",
+      "border-color: var(--x); border-top: var(--y); border-top-color: red;",
+    ],
+    ["one a split between them cleared", "border-top: var(--y); border: 1px solid red; border-color: var(--z);"],
+    [
+      "an important longhand anywhere",
+      "border-top-color: red !important; border-color: var(--a); border-top: var(--b);",
+    ],
+    [
+      "a physical side set again below a logical one",
+      "border-block: var(--b); border-top: var(--a); border-top-color: red; border-top-width: 1px; border-top-style: solid;",
+    ],
+    [
+      "a logical side set again below, which has a prefixed name too",
+      "border-color: var(--a); border-block-start: var(--b); border-block-start-color: red;",
+    ],
+    [
+      "sides set again below, whatever the writing mode",
+      "padding: var(--a); padding-block: var(--b); padding-top: 1px; padding-right: 1px; padding-bottom: 1px; padding-left: 1px;",
+    ],
+    ["one the branch cleared", "border-color: var(--a); when $(on) { border: 1px solid red; border-top: var(--b); }"],
+    ["a prefixed one and its standard form", "-webkit-transition: var(--t); transition: var(--t);"],
+    ["two in arms of one match", "match $(k) { a => ( border-color: var(--x); ); _ => ( border-top: var(--y); ); }"],
+    ["two in branches of one when", "when $(x) { border-color: var(--x); } else { border-top: var(--y); }"],
+    ["two sides", "border-top: var(--y); border-left: var(--x);"],
+    ["two that overlap, the later one split", "border-color: var(--x); border-top: 1px solid red;"],
     ["two families that do not cover each other", "border: var(--x); padding: var(--p);"],
   ])("%s is not", (_what, css) => {
     expect(found(css)).not.toContain("narrower-after-a-whole-shorthand");
@@ -538,4 +634,16 @@ test("two container queries about different features may both hold", () => {
     `@container (min-width: 40rem) { padding-left: 1px; }\n@container (max-width: 30rem)${second} { padding: 2px; }`;
   expect(checkNamedFree(css(" and (min-height: 1px)")).map((one) => one.rule)).toEqual(["override-out-of-order"]);
   expect(checkNamedFree(css("")).map((one) => one.rule)).toEqual([]);
+});
+
+describe("what a four-sided shorthand below a logical one is told", () => {
+  test.each([
+    ["@media (min-width: 40rem) { padding-inline: 24px; } padding: 8px;", "conditional rules after unconditional ones"],
+    ["margin: 4px; margin-inline: var(--b);", "set the longhands you mean"],
+    ["@media print { flex-shrink: $(on) ? 2 : 3; } flex: $(on) ? 2 : 3;", "conditional rules after unconditional ones"],
+  ])("%s", (css, says) => {
+    const said = messages(css).join(" ");
+    expect(said).toContain(says);
+    expect(said).not.toContain("writing-mode");
+  });
 });

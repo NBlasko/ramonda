@@ -687,7 +687,7 @@ export function readBlock(source: string, open: number, filename: string, option
       arms.push({ key, otherwise: key === "_", value, at: keyAt, length: at - keyAt });
     }
 
-    return { kind: "match", hole, arms, at: opens, length: at - opens };
+    return { kind: "match", hole, arms, at: opens, length: at - opens, written: source.slice(opens, at).trim() };
   }
 
   /**
@@ -1119,7 +1119,14 @@ export function readBlock(source: string, open: number, filename: string, option
       break;
     }
 
-    return { kind: "choice", branches, otherwise, at: opens, length: at - opens };
+    return {
+      kind: "choice",
+      branches,
+      otherwise,
+      at: opens,
+      length: at - opens,
+      written: source.slice(opens, at).trim(),
+    };
   }
 
   /** One branch's value — the inside of its parens when the whole branch is in a pair of them. */

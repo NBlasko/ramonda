@@ -76,6 +76,10 @@ export interface AtomicDeclaration {
   readonly important?: boolean;
   /** Where it was written, so a finding lands on it. */
   readonly at?: number;
+  /** Which answer of its value it is — see `Declaration.answer`. */
+  readonly answer?: number;
+  /** And what that answer is one of, as written. */
+  readonly chooses?: string;
   /**
    * The shorthand a SPLIT produced this from, when one did.
    *
@@ -898,7 +902,7 @@ function built(
    * asserted, because folding those would make two different values one class.
    */
   const canonical = `${property}:${canonicalValue(property, collapse(value))};`;
-  const sorted = mayBeSorted(conditions) ? [...conditions].sort() : [...conditions];
+  const sorted = inOrder(conditions);
 
   /**
    * **`!important` IS A DIFFERENT DECLARATION**, with a key of its own.
@@ -934,6 +938,7 @@ function built(
     arm,
     important,
     at: item.at,
+    ...(item.answer === undefined ? {} : { answer: item.answer, chooses: item.chooses }),
   };
 }
 
@@ -1003,6 +1008,11 @@ const SORTABLE = new Set(["@media", "@supports", "@container"]);
  */
 function mayBeSorted(conditions: readonly string[]): boolean {
   return conditions.every((condition) => SORTABLE.has(atRuleName(condition)));
+}
+
+/** The conditions a declaration stands under, as the sheet and the merge read them. */
+export function inOrder(conditions: readonly string[]): readonly string[] {
+  return mayBeSorted(conditions) ? [...conditions].sort() : [...conditions];
 }
 
 /** `@media` out of `@media (min-width: 40rem)` — the name, without whatever follows it. */

@@ -1187,6 +1187,22 @@ describe("a narrower whole shorthand after a wider one from another block", () =
     "node_modules/@ramonda/css/package.json": `{ "name": "@ramonda/css", "types": "index.d.ts" }\n`,
   };
 
+  test("but not when what they share is set again below", () => {
+    expect(
+      codes({
+        "Card.tsx": `const base = @@( border-color: var(--x); );\nexport const card = @@( ...$(base); border-top: var(--y); border-top-color: red; );\n`,
+      }),
+    ).not.toContain("narrower-after-a-whole-shorthand");
+  });
+
+  test("two that only overlap, through a spread", () => {
+    expect(
+      codes({
+        "Card.tsx": `const base = @@( border-color: var(--x); );\nexport const card = @@( ...$(base); border-top: var(--y); );\n`,
+      }),
+    ).toContain("narrower-after-a-whole-shorthand");
+  });
+
   test("but not through an app's own function that happens to share the name", () => {
     expect(
       codes({
@@ -1282,6 +1298,22 @@ describe("an override from another block that the sheet will not honour", () => 
     expect(findings[0].line).toBe(4);
   });
 
+  /** Told once per argument AND per rule, or an ignore on the first would hide the second. */
+  test("two faults of one argument are two reports", () => {
+    const { findings } = check({
+      "node_modules/@ramonda/css/index.d.ts": `export declare function mergeClassNames(...parts: unknown[]): string;\n`,
+      "node_modules/@ramonda/css/package.json": `{ "name": "@ramonda/css", "types": "index.d.ts" }\n`,
+      "Card.tsx":
+        `import { mergeClassNames } from "@ramonda/css";\n` +
+        `const base = @@( border: var(--a, red); @media print { color: red; } );\n` +
+        `const top = @@( border-top: var(--b, red); color: blue; );\n` +
+        `export const a = <div className={mergeClassNames(base, top)}>x</div>;\n`,
+    });
+    const codes = findings.map((one) => one.code);
+    expect(codes).toContain("override-out-of-order");
+    expect(codes).toContain("narrower-after-a-whole-shorthand");
+  });
+
   // Found by review: two spreads were never compared with each other, only a spread with what the
   // block writes itself — and the merge's dev warning, with no line, was all that was left.
   test("between two spreads in one block, at the later spread", () => {
@@ -1331,46 +1363,51 @@ describe("an override from another block that the sheet will not honour", () => 
       expect(findings[0].line).toBe(2);
     });
 
+    test("the same property in another state, with the rule to write here", () => {
+      const [finding, ...others] = after("&:hover { color: red; }", "&:focus { color: blue; }");
+      expect(others).toEqual([]);
+      expect(finding.message).toContain("Set `color` under `&:hover:focus` too, for when both hold.");
+    });
+
     test.each([
       ["the same state, wider, which the merge clears", "&:hover { padding-left: 2px; }", "&:hover { padding: 9px; }"],
       [
-        "two shorthands that split, which the order settles",
+        "two shorthands that split, and a rule for both",
         "&:hover { border-top: 1px solid red; }",
-        "&:focus { border: 2px solid blue; }",
+        "&:focus { border: 2px solid blue; } &:hover:focus { border: 2px solid blue; }",
       ],
       [
-        "a state read only as far as a `when`",
+        "what is set again below a `when`",
         "&:hover { padding-left: 2px; }",
-        "&:focus { padding: 9px; when $(x) { color: red; } padding-left: 9px; }",
+        "&:focus { padding: 9px; when $(x) { color: red; } padding-left: 2px; }",
       ],
       [
         "breakpoints that never hold together",
         "@media (min-width: 64rem) { &:hover { color: red; } }",
         "@media (max-width: 40rem) { &:hover { color: blue; } }",
       ],
-      ["a value chosen at run time", "&:hover { color: red; }", "&:focus { color: $(x ? 'red' : 'blue'); }"],
       [
-        "a rule nested in a state read only as far as a `when`",
-        "&:hover b { padding-left: 2px; }",
-        "&:focus { & b { padding: 9px; } when $(x) { color: red; } & b { padding-left: 3px; } }",
+        "a value chosen at run time, and a rule for both",
+        "&:hover { color: red; }",
+        "&:focus { color: $(x ? 'red' : 'blue'); } &:hover:focus { color: pink; }",
       ],
+      ["one value in two states", "&:hover { color: red; }", "&:focus { color: red; }"],
       [
-        "two states, each with its own under one condition",
-        "&:hover { color: red; @media print { color: pink; } }",
-        "&:focus { color: blue; @media print { color: cyan; } }",
+        "a nested rule set again below a `when`",
+        "&:hover b { padding-left: 2px; }",
+        "&:focus { & b { padding: 9px; } when $(x) { color: red; } & b { padding-left: 2px; } }",
       ],
       [
         "what the later block sets again",
         "&:hover { padding-left: 2px; }",
-        "&:focus { padding: 9px; padding-left: 9px; }",
+        "&:focus { padding: 9px; padding-left: 2px; }",
       ],
-      ["what its own block cleared", "&:hover { padding-left: 2px; padding: 4px; }", "&:focus { padding: 9px; }"],
+      ["what its own block cleared", "&:hover { padding-left: 2px; padding: 4px; }", "&:focus { padding: 4px; }"],
       [
         "a state over a condition, which it outweighs",
         "@media (min-width: 60rem) { color: red; }",
         "&:hover { color: blue; }",
       ],
-      ["the same property in another state", "&:hover { color: red; }", "&:focus { color: blue; }"],
       ["a heavier state", "&:hover { padding-left: 2px; }", "&.on:focus { padding: 9px; }"],
       ["no selector after a state, which loses in CSS too", "&:hover { padding-left: 2px; }", "padding: 9px;"],
     ])("but not %s", (_what, base, own) => {
@@ -1389,37 +1426,73 @@ describe("an override from another block that the sheet will not honour", () => 
     [
       "one arm loses in a state",
       "&:hover { padding-left: 2px; }",
-      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( &:focus { padding-left: 3px; } ); }",
+      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( &:focus { padding-left: 2px; } ); }",
       1,
     ],
     [
       "what is set again below every arm",
       "&:hover { padding-left: 2px; }",
-      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( gap: 1px; ); } &:focus { padding-left: 3px; }",
+      "match $(k) { a => ( &:focus { padding: 9px; } ); _ => ( gap: 1px; ); } &:focus { padding-left: 2px; }",
       0,
     ],
     [
       "a longhand set again in every arm",
       "&:hover { padding-left: 2px; }",
-      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 1px; } ); _ => ( &:focus { padding-left: 3px; } ); }",
+      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 2px; } ); _ => ( &:focus { padding-left: 2px; } ); }",
       0,
     ],
     [
       "a longhand set again in one arm only",
       "&:hover { padding-left: 2px; }",
-      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 1px; } ); _ => ( gap: 3px; ); }",
+      "&:focus { padding: 9px; } match $(k) { a => ( &:focus { padding-left: 2px; } ); _ => ( gap: 3px; ); }",
       1,
     ],
     [
       "a value set again by every answer",
       "&:hover { padding-left: 2px; }",
-      "&:focus { padding: 9px; padding-left: match $(k) { a => 1px; _ => 3px; }; }",
+      "&:focus { padding: 9px; padding-left: match $(k) { a => 2px; _ => 2px; }; }",
       0,
     ],
     [
-      "a `when` in `&` ends the block's own list",
+      "what stands below a `when` is read on",
       "@media print { padding: 2px; }",
       "& { when $(on) { gap: 1px; } } padding: 8px;",
+      1,
+    ],
+    [
+      "one of a `when` and its `else`",
+      "&:hover { color: red; }",
+      "when $(on) { &:focus { color: blue; } } else { gap: 1px; }",
+      1,
+    ],
+    [
+      "a longhand set again in a `when` and its `else`",
+      "@media print { padding-left: 2px; }",
+      "padding: 9px; when $(on) { @media print { padding-left: 1px; } } else { @media print { padding-left: 3px; } }",
+      0,
+    ],
+    [
+      "a longhand set again in a `when` alone",
+      "@media print { padding-left: 2px; }",
+      "padding: 9px; when $(on) { @media print { padding-left: 1px; } }",
+      1,
+    ],
+    [
+      "a longhand set again by both values of a choice",
+      "@media print { padding-left: 2px; }",
+      "padding: 9px; @media print { padding-left: $(on) ? 1px : 3px; }",
+      0,
+    ],
+    [
+      "a rule for both below a `when`",
+      "&:hover { color: red; }",
+      "&:focus { color: blue; } when $(on) { gap: 1px; } &:hover:focus { color: pink; }",
+      0,
+    ],
+    [
+      "a rule for both that opens with a `when`",
+      "&:hover { color: red; }",
+      "&:focus { color: blue; } &:hover:focus { when $(on) { gap: 1px; } color: pink; }",
       0,
     ],
     [
@@ -1433,6 +1506,125 @@ describe("an override from another block that the sheet will not honour", () => 
       found({
         "Card.tsx": `declare const k: "a" | "b";\ndeclare const on: boolean;\nconst base = @@( ${base} );\nexport const card = @@( ...$(base); ${own} );\n`,
       }),
+    ).toHaveLength(reports);
+  });
+
+  test.each([
+    // Two reports in the third and the fourth: over the spread, and over the block's own guarded rule.
+    ["a spread in one branch and the override in the other", "when $(on) { ...$(base); } else { color: blue; }", 0],
+    [
+      "the same beside a `when` inside the branch",
+      "when $(on) { when $(two) { gap: 1px; } ...$(base); } else { color: blue; }",
+      0,
+    ],
+    [
+      "a guarded one clears nothing outside it, below a `when` inside the branch",
+      "...$(base); when $(on) { when $(two) { gap: 1px; } @media print { color: red; } } color: blue;",
+      2,
+    ],
+    [
+      "and below a `match` inside the branch",
+      "...$(base); when $(on) { match $(k) { a => ( gap: 1px; ); _ => ( gap: 2px; ); } @media print { color: red; } } color: blue;",
+      2,
+    ],
+    ["a `match` with no arms", "...$(base); match $(k) { } color: blue;", 1],
+    [
+      "a `when` inside an arm",
+      "match $(k) { a => ( when $(on) { gap: 1px; } ...$(base); ); _ => ( color: blue; ); }",
+      0,
+    ],
+  ])("%s", (_what, card, reports) => {
+    expect(
+      found({
+        "Card.tsx": `declare const k: "a" | "b";\ndeclare const on: boolean;\ndeclare const two: boolean;\nconst base = @@( @media print { color: black; } );\nexport const card = @@( ${card} );\n`,
+      }),
+    ).toHaveLength(reports);
+  });
+
+  /** A bare number is a number in the virtual file, not a string, and it was read as a value nobody knows. */
+  test.each([
+    ["a shorthand of one number", "&:hover { padding: 0; }", "&:focus { padding: 8px; }", 1],
+    ["two numbers", "&:hover { flex: 1; }", "&:focus { flex: 2; }", 1],
+    ["a negative one", "&:hover { z-index: -1; }", "&:focus { z-index: 1; }", 1],
+    ["one number twice", "&:hover { opacity: 1; }", "&:focus { opacity: 1; }", 0],
+    ["one that splits after a whole shorthand", "margin: var(--a);", "margin-inline: 0;", 0],
+    ["one color in two spellings", "&:hover { color: #FFF; }", "&:focus { color: #fff; }", 0],
+    ["one keyword in two cases", "&:hover { color: currentColor; }", "&:focus { color: currentcolor; }", 0],
+    [
+      "conditions nested the other way round, which clear",
+      "@media (hover: hover) { @media (min-width: 40rem) { &:hover { color: red; } } }",
+      "@media (min-width: 40rem) { @media (hover: hover) { &:hover { color: blue; } &:focus { color: blue; } } }",
+      0,
+    ],
+    [
+      "one query on two lines, which clears",
+      "@media (hover: hover) and\n  (pointer: fine) { color: red; }",
+      "@media (hover: hover) and (pointer: fine) { color: blue; }",
+      0,
+    ],
+    [
+      "two conditions as strong",
+      "@supports (display: grid) { color: red; }",
+      "@supports (display: flex) { color: blue; }",
+      1,
+    ],
+    [
+      "two conditions as strong, and one value",
+      "@supports (display: grid) { color: red; }",
+      "@supports (display: flex) { color: red; }",
+      0,
+    ],
+    [
+      "two conditions as strong, a whole shorthand and one that splits",
+      "@supports (display: grid) { border: var(--x, red); }",
+      "@supports (display: flex) { border: 1px solid red; }",
+      0,
+    ],
+    [
+      "two conditions as strong, one that splits and a whole one",
+      "@supports (display: grid) { border: 1px solid red; }",
+      "@supports (display: flex) { border-top: var(--x, red); }",
+      1,
+    ],
+    [
+      "a condition and its `not`",
+      "@supports not (display: grid) { color: red; }",
+      "@supports (display: grid) { color: blue; }",
+      0,
+    ],
+    [
+      "a media query and its `not`",
+      "@media (hover: hover) { color: red; }",
+      "@media not (hover: hover) { color: blue; }",
+      0,
+    ],
+    [
+      "a medium and its `not`",
+      "@media not print { color: red; }",
+      "@media print and (hover: hover) { color: blue; }",
+      0,
+    ],
+    [
+      "a condition and the `not` of another",
+      "@supports not (display: grid) { color: red; }",
+      "@supports (display: flex) { color: blue; }",
+      1,
+    ],
+    [
+      "two conditions never both there",
+      "@media (prefers-color-scheme: dark) { color: red; }",
+      "@media (prefers-color-scheme: light) { color: blue; }",
+      0,
+    ],
+    [
+      "conditions nested the other way round, which tie",
+      "@media print { @supports (display: grid) { &:hover { color: red; } } }",
+      "@supports (display: grid) { @media print { &:focus { color: blue; } } }",
+      1,
+    ],
+  ])("as the sheet has it: %s", (_what, base, card, reports) => {
+    expect(
+      found({ "Card.tsx": `const base = @@( ${base} );\nexport const card = @@( ...$(base); ${card} );\n` }),
     ).toHaveLength(reports);
   });
 
@@ -1504,12 +1696,12 @@ describe("an override from another block that the sheet will not honour", () => 
 describe("a `$` token in a whole shorthand from another block", () => {
   const PROPS =
     `export * from ${JSON.stringify(join(PACKAGE, "src", "properties"))};\n` +
-    `export declare const $border: { thin: string; top: string };\nexport declare const $color: { a: string };\n`;
+    `export declare const $border: { thin: string; top: string };\nexport declare const $color: { a: string; b: string };\n`;
   const CONFIG =
     `import { kind } from ${JSON.stringify(join(PACKAGE, "dist", "config.js"))};\n` +
     `export default { tokens: {\n` +
     `  $border: kind("any", { thin: "1px solid red", top: "2px solid blue" }),\n` +
-    `  $color: kind("color", { a: "#000" }),\n} };\n`;
+    `  $color: kind("color", { a: "#000", b: "#fff" }),\n} };\n`;
   const findings = (base: string, card: string) =>
     checkProject(
       project(
@@ -1533,6 +1725,12 @@ describe("a `$` token in a whole shorthand from another block", () => {
     ["a variable as part of the wider one only", "border: 2px solid $color.a;", "border-top: $border.top;"],
   ])("is reported: %s", (_what, base, card) => {
     expect(findings(base, card).map((one) => one.code)).toEqual(["narrower-after-a-whole-shorthand"]);
+  });
+
+  test("two tokens in two states are two values, and one is one", () => {
+    const codes = (base: string, card: string) => findings(base, card).map((one) => one.code);
+    expect(codes("&:hover { color: $color.a; }", "&:focus { color: $color.b; }")).toEqual(["override-out-of-order"]);
+    expect(codes("&:hover { color: $color.a; }", "&:focus { color: $color.a; }")).toEqual([]);
   });
 
   test("not for a longhand after it", () => {
@@ -1606,13 +1804,13 @@ describe("the cross-block check, second review", () => {
     expect(report).toHaveLength(1);
   });
 
-  test("after a guarded group nothing is said, since where the group ends is not known here", () => {
+  test("a guarded group clears only what stands under its own condition", () => {
     const report = found({
       "Card.tsx":
         `declare const on: boolean;\nconst base = @@( border: var(--x); );\n` +
         `export const card = @@( ...$(base); when $(on) { border: 1px solid red; } border-top: var(--y); );\n`,
     });
-    expect(report).toEqual([]);
+    expect(report.map((one) => one.code)).toEqual(["narrower-after-a-whole-shorthand"]);
   });
 });
 
