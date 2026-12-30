@@ -159,6 +159,11 @@ describe("a component held in a `const`", () => {
     ["exported", `export const Card = class ${body};`, `export class Card ${body};`],
     ["not exported", `const Card = class ${body};`, `class Card ${body};`],
     ["named the same inside", `const Card = class Card ${body}`, `class Card ${body}`],
+    [
+      "read with `typeof`",
+      `const Card = class ${body};\nexport let one: typeof Card;`,
+      `class Card ${body};\nexport let one: typeof Card;`,
+    ],
     ["with a type parameter", `const Card = class<T> ${body};`, `class Card<T> ${body};`],
     [
       "in a function",
@@ -179,6 +184,15 @@ describe("a component held in a `const`", () => {
   test.each([
     ["it goes by another name inside", `const Card = class Inner ${body};`],
     ["a type of that name would meet the class", `const Card = class ${body};\ntype Card = InstanceType<typeof Card>;`],
+    ["a type of that name is imported", `import type { Card } from "./types";\nexport const Card = class ${body};`],
+    [
+      "one is imported under that name",
+      `import { type Other as Card } from "./types";\nexport const Card = class ${body};`,
+    ],
+    ["one is passed on under that name", `export type { Card } from "./types";\nconst Card = class ${body};`],
+    ["the name is read as a type, the browser's", `const Event = class ${body};\nexport const on = (e: Event) => e;`],
+    ["the name is read as a type, in part", `const Card = class ${body};\nexport let one: Card.Part;`],
+    ["a type parameter has the name", `function f<Card>(of: Card) { const Card = class ${body}; return [of, Card]; }`],
     ["it can be given another class", `let Card = class ${body};`],
     ["the `const` has a type", `const Card: typeof Component = class ${body};`],
     ["the `const` holds two things", `const one = 1, Card = class ${body};`],
