@@ -995,6 +995,22 @@ describe("the css add-on", () => {
  * token`. Measured on a scaffolded project.
  */
 describe("the testing add-on", () => {
+  /** What it catches is planted in `scripts/check-scaffold.mjs`, which installs the project and runs it. */
+  test("an SSR project gets a test for every page, naming each route of its table", () => {
+    for (const addons of [["testing"], ["testing", "css"]] as const) {
+      const ssr = make("ssr", [...addons]);
+      const written = ssr.read("src/every-page.test.tsx");
+      const routes = [...ssr.read("src/App.tsx").matchAll(/^ {2}"([^"]+)": </gm)].map((match) => match[1]);
+      expect(routes).toHaveLength(4);
+      for (const route of routes) expect(written).toContain(`  "${route}": "`);
+      expect(ssr.read("AGENTS.md")).toContain("src/every-page.test.tsx");
+    }
+    expect(existsSync(join(make("spa", ["testing"]).dir, "src/every-page.test.tsx"))).toBe(false);
+    const without = make("ssr", []);
+    expect(existsSync(join(without.dir, "src/every-page.test.tsx"))).toBe(false);
+    expect(without.read("AGENTS.md")).not.toContain("every-page");
+  });
+
   test.each(["spa", "ssr"] as const)("%s: the tests take the app's plugin, not an esbuild block", (mode) => {
     const config = make(mode, ["testing"]).read("vitest.config.ts");
     expect(config).toContain('import { ramonda } from "@ramonda/build/vite";');

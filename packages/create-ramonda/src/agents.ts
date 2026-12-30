@@ -84,6 +84,11 @@ export function agentsFile(mode: Mode, addons: readonly AddOn[]): string {
     rules.push(
       `Every route in \`src/entry-server.tsx\` says how it renders, and \`{}\` means on every request. A page that is the same for everyone is \`prerender: true\`; a route renders per request only when it reads the request. The build refuses to bake a page that reads it. (${DOCS}/ssr/modes)`,
     );
+    if (has("testing")) {
+      rules.push(
+        `\`src/every-page.test.tsx\` renders every page on the server and hydrates it. A new route gets an address there, with the query or the hash the page reads. (${DOCS}/testing/ssr)`,
+      );
+    }
   }
 
   return [
