@@ -1,4 +1,5 @@
 import type ts from "typescript";
+import type { Installed, ReachedRead } from "../installed";
 import type { FirstRender } from "./first-render";
 
 /**
@@ -358,6 +359,8 @@ export interface ProjectRule<Issue> {
   id: string;
   report: Report<Issue>;
   needs?: string;
+  /** The same gate a class rule has. */
+  needsServerRendering?: boolean;
   read(project: ProjectContext): Issue[];
 }
 
@@ -456,6 +459,9 @@ export interface ProjectContext {
 
   /** The project's `@ramonda/form` forms, the fields inside them and the uses of components there. */
   forms: import("./formTable").FormFacts;
+
+  /** Asks what a name leads to, and what a server render surely runs. */
+  resolve: Resolver;
 
   /** Every `lazy` on an `AsyncLoad` this pass could read — see {@link LazySite}. */
   lazySites: readonly LazySite[];
@@ -575,6 +581,10 @@ export interface Resolver {
    * rule whose fault exists there for SOME of what it reads rather than all.
    */
   rendersOnServer(): boolean;
+  /** The installed package's component or hook this names, when that package publishes a graph that has it. */
+  installed(name: ts.Node): Installed | undefined;
+  /** Every read of the browser an installed component's first render surely makes, through all it builds. */
+  readsOfInstalled(one: Installed): readonly ReachedRead[];
   /** What a server render surely runs, read once per program. See `first-render.ts`. */
   firstRender(): FirstRender;
   /**

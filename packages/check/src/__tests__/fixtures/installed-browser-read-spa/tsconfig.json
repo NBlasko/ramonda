@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@acme/charts": ["../vendor-charts/published/index.d.ts"],
+      "@acme/hooks": ["../vendor-hooks/published/index.d.ts"],
+      "@ramonda/core": ["../framework.ts"],
+      "@ramonda/router": ["../first-render/router.ts"]
+    }
+  },
+  "include": [".", "../framework.ts", "../jsx-runtime.ts"]
+}

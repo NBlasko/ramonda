@@ -1,6 +1,7 @@
 import { dirname, resolve as resolvePath, sep } from "node:path";
 import ts from "typescript";
 import type { AnalyzeResult } from "./analyze";
+import { type ReachedRead, installedPackages, readsReached } from "./installed";
 
 /**
  * What a package can and cannot claim about its own graph.
@@ -40,6 +41,18 @@ export interface Certificate {
    */
   covers: { components: number; exported: number };
   claims: Claim[];
+  /**
+   * Which components and hooks an app that renders on a server cannot show as they are. Not a
+   * claim: a component made for the browser is no fault. Absent for an app.
+   */
+  onAServer?: OnAServer;
+}
+
+export interface OnAServer {
+  /** Those marked `export` whose first render surely reads something only a browser knows. */
+  browserOnly: { name: string; reads: ReachedRead[] }[];
+  /** The packages this one builds something of that do not say, so `browserOnly` may not be all. */
+  unjudged: string[];
 }
 
 export interface Claim {
@@ -123,6 +136,23 @@ function covered(graph: AnalyzeResult["graph"]): { components: number; exported:
   return { components: own.length, exported: own.filter((node) => node.exported).length };
 }
 
+function onAServer(graph: AnalyzeResult["graph"], root: string): OnAServer {
+  const packages = installedPackages([]);
+  const own = new Map(graph.nodes.map((node) => [node.id, node]));
+  const browserOnly: OnAServer["browserOnly"] = [];
+  const notSaid = new Set<string>();
+  for (const node of graph.nodes) {
+    if (node.exported !== true || node.firstRender === undefined) continue;
+    const { reads, unjudged } = readsReached({ node, root }, (id, from) => {
+      const mine = own.get(id);
+      return mine === undefined ? packages.withId(id, from) : { node: mine, root };
+    });
+    for (const name of unjudged) notSaid.add(name);
+    if (reads.length > 0) browserOnly.push({ name: node.name ?? node.id, reads });
+  }
+  return { browserOnly, unjudged: [...notSaid].sort() };
+}
+
 export function certify(result: AnalyzeResult, root: string, pkg: { name: string; version: string }): Certificate {
   const graph = result.graph;
   /** Directory → the package root that owns it. One climb per directory, not per finding. */
@@ -147,6 +177,7 @@ export function certify(result: AnalyzeResult, root: string, pkg: { name: string
     package: pkg,
     scope: graph.scope,
     covers: covered(graph),
+    ...(graph.scope === "library" ? { onAServer: onAServer(graph, root) } : {}),
     claims: [
       {
         id: "complete",
@@ -192,6 +223,29 @@ export function certify(result: AnalyzeResult, root: string, pkg: { name: string
 }
 
 const TAG = "[ramonda-certify]";
+
+/** What a server may render, which is a fact about the package and neither held nor missed. */
+function serverLines({ onAServer, covers }: Certificate): string[] {
+  if (onAServer === undefined) return [];
+  const { browserOnly, unjudged } = onAServer;
+  const lines = [
+    "",
+    browserOnly.length === 0
+      ? `  On a server: none of the ${covers.exported} exported surely reads the browser in its first render.`
+      : `  On a server: ${browserOnly.length} of the ${covers.exported} exported surely read the browser in the first render.` +
+        "\n  That is no fault. An app that renders on a server is told to show them once it is in a browser.",
+  ];
+  for (const { name, reads } of browserOnly) {
+    const [first] = reads;
+    if (first === undefined) continue;
+    const through = first.through.length > 1 ? ` through ${first.through.join(" → ")}` : "";
+    lines.push(`      ${name} — \`${first.read}\`${through}, at ${first.at}`);
+  }
+  if (unjudged.length > 0) {
+    lines.push(`      Not known for what it builds of ${unjudged.join(", ")}: no graph there says.`);
+  }
+  return lines;
+}
 
 /**
  * The certificate as a publisher reads it: unheld claims FIRST, each with its work.
@@ -256,6 +310,8 @@ export function renderCertificate(certificate: Certificate): string {
     }
     if (claim.against.length > 0) lines.push("");
   }
+
+  lines.push(...serverLines(certificate));
 
   const missing = certificate.claims.filter((claim) => !claim.held);
   lines.push("");

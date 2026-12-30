@@ -767,7 +767,15 @@ a package rebuilt without regenerating its graph is reported and left out:
                 the package was rebuilt without regenerating its graph
 ```
 
-Emit it AFTER the declarations are written, or it fingerprints a file from the previous build.
+Emit it AFTER the declarations are written, or it fingerprints a file from the previous build. And in the
+package's `build` itself: a line that starts to read `window` changes the graph and no type, and a
+fingerprint of the types does not notice that one.
+
+**What a first render reads is in it too.** Every component and hook in a fragment carries `firstRender`:
+what it surely reads that only a browser knows, what it surely builds, and whether it shows its children.
+That is no fault in the package. An app that renders on a server is told at its own tag, by
+`installed-component-reads-the-browser`, and an app only a browser runs is told nothing. A graph written
+before this was in it is a note in such an app. `--certify` lists the components it is true of.
 
 **A graph describes what a project ships**, so test files are left out: `__tests__/`, `test/`,
 `tests/`, `*.test.*` and `*.spec.*`, judged relative to the directory holding the tsconfig. A test's

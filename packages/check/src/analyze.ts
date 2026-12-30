@@ -5,12 +5,22 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { fileMayHoldABlock, mayHoldABlock, virtualFile } from "@ramonda/css/compiler";
 import { toAuthorEdits } from "./authorEdits";
 import ts from "typescript";
-import { declarationEntryOf, fingerprint, loadFragment, packageRootOf } from "./fragment";
-import type { ComponentGraph, GraphEdge, GraphNode, Where } from "./graph";
+import { declarationEntryOf, fingerprint, packageOf, packageRootOf } from "./fragment";
+import {
+  type Installed,
+  type ReachedRead,
+  declaredName,
+  externals,
+  installedPackages,
+  packageIn,
+  readsReached,
+} from "./installed";
+import type { ComponentGraph, GraphEdge, GraphNode, NodeFirstRender, SureRead, Where } from "./graph";
 import { hookNamed, isThisUse, positionOf } from "./syntax";
 import { coreExportName, importedFromPackage } from "./rules/core-import";
 import type { FormType, FormValue, Resolver, Silencer } from "./rules/rule";
 import { domStub } from "./domStub";
+import { readsInTheFirstRender } from "./rules/browser-read-in-the-first-render";
 import { type FirstRender, SERVER_ENTRIES, firstRenderOf } from "./rules/first-render";
 import { DOM_STUB_FILE, isTheDomLib } from "./rules/platform";
 import { unwrap } from "./rules/follow-value";
@@ -767,6 +777,10 @@ export function analyzeProgram(
    */
   /** Whether this program renders on a server — set where the imports are read, below. */
   const serverRendering = { found: false };
+  /** The packages a note has been written about — see `readsOfInstalled`. */
+  const unjudgedPackages = new Set<string>();
+  /** The graphs of the packages this program is built on. */
+  const packages = installedPackages(notes);
   /** What a server render surely runs; built on the first `firstRender()`. */
   let firstRender: FirstRender | undefined;
   /** base → the classes that extend it directly; built on the first `subclassesOf`. */
@@ -798,11 +812,16 @@ export function analyzeProgram(
       if (members.some((member) => (member.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0)) return undefined;
       return members.every((member) => checker.isArrayType(member) || checker.isTupleType(member));
     },
+    installed: (name: ts.Node) => {
+      const symbol = resolve(name);
+      return symbol === undefined ? undefined : packages.named(symbol);
+    },
+    readsOfInstalled,
     installedStableProps: (name: ts.Node) => {
       const symbol = resolve(name);
       if (symbol === undefined) return undefined;
       const spliced = splicedFor(symbol);
-      const node = spliced?.components.get(symbol.name);
+      const node = spliced?.components.get(declaredName(symbol));
       return node === undefined ? undefined : new Set(node.stableProps ?? []);
     },
     typeLiterals: (expression: ts.Expression, absentAs?: string) => {
@@ -893,6 +912,8 @@ export function analyzeProgram(
 
   /** Every component and hook class, by the symbol of its declaration — see `ComponentNode.id`. */
   const components = new Map<ts.Symbol, ComponentNode>();
+  /** The same, by the class itself: what a walk over the source meets. */
+  const nodeOfClass = new Map<ts.ClassDeclaration, ComponentNode>();
   /** `const { Link } = createRouter(routes)` sites, resolved once the classes are all in. */
   const kitDestructures: ts.VariableDeclaration[] = [];
   /** What every rule found, one list per rule id. See `Findings`. */
@@ -1876,7 +1897,7 @@ export function analyzeProgram(
     const symbol = checker.getSymbolAtLocation(node.name);
     if (!symbol || components.has(symbol)) return;
     const pos = positionOf(node);
-    components.set(symbol, {
+    const made: ComponentNode = {
       id: idFor(pos.file, node.name.text),
       kind,
       name: node.name.text,
@@ -1893,7 +1914,9 @@ export function analyzeProgram(
       uses: new Set(),
       opaque: false,
       usesChildren: node.getText().includes("children"),
-    });
+    };
+    components.set(symbol, made);
+    nodeOfClass.set(node, made);
   }
 
   /** `bootstrap(<App />, el)` / `renderPage(<App />)` — where a tree starts. */
@@ -2352,7 +2375,9 @@ export function analyzeProgram(
         // …and that symbol is the local binding, which for `{ Counter }` beside
         // `import { Counter } from "./Counter"` is the IMPORT. One more hop reaches the class.
         if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-        const target = symbol ? (components.get(symbol) ?? splicedFor(symbol)?.components.get(symbol.name)) : undefined;
+        const target = symbol
+          ? (components.get(symbol) ?? splicedFor(symbol)?.components.get(declaredName(symbol)))
+          : undefined;
         if (target) found.push(target);
       }
     }
@@ -2629,7 +2654,7 @@ export function analyzeProgram(
     if (!ts.isIdentifier(node)) return undefined;
     const symbol = resolve(node);
     if (!symbol) return undefined;
-    const direct = components.get(symbol) ?? splicedFor(symbol)?.components.get(symbol.name);
+    const direct = components.get(symbol) ?? splicedFor(symbol)?.components.get(declaredName(symbol));
     if (direct) return direct;
 
     /**
@@ -2665,13 +2690,29 @@ export function analyzeProgram(
     return root === undefined ? undefined : splice(root);
   }
 
+  /**
+   * What `installed` surely reads, and a note once for each package whose graph does not say: an app told
+   * nothing would take that for an answer.
+   */
+  function readsOfInstalled(installed: Installed): readonly ReachedRead[] {
+    const { reads, unjudged } = readsReached(installed, packages.withId);
+    for (const name of unjudged) {
+      if (unjudgedPackages.has(name)) continue;
+      unjudgedPackages.add(name);
+      notes.push(
+        `whether a server may render what this app shows of ${name} is not known — ` +
+          `that package's graph is missing, was written by an older ramonda-check, or does not have it`,
+      );
+    }
+    return reads;
+  }
+
   function splice(root: string): SplicedPackage | undefined {
     const already = splicedPackages.get(root);
     if (already !== undefined) return already ?? undefined;
 
     const name = packageOf(root).name;
-    const { fragment, refused } = loadFragment(root, name);
-    if (refused) notes.push(refused);
+    const fragment = packages.at(root);
     if (!fragment) {
       splicedPackages.set(root, null);
       return undefined;
@@ -2940,7 +2981,7 @@ export function analyzeProgram(
             // after all — this is exactly the boundary a fragment exists to cross.
             const across = splicedFor(symbol);
             const context = across?.contexts.get(symbol.name);
-            const hook = across?.components.get(symbol.name);
+            const hook = across?.components.get(declaredName(symbol));
             if (context) {
               if (context.half === "provides") self.provides.add(context.fact.id);
               else if (!context.fact.optional && !self.consumes.has(context.fact.id)) {
@@ -3859,7 +3900,7 @@ export function analyzeProgram(
     // The module may be one this run does not read, in which case its package's fragment is where
     // the class is declared — a lazily loaded page from an INSTALLED package resolved to nothing
     // before, and the whole chunk went unjudged.
-    return components.get(declared) ?? splicedFor(declared)?.components.get(declared.name);
+    return components.get(declared) ?? splicedFor(declared)?.components.get(declaredName(declared));
   }
 
   /**
@@ -4272,6 +4313,64 @@ export function analyzeProgram(
    * A projection rather than a second walk: the issues and the graph are two readings of one pass,
    * so they cannot drift apart.
    */
+  /**
+   * `GraphNode.firstRender` for the classes a graph is of, by id. Of a library alone: an app is told of its
+   * own reads where they stand, and nobody splices it.
+   *
+   * What it builds of a package it does not depend on is bundled into it, so no app has that package to ask:
+   * its reads are this one's own, and what it builds is built here. One that a dependency hands on from a
+   * third package is taken for bundled too: what it reads is right when this is built, and stays as it was
+   * then until this package is built again.
+   */
+  function firstRenders(owned: (id: string) => boolean, home: { name: string; root: string } | undefined) {
+    const first = resolver.firstRender();
+    const facts = new Map<string, NodeFirstRender>();
+    const outside = home === undefined ? undefined : externals(home.root);
+    const isBundled = (id: string): boolean =>
+      home !== undefined && !owned(id) && outside?.has(packageIn(id)) === false;
+
+    for (const [cls, { id }] of nodeOfClass) {
+      if (!owned(id)) continue;
+      const reads = new Map<string, SureRead>();
+      const add = ({ read, absent, at }: SureRead): void => void reads.set(`${at} ${read}`, { read, absent, at });
+      const builds = new Set<string>();
+      const unjudged = new Set<string>();
+      const inside = new Set([cls]);
+      for (const one of inside) {
+        for (const { node, read, absent } of readsInTheFirstRender(one, resolver, new Set())) {
+          add({ read, absent, at: whereOf(node) });
+        }
+        const { classes, installed } = first.builtBy(one);
+        for (const built of classes) {
+          // One installed as source and with no graph has no node here either.
+          const id = nodeOfClass.get(built)?.id ?? `${pathOf(built.getSourceFile().fileName)}#${built.name?.text}`;
+          if (!isBundled(id)) builds.add(id);
+          else {
+            inside.add(built);
+            // Its bases and helpers are installed too, and no walk goes into those.
+            if (built.getSourceFile().fileName.includes("/node_modules/")) unjudged.add(packageIn(id));
+          }
+        }
+        for (const built of new Set(installed.values())) {
+          if (!isBundled(built.node.id)) {
+            builds.add(built.node.id);
+            continue;
+          }
+          const reached = readsReached(built, packages.withId);
+          reached.reads.forEach(add);
+          for (const name of reached.unjudged) unjudged.add(name);
+        }
+      }
+      facts.set(id, {
+        ...(reads.size > 0 ? { reads: [...reads.values()] } : {}),
+        ...(builds.size > 0 ? { builds: [...builds].sort() } : {}),
+        ...(unjudged.size > 0 ? { unjudged: [...unjudged].sort() } : {}),
+        ...(first.showsChildren(cls) ? { showsChildren: true as const } : {}),
+      });
+    }
+    return facts;
+  }
+
   function buildGraph(): ComponentGraph {
     const nodes: GraphNode[] = [];
     /**
@@ -4374,6 +4473,14 @@ export function analyzeProgram(
      * same on both sides.
      */
     const owned = (id: string): boolean => scope === "app" || ownedBy === undefined || id.startsWith(ownedBy);
+
+    if (scope === "library") {
+      const facts = firstRenders(owned, home);
+      for (const node of nodes) {
+        const firstRender = facts.get(node.id);
+        if (firstRender !== undefined) node.firstRender = firstRender;
+      }
+    }
 
     return {
       schema: 1,
@@ -4511,26 +4618,6 @@ function componentKind(cls: ts.ClassDeclaration, checker: ts.TypeChecker): "comp
     current = baseClass(base, checker);
   }
   return undefined;
-}
-
-/**
- * The name and version of the package the tsconfig sits in.
- *
- * They belong to the graph because two versions of one package can be installed at once: the node
- * ids collide while the graphs differ, so a fragment that does not say which version it describes
- * is a map that cannot be told from another map.
- */
-function packageOf(dir: string): { name: string; version: string } {
-  try {
-    const raw = ts.sys.readFile(`${dir}/package.json`);
-    if (raw) {
-      const parsed = JSON.parse(raw) as { name?: string; version?: string };
-      if (parsed.name) return { name: parsed.name, version: parsed.version ?? "0.0.0" };
-    }
-  } catch {
-    // A malformed package.json is `tsc`'s news to break, not this tool's.
-  }
-  return { name: dir.split(/[/\\]/).pop() ?? "app", version: "0.0.0" };
 }
 
 /**

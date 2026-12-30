@@ -189,5 +189,6 @@ It costs a full type check, so it runs only when asked. `--json --modules` adds 
 
 - [Routes by feature](/routing/modules) — a module's own route table, put together by the app.
 - [A style block in a package](/style-blocks/package) — a module's styles, once it is a package.
+- [A package of components](/publishing) — what a package ships so an app can check what it installs.
 - [Context](/composition/context) — providing a value to everything below.
 - [`ramonda-check`](/reference/check) — every report, and how to say "not here" while a fault is fixed.

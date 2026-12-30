@@ -3,6 +3,7 @@ import { hookNamed, invokedOnTheSpot, isStatic, isThisUse, memberName } from "..
 import { propsCallbackOf } from "./props-callback";
 import { runOnTheServer } from "./lifecycle-env";
 import { heritage, walkRenders } from "./render-reach";
+import type { Installed } from "../installed";
 import type { Resolver } from "./rule";
 import { crossesToTheBrowser, isReplacedAtTheStart } from "./crosses-to-the-browser";
 import { askedOnce, type ShownValues, shownValuesOf } from "./shown-value";
@@ -30,7 +31,8 @@ import { askedOnce, type ShownValues, shownValuesOf } from "./shown-value";
  * ## What it does not follow, and says nothing about
  *
  * A component behind `lazy()`, markup held in a variable or handed over in a prop, a route table handed
- * over in one, and a member read off another hook (`this.viewport.width`). Nor whether a missing object fails
+ * over in one or written in an installed package, a member read off another hook (`this.viewport.width`), and
+ * what a class with members of its own inherits from an installed one, and one given out as a constant. Nor whether a missing object fails
  * once it is handed back by a getter or given to a helper: `get store() { return window.localStorage; }`. Each
  * is a miss and not a wrong report.
  */
@@ -45,8 +47,30 @@ export interface FirstRender {
   shownIn(cls: ts.ClassDeclaration): ShownValues;
   /** Whether the component this tag names shows, in its first render, what it is given as this prop, or what is at `path` in that. */
   showsProp(tag: ts.JsxTagNameExpression, name: string, path: readonly string[]): boolean;
+  /** Every place that surely builds an installed component or hook: a tag, a `this.use`, or an `extends`. */
+  installed: ReadonlyMap<ts.Node, Installed>;
+  /** What building this class surely builds, wherever the class itself may be. */
+  builtBy(cls: ts.ClassDeclaration): Built;
+  /** Whether this class surely puts its children on the page. */
+  showsChildren(cls: ts.ClassDeclaration): boolean;
   /** What a rule has reported: two classes over one base run the same line. */
   reported: Set<ts.Node>;
+}
+
+/** What a piece of markup, or a class, surely builds by itself, and the markup it sends. */
+export interface Built {
+  classes: ReadonlySet<ts.ClassDeclaration>;
+  installed: ReadonlyMap<ts.Node, Installed>;
+  sent: ReadonlySet<ts.Node>;
+}
+
+/** `Built`, while it is being read. */
+interface Building {
+  classes: Set<ts.ClassDeclaration>;
+  installed: Map<ts.Node, Installed>;
+  sent: Set<ts.Node>;
+  /** A table may name itself while it is being written. */
+  tables: Set<ts.Node>;
 }
 
 /**
@@ -256,7 +280,21 @@ function fieldsIn(cls: ts.ClassDeclaration, chain: readonly ts.ClassLikeDeclarat
   return fields;
 }
 
-/** The class a tag or a `this.use` names, when this program declares it. */
+/**
+ * The installed class this one extends, where neither it nor a class between them writes anything of its own. Any
+ * member may replace the one that reads the browser, and the package's graph does not say which one that is.
+ */
+function installedBase(cls: ts.ClassDeclaration, resolve: Resolver): ts.Expression | undefined {
+  const chain = [cls, ...heritage(cls, resolve)];
+  const clause = chain.at(-1)?.heritageClauses?.find((one) => one.token === ts.SyntaxKind.ExtendsKeyword);
+  const base = clause?.types[0]?.expression;
+  // Ramonda's own `Component` and `Hook` read nothing.
+  return base === undefined || resolve.coreName(base) !== undefined || chain.some((one) => one.members.length > 0)
+    ? undefined
+    : base;
+}
+
+/** The class a tag or a `this.use` names, when there is source to read it from. */
 function classNamed(name: ts.Node, resolve: Resolver): ts.ClassDeclaration | undefined {
   return resolve(name)?.declarations?.find(
     (one): one is ts.ClassDeclaration => ts.isClassDeclaration(one) && !one.getSourceFile().isDeclarationFile,
@@ -328,14 +366,15 @@ export function isOwnProps(node: ts.Expression, resolve: Resolver): boolean {
 
 /** Every class a server render surely builds, and the markup it surely sends. */
 export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolver): FirstRender {
-  const built = new Set<ts.ClassLikeDeclaration>();
-  const queue: ts.ClassDeclaration[] = [];
-  const sent = new Set<ts.Node>();
+  const nothing = (): Building => ({ classes: new Set(), installed: new Map(), sent: new Set(), tables: new Set() });
 
-  const build = (cls: ts.ClassDeclaration | undefined): void => {
-    if (cls === undefined || built.has(cls)) return;
-    built.add(cls);
-    queue.push(cls);
+  /** `site` builds the class this names, of this program or of an installed package. */
+  const build = (name: ts.Node, site: ts.Node, into: Building): void => {
+    // Of a package installed as source the graph is asked first, as no rule runs over its files.
+    const installed = resolve.installed(name);
+    const cls = installed === undefined ? classNamed(name, resolve) : undefined;
+    if (installed !== undefined) into.installed.set(site, installed);
+    if (cls !== undefined) into.classes.add(cls);
   };
 
   /** A call or a member whose answer is asked about or put away, and is on the page where that is. */
@@ -343,15 +382,20 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     (isMarkup(node) || ts.isCallExpression(node) || isOwnMember(node)) && !inPlace(node);
 
   const showsChildren = new Map<ts.ClassDeclaration, boolean>();
-  /** Whether a wrapper surely puts its children on the page. An installed one is not read, but for Ramonda's own. */
+  /** Whether a wrapper surely puts its children on the page. An installed one's graph says, and Ramonda's own do. */
   const passesChildren = (tag: ts.JsxTagNameExpression): boolean => {
+    const isHost = ts.isIdentifier(tag) && /^[a-z]/.test(tag.text);
+    if (isHost) return true;
+    if (resolve.installed(tag)?.node.firstRender?.showsChildren === true) return true;
     const cls = classNamed(tag, resolve);
-    if (cls === undefined) {
-      const isHost = ts.isIdentifier(tag) && /^[a-z]/.test(tag.text);
-      return isHost || resolve.coreName(tag) !== undefined || resolve.fromPackage(tag, "@ramonda/router");
-    }
+    if (cls === undefined) return resolve.coreName(tag) !== undefined || resolve.fromPackage(tag, "@ramonda/router");
+    return showsItsChildren(cls);
+  };
+  const showsItsChildren = (cls: ts.ClassDeclaration): boolean => {
     const known = showsChildren.get(cls);
     if (known !== undefined) return known;
+    const base = installedBase(cls, resolve);
+    if (base !== undefined) return resolve.installed(base)?.node.firstRender?.showsChildren === true;
     // Answered before it is read, for a wrapper that wraps itself.
     showsChildren.set(cls, false);
     let found = false;
@@ -372,73 +416,94 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
       !passesChildren(node.parent.openingElement.tagName));
 
   /** Reads one node of markup that is on the page. */
-  const show = (node: ts.Node): "skip" | void => {
+  const show = (node: ts.Node, into: Building): "skip" | void => {
     if (keptByAComponent(node)) return "skip";
-    if (isMarkup(node)) sent.add(node);
+    if (isMarkup(node)) into.sent.add(node);
     if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
-    build(classNamed(node.tagName, resolve));
+    build(node.tagName, node, into);
     if (!resolve.fromPackage(node.tagName, "@ramonda/router", "RouteOutlet")) return;
     for (const attribute of node.attributes.properties) {
       if (!ts.isJsxAttribute(attribute) || attribute.name.getText() !== "routes") continue;
       const table = attribute.initializer;
       if (table !== undefined && ts.isJsxExpression(table) && table.expression !== undefined) {
-        readTable(table.expression);
+        readTable(table.expression, into);
       }
     }
   };
 
   /** What a server entry is handed, or one route of a table: the tags in it, on no branch. */
-  const readTree = (node: ts.Node): void => {
-    if (onlyDefined(node) || onABranch(node) || show(node) === "skip") return;
-    ts.forEachChild(node, readTree);
+  const readTree = (node: ts.Node, into: Building): void => {
+    if (onlyDefined(node) || onABranch(node) || show(node, into) === "skip") return;
+    ts.forEachChild(node, (child) => readTree(child, into));
   };
 
-  const tables = new Set<ts.Node>();
   /** `createRoutes(moduleRoutes, { "/": <Home /> })`: each part's own routes. */
-  const readTable = (table: ts.Expression): void => {
+  const readTable = (table: ts.Expression, into: Building): void => {
     const held = heldIn(table, resolve);
-    // A table may name itself while it is being written.
-    if (!ts.isCallExpression(held) || tables.has(held)) return;
-    tables.add(held);
+    if (!ts.isCallExpression(held) || into.tables.has(held)) return;
+    into.tables.add(held);
     if (!resolve.fromPackage(held.expression, "@ramonda/router", "createRoutes")) return;
     for (const part of held.arguments) {
       const routes = heldIn(part, resolve);
-      if (ts.isObjectLiteralExpression(routes)) readTree(routes);
-      else readTable(part);
+      if (ts.isObjectLiteralExpression(routes)) readTree(routes, into);
+      else readTable(part, into);
     }
   };
 
+  const builds = new Map<ts.ClassDeclaration, Built>();
+  const builtBy = (cls: ts.ClassDeclaration): Built => {
+    const known = builds.get(cls);
+    if (known !== undefined) return known;
+    const into = nothing();
+    builds.set(cls, into);
+    const base = installedBase(cls, resolve);
+    const installed = base === undefined ? undefined : resolve.installed(base);
+    if (base !== undefined && installed !== undefined) into.installed.set(base, installed);
+    walkFirstRender(cls, "field", resolve, (node) => {
+      if (ts.isCallExpression(node) && isThisUse(node) && node.arguments[0] !== undefined) {
+        build(hookNamed(node.arguments[0]), node, into);
+      }
+    });
+    walkFirstRender(cls, "render", resolve, (node) => {
+      if (isPutAway(node)) return "skip";
+      return show(node, into);
+    });
+    return into;
+  };
+
+  const page = nothing();
   for (const file of sources) {
     (function look(node: ts.Node): void {
       if (ts.isCallExpression(node)) {
         const core = resolve.coreName(node.expression);
         const first = node.arguments[0];
-        if (first !== undefined && core !== undefined && SERVER_ENTRIES.has(core)) readTree(heldIn(first, resolve));
+        if (first !== undefined && core !== undefined && SERVER_ENTRIES.has(core)) {
+          readTree(heldIn(first, resolve), page);
+        }
         if (first !== undefined && resolve.fromPackage(node.expression, "@ramonda/router/server", "defineServer")) {
-          readTable(first);
+          readTable(first, page);
         }
       }
       ts.forEachChild(node, look);
     })(file);
   }
 
-  for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
-    walkFirstRender(next, "field", resolve, (node) => {
-      if (ts.isCallExpression(node) && isThisUse(node) && node.arguments[0] !== undefined) {
-        build(classNamed(hookNamed(node.arguments[0]), resolve));
-      }
-    });
-    walkFirstRender(next, "render", resolve, (node) => {
-      if (isPutAway(node)) return "skip";
-      return show(node);
-    });
+  // A set is walked in the order it was added to, with what is added on the way.
+  for (const cls of page.classes) {
+    const { classes, installed, sent } = builtBy(cls);
+    for (const one of classes) page.classes.add(one);
+    for (const [site, one] of installed) page.installed.set(site, one);
+    for (const one of sent) page.sent.add(one);
   }
 
   const once = askedOnce();
   const shownValues = new Map<ts.ClassDeclaration, ShownValues>();
   const first: FirstRender = {
-    builds: (cls) => built.has(cls),
-    sends: (element) => sent.has(element),
+    builds: (cls) => ts.isClassDeclaration(cls) && page.classes.has(cls),
+    sends: (element) => page.sent.has(element),
+    installed: page.installed,
+    builtBy,
+    showsChildren: showsItsChildren,
     keepsToItself: (node) => !ts.isJsxAttributes(node) && keptByAComponent(node),
     shownIn(cls) {
       let known = shownValues.get(cls);

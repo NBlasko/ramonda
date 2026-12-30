@@ -323,7 +323,7 @@ export function idTableFor(sources: readonly ts.SourceFile[], resolve: Resolver)
 
   for (const file of sources) walk(file);
 
-  return { ids, prefixes, unreadable, references, controls, lazySites, forms: formTableFor(sources, resolve) };
+  return { ids, prefixes, unreadable, references, controls, lazySites, resolve, forms: formTableFor(sources, resolve) };
 }
 
 /**

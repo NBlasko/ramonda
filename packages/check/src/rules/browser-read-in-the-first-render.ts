@@ -225,31 +225,48 @@ export const browserReadInTheFirstRender = {
   read(cls, { self, resolve }) {
     const first = resolve.firstRender();
     if (!first.builds(cls)) return [];
-
-    const found: BrowserReadInTheFirstRenderIssue[] = [];
-    const readIn = (half: Half): void =>
-      walkFirstRender(cls, half, resolve, (node, through, { isBefore }) => {
-        const read = browserRead(node, resolve);
-        if (read === undefined) return;
-        if (isWritten(node) || first.reported.has(node)) return "skip";
-        const values = first.shownIn(cls);
-        // `typeof localStorage` never throws, and each side has its own answer to it.
-        const isAsked = ts.isTypeOfExpression(node.parent);
-        if (isAsked && !read.absent) return "skip";
-        // A helper two fields call is reported for the one that is shown.
-        const isShown =
-          (half !== "lifecycle" || isBefore === true) &&
-          values.shows(isAsked ? node.parent : node) &&
-          (half !== "field" || values.showsField(through[0] ?? ""));
-        if (isShown || (!isAsked && throwsThere(read, node, values))) {
-          first.reported.add(node);
-          found.push({ component: self.name, ...read, half, through: [...through], ...positionOf(node) });
-        }
-        return "skip";
-      });
-    readIn("render");
-    readIn("field");
-    readIn("lifecycle");
-    return found;
+    return readsInTheFirstRender(cls, resolve, first.reported).map(({ node, ...read }) => ({
+      component: self.name,
+      ...read,
+      ...positionOf(node),
+    }));
   },
 } as const satisfies Rule<BrowserReadInTheFirstRenderIssue>;
+
+/** One read the rule is about, and the node to point at. */
+interface FoundRead extends Read, Pick<BrowserReadInTheFirstRenderIssue, "half" | "through"> {
+  node: ts.Node;
+}
+
+/** What the first render of this class reads from the browser, apart from what is in `reported` already. */
+export function readsInTheFirstRender(
+  cls: ts.ClassDeclaration,
+  resolve: Resolver,
+  reported: Set<ts.Node>,
+): FoundRead[] {
+  const found: FoundRead[] = [];
+  const readIn = (half: Half): void =>
+    walkFirstRender(cls, half, resolve, (node, through, { isBefore }) => {
+      const read = browserRead(node, resolve);
+      if (read === undefined) return;
+      if (isWritten(node) || reported.has(node)) return "skip";
+      const values = resolve.firstRender().shownIn(cls);
+      // `typeof localStorage` never throws, and each side has its own answer to it.
+      const isAsked = ts.isTypeOfExpression(node.parent);
+      if (isAsked && !read.absent) return "skip";
+      // A helper two fields call is reported for the one that is shown.
+      const isShown =
+        (half !== "lifecycle" || isBefore === true) &&
+        values.shows(isAsked ? node.parent : node) &&
+        (half !== "field" || values.showsField(through[0] ?? ""));
+      if (isShown || (!isAsked && throwsThere(read, node, values))) {
+        reported.add(node);
+        found.push({ node, ...read, half, through: [...through] });
+      }
+      return "skip";
+    });
+  readIn("render");
+  readIn("field");
+  readIn("lifecycle");
+  return found;
+}

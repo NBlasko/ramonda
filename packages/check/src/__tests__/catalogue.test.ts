@@ -101,6 +101,10 @@ describe("the rule catalogue", () => {
       rules: ["row-without-a-key", "index-as-key"],
       because: "a row with no key at all, and a row whose key says only where it was",
     },
+    RMD007: {
+      rules: ["browser-read-in-the-first-render", "installed-component-reads-the-browser"],
+      because: "a read in the app's own source, and one in an installed package's, which its graph tells of",
+    },
     RMD050: {
       rules: ["duplicate-decorators", "decorator-that-adds-nothing"],
       because: "the same decorator written twice, and two different ones giving a member the same thing",

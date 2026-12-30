@@ -61,6 +61,7 @@ export type {
   FunctionUsedAsATagIssue,
   ObjectAmongTheChildrenIssue,
   PropsWrittenByTheReceiverIssue,
+  InstalledComponentReadsTheBrowserIssue,
   LazyImportsThatCollideIssue,
   FunctionBuiltInTheMarkupIssue,
   HeadTagsCollideIssue,
