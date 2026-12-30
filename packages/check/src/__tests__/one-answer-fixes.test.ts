@@ -373,6 +373,14 @@ describe("an `autocomplete` that names no field", () => {
   });
 });
 
+/** `Page.render()` is a helper of the app's own: the framework calls the instance's. */
+test("a static `render` is not the one a component renders with", () => {
+  const source =
+    `import { Component } from "@ramonda/core";\nexport class Page extends Component {\n` +
+    `  static async render() { return <p>x</p>; }\n  static async = 1;\n  render() { return <p>y</p>; }\n}\n`;
+  expect(fixed("async-render", source).before).toBe(0);
+});
+
 describe("an `async render()` that awaits nothing", () => {
   const view = (render: string) =>
     `import { Component } from "@ramonda/core";\nexport class Page extends Component {\n  n = 1;\n  ${render}\n}\n`;
@@ -400,6 +408,12 @@ describe("an `async render()` that awaits nothing", () => {
   test.each([
     ["it awaits", "async render() { await 1; return <p>x</p>; }"],
     ["it awaits in a loop", "async render() { for await (const a of []) this.n = a; return <p>x</p>; }"],
+    ["it awaits what it is done with", "async render() { await using r = open(); return <p>x</p>; }"],
+    ["the field's type says a promise", "render: () => Promise<unknown> = async () => <p>x</p>;"],
+    [
+      "the type check looks away below a decorator",
+      "@kept\n  // @ts-expect-error on purpose\n  async render() { return <p>x</p>; }",
+    ],
     ["what it returns may be a promise", "async render() { return this.load(); }\n  async load() { return 1; }"],
     ["its type says a promise", "async render(): Promise<unknown> { return <p>x</p>; }"],
     ["a comment sits after the word", "async /* why */ render() { return <p>x</p>; }"],

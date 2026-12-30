@@ -58,13 +58,14 @@ function isAsync(modifiers: ts.NodeArray<ts.ModifierLike> | undefined): boolean 
  */
 function withoutAsync(member: ts.ClassElement, fn: ts.MethodDeclaration | ts.ArrowFunction | ts.FunctionExpression) {
   const { body } = fn;
+  if (ts.isPropertyDeclaration(member) && member.type !== undefined) return undefined;
   if (body === undefined || fn.type !== undefined || fn.asteriskToken !== undefined) return undefined;
   if (!(ts.isBlock(body) ? returnsMarkup(body) : isMarkup(body)) || awaits(body)) return undefined;
 
   const word = fn.modifiers?.find((one) => one.kind === ts.SyntaxKind.AsyncKeyword);
   if (word === undefined) return undefined;
   const source = member.getSourceFile().text;
-  if (source.slice(member.getFullStart(), member.getStart()).includes("@ts-")) return undefined;
+  if (source.slice(member.getFullStart(), word.getStart()).includes("@ts-")) return undefined;
   const from = word.getStart();
   const gap = /^\s*/.exec(source.slice(word.getEnd()))?.[0].length ?? 0;
   const to = word.getEnd() + gap;
@@ -74,8 +75,12 @@ function withoutAsync(member: ts.ClassElement, fn: ts.MethodDeclaration | ts.Arr
 
 /** Whether the body awaits, itself rather than in a function inside it. */
 function awaits(node: ts.Node): boolean {
-  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+  if (ts.isFunctionLike(node)) return false;
   if (ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier !== undefined)) return true;
+  // `await using x = …`, which the parser keeps as a flag of the list and not as a node.
+  if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.AwaitUsing) {
+    return true;
+  }
   return ts.forEachChild(node, awaits) ?? false;
 }
 
@@ -134,6 +139,12 @@ export const asyncRender = {
 
     for (const member of cls.members) {
       if (member.name === undefined || !ts.isIdentifier(member.name) || member.name.text !== "render") continue;
+      if (
+        ts.canHaveModifiers(member) &&
+        ts.getModifiers(member)?.some((one) => one.kind === ts.SyntaxKind.StaticKeyword)
+      ) {
+        continue;
+      }
 
       if (ts.isMethodDeclaration(member) && isAsync(member.modifiers)) {
         const edit = withoutAsync(member, member);
