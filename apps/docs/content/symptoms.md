@@ -240,6 +240,12 @@ matched route above it. A nav bar beside the outlet is the ordinary case, and `{
 answer there. See [route parameters](/routing/params) and
 [`RMD003`](/reference/diagnostics/rmd003).
 
+### `DataCloneError`, and only in development
+
+IndexedDB, `postMessage` or `structuredClone` was given an array or an object straight from `@state`.
+Development wraps those to report a change made in place, and the wrapper cannot be copied. Give it a
+copy: see [saving it, or sending it to a worker](/reference/decorators/state#saving-it-or-sending-it-to-a-worker).
+
 ### It behaved in development and misbehaves in the build
 
 Nothing changed but the reporting. The diagnostics are development-only and a production build
@@ -247,8 +253,8 @@ ships none of them, so a fault that was being reported out loud is still there a
 which reads as the build having broken something. Reproduce it in development, where the message
 comes back, or run [`ramonda-check`](/reference/check), which does not depend on the build at all.
 
-The one fault that genuinely behaves differently is an update loop: development stops it, and
-production throws. It is [above](#something-re-renders-forever).
+Two things genuinely behave differently. The `DataCloneError` above comes in development only. And
+development stops an [update loop](#something-re-renders-forever), where production throws.
 
 ---
 

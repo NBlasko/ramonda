@@ -129,6 +129,22 @@ const saved = { items: this.items, total: this.total };
 
 That reads the same in a class the build writes and in one that keeps the decorator.
 
+## Saving it, or sending it to a worker
+
+IndexedDB, `postMessage` and `structuredClone` copy what you give them. In development an array or a
+plain object read from `@state` is wrapped, so that a change in place can be reported, and the wrapper
+cannot be copied: they throw a `DataCloneError`. The finished app has no wrapper. Hand them a copy, in
+development and in production alike:
+
+```ts
+store.put(this.items);                              // ✗ DataCloneError in development
+store.put(this.items.map((item) => ({ ...item }))); // ✓ rows with no object inside
+store.put(JSON.parse(JSON.stringify(this.items)));  // ✓ any depth
+```
+
+`[...this.items]` copies the list and not the rows, so it is enough for strings and numbers only. JSON
+turns a `Date` into a string and drops `undefined`; where that matters, copy each level by name.
+
 ## What it costs
 
 One signal per field, and a comparison on assignment: writing the value it already holds re-renders

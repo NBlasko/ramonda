@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -318,6 +327,67 @@ if (scaffolded.length > 0 && !released.has("create-ramonda")) {
 
 if (selftest("scaffold")) {
   console.error("[changesets] SELFTEST scaffold: the missing scaffolder bump was NOT reported — this check is asleep");
+  process.exit(1);
+}
+
+/**
+ * The version step itself, run in a copy.
+ *
+ * `status` plans the release and writes nothing, so what fails while WRITING it was seen on `main` only:
+ * changesets 3 formats the changelogs it writes, through a command that does not exist here (`pnpm exec
+ * @biomejs/biome`), and four merges in a row had a red release. The copy is a worktree of HEAD with the
+ * changesets and manifests on disk put in, so what is not committed yet is asked about too.
+ *
+ * **The copy's `node_modules` is the real one, so nothing here may install.** pnpm installs before `pnpm
+ * exec` when a workspace looks out of date, and the copy does: the first version of this rewrote the real
+ * tool shims to point into the copy. So that is off for this run.
+ */
+const MANIFESTS = ["package.json", "*/package.json", "pnpm-workspace.yaml"];
+
+function versionStep() {
+  const into = mkdtempSync(join(tmpdir(), "ramonda-version-"));
+  const copy = join(into, "copy");
+  const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  try {
+    const added = git("worktree", "add", "--detach", copy, "HEAD");
+    if (added.status !== 0) return `no copy to try it in: ${added.stderr}`;
+    rmSync(join(copy, ".changeset"), { recursive: true, force: true });
+    cpSync(dir, join(copy, ".changeset"), { recursive: true });
+    const manifests = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...MANIFESTS);
+    for (const file of manifests.stdout.split("\0").filter(Boolean)) {
+      if (existsSync(join(root, file))) cpSync(join(root, file), join(copy, file));
+      else rmSync(join(copy, file), { force: true });
+    }
+    symlinkSync(join(root, "node_modules"), join(copy, "node_modules"), "dir");
+    if (selftest("version")) {
+      const at = join(copy, ".changeset", "config.json");
+      writeFileSync(at, JSON.stringify({ ...JSON.parse(readFileSync(at, "utf8")), changelog: "./not-there.cjs" }));
+    }
+    const run = spawnSync("changeset", ["version"], {
+      cwd: copy,
+      encoding: "utf8",
+      env: { ...env, pnpm_config_verify_deps_before_run: "false" },
+    });
+    if (run.status !== 0) return `${run.stdout ?? ""}${run.stderr ?? ""}${run.error?.message ?? ""}`;
+    const left = readdirSync(join(copy, ".changeset")).filter((name) => files.includes(name));
+    return left.length === 0 ? undefined : `it left these where they were: ${left.join(", ")}`;
+  } finally {
+    git("worktree", "remove", "--force", copy);
+    rmSync(into, { recursive: true, force: true });
+  }
+}
+
+const failed = versionStep();
+if (selftest("version")) {
+  console[failed === undefined ? "error" : "log"](
+    failed === undefined
+      ? "[changesets] SELFTEST version: a version step that fails was NOT reported — this check is asleep"
+      : "[changesets] SELFTEST version: a version step that fails was reported, as it must be",
+  );
+  process.exit(failed === undefined ? 1 : 0);
+}
+if (failed !== undefined) {
+  console.error(`\n[changesets] \`changeset version\` fails, and the release on \`main\` runs it:\n\n${failed}\n`);
   process.exit(1);
 }
 
