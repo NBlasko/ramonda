@@ -280,6 +280,9 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
    */
   const handed = new Map<string, Set<string>>();
 
+  /** Files the transform was handed, in any environment: the only ones a stylesheet is read for. */
+  const transformed = new Set<string>();
+
   /** Files a request was begun for, by environment. A module Vite knows only from an `import` is not here. */
   const requested = new Set<string>();
 
@@ -429,8 +432,18 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
     if (!fileMayHoldABlock(file) || file.includes("node_modules")) return undefined;
 
     const code = await context.read();
+    /**
+     * Saved during its first request: the browser is about to get the old JavaScript, and nothing would tell it.
+     * Vite sends no update for a module it has not finished reading, and a stylesheet made from the new text
+     * would not define the old classes. Asked before the text is: the old one may hold a block nothing here saw.
+     */
+    const environment = (this as { environment?: EnvironmentLike } | undefined)?.environment;
+    const key = inEnvironment(this, file);
+    const own = environment?.moduleGraph?.getModuleById(file);
+    const firstRequest =
+      environment?.name === "client" && own !== undefined && own.isSelfAccepting === undefined && requested.has(key);
     // A file that has never held a block, and does not now, has nothing here to be stale.
-    if (!styled.has(file) && !mayHoldABlock(code)) return undefined;
+    if (!firstRequest && !styled.has(file) && !mayHoldABlock(code)) return undefined;
 
     answeredFor.set(file, code);
     try {
@@ -463,15 +476,10 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
     for (const each of [...(context.modules ?? []), sheetModule]) {
       if (each !== undefined && each !== null) graph?.invalidateModule(each as never);
     }
-    /**
-     * Saved during its first request: the browser is about to get the old JavaScript, and nothing would tell it.
-     * Vite sends no update for a module it has not finished reading, and a stylesheet made from the new text
-     * would not define the old classes.
-     */
-    const environment = (this as { environment?: EnvironmentLike } | undefined)?.environment;
-    const own = environment?.moduleGraph?.getModuleById(file);
-    if (environment?.name === "client" && own !== undefined && own.isSelfAccepting === undefined) {
-      if (requested.has(inEnvironment(this, file))) environment.hot?.send({ type: "full-reload", triggeredBy: file });
+    if (firstRequest) {
+      // Once: a request that FAILED leaves the module as unread as this, and its every save would reload.
+      requested.delete(key);
+      environment?.hot?.send({ type: "full-reload", triggeredBy: file });
     }
     if (sheetModule === undefined || sheetModule === null || context.modules === undefined) return undefined;
     return [...context.modules, sheetModule] as never[];
@@ -680,6 +688,12 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       }
       const file = id.slice(0, -SUFFIX.length);
       if (production || building) return sheet.cssFor(file);
+      /**
+       * Only a file the transform was handed is read. Its text goes into the map, and this address is the
+       * browser's to write: measured, `/any/path.ramonda-css.css` answered with that file's text, from outside
+       * the project too, where Vite's own `server.fs` rules refuse it. A file never compiled has no rules.
+       */
+      if (!transformed.has(file)) return sheet.cssFor(file);
       const content = onDisk(file);
       const key = inEnvironment(this, file);
       if (content === undefined || content === "" || handed.get(key)?.has(content)) return served(key, file, content);
@@ -742,6 +756,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
           }
         };
         if (mayHoldABlock(code)) watchConfigs();
+        transformed.add(file);
         noteHanded(inEnvironment(this, file), code);
 
         let result: ReturnType<typeof compile>;

@@ -510,6 +510,46 @@ describe.each(VITES)("on %s", (_name, create) => {
     expect(reloads()).toBe(1);
   });
 
+  test("a file whose first request failed reloads the page once, not at every save", async () => {
+    const broken = (n: number) => `const p = @@( display: nonsense${n}; );\nexport default p;\n`;
+    const { sent, server, second } = await serve(`import("./second");\n${withDisplay("flex")}`, undefined, broken(0));
+    await server.transformRequest("/src/main.ts");
+    await expect(server.transformRequest("/src/second.ts")).rejects.toThrow();
+    for (const n of [1, 2, 3]) {
+      writeFileSync(second, broken(n));
+      server.watcher.emit("change", second);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(sent.filter((one) => one.type === "full-reload")).toHaveLength(1);
+  });
+
+  test("a first request under way when its file loses its last block reloads the page too", async () => {
+    const page = `const p = @@( display: flex; );\nexport default p;\n`;
+    const { hold, sent, server, second } = await serve(`import("./second");\n${withDisplay("flex")}`, undefined, page);
+    await server.transformRequest("/src/main.ts");
+    // Held in `load`, before anything here has seen the block.
+    const finish = await hold("/src/second.ts", "load");
+    writeFileSync(second, "export default 1;\n");
+    server.watcher.emit("change", second);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await finish();
+    expect(sent.filter((one) => one.type === "full-reload")).toHaveLength(1);
+  });
+
+  /** The text of the file goes into the stylesheet's source map, so the address must not name just any file. */
+  test("a stylesheet's address does not hand out a file the server never compiled", async () => {
+    const { server, firstLoad } = await serve(withDisplay("flex"));
+    await firstLoad();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "ramonda-css-outside-")));
+    roots.push(outside);
+    for (const secret of [join(outside, "secret.txt"), join(outside, "secret.ts"), join(server.config.root, ".env")]) {
+      writeFileSync(secret, "NOT-FOR-THE-BROWSER");
+      const answer = await server.transformRequest(`${secret}.ramonda-css.css`).catch(() => null);
+      const encoded = [...(answer?.code ?? "").matchAll(/base64,([\w+/=]+)/g)].map((one) => atob(one[1] ?? ""));
+      expect(JSON.stringify([answer, encoded])).not.toContain("NOT-FOR-THE-BROWSER");
+    }
+  });
+
   test("a save that puts an earlier text back serves that text's rules", async () => {
     const { save, firstLoad, fetchBoth } = await serve(withDisplay("flex"));
     await firstLoad();
