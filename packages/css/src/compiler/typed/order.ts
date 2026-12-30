@@ -18,6 +18,7 @@ import {
   losesBecause,
   losesUnderAState,
   overlap,
+  placeInOne,
   placeWithin,
   sheetPuts,
   settledTogether,
@@ -248,7 +249,7 @@ export function orderAcrossBlocks(
       return above > below || (above === below && !exclusive(earlier.conditions, later.conditions));
     }
     // In one place the merge has settled it, but for a prefixed shorthand, whose longhands it does not know.
-    return standardFormOf(later.property) !== undefined && placeWithin(earlier) > placeWithin(later);
+    return standardFormOf(later.property) !== undefined && placeInOne(earlier) > placeInOne(later);
   };
 
   /**

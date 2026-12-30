@@ -1565,6 +1565,30 @@ describe("an override from another block that the sheet will not honour", () => 
       1,
     ],
     [
+      "a condition and its `not`",
+      "@supports not (display: grid) { color: red; }",
+      "@supports (display: grid) { color: blue; }",
+      0,
+    ],
+    [
+      "a media query and its `not`",
+      "@media (hover: hover) { color: red; }",
+      "@media not (hover: hover) { color: blue; }",
+      0,
+    ],
+    [
+      "a medium and its `not`",
+      "@media not print { color: red; }",
+      "@media print and (hover: hover) { color: blue; }",
+      0,
+    ],
+    [
+      "a condition and the `not` of another",
+      "@supports not (display: grid) { color: red; }",
+      "@supports (display: flex) { color: blue; }",
+      1,
+    ],
+    [
       "two conditions never both there",
       "@media (prefers-color-scheme: dark) { color: red; }",
       "@media (prefers-color-scheme: light) { color: blue; }",

@@ -16,6 +16,7 @@ import { neverTogether } from "../../runtime/conditions";
 import {
   type Branches,
   answeredBelow,
+  placeInOne,
   placeWithin,
   saysTheSame,
   Told,
@@ -223,8 +224,12 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
         if (context(earlier) === context(later) || !overlap(earlier.property, later.property)) continue;
       }
       if (branches.apart(earlier.at, later.at) || neverTogether(earlier.conditions, later.conditions)) continue;
-      if (rank(later) < rank(earlier) && answeredBelow(earlier, later, flat.slice(index + 1), branches)) continue;
-      if (rank(later) <= rank(earlier) && settledTogether(earlier, later, flat, branches)) continue;
+      const sameContext = context(earlier) === context(later);
+      const above = sameContext ? placeInOne(earlier) : rank(earlier);
+      const place = sameContext ? placeInOne(later) : rank(later);
+      if (place > above) continue;
+      if (place < above && answeredBelow(earlier, later, flat.slice(index + 1), branches)) continue;
+      if (settledTogether(earlier, later, flat, branches)) continue;
 
       /**
        * The merge settles it, so the sheet never gets to. A later shorthand CLEARS its own
@@ -232,9 +237,8 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
        * the same conditions and no other. Measured: `padding-left: 40px; padding: 8px` is the same
        * as plain CSS, and reporting it would be reporting correct CSS.
        */
-      const sameContext = context(earlier) === context(later);
       if (sameContext && covers(later.property, earlier.property)) continue;
-      if (saysTheSame(earlier, later)) continue;
+      if (!sameContext && saysTheSame(earlier, later)) continue;
 
       /**
        * A TIE, which the sheet settles by position — so by the order the build met the two files.
@@ -258,19 +262,15 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
        * which is a colour scheme, an orientation and a medium, and most of what anybody writes.
        */
       /** What the author wrote, of which the two may be pieces. */
-      const above = earlier.from ?? earlier.property;
+      const first = earlier.from ?? earlier.property;
       const name = later.from ?? later.property;
-      if (
-        rank(later) === rank(earlier) &&
-        context(later) !== context(earlier) &&
-        !exclusive(earlier.conditions, later.conditions)
-      ) {
+      if (place === above && !sameContext && !exclusive(earlier.conditions, later.conditions)) {
         findings.push({
           rule: "override-out-of-order",
           at: later.at ?? 0,
           length: name.length,
           message:
-            `\`${earlier.conditions.join(" ") || above}\` and \`${later.conditions.join(" ") || name}\` ` +
+            `\`${earlier.conditions.join(" ") || first}\` and \`${later.conditions.join(" ") || name}\` ` +
             `can both hold at once, and the stylesheet cannot be ordered for both — it has one ` +
             `position for each rule, and\n        whichever the build reads first would win. Put ` +
             `\`${name}\` under one condition, or combine them with \`and\`.`,
@@ -278,7 +278,7 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
         return;
       }
 
-      if (rank(later) >= rank(earlier)) continue;
+      if (place === above) continue;
 
       /**
        * A LOGICAL property meeting a PHYSICAL one, which no order can settle.
@@ -297,22 +297,22 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
           at: later.at ?? 0,
           length: name.length,
           message:
-            `\`${name}\` is written to override \`${above}\` above it, and whether ` +
+            `\`${name}\` is written to override \`${first}\` above it, and whether ` +
             `it does depends on \`writing-mode\` — a logical property names a side the layout picks, so ` +
-            `a stylesheet cannot be ordered for both. Write the two in one system: \`${above}\` ` +
+            `a stylesheet cannot be ordered for both. Write the two in one system: \`${first}\` ` +
             `has a logical spelling, and \`${name}\` a physical one.`,
         });
         return;
       }
 
-      const where = earlier.conditions.length > 0 ? earlier.conditions.join(" ") : `\`${above}\``;
+      const where = earlier.conditions.length > 0 ? earlier.conditions.join(" ") : `\`${first}\``;
       findings.push({
         rule: "override-out-of-order",
         at: later.at ?? 0,
         length: name.length,
         message:
           `\`${name}\` is written to override ${where} above it, and it will not — the ` +
-          `stylesheet emits ${becauseOf({ ...earlier, property: above }, { ...later, property: name })}, so the earlier one wins wherever both ` +
+          `stylesheet emits ${becauseOf({ ...earlier, property: first }, { ...later, property: name })}, so the earlier one wins wherever both ` +
           `apply. Write it above, or put it under the same condition.`,
       });
       return;

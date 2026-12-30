@@ -174,6 +174,19 @@ describe("override-out-of-order between two states of one weight", () => {
       "a rule for any descendant that is not for both",
       ".dark &:hover { color: red; } .dark > &:focus { color: blue; } .dark &:hover:active { color: pink; }",
     ],
+    ["two whole shorthands, the wider one first", "&:hover { border: var(--a); } &:focus { border-top: var(--b); }"],
+    ["one property by its two names", "&:hover { -webkit-appearance: none; } &:focus { appearance: auto; }"],
+    ["a longer prefix denied", `&:not([href^="https"]) { color: red; } &[href^="http"] { color: blue; }`],
+    [
+      "the first child denied, and the first three",
+      "&:not(:first-child) { color: red; } &:nth-child(-n+3) { color: blue; }",
+    ],
+    ["a region denied, and its language", "&:not(:lang(en-GB)) { color: red; } &:lang(en) { color: blue; }"],
+    ["inside one thing and not inside another", "&:is(.dark *) { color: red; } &:not(.on *) { color: blue; }"],
+    [
+      "a condition and the `not` of more",
+      "@supports not ((display: grid) and (gap: 1px)) { &:hover { color: red; } } @supports (display: grid) { &:focus { color: blue; } }",
+    ],
     ["two addresses in two cases", "&:hover { mask: url(#AB1); } &:focus { mask: url(#ab1); }"],
     [
       "an important rule for one of them",
@@ -289,6 +302,18 @@ describe("override-out-of-order between two states of one weight", () => {
       "a rule for a child, where one is about any descendant",
       ".dark &:hover { color: red; } .dark > &:focus { color: blue; } .dark > &:hover:focus { color: pink; }",
     ],
+    ["a prefix denied, and a longer one", `&:not([href^="http"]) { color: red; } &[href^="https"] { color: blue; }`],
+    [
+      "the first children denied, and the first",
+      "&:not(:nth-child(-n+3)) { color: red; } &:first-child { color: blue; }",
+    ],
+    ["a language denied, and its region", "&:not(:lang(en)) { color: red; } &:lang(en-GB) { color: blue; }"],
+    ["what is inside something, and what is not", "&:is(.dark *) { color: red; } &:not(.dark *) { color: blue; }"],
+    [
+      "a condition and its `not`",
+      "@supports not (display: grid) { &:hover { color: red; } } @supports (display: grid) { &:focus { color: blue; } }",
+    ],
+    ["one value by its two names", "&:hover { -webkit-user-select: none; } &:focus { user-select: none; }"],
     ["an empty value and a prefix", `&[href^="http"] { color: red; } &[href=""] { color: blue; }`],
     ["two languages by `|=`", `&[lang|="en"] { color: red; } &[lang|="fr"] { color: blue; }`],
     ["a language and another by `|=`", `&[lang="en"] { color: red; } &[lang|="fr"] { color: blue; }`],

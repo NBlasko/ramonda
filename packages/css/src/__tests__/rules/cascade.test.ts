@@ -388,6 +388,7 @@ describe("an override the sheet's order will not honour", () => {
 
   /** Measured in Chromium in both load orders: pieces stand above every shorthand that stays whole. */
   test.each([
+    ["two whole ones, the later one narrower", "border: var(--a);", "border-top: var(--b);"],
     ["two that split, the later one narrower", "border: 1px solid red;", "border-top: 2px solid blue;"],
     ["one that splits, then a whole one inside it", "border: 1px solid red;", "border-top: var(--b);"],
     ["one that splits, then a whole one across it", "border-color: red;", "border-top: var(--b);"],
@@ -450,6 +451,8 @@ describe("a narrower shorthand after a var() shorthand", () => {
   test.each([
     "from { border-color: var(--a); border-top: var(--b); }",
     "from { border: var(--a); border-top: var(--b); }",
+    "from { margin: 1px 2px; margin-inline: var(--x); }",
+    "from { margin-left: 1px; margin-inline: 2px; }",
   ])("is not a fault in a keyframe: %s", (css) => {
     expect(checkNamed("keyframes", css)).toEqual([]);
   });

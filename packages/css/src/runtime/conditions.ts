@@ -225,9 +225,10 @@ export function exclusive(
  *
  * Like is compared with like: the viewport with the viewport, a container with the one of its name.
  * A condition with a comma, an `or` or a `not` holds in more places than its text names, and says
- * nothing here.
+ * nothing here, but for a `not` beside the very thing it denies — see {@link denies}.
  */
 export function neverTogether(a: readonly string[], b: readonly string[]): boolean {
+  if (denies(a, b) || denies(b, a)) return true;
   const theirs = bySubject(b);
   for (const [subject, mine] of bySubject(a)) {
     const against = theirs.get(subject);
@@ -236,6 +237,42 @@ export function neverTogether(a: readonly string[], b: readonly string[]): boole
     if (exclusive(mine, against, ONE_VALUE)) return true;
   }
   return false;
+}
+
+/** Whether a `not` of the first says that what the second asks for is not so: `not (hover: hover)`. */
+function denies(a: readonly string[], b: readonly string[]): boolean {
+  return a.some((one) => {
+    // `not` takes the whole query, and a list or an `or` on either side says less than its parts.
+    const found = /^(@media|@supports|@container(?: [\w-]+)?) not (.*)$/i.exec(one);
+    if (found === null || LOOSE.test(one)) return false;
+    const [, rule, query] = found;
+    const asked = new Set(
+      b.flatMap((other) =>
+        other.startsWith(`${rule} `) && !LOOSE.test(other) ? partsOf(other.slice(rule.length + 1)) : [],
+      ),
+    );
+    return partsOf(query).every((part) => asked.has(part) || part === "all");
+  });
+}
+
+/** What makes a condition hold where one of its parts does not. */
+const LOOSE = /,|\bor\b/i;
+
+/** `(a) and (b)` as its parts — a group is not opened, so one with an `and` in it is one part. */
+function partsOf(query: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let index = 0; index < query.length; index++) {
+    if (query[index] === "(") depth++;
+    else if (query[index] === ")") depth--;
+    else if (depth === 0 && /^ and /i.test(query.slice(index, index + 5))) {
+      out.push(query.slice(from, index));
+      from = index + 5;
+      index += 4;
+    }
+  }
+  return [...out, query.slice(from)].map((one) => one.trim());
 }
 
 /** The unit of a width {@link pixelsOf} has read, which is one of three. */

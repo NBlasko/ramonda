@@ -6,7 +6,7 @@
  */
 import { neverTogether } from "../runtime/conditions";
 import { type BlockItem } from "./ast";
-import { sameSpelling } from "./normalise";
+import { collapse, sameSpelling } from "./normalise";
 import { MAY_CLEAR, SHORTHANDS } from "./keywords.generated";
 import { branchOf } from "./read";
 import {
@@ -94,20 +94,25 @@ function simplesOf(compound: string): string[] {
   return cuts.map((from, at) => compound.slice(from, cuts[at + 1])).filter((one) => one !== "");
 }
 
-/** `[data-size="s"]` as its name, its value, and whether it asks for one in any case — when it asks for one exactly. */
-function exactValue(simple: string): readonly [string, string, boolean] | undefined {
-  const found = /^\[\s*([^\s~|^$*=\]]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*([is])?\s*\]$/i.exec(simple);
-  if (found === null) return undefined;
-  return [found[1], found[2] ?? found[3] ?? found[4], found[5]?.toLowerCase() === "i"];
+/** An attribute selector: its name, how it compares, the value, and whether it takes one in any case. */
+interface AttributeTest {
+  readonly name: string;
+  readonly how: string;
+  readonly value: string;
+  readonly any: boolean;
 }
 
-/** An attribute selector as its name, how it compares, and the value, in lower case. */
-function attributeOf(
-  simple: string,
-): { readonly name: string; readonly how: string; readonly value: string } | undefined {
-  const found = /^\[\s*([^\s~|^$*=\]]+)\s*([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*[is]?\s*\]$/i.exec(simple);
+function attributeOf(simple: string): AttributeTest | undefined {
+  const found = /^\[\s*([^\s~|^$*=\]]+)\s*([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*([is])?\s*\]$/i.exec(
+    simple,
+  );
   if (found === null) return undefined;
-  return { name: found[1], how: found[2], value: (found[3] ?? found[4] ?? found[5]).toLowerCase() };
+  return {
+    name: found[1],
+    how: found[2],
+    value: found[3] ?? found[4] ?? found[5],
+    any: found[6]?.toLowerCase() === "i",
+  };
 }
 
 /** Whether a whole value is one that a test accepts: `/a` by `^="/"`. An empty part is in nothing, as in CSS. */
@@ -126,8 +131,12 @@ function accepts(how: string, part: string, whole: string): boolean {
  * attributes, match a value however it is capitalised.
  */
 function valuesApart(one: string, other: string): boolean {
-  const a = attributeOf(one);
-  const b = attributeOf(other);
+  const lower = (simple: string) => {
+    const read = attributeOf(simple);
+    return read && { ...read, value: read.value.toLowerCase() };
+  };
+  const a = lower(one);
+  const b = lower(other);
   if (a === undefined || b === undefined || a.name !== b.name) return false;
   if (a.how === "=") return !accepts(b.how, b.value, a.value);
   if (b.how === "=") return !accepts(a.how, a.value, b.value);
@@ -144,15 +153,28 @@ function dashed(one: { how: string; value: string }, other: { how: string; value
   return one.how === "|=" && other.how === "^=" && `${one.value}-`.startsWith(other.value);
 }
 
-/** Whether denying `denied` denies `simple` too: the same text, the attribute at all, or its value in other quotes. */
+/**
+ * Whether denying `denied` denies `simple` too, everything the second accepts being accepted by the first:
+ * the same text, the attribute at all, `^="http"` for `^="https"`, every third child for the sixth.
+ */
 function deniesAlso(denied: string, simple: string): boolean {
   if (denied === simple) return true;
   const attribute = /^\[\s*([^\s~|^$*=\]]+)/.exec(simple)?.[1];
   if (attribute !== undefined && denied === `[${attribute}]`) return true;
-  const a = exactValue(denied);
-  const b = exactValue(simple);
-  if (a === undefined || b === undefined || a[0] !== b[0]) return false;
-  return a[2] ? a[1].toLowerCase() === b[1].toLowerCase() : a[1] === b[1] && !b[2];
+  if (countWithin(simple, denied)) return true;
+  const [language, of] = [languageOf(simple), languageOf(denied)];
+  if (language !== undefined && of !== undefined) return `${language}-`.startsWith(`${of}-`);
+  const a = attributeOf(denied);
+  const b = attributeOf(simple);
+  if (a === undefined || b === undefined || a.name !== b.name || (b.any && !a.any)) return false;
+  const [wide, narrow] = a.any ? [a.value.toLowerCase(), b.value.toLowerCase()] : [a.value, b.value];
+  if (b.how === "=") return accepts(a.how, wide, narrow);
+  if (a.how === b.how && wide === narrow) return true;
+  if (wide === "") return false;
+  // A value that begins, ends or goes on as asked has all of that part in it.
+  if (a.how === "*=") return narrow.includes(wide);
+  if (a.how === "^=") return (b.how === "^=" || b.how === "|=") && narrow.startsWith(wide);
+  return a.how === "$=" && b.how === "$=" && narrow.endsWith(wide);
 }
 
 /** `:nth-child(2n+1)` as the function, its step and its offset — `odd`, `even` and `:first-child` too. */
@@ -175,8 +197,8 @@ function placeOf(simple: string): readonly [string, number, number] | undefined 
 /** The furthest child two counts are compared up to; past it nothing is claimed. */
 const FURTHEST = 10_000;
 
-/** Whether no child is counted by both, as `odd` and `even` never are, nor `:first-child` and `n+2`. */
-function countApart(one: string, other: string): boolean {
+/** Two counts of one kind, asked child by child until both have repeated: nothing new comes after. */
+function counting(one: string, other: string, ask: (one: boolean, other: boolean) => boolean): boolean {
   const a = placeOf(one);
   const b = placeOf(other);
   if (a === undefined || b === undefined || a[0] !== b[0]) return false;
@@ -185,15 +207,24 @@ function countApart(one: string, other: string): boolean {
   if (until > FURTHEST) return false;
   const counts = ([, step, offset]: readonly [string, number, number], child: number) =>
     step === 0 ? child === offset : (child - offset) % step === 0 && (child - offset) / step >= 0;
-  for (let child = 1; child <= until; child++) if (counts(a, child) && counts(b, child)) return false;
+  for (let child = 1; child <= until; child++) if (!ask(counts(a, child), counts(b, child))) return false;
   return true;
 }
 
+/** Whether no child is counted by both, as `odd` and `even` never are, nor `:first-child` and `n+2`. */
+const countApart = (one: string, other: string): boolean => counting(one, other, (a, b) => !(a && b));
+
+/** Whether every child the first counts is counted by the second: `:first-child` is one of `-n+3`. */
+const countWithin = (one: string, other: string): boolean => counting(one, other, (a, b) => !a || b);
+
+/** The language of a `:lang()` that names one. */
+const languageOf = (simple: string): string | undefined =>
+  /^:lang\(\s*["']?([a-z-]+)["']?\s*\)$/i.exec(simple)?.[1].toLowerCase();
+
 /** `:lang(en)` and `:lang(fr)`; `en` and `en-GB` are one language, and a list or a `*` says nothing. */
 function languagesApart(one: string, other: string): boolean {
-  const of = (simple: string) => /^:lang\(\s*["']?([a-z-]+)["']?\s*\)$/i.exec(simple)?.[1].toLowerCase();
-  const a = of(one);
-  const b = of(other);
+  const a = languageOf(one);
+  const b = languageOf(other);
   return a !== undefined && b !== undefined && !`${a}-`.startsWith(`${b}-`) && !`${b}-`.startsWith(`${a}-`);
 }
 
@@ -217,21 +248,27 @@ function excludes(one: string, other: string): boolean {
   return valuesApart(one, other);
 }
 
-/** The argument of `:is(…)`, `:where(…)` or `:not(…)`, one entry per arm: its simple selectors, if it is one compound. */
-function armsWithin(simple: string, name: string): (readonly string[] | undefined)[] | undefined {
+/** An arm of several elements, `.dark *`, kept as one thing an element is or is not. Never written out. */
+const AS_ONE = ":within(";
+
+/**
+ * The argument of `:is(…)`, `:where(…)` or `:not(…)`, one entry per arm: its simple
+ * selectors, or the whole arm as one of them when it names several elements — see {@link AS_ONE}.
+ */
+function armsWithin(simple: string, name: string): (readonly string[])[] | undefined {
   if (!simple.startsWith(`${name}(`)) return undefined;
   return armsOf(simple.slice(name.length + 1, -1)).map(({ text }) => {
     const compounds = compoundsOf(text);
-    return compounds.length === 1 ? simplesOf(compounds[0].text) : undefined;
+    return compounds.length === 1 ? simplesOf(compounds[0].text) : [`${AS_ONE}${collapse(text)})`];
   });
 }
 
 const eitherOf = (simple: string) => armsWithin(simple, ":is") ?? armsWithin(simple, ":where");
 
 /** Everything a `:not()` denies, each as the simple selectors it takes: `:not(:is(a, b))` is `:not(a, b)`. */
-function deniedBy(arms: readonly (readonly string[] | undefined)[]): (readonly string[])[] {
+function deniedBy(arms: readonly (readonly string[])[]): (readonly string[])[] {
   return arms.flatMap((arm) => {
-    if (arm === undefined || arm.length === 0) return [];
+    if (arm.length === 0) return [];
     const inner = arm.length === 1 ? eitherOf(arm[0]) : undefined;
     return inner === undefined ? [arm] : deniedBy(inner);
   });
@@ -241,13 +278,12 @@ function deniedBy(arms: readonly (readonly string[] | undefined)[]): (readonly s
 const WAYS = 64;
 
 /**
- * A compound as every way to match it: `:is(h1, .on):hover` is `h1:hover` or `.on:hover`. An arm of
- * several elements says nothing here, and too many ways are left as they were written.
+ * A compound as every way to match it: `:is(h1, .on):hover` is `h1:hover` or `.on:hover`. Too many ways are left as they were written.
  */
 function waysOf(simples: readonly string[]): (readonly string[])[] {
   let ways: string[][] = [[]];
   for (const one of simples) {
-    const arms = eitherOf(one)?.flatMap((arm) => (arm === undefined ? [[]] : waysOf(arm))) ?? [[one]];
+    const arms = eitherOf(one)?.flatMap(waysOf) ?? [[one]];
     if (ways.length * arms.length > WAYS) return [simples];
     ways = ways.flatMap((way) => arms.map((arm) => [...way, ...arm]));
   }
@@ -487,7 +523,9 @@ function setAgain(earlier: UnderSelector, later: UnderSelector, below: UnderSele
   const sets = (other: UnderSelector) => below.property === other.property || covers(below.property, other.property);
   if (!sets(earlier) && !sets(later)) return false;
   return below.selector === earlier.selector
-    ? placeWithin(below) >= placeWithin(earlier)
+    ? inOnePlace(below, earlier)
+      ? placeInOne(below) >= placeInOne(earlier)
+      : placeWithin(below) >= placeWithin(earlier)
     : !losesUnderAState(earlier, below);
 }
 
@@ -528,18 +566,30 @@ export class Told {
 export function saysTheSame(one: UnderSelector, other: UnderSelector): boolean {
   if ((one.holes?.length ?? 0) > 0 || (other.holes?.length ?? 0) > 0) return false;
   if (one.canonical === undefined || other.canonical === undefined) return false;
-  return one.canonical === other.canonical || sameSpelling(one.canonical) === sameSpelling(other.canonical);
+  // `-webkit-user-select: none` and `user-select: none` are one value too.
+  const said = ({ property, canonical = "" }: UnderSelector) =>
+    `${standardFormOf(property) ?? property}${canonical.slice(property.length)}`;
+  return one.canonical === other.canonical || sameSpelling(said(one)) === sameSpelling(said(other));
 }
 
 /**
- * Where a declaration stands inside its weight: its condition, its breadth, and then what the sheet
- * sorts by inside one layer — see `sheetRank`. A string that sorts as the sheet does.
+ * Where a declaration stands inside its weight: its condition and its breadth, which are its LAYER. A string
+ * that sorts as the layers do. Two in one layer are a tie: another file that has the first one alone puts
+ * it after the second.
  */
 export function placeWithin(one: UnderSelector): string {
   const path = layerPathFor({ property: one.property, conditions: one.conditions, from: one.from });
   const step = "avpu".indexOf(path[path.length - 1]);
   const digits = path[0] === "c" ? path.slice(1, -1).join("") : "d0d0d0d0d0";
-  return `${digits}${step}${String(sheetRank({ property: one.property })).padStart(4, "0")}`;
+  return `${digits}${step}`;
+}
+
+/**
+ * The same for two in ONE place, where the sheet's own sorting inside the layer counts as well: the prefixed
+ * name before its standard one, and a logical side before a physical one — see `sheetRank`.
+ */
+export function placeInOne(one: UnderSelector): string {
+  return `${placeWithin(one)}${String(sheetRank({ property: one.property })).padStart(4, "0")}`;
 }
 
 /**
@@ -692,9 +742,7 @@ function holdsIn(selector: string, path: Path): boolean {
       // Asked for a descendant, a child will do.
       if ((index > 0 || !first) && stricter(reached, said[index].reached) !== said[index].reached) return false;
       const all = withImplied(said[index].simples);
-      // An arm of several elements is read as saying nothing, which here would be asking for nothing.
-      const open = !simples.some((one) => eitherOf(one)?.includes(undefined));
-      return (open ? waysOf(simples) : [simples]).some((way) => way.every((one) => all.includes(one)));
+      return waysOf(simples).some((way) => way.every((one) => all.includes(one)));
     });
   // `.dark > &` asks more than `.dark &`, so how the element is reached counts where something above is named.
   if (asked.above.length === 0) return within(asked.from, path.from, true);
@@ -725,7 +773,8 @@ function together(one: string, other: string): Path | undefined {
 /** `:not(:focus)` for `:focus`, and `:disabled` for what already is `:not(:disabled)`. */
 function denying(simples: readonly string[]): string {
   const [inner, ...others] = simples.length === 1 ? (armsWithin(simples[0], ":not") ?? []) : [];
-  if (inner !== undefined && others.length === 0) return inner.join("");
+  const text = inner?.join("") ?? "";
+  if (text !== "" && others.length === 0 && !text.includes(AS_ONE)) return text;
   return `:not(${simples.join("")})`;
 }
 

@@ -417,9 +417,9 @@ export function checkBlock(written: AnyBlock, options: CheckOptions = {}): Findi
   const block: Block = { items: asGroups(written.items) };
   walk(block.items, findings, at === undefined ? undefined : at.toLowerCase());
   const branches = branchesIn(written.items);
-  overrideOutOfOrder(block, branches, findings);
   // A frame is a moment and not a selector: it has no weight and no layer, and the later one does win.
   if (at === undefined) {
+    overrideOutOfOrder(block, branches, findings);
     statesOutOfOrder(block, branches, findings);
     narrowerAfterAWholeShorthand(block, branches, findings);
   }
