@@ -376,7 +376,9 @@ export function isChildren(node: ts.Node, resolve: Resolver): boolean {
 
 /** `this.props`, or a `const` holding it. */
 export function isOwnProps(node: ts.Expression, resolve: Resolver): boolean {
-  const held = heldIn(node, resolve);
+  let held = unwrap(heldIn(unwrap(node), resolve));
+  // A constant may hold another constant.
+  for (let hop = 0; ts.isIdentifier(held) && hop < 8; hop++) held = unwrap(heldIn(held, resolve));
   return isOwnMember(held) && ts.isPropertyAccessExpression(held) && held.name.text === "props";
 }
 

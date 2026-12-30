@@ -25,7 +25,8 @@ import type { JsxElementLike, Resolver } from "./rule";
  * as in it, for nobody writes a list to stay empty.
  *
  * Where the children stand is another question, and a branch does not matter to it: shown, they are there. It is
- * answered when every mention of them in the class was met on the way, and all of them stand in the same tags.
+ * answered when every mention of them in the class was met on the way, and of each method, getter and constant that
+ * shows them, and all of them stand in the same tags. Whatever else may hand them on leaves it unanswered.
  *
  * ## What it does not follow
  *
@@ -145,16 +146,78 @@ export function markupReader(resolve: Resolver): {
     };
     const methodCalled = (name: string): ts.Node | undefined => functionOf(memberCalled(name, isCallable));
 
+    /** What `this.name` reads, when it is a method or a getter that is seen. */
+    const memberRead = (node: ts.PropertyAccessExpression): ts.Node | undefined =>
+      node.expression.kind === ts.SyntaxKind.ThisKeyword
+        ? (methodCalled(node.name.text) ?? memberCalled(node.name.text, ts.isGetAccessorDeclaration))
+        : undefined;
+
+    /** Every place in the class that reads one of these. */
+    const readsOf = (wanted: ReadonlySet<ts.Node>): ts.Node[] => {
+      const names = new Set([...wanted].flatMap((one) => (ts.isVariableDeclaration(one) ? [one.name.getText()] : [])));
+      const found: ts.Node[] = [];
+      const look = (node: ts.Node): void => {
+        const isAName = "name" in node.parent && node.parent.name === node;
+        const read = ts.isPropertyAccessExpression(node)
+          ? memberRead(node)
+          : ts.isIdentifier(node) && !isAName
+            ? resolve(node)?.declarations?.[0]
+            : undefined;
+        if (read !== undefined && wanted.has(read)) found.push(node);
+        // `{ inner }` hands on what `inner` holds, and the name in it is the member's and not the constant's.
+        const isShort = ts.isShorthandPropertyAssignment(node) && names.has(node.name.text);
+        if (isShort) found.push(node);
+        if (ts.isPropertyAccessExpression(node)) look(node.expression);
+        else ts.forEachChild(node, look);
+      };
+      for (const one of chain) look(one);
+      return found;
+    };
+
+    /**
+     * Whether what a render runs may show the children where nothing here can look: it hands the component itself to
+     * a function, or calls what a class it extends has and no source is there to read.
+     */
+    const mayBeShownUnseen = (render: ts.Node): boolean => {
+      const run = new Set([render]);
+      const isUnseen = (node: ts.Node): boolean => {
+        if (node.kind === ts.SyntaxKind.SuperKeyword) return true;
+        if (node.kind === ts.SyntaxKind.ThisKeyword) {
+          const parent = node.parent;
+          const isForwarded = ts.isCallExpression(parent) && resolve.coreName(parent.expression) === "forwarded";
+          return !ts.isPropertyAccessExpression(parent) && !ts.isElementAccessExpression(parent) && !isForwarded;
+        }
+        if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
+          const read = memberRead(node);
+          if (read !== undefined) run.add(read);
+          const isCalled = ts.isCallExpression(node.parent) && node.parent.expression === node;
+          return isCalled && !chain.some((one) => one.members.some((member) => memberName(member) === node.name.text));
+        }
+        return ts.forEachChild(node, (child) => isUnseen(child) || undefined) === true;
+      };
+      for (const one of run) if (isUnseen(one)) return true;
+      return false;
+    };
+
     const met = new Set<ts.Node>();
     /** Each place the children were met in: the tags around them, or `undefined` for one inside what is not known. */
     const places: (readonly string[] | undefined)[] = [];
     const open = new Set<ts.Node>();
+    /** The methods, getters and constants that show the children, and each place one was read on the way. */
+    const carriers = new Set<ts.Node>();
+    const followed = new Set<ts.Node>();
+    /** Those that were met again while they were read, and may show more of the same deeper. */
+    const cut = new Set<ts.Node>();
 
     type Above = readonly string[] | undefined;
 
     /** What a function answers, unless it is being read already. */
     const answered = (fn: ts.Node | undefined, above: Above): Given => {
-      if (fn === undefined || open.has(fn)) return UNKNOWN;
+      if (fn === undefined) return UNKNOWN;
+      if (open.has(fn)) {
+        cut.add(fn);
+        return UNKNOWN;
+      }
       const body = (fn as ts.FunctionLikeDeclaration).body;
       if (body === undefined) return UNKNOWN;
       open.add(fn);
@@ -178,6 +241,7 @@ export function markupReader(resolve: Resolver): {
       if (isChildren(node, resolve)) {
         met.add(node);
         places.push(above);
+        for (const one of open) carriers.add(one);
         return UNKNOWN;
       }
       if (ts.isJsxText(node)) return node.text.trim() === "" ? NOTHING : UNKNOWN;
@@ -202,6 +266,7 @@ export function markupReader(resolve: Resolver): {
       }
       if (ts.isCallExpression(node)) return called(node, above);
       if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
+        followed.add(node);
         return answered(memberCalled(node.name.text, ts.isGetAccessorDeclaration), above);
       }
       if (ts.isIdentifier(node)) {
@@ -210,6 +275,7 @@ export function markupReader(resolve: Resolver): {
           declared !== undefined &&
           ts.isVariableDeclaration(declared) &&
           (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0;
+        followed.add(node);
         if (!isConst || declared.initializer === undefined || open.has(declared)) return UNKNOWN;
         open.add(declared);
         const given = place(declared.initializer, above);
@@ -223,12 +289,14 @@ export function markupReader(resolve: Resolver): {
     const called = (call: ts.CallExpression, above: Above): Given => {
       const callee = call.expression;
       if (ts.isPropertyAccessExpression(callee) && callee.expression.kind === ts.SyntaxKind.ThisKeyword) {
+        followed.add(callee);
         return answered(methodCalled(callee.name.text), above);
       }
       const isMap = ts.isPropertyAccessExpression(callee) && callee.name.text === "map";
       const row = isMap ? call.arguments[0] : resolve.coreName(callee) === "list" ? call.arguments[1] : undefined;
       if (row === undefined) return UNKNOWN;
       const isOwn = ts.isPropertyAccessExpression(row) && row.expression.kind === ts.SyntaxKind.ThisKeyword;
+      followed.add(row);
       const isWritten = ts.isArrowFunction(row) || ts.isFunctionExpression(row);
       const given = answered(isOwn ? methodCalled(row.name.text) : isWritten ? row : undefined, above);
       return given === NOTHING ? NOTHING : { ...given, mayBeNothing: true };
@@ -264,7 +332,12 @@ export function markupReader(resolve: Resolver): {
     const [first, ...others] = places;
     const isOnePlace =
       first !== undefined && others.every((one) => one !== undefined && one.join(" ") === first.join(" "));
-    const around = isOnePlace && mentionsOfChildren(chain).every((node) => met.has(node)) ? first : undefined;
+    const isAllFollowed = (): boolean =>
+      [...cut].every((fn) => !carriers.has(fn)) &&
+      mentionsOfChildren(chain).every((node) => met.has(node)) &&
+      readsOf(carriers).every((node) => followed.has(node)) &&
+      !mayBeShownUnseen(render);
+    const around = isOnePlace && isAllFollowed() ? first : undefined;
     if (outermost.size === 0 && inside.size === 0 && around === undefined) return undefined;
     return {
       ...(outermost.size > 0 ? { outermost: [...outermost].sort() } : {}),

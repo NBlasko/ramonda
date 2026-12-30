@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeProject } from "../analyze";
+import { certify } from "../certify";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const run = (name: string) => analyzeProject(join(fixtures, name, "tsconfig.json"));
@@ -272,13 +273,49 @@ describe("where children stand is said only when every way they are handed on is
     ["parts of the children", "const [first] = this.props.children; if (this.props.on) return <p>{first}</p>;"],
     ["only a comment between the tags", "if (this.props.href) return <a {...this.props}>{/* theirs */}</a>;"],
     ["a cast", "if (this.props.href) return <a {...(this.props as any)} />;"],
+    [
+      "markup that holds them, also given to a method",
+      "const inner = <>{this.props.children}</>; if (this.props.href) return this.frame(inner); if (this.props.on) return <button>{inner}</button>;",
+      "frame(inner: any) { return <a>{inner}</a>; }",
+    ],
+    [
+      "a method that shows them, also read in a prop",
+      "if (this.props.on) return <Modal footer={this.body()} />; if (this.props.href) return this.body();",
+      "body() { return <button>{this.props.children}</button>; }",
+    ],
+    [
+      "markup that holds them, given by its name alone",
+      "const inner = <>{this.props.children}</>; if (this.props.href) return field({ inner }); return <button>{inner}</button>;",
+    ],
+    ["a cast constant of the props", "const rest = this.props as any; if (rest.href) return <a {...rest} />;"],
+    ["a second name for the props", "const one = this.props; const two = one; if (two.href) return <a {...two} />;"],
+    ["the component handed to a function", "if (this.props.href) return field(this);"],
+    ["what an installed base renders", "if (this.props.href) return super.render();"],
+    ["a method an installed base has", "if (this.props.href) return this.link();"],
+    ["the component taken apart", "const { props } = this; if (props.href) return <a {...props} />;"],
     ["a call that takes the props", "if (this.props.href) return field(this.props);"],
-  ])("%s", (_, way) => {
-    const found = markupOf(`declare const field: any;
+  ])("%s", (_, way, members?: string) => {
+    const found = markupOf(`declare const field: any; declare const Modal: any;
       export class Box extends Component<Props> {
+        ${members ?? ""}
         render() { ${way} return <button type="button">{this.props.children}</button>; }
       }`);
     expect(found.Box?.around).toBeUndefined();
+  });
+
+  test("a method that shows them deeper each time it calls itself", () => {
+    const found = markupOf(`export class Nest extends Component<Props> {
+      nest(n: number): any { return n > 0 ? <ul>{this.nest(n - 1)}</ul> : this.props.children; }
+      render() { return this.nest(1); } }`);
+    expect(found.Nest).toBeUndefined();
+  });
+
+  test("a method and a constant read only where they show them", () => {
+    const found = markupOf(`export class Box extends Component<Props> {
+      body() { return <>{this.props.children}</>; }
+      onClick() { console.log(this.props.href); }
+      render() { const inner = <ul>{this.body()}</ul>; return <nav onclick={this.onClick}>{inner}</nav>; } }`);
+    expect(found.Box?.around).toEqual(["nav", "ul"]);
   });
 
   test("and children written out beside a spread are the ones shown", () => {
@@ -345,4 +382,17 @@ test("of two members of one name the one a render reads is read", () => {
       row(a: string): any; row(a: number): any; row() { return <tr />; } render() { return this.row(1); } }`);
   const row = { outermost: ["tr"] };
   expect(found).toEqual({ Static: row, Setter: row, Overload: row });
+});
+
+test("a certificate counts a class given out as a constant, by the name an app imports", () => {
+  const files = {
+    "package.json": '{ "name": "@acme/kit", "types": "index.d.ts" }',
+    "a.tsx": `import { Component } from "@ramonda/core";
+      class ChartImpl extends Component { render() { return <p>{window.innerWidth}</p>; } }
+      export const Chart = ChartImpl as any;`,
+  };
+  const run = project(files);
+  const { covers, onAServer } = certify(run, made.at(-1)!, { name: "@acme/kit", version: "1.0.0" });
+  expect(covers.exported).toBe(1);
+  expect(onAServer?.browserOnly.map((one) => one.name)).toEqual(["Chart"]);
 });
