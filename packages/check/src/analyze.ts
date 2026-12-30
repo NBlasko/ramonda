@@ -4317,7 +4317,9 @@ export function analyzeProgram(
    * own reads where they stand, and nobody splices it.
    *
    * What it builds of a package it does not depend on is bundled into it, so no app has that package to ask:
-   * its reads are this one's own, and what it builds is built here.
+   * its reads are this one's own, and what it builds is built here. One that a dependency hands on from a
+   * third package is taken for bundled too: what it reads is right when this is built, and stays as it was
+   * then until this package is built again.
    */
   function firstRenders(owned: (id: string) => boolean, home: { name: string; root: string } | undefined) {
     const first = resolver.firstRender();
@@ -4328,20 +4330,25 @@ export function analyzeProgram(
 
     for (const [cls, { id }] of nodeOfClass) {
       if (!owned(id)) continue;
-      const reads: SureRead[] = [];
+      const reads = new Map<string, SureRead>();
+      const add = ({ read, absent, at }: SureRead): void => void reads.set(`${at} ${read}`, { read, absent, at });
       const builds = new Set<string>();
       const unjudged = new Set<string>();
       const inside = new Set([cls]);
       for (const one of inside) {
         for (const { node, read, absent } of readsInTheFirstRender(one, resolver, new Set())) {
-          reads.push({ read, absent, at: whereOf(node) });
+          add({ read, absent, at: whereOf(node) });
         }
         const { classes, installed } = first.builtBy(one);
         for (const built of classes) {
           // One installed as source and with no graph has no node here either.
           const id = nodeOfClass.get(built)?.id ?? `${pathOf(built.getSourceFile().fileName)}#${built.name?.text}`;
-          if (isBundled(id)) inside.add(built);
-          else builds.add(id);
+          if (!isBundled(id)) builds.add(id);
+          else {
+            inside.add(built);
+            // Its bases and helpers are installed too, and no walk goes into those.
+            if (built.getSourceFile().fileName.includes("/node_modules/")) unjudged.add(packageIn(id));
+          }
         }
         for (const built of new Set(installed.values())) {
           if (!isBundled(built.node.id)) {
@@ -4349,12 +4356,12 @@ export function analyzeProgram(
             continue;
           }
           const reached = readsReached(built, packages.withId);
-          for (const { read, absent, at } of reached.reads) reads.push({ read, absent, at });
+          reached.reads.forEach(add);
           for (const name of reached.unjudged) unjudged.add(name);
         }
       }
       facts.set(id, {
-        ...(reads.length > 0 ? { reads } : {}),
+        ...(reads.size > 0 ? { reads: [...reads.values()] } : {}),
         ...(builds.size > 0 ? { builds: [...builds].sort() } : {}),
         ...(unjudged.size > 0 ? { unjudged: [...unjudged].sort() } : {}),
         ...(first.showsChildren(cls) ? { showsChildren: true as const } : {}),
@@ -5102,19 +5109,19 @@ export function arrangementsVisitedSoFar(): number {
   return arrangementsVisited;
 }
 
-/** `export { Chart }`, `export { Chart as Graph }` or `export default Chart`, in the file that declares it. */
+/**
+ * `export { Chart }`, in the file that declares it. Not `export { Chart as Graph }`: by its own name that one is
+ * not exported, and may stand beside a `Chart` that is.
+ */
 function exportedBelow(name: ts.Identifier): boolean {
   if (!ts.isSourceFile(name.parent.parent)) return false;
   return name.parent.parent.statements.some((statement) => {
-    if (ts.isExportAssignment(statement)) {
-      return ts.isIdentifier(statement.expression) && statement.expression.text === name.text;
-    }
     if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier !== undefined) return false;
     const names = statement.exportClause;
     return (
       names !== undefined &&
       ts.isNamedExports(names) &&
-      names.elements.some((one) => (one.propertyName ?? one.name).text === name.text)
+      names.elements.some((one) => one.propertyName === undefined && one.name.text === name.text)
     );
   });
 }

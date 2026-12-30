@@ -102,10 +102,10 @@ describe("an installed component that reads the browser", () => {
 });
 
 describe("the certificate of a package", () => {
-  test("knows a class exported in a list, or by default, for an exported one", () => {
+  test("knows a class exported in a list, by its own name, for an exported one", () => {
     const { graph } = run("exported-below");
     const exported = graph.nodes.filter((node) => node.exported === true).map((node) => node.name);
-    expect(exported.sort()).toEqual(["Default", "Listed", "Marked"]);
+    expect(exported.sort()).toEqual(["Listed", "Marked"]);
   });
 
   test("names what a server cannot render, and makes no fault of it", () => {
@@ -186,6 +186,8 @@ describe("packages found in node_modules", () => {
     ...(firstRender === undefined ? {} : { firstRender }),
   });
   const reading = (read: string) => ({ reads: [{ read, absent: true, at: "somewhere:4:9" }] });
+
+  const chart = node("@acme/charts/src/Chart.tsx#Chart", reading("window.innerWidth"));
 
   const project = (at: string, files: string[], paths: object): string => {
     const base = JSON.parse(readFileSync(join(fixtures, "tsconfig.base.json"), "utf8")) as { compilerOptions: object };
@@ -372,15 +374,46 @@ import { Meter } from "@acme/meters";
 import { Old } from "@acme/older";
 export class Dash extends Component { render() { return <Meter />; } }
 export class Other extends Component { render() { return <Old />; } }
+import { Typed } from "@acme/typed";
+export class Third extends Component { render() { return <main><Typed /></main>; } }
+import { Twice } from "@acme/twice";
+export class Both extends Component { render() { return <main><Twice /><Twice /></main>; } }
 `,
     );
+    install("node_modules/@acme/typed", { name: "@acme/typed", exports: "Typed", nodes: [], graphless: true });
+    install("node_modules/@acme/twice", {
+      name: "@acme/twice",
+      exports: "Twice",
+      nodes: [node("@acme/twice/a.tsx#Twice", reading("localStorage"))],
+    });
     const at = project("lib/tsconfig.json", ["index.tsx"], {});
     const result = analyzeProject(at);
     const facts = Object.fromEntries(result.graph.nodes.map((one) => [one.name, one.firstRender]));
     expect(facts.Dash).toMatchObject({ reads: [{ read: "window.innerWidth" }] });
+    // What it inherits or calls in its own package is not walked, so this may not be all.
+    expect(facts.Dash).toMatchObject({ unjudged: ["@acme/meters"] });
     expect(facts.Other).toEqual({ unjudged: ["@acme/older"] });
+    expect(facts.Third).toEqual({ unjudged: ["@acme/typed"] });
+    expect(facts.Both).toEqual(reading("localStorage"));
     const said = renderCertificate(certify(result, join(root, "lib"), { name: "@acme/lib", version: "1.0.0" }));
-    expect(said).toContain("Not known for what it builds of @acme/older");
+    expect(said).toContain("Not known for what it builds of @acme/meters, @acme/older, @acme/typed");
+  });
+
+  /** Nobody can change a line there, or write a reason beside it. */
+  test("nothing is reported inside node_modules", () => {
+    const entry = `import { Component } from "@ramonda/core";
+import { Chart } from "@acme/charts";
+export class Card extends Component { render() { return <Chart />; } }
+`;
+    const { reads } = app(
+      {
+        "node_modules/@acme/cards": { name: "@acme/cards", entry, types: "index.tsx", nodes: [], graphless: true },
+        "node_modules/@acme/charts": { name: "@acme/charts", exports: "Chart", nodes: [chart] },
+      },
+      `import { Card } from "@acme/cards";`,
+      "Card",
+    );
+    expect(reads).toEqual([]);
   });
 
   /** With no graph to ask, its source is still there to read, and the app's own markup is inside it. */
@@ -436,8 +469,6 @@ export class Other extends Component { render() { return <Kept />; } }
       Other: { builds: ["@acme/kept/index.tsx#Meter"] },
     });
   });
-
-  const chart = node("@acme/charts/src/Chart.tsx#Chart", reading("window.innerWidth"));
 
   test("a default export is known by the name of its class", () => {
     const entry = `import { Component } from "@ramonda/core";\nexport default class Chart extends Component {}\n`;

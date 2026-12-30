@@ -15,8 +15,8 @@ export interface InstalledPackages {
   /** The graph of the package installed here, or `undefined` for one that ships none that can be trusted. */
   at(root: string): LoadedFragment | undefined;
   /**
-   * What an app's name for a component or a hook leads to, when an installed package that ships a graph
-   * declared it. One the graph does not have, or has twice, comes with no `firstRender`: nothing is known.
+   * What an app's name for a component or a hook leads to, when an installed package declared it. One the
+   * package's graph does not have, or has twice, comes with no `firstRender`: nothing is known of it.
    */
   named(symbol: ts.Symbol): Installed | undefined;
   /** The node a graph of the package at `from` names, in that package or in one it uses. */
@@ -42,7 +42,10 @@ export function installedPackages(notes: string[]): InstalledPackages {
       const root = packageRootOf(file.fileName);
       if (root === undefined) return undefined;
       const fragment = at(root);
-      if (fragment === undefined || !symbol.declarations?.some(ts.isClassDeclaration)) return undefined;
+      if (!symbol.declarations?.some(ts.isClassDeclaration)) return undefined;
+      // With no graph, one installed as source can be read, and one the app only declares is the app's own.
+      const isReadElsewhere = !file.isDeclarationFile || !file.fileName.includes("/node_modules/");
+      if (fragment === undefined && isReadElsewhere) return undefined;
       const name = declaredName(symbol);
       const id = `${packageOf(root).name}/#${name}`;
       return { node: onlyOne(fragment, name) ?? { id, kind: "component", name, at: id }, root };

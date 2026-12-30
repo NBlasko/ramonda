@@ -53,7 +53,8 @@ With the graph, the app's own run reports these at the line the app wrote:
   built anew for any other is reported.
 - A component that reads the browser in its first render, on a page a server renders. More on that below.
 
-Without a graph the app still works, and its run says nothing about any of this.
+Without a graph the app still runs, and its check does not pass: every component of yours it shows is
+reported as one that cannot be followed, until the package ships a graph.
 
 ## A component made for the browser
 

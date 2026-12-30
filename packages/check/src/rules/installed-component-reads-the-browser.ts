@@ -64,6 +64,8 @@ export const installedComponentReadsTheBrowser = {
   read({ resolve }) {
     const found: InstalledComponentReadsTheBrowserIssue[] = [];
     for (const [site, installed] of resolve.firstRender().installed) {
+      // A package installed as source is walked where it ships no graph, and nobody can change a line in it.
+      if (site.getSourceFile().fileName.includes("/node_modules/")) continue;
       const [first, ...others] = resolve.readsOfInstalled(installed);
       if (first === undefined) continue;
       found.push({
