@@ -451,11 +451,13 @@ describe.each(VITES)("on %s", (_name, create) => {
         handler: (code: string) => (code.includes("BRAND") ? code.replace("BRAND", "grid") : null),
       },
     };
-    const { save, firstLoad } = await serve(withDisplay("BRAND"), undefined, undefined, [brand]);
+    const { save, firstLoad, fetchBoth } = await serve(withDisplay("BRAND"), undefined, undefined, [brand]);
     expect(await firstLoad()).toEqual({ css: ["r-disp-grid"], js: ["r-disp-grid"] });
-    for (const display of ["BRAND", "flex", "BRAND", "BRAND"]) {
+    // `grid` and then `BRAND`: what the plugin writes is then a text the disk held one save ago.
+    for (const display of ["BRAND", "flex", "BRAND", "BRAND", "grid", "BRAND", "grid"]) {
       await save(withDisplay(display));
       const wants = display === "BRAND" ? "r-disp-grid" : `r-disp-${display}`;
+      expect(await fetchBoth()).toEqual({ css: [wants], js: [wants] });
       expect(await firstLoad()).toEqual({ css: [wants], js: [wants] });
     }
   });

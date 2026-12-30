@@ -98,6 +98,12 @@ export interface HotUpdate {
   readonly modules?: readonly unknown[];
 }
 
+/** What a hook's `this.environment` offers, from Vite 6 on. */
+interface EnvironmentLike {
+  moduleGraph?: { getModuleById(id: string): { url: string } | undefined };
+  transformRequest?(url: string): Promise<unknown>;
+}
+
 /** What `reconfigure` needs of Vite's module graph, and nothing more. */
 interface ModuleGraphLike {
   getModuleById(id: string): unknown;
@@ -112,7 +118,10 @@ export interface CssPluginLike {
   buildStart(this: unknown): void;
   config(this: unknown, userConfig: unknown, environment: { mode?: string; command?: string } | undefined): object;
   resolveId(this: unknown, id: string): string | null;
-  load(this: unknown, id: string): string | { code: string; map: ViteMap } | null;
+  load(
+    this: unknown,
+    id: string,
+  ): string | { code: string; map: ViteMap } | null | Promise<{ code: string; map: ViteMap }>;
   transform: {
     order: "pre";
     handler(this: unknown, code: string, id: string): { code: string; map: ViteMap } | null;
@@ -255,35 +264,47 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   const answeredFor = new Map<string, string>();
 
   /**
-   * The last few texts each file was read as, noted when a request for it begins.
+   * The last few texts each file's transform was handed.
    *
-   * A transform handed one of these was handed what the disk held, now or before a save: no earlier
-   * plugin rewrote it. The last few, because only a request still under way can bring an old one back.
+   * The disk's own text among them says no earlier plugin rewrites it, so the disk says what the rules are.
+   * That is what `load` needs to know: a request may read a file before a save and compile it after. Vite
+   * drops its answer, but the sheet is ours and took the old rules back.
    */
-  const readAs = new Map<string, Set<string>>();
-  /**
-   * Files whose last transform was handed the disk's own text, so the disk says what their rules are.
-   *
-   * A request may read a file before a save and compile it after. Vite drops its answer, but the sheet is
-   * ours and took the old rules back. `load` compiles such a file's text again, so what the sheet held does not matter.
-   */
-  const asWritten = new Set<string>();
+  const handed = new Map<string, Set<string>>();
 
-  function noteRead(file: string): void {
-    let text: string;
-    try {
-      text = readFileSync(file, "utf8");
-    } catch {
-      return;
-    }
-    const texts = readAs.get(file) ?? new Set<string>();
-    texts.delete(text);
-    texts.add(text);
+  function noteHanded(file: string, code: string): void {
+    const texts = handed.get(file) ?? new Set<string>();
+    texts.delete(code);
+    texts.add(code);
     for (const oldest of texts) {
       if (texts.size <= 10) break;
       texts.delete(oldest);
     }
-    readAs.set(file, texts);
+    handed.set(file, texts);
+  }
+
+  function onDisk(file: string): string | undefined {
+    try {
+      return readFileSync(file, "utf8");
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** A file's stylesheet as the dev server serves it, made from the text `content` where the disk may say. */
+  function served(file: string, content: string | undefined): { code: string; map: ViteMap } {
+    // Empty is a file an editor has cleared and not written yet, and its rules are not gone.
+    if (content !== undefined && content !== "") {
+      const before = answeredFor.get(file);
+      answeredFor.set(file, content);
+      try {
+        if (handed.get(file)?.has(content) || (before !== undefined && before !== content)) compile(file, content);
+      } catch {
+        // The file's own transform reports it, at the author's line.
+      }
+    }
+    const { css, map } = sheet.cssWithMapFor(file, content);
+    return { code: css, map: forVite(map) };
   }
 
   /**
@@ -629,31 +650,24 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
      * asking the server for a path it may not serve. A build writes one sheet and needs neither.
      */
     load(id) {
-      if (!id.endsWith(SUFFIX)) {
-        const source = id.split("?")[0];
-        if (!production && !building && fileMayHoldABlock(source) && !source.includes("node_modules")) noteRead(source);
-        return null;
-      }
+      if (!id.endsWith(SUFFIX)) return null;
       const file = id.slice(0, -SUFFIX.length);
       if (production || building) return sheet.cssFor(file);
-      let content: string | undefined;
-      try {
-        content = readFileSync(file, "utf8");
-      } catch {
-        content = undefined;
-      }
-      // Empty is a file an editor has cleared and not written yet, and its rules are not gone.
-      if (content !== undefined && content !== "") {
-        const before = answeredFor.get(file);
-        answeredFor.set(file, content);
-        try {
-          if (asWritten.has(file) || (before !== undefined && before !== content)) compile(file, content);
-        } catch {
-          // The file's own transform reports it, at the author's line.
-        }
-      }
-      const { css, map } = sheet.cssWithMapFor(file, content);
-      return { code: css, map: forVite(map) };
+      const content = onDisk(file);
+      if (content === undefined || content === "" || handed.get(file)?.has(content)) return served(file, content);
+      /**
+       * Not handed to the transform yet, so the file's JavaScript goes first: it says whether an earlier
+       * plugin rewrites this text. A browser asks for both at once after a save, and the stylesheet used to
+       * be answered before that was known. No file's transform waits for its stylesheet, so this ends.
+       */
+      const environment = (this as { environment?: EnvironmentLike } | undefined)?.environment;
+      const url = environment?.moduleGraph?.getModuleById(file)?.url;
+      if (url === undefined || environment?.transformRequest === undefined) return served(file, content);
+      return environment.transformRequest(url).then(
+        // Read again: the file may have been saved while its JavaScript was on the way.
+        () => served(file, onDisk(file)),
+        () => served(file, onDisk(file)),
+      );
     },
 
     /**
@@ -700,8 +714,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
           }
         };
         if (mayHoldABlock(code)) watchConfigs();
-        if (readAs.get(file)?.has(code)) asWritten.add(file);
-        else asWritten.delete(file);
+        noteHanded(file, code);
 
         let result: ReturnType<typeof compile>;
         try {

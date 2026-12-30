@@ -19,8 +19,16 @@ afterEach(() => {
  * below is about what the hooks do once the ordering is right.
  */
 
-const cssText = (loaded: string | { code: string } | null): string | null =>
-  loaded === null || typeof loaded === "string" ? loaded : loaded.code;
+/** What `load` handed back at once. It waits only for a running server's transform, and here there is no server. */
+function atOnce<T>(loaded: T | Promise<T>): T {
+  if (loaded instanceof Promise) throw new Error("the stylesheet waited, with no server to wait for");
+  return loaded;
+}
+
+const cssText = (loaded: ReturnType<ReturnType<typeof ramondaCss>["load"]>): string | null => {
+  const now = atOnce(loaded);
+  return now === null || typeof now === "string" ? now : now.code;
+};
 
 /** Every hook this asserts on, narrowed off the structural plugin type. */
 function hooks() {
@@ -741,7 +749,7 @@ describe("a file's stylesheet, with its source map", () => {
     const plugin = ramondaCss();
     plugin.config.call({}, {}, { mode: "development" });
     plugin.transform.handler.call({}, STYLED, file);
-    const loaded = plugin.load.call({}, `${file}.ramonda-css.css`);
+    const loaded = atOnce(plugin.load.call({}, `${file}.ramonda-css.css`));
 
     if (loaded === null || typeof loaded === "string") throw new Error("the dev server handed back no map");
     const { code, map } = loaded;
