@@ -264,7 +264,7 @@ describe("an `aria-*` that says the opposite of the element", () => {
 
   test.each([
     ["a spread before it may hold the same name", '<input {...rest} required aria-required="false" />'],
-    ["it is written in a spread", '<input required {...{ "aria-required": "false" }} />'],
+    ["the other half is written in a spread", '<input {...{ required: true }} aria-required="false" />'],
     ["a comment sits before it", '<input required /* why */ aria-required="false" />'],
   ])("is left to the reader when %s", (_name, jsx) => {
     const { text, before } = fixed("aria-that-contradicts-the-tag", markup(jsx));
