@@ -25,6 +25,9 @@ import { type Weight, armsOf } from "./specificity";
 /** The pseudo-classes no element is in at once. */
 const EXCLUDE: readonly (readonly [string, string])[] = [
   [":enabled", ":disabled"],
+  // The attribute that takes a control out of the state. A `fieldset` does too, so `:disabled` says nothing of it.
+  [":enabled", "[disabled]"],
+  [":read-write", "[readonly]"],
   [":valid", ":invalid"],
   [":in-range", ":out-of-range"],
   [":required", ":optional"],
@@ -86,13 +89,35 @@ export function subjectOf(selector: string): string {
   return compoundsOf(selector).pop()?.text ?? "";
 }
 
-/** A compound as its simple selectors: `b.on:hover` is `b`, `.on`, `:hover`. */
-function simplesOf(compound: string): string[] {
+/** A compound as its simple selectors: `b.on:hover` is `b`, `.on`, `:hover`. Each spelt one way — see {@link plain}. */
+const simplesOf = remember(5_000, (compound): readonly string[] => {
   const cuts = [0];
   topLevel(compound, (char, index) => {
     if (index > 0 && /[.#:[&]/.test(char) && !(char === ":" && compound[index - 1] === ":")) cuts.push(index);
   });
-  return cuts.map((from, at) => compound.slice(from, cuts[at + 1])).filter((one) => one !== "");
+  return cuts
+    .map((from, at) => compound.slice(from, cuts[at + 1]))
+    .filter((one) => one !== "")
+    .map(plain);
+});
+
+/** One spelling of a simple selector: `:HOVER` is `:hover`, `:has(>img)` is `:has(> img)`, `[DISABLED]` is `[disabled]`. */
+function plain(simple: string): string {
+  if (simple.startsWith("["))
+    return simple.replace(/^\[\s*[^\s~|^$*=\]]+/, (name) => name.replace(/\s/g, "").toLowerCase());
+  if (!simple.startsWith(":")) return simple;
+  const opens = simple.indexOf("(");
+  if (opens === -1) return simple.toLowerCase();
+  const name = simple.slice(0, opens).toLowerCase();
+  if (!simple.endsWith(")") || !/^:(?:has|is|where|not)$/.test(name)) return name + simple.slice(opens);
+  return `${name}(${armsOf(simple.slice(opens + 1, -1))
+    .map(({ text }) =>
+      compoundsOf(text)
+        .map((one) => (one.reached.trim() === "" ? one.reached : ` ${one.reached} `) + simplesOf(one.text).join(""))
+        .join("")
+        .trim(),
+    )
+    .join(", ")})`;
 }
 
 /** An attribute selector: its name, how it compares, the value, and whether it takes one in any case. */
@@ -245,7 +270,9 @@ function excludes(one: string, other: string): boolean {
   if (emptyApart(one, other) || emptyApart(other, one)) return true;
   // One element has one name.
   if (isName(one) && isName(other)) return one.toLowerCase() !== other.toLowerCase();
-  if (EXCLUDE.some(([a, b]) => (one === a && other === b) || (one === b && other === a))) return true;
+  // `[disabled=""]` is a `[disabled]`.
+  const is = (said: string, each: string) => said === each || (each.startsWith("[") && deniesAlso(each, said));
+  if (EXCLUDE.some(([a, b]) => (one === a && is(other, b)) || (other === a && is(one, b)))) return true;
   return valuesApart(one, other);
 }
 
@@ -297,6 +324,8 @@ const IMPLIES: Readonly<Record<string, readonly string[]>> = {
   ":last-child": [":last-of-type"],
   ":only-child": [":first-child", ":last-child", ":only-of-type"],
   ":only-of-type": [":first-of-type", ":last-of-type"],
+  ":required": ["[required]"],
+  ":placeholder-shown": ["[placeholder]"],
   ":link": [":any-link"],
   ":visited": [":any-link"],
   ":focus-visible": [":focus"],
@@ -591,12 +620,14 @@ export class Told {
 }
 
 /** Whether two declarations set the same property to the same value, so either may win. */
-export function saysTheSame(one: UnderSelector, other: UnderSelector): boolean {
+export function saysTheSame(one: Written, other: Written): boolean {
   if ((one.holes?.length ?? 0) > 0 || (other.holes?.length ?? 0) > 0) return false;
   if (one.canonical === undefined || other.canonical === undefined) return false;
+  const name = ({ property }: UnderSelector) => standardFormOf(property) ?? property;
+  // `$(on) ? red : blue` in both is one value whichever it is, though `red` is not `blue`.
+  if (one.chooses !== undefined && one.chooses === other.chooses) return name(one) === name(other);
   // `-webkit-user-select: none` and `user-select: none` are one value too.
-  const said = ({ property, canonical = "" }: UnderSelector) =>
-    `${standardFormOf(property) ?? property}${canonical.slice(property.length)}`;
+  const said = (each: Written) => `${name(each)}${(each.canonical ?? "").slice(each.property.length)}`;
   return one.canonical === other.canonical || sameSpelling(said(one)) === sameSpelling(said(other));
 }
 
@@ -1055,6 +1086,8 @@ export type Written = UnderSelector & {
   readonly at?: number;
   /** Which answer it is, or a piece of, where the value chooses: four sides of one `4px` are one answer. */
   readonly answer?: number;
+  /** What that answer is one of, as the author wrote it. */
+  readonly chooses?: string;
 };
 
 /** `-webkit-user-select`, and not a custom property. */

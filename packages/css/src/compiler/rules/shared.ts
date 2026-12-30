@@ -52,7 +52,9 @@ function answersOf(item: Declaration): BlockItem[] | undefined {
       at: item.at,
       preludeEnd: item.at,
       prelude: `${CONDITION} ${HOLE}${one.hole}${HOLE}`,
-      items: [{ ...item, answer, value: one.value, valueAt: one.value[0]?.at ?? item.valueAt }],
+      items: [
+        { ...item, answer, chooses: chooses.written, value: one.value, valueAt: one.value[0]?.at ?? item.valueAt },
+      ],
     }));
 }
 

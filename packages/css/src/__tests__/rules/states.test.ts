@@ -330,6 +330,41 @@ describe("override-out-of-order between two states of one weight", () => {
       "a rule for both by the longhands of a logical border",
       "&:hover { border-block-start: var(--a); } &:focus { border-block-start: var(--b); } &:hover:focus { border-block-start-color: red; border-block-start-width: 1px; border-block-start-style: solid; }",
     ],
+    [
+      "heights that never meet",
+      "@media (height < 40rem) { &:hover { color: red; } } @media (height >= 40rem) { &:focus { color: blue; } }",
+    ],
+    [
+      "a height's `max-` below the other's `min-`",
+      "@media (min-height: 40rem) { &:hover { color: red; } } @media (max-height: 30rem) { &:focus { color: blue; } }",
+    ],
+    [
+      "a band of heights",
+      "@media (min-height: 20rem) and (max-height: 39rem) { &:hover { color: red; } } @media (min-height: 40rem) { &:focus { color: blue; } }",
+    ],
+    [
+      "two densities",
+      "@media (min-resolution: 2dppx) { &:hover { color: red; } } @media (max-resolution: 1x) { &:focus { color: blue; } }",
+    ],
+    [
+      "two shapes of a screen",
+      "@media (aspect-ratio > 16 / 9) { &:hover { color: red; } } @media (aspect-ratio <= 16/9) { &:focus { color: blue; } }",
+    ],
+    [
+      "one medium with `only`, and what it is not",
+      "@media only screen { &:hover { color: red; } } @media not screen { &:focus { color: blue; } }",
+    ],
+    ["one choice in both", "&:hover { color: $(on) ? blue : gray; } &:focus-visible { color: $(on) ? blue : gray; }"],
+    [
+      "one `match` in both, which splits",
+      "&:hover { padding: match $(k) { a => 1px; _ => 2px; }; } &:focus { padding: match $(k) { a => 1px; _ => 2px; }; }",
+    ],
+    ["an enabled control and the attribute", "&:enabled { color: red; } &[disabled] { color: blue; }"],
+    ["a required one and none asked", "&:required { color: red; } &:not([required]) { color: blue; }"],
+    ["one that is written in and the attribute", "&:read-write { color: red; } &[readonly] { color: blue; }"],
+    ["a combinator spaced two ways", "&:has(>img) { padding: 0; } &:not(:has(> img)) { padding: 4px; }"],
+    ["a state in capitals", "&:HOVER { color: red; } &:not(:hover) { color: blue; }"],
+    ["an attribute in capitals", "&[DATA-ON] { color: red; } &:not([data-on]) { color: blue; }"],
     ["a prefix denied, and a longer one", `&:not([href^="http"]) { color: red; } &[href^="https"] { color: blue; }`],
     [
       "the first children denied, and the first",
@@ -509,6 +544,16 @@ describe("override-out-of-order between two states of one weight", () => {
   /** The change to write, which is right wherever the second one always sets as much as the first. */
   test.each([
     ["&:hover { color: red; } &:focus { color: blue; }", "Set the first `color` under `&:hover:not(:focus)` instead."],
+    // One subject, and another answer.
+    [
+      "&:hover { color: $(on) ? blue : gray; } &:focus { color: $(on) ? gray : blue; }",
+      "Set the first `color` under `&:hover:not(:focus)` instead.",
+    ],
+    // Two heights a tall screen is over.
+    [
+      "@media (min-height: 20rem) { &:hover { color: red; } } @media (min-height: 20rem) and (max-height: 40rem) { &:focus { color: blue; } }",
+      "for when both hold",
+    ],
     // The later one is a child's only, and the first would lose the element further down.
     [
       ".dark:hover & { color: red; } .dark > &:active { color: blue; }",

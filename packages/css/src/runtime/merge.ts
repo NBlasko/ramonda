@@ -281,8 +281,11 @@ function warnAboutWholeShorthands(chosen: ReadonlyMap<string, string>): void {
       const both = clearedBy(laterKey).filter((one) => covered.has(one) && clearedBy(one).length === 0);
       if (both.length === 0 && !covered.has(laterKey)) continue;
       // What the two share, composed after them, is in a stronger layer and answers for them.
+      // An important longhand answers from anywhere, and nobody writes a prefixed twin beside a standard one.
       const after = new Set(entries.slice(index + 1).map(([each]) => each));
-      if (both.length > 0 && both.every((one) => after.has(one))) continue;
+      const answers = (one: string) => after.has(one) || (!one.startsWith("!.") && chosen.has(`!.${one}`));
+      const standard = both.filter((one) => !partsOf(one).property.startsWith("_"));
+      if (both.length > 0 && (standard.length > 0 ? standard : both).every(answers)) continue;
       const message =
         `[@ramonda/css] \`${later}\` is composed after \`${className}\`, and both reach the stylesheet ` +
         `whole, so no order keeps the later one winning on every page. Set its longhands instead.`;

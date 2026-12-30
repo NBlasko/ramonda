@@ -782,6 +782,14 @@ describe("a narrower shorthand composed after a whole one", () => {
     expect(said).toHaveLength(1);
   });
 
+  test("nor where one of them is important, or has a prefixed twin", () => {
+    const wide = classOf("border-color", "var(--c)");
+    const start = classOf("border-block-start", "var(--s)");
+    mergeClassNames(wide, start, classOf("border-block-start-color", "red"));
+    mergeClassNames(classOf("border-top-color", "red !important", { important: true }), wide, top);
+    expect(said).toEqual([]);
+  });
+
   test("and not the other way round, which the merge settles by clearing", () => {
     expect(mergeClassNames(top, border)).toBe(border);
     expect(said).toEqual([]);

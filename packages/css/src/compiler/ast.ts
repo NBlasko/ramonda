@@ -41,6 +41,8 @@ export interface Declaration {
   readonly end?: number;
   /** Which answer of its value this is, where the rules read each on its own — see `asGroups`. */
   readonly answer?: number;
+  /** What that answer is one of, as the author wrote it — see `ChoicePart.written`. */
+  readonly chooses?: string;
   /**
    * The property, as written. Case is folded for a normal property because CSS reads it that way,
    * and kept for a custom property (`--Accent`) because CSS does not.
@@ -122,6 +124,8 @@ export interface ChoicePart {
   readonly branches: readonly ChoiceBranch[];
   /** The value after the last `:`, which applies when no condition held. */
   readonly otherwise: readonly ValuePart[];
+  /** The whole of it as the author wrote it: two written alike choose alike. */
+  readonly written?: string;
   readonly at?: number;
   readonly length?: number;
 }
@@ -168,6 +172,8 @@ export interface MatchPart {
    */
   readonly hole: number;
   readonly arms: readonly MatchArm[];
+  /** The whole of it as the author wrote it — see {@link ChoicePart.written}. */
+  readonly written?: string;
   /** Where `match` begins in the author's file, and how far its closing brace is. */
   readonly at?: number;
   readonly length?: number;

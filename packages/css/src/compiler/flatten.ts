@@ -78,6 +78,8 @@ export interface AtomicDeclaration {
   readonly at?: number;
   /** Which answer of its value it is — see `Declaration.answer`. */
   readonly answer?: number;
+  /** And what that answer is one of, as written. */
+  readonly chooses?: string;
   /**
    * The shorthand a SPLIT produced this from, when one did.
    *
@@ -936,7 +938,7 @@ function built(
     arm,
     important,
     at: item.at,
-    ...(item.answer === undefined ? {} : { answer: item.answer }),
+    ...(item.answer === undefined ? {} : { answer: item.answer, chooses: item.chooses }),
   };
 }
 
