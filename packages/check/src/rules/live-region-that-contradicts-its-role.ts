@@ -31,6 +31,8 @@ import type { ElementContext, ElementRule } from "./rule";
  *
  * Redundant agreement — `role="alert" aria-live="assertive"` — is not reported. Saying one thing
  * twice is untidy, and this package reports faults rather than habits.
+ *
+ * No edit is offered: either half may be the mistake, and a message made to wait is not seen to change.
  */
 export interface LiveRegionThatContradictsItsRoleIssue {
   /** `alert` or `status`. */
@@ -44,14 +46,13 @@ export interface LiveRegionThatContradictsItsRoleIssue {
   column: number;
 }
 
-/** The two roles that ARE live regions, and the politeness each one carries. */
+/** The roles that ARE live regions, and the politeness each one carries. */
 const BRINGS: ReadonlyMap<string, string> = new Map([
   ["alert", "assertive"],
   ["status", "polite"],
-  // `log` and `timer` are live regions too, and both are `polite`. They are far rarer and behave the
-  // same way, so they are here for completeness rather than because anybody has been caught by them.
+  // Far rarer, and it behaves the same way. `timer` and `marquee` are not here: the specification gives
+  // both an implicit `off`, so an `aria-live` on one is what makes it speak, and undoes nothing.
   ["log", "polite"],
-  ["timer", "polite"],
 ]);
 
 export const liveRegionThatContradictsItsRole = {

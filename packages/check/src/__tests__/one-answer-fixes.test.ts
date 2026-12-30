@@ -1,3 +1,5 @@
+import { AUTOFILL_FIELDS } from "../rules/autofill";
+import { ONE_FIELD } from "../rules/autocomplete-that-fills-nothing";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -322,9 +324,106 @@ describe("an `aria-*` that says the opposite of the element", () => {
     ["it is written twice", '<input required aria-required="true" aria-required="false" />'],
     ["a spread before it may hold the same name", '<input {...rest} required aria-required="false" />'],
     ["a comment sits before it", '<input required /* why */ aria-required="false" />'],
+    ["a comment sits inside it", '<input required aria-required={/* why */ "false"} />'],
+    ["a comment follows it on its line", '<input\n  required\n  aria-required="false" // why\n/>'],
+    ["it is written twice, in another case", '<input required ARIA-REQUIRED="true" aria-required="false" />'],
   ])("is left to the reader when %s", (_name, jsx) => {
     const { text, before } = fixed("aria-that-contradicts-the-tag", markup(jsx));
     expect(text).toBe(markup(jsx));
+    expect(before).toBe(1);
+  });
+});
+
+describe("an `autocomplete` that names no field", () => {
+  test.each([
+    ["a postal code", '<input autocomplete="zip" />', '<input autocomplete="postal-code" />'],
+    ["in braces, in the author's quotes", "<input autocomplete={'phone'} />", "<input autocomplete={'tel'} />"],
+    ["in capitals", '<input autocomplete="FullName" />', '<input autocomplete="name" />'],
+    [
+      "of one address of two",
+      '<input autocomplete="shipping city" />',
+      '<input autocomplete="shipping address-level2" />',
+    ],
+    [
+      "after a spread, which it wins over",
+      '<input {...rest} autocomplete="zip" />',
+      '<input {...rest} autocomplete="postal-code" />',
+    ],
+  ])("%s", (_name, jsx, expected) => {
+    const { text, before, after } = fixed("autocomplete-that-fills-nothing", markup(jsx));
+    expect(text).toBe(markup(expected));
+    expect([before, after]).toEqual([1, 0]);
+  });
+
+  test.each([
+    ["two fields may be meant", '<input autocomplete="password" />'],
+    ["a select of a phone may be its country code", '<select autocomplete="phone"><option>+1</option></select>'],
+    ["only a group is named", '<input autocomplete="billing" />'],
+    ["the word before it does not go with the field", '<input autocomplete="home zip" />'],
+    ["it is not written there", "<input autocomplete={ZIP} />", 'const ZIP = "zip";\n'],
+    ["it is written twice", '<input autocomplete="off" autocomplete="zip" />'],
+  ])("is left to the reader when %s", (_name, jsx, beside = "") => {
+    const source = markup(jsx) + beside;
+    expect(fixed("autocomplete-that-fills-nothing", source).text).toBe(source);
+  });
+
+  test("every name it writes is one a browser knows", () => {
+    for (const field of ONE_FIELD.values()) expect(AUTOFILL_FIELDS.has(field)).toBe(true);
+    for (const written of ONE_FIELD.keys()) expect(AUTOFILL_FIELDS.has(written)).toBe(false);
+  });
+});
+
+/** `Page.render()` is a helper of the app's own: the framework calls the instance's. */
+test("a static `render` is not the one a component renders with", () => {
+  const source =
+    `import { Component } from "@ramonda/core";\nexport class Page extends Component {\n` +
+    `  static async render() { return <p>x</p>; }\n  static async = 1;\n  render() { return <p>y</p>; }\n}\n`;
+  expect(fixed("async-render", source).before).toBe(0);
+});
+
+describe("an `async render()` that awaits nothing", () => {
+  const view = (render: string) =>
+    `import { Component } from "@ramonda/core";\nexport class Page extends Component {\n  n = 1;\n  ${render}\n}\n`;
+
+  test.each([
+    ["a method", "async render() { return <p>x</p>; }", "render() { return <p>x</p>; }"],
+    ["a public one", "public async render() { return (<p>x</p>); }", "public render() { return (<p>x</p>); }"],
+    ["a field", "render = async () => <p>x</p>;", "render = () => <p>x</p>;"],
+    [
+      "with every way out markup or nothing",
+      "async render() { if (this.n) return null; return this.n ? <p>x</p> : <></>; }",
+      "render() { if (this.n) return null; return this.n ? <p>x</p> : <></>; }",
+    ],
+    [
+      "with an `await` in a function of its own",
+      "async render() { const go = async () => { await 1; return 2; }; return <p onclick={go}>x</p>; }",
+      "render() { const go = async () => { await 1; return 2; }; return <p onclick={go}>x</p>; }",
+    ],
+  ])("%s", (_name, render, expected) => {
+    const { text, before, after } = fixed("async-render", view(render));
+    expect(text).toBe(view(expected));
+    expect([before, after]).toEqual([1, 0]);
+  });
+
+  test.each([
+    ["it awaits", "async render() { await 1; return <p>x</p>; }"],
+    ["it awaits in a loop", "async render() { for await (const a of []) this.n = a; return <p>x</p>; }"],
+    ["it awaits what it is done with", "async render() { await using r = open(); return <p>x</p>; }"],
+    ["the field's type says a promise", "render: () => Promise<unknown> = async () => <p>x</p>;"],
+    [
+      "the type check looks away below a decorator",
+      "@kept\n  // @ts-expect-error on purpose\n  async render() { return <p>x</p>; }",
+    ],
+    ["what it returns may be a promise", "async render() { return this.load(); }\n  async load() { return 1; }"],
+    ["its type says a promise", "async render(): Promise<unknown> { return <p>x</p>; }"],
+    ["a comment sits after the word", "async /* why */ render() { return <p>x</p>; }"],
+    [
+      "the type check was told to look away",
+      "// @ts-expect-error async on purpose\n  async render() { return <p>x</p>; }",
+    ],
+  ])("is left to the reader when %s", (_name, render) => {
+    const { text, before } = fixed("async-render", view(render));
+    expect(text).toBe(view(render));
     expect(before).toBe(1);
   });
 });

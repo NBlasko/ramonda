@@ -1,5 +1,5 @@
-import ts from "typescript";
 import { positionOf } from "../syntax";
+import { attributeRemoved } from "./attribute-edit";
 import { openingOf } from "./element";
 import type { ElementContext, ElementRule, TextEdit } from "./rule";
 
@@ -78,29 +78,11 @@ const SETS_IT: ReadonlyMap<string, readonly string[]> = new Map([
   ["open", ["details", "dialog"]],
 ]);
 
-/**
- * The attribute taken away, with the space before it.
- *
- * Nothing is offered where the HTML attribute does not set the state, beside a spread, which may hold the
- * same name and would then say it in this one's place, where the name is written twice, or where a comment
- * sits before the attribute and would go with it.
- */
-function without(opening: ts.JsxOpeningLikeElement, tag: string, html: string, aria: string, type?: string) {
-  if (html !== "hidden" && !SETS_IT.get(html)?.includes(tag)) return undefined;
-  if (html === "checked" && type !== "checkbox" && type !== "radio") return undefined;
-
-  const { properties } = opening.attributes;
-  if (properties.some(ts.isJsxSpreadAttribute)) return undefined;
-  const [written, again] = properties.filter((one) => ts.isJsxAttribute(one) && one.name.getText() === aria);
-  if (written === undefined || again !== undefined) return undefined;
-
-  const source = opening.getSourceFile().text;
-  const from = written.getFullStart();
-  const to = written.getEnd();
-  if (source.slice(from, written.getStart()).trim() !== "") return undefined;
-  // A quoted value may touch the next name, `aria-required="false"name="a"`: the space between stays.
-  const text = /[\s/>]/.test(source[to] ?? "") ? "" : " ";
-  return { from, to, text, says: `\`${written.getText()}\` → removed` } satisfies TextEdit;
+/** Whether the HTML attribute sets the state here, so that the `aria-*` can go. */
+function setsIt(tag: string, html: string, type: string | undefined): boolean {
+  if (html === "hidden") return true;
+  if (!SETS_IT.get(html)?.includes(tag)) return false;
+  return html !== "checked" || type === "checkbox" || type === "radio";
 }
 
 export const ariaThatContradictsTheTag = {
@@ -148,7 +130,7 @@ export const ariaThatContradictsTheTag = {
       if (truth(html) !== true || truth(aria) !== false) continue;
       if (overwritable(html) || overwritable(aria)) continue;
 
-      const edit = without(openingOf(element), tag, html, aria, attr("type"));
+      const edit = setsIt(tag, html, attr("type")) ? attributeRemoved(openingOf(element), aria) : undefined;
       found.push({ tag, html, aria, ...(edit ? { edit } : {}), ...positionOf(at) });
     }
     return found;

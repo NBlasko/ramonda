@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { positionOf } from "../syntax";
-import type { Rule } from "./rule";
+import type { Rule, TextEdit } from "./rule";
 
 /**
  * `async render()` — a render that returns a promise instead of markup.
@@ -36,6 +36,8 @@ export interface AsyncRenderIssue {
   component: string;
   /** How it was written, because the two spellings read differently in a report. */
   written: "method" | "field";
+  /** Takes `async` away, where nothing is awaited and what is returned is markup already. */
+  edit?: TextEdit;
   file: string;
   line: number;
   column: number;
@@ -44,6 +46,68 @@ export interface AsyncRenderIssue {
 /** Whether a member carries the `async` keyword. */
 function isAsync(modifiers: ts.NodeArray<ts.ModifierLike> | undefined): boolean {
   return modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) === true;
+}
+
+/**
+ * `async` taken away, where `render` is the same function without it: it awaits nothing, and every value it
+ * returns is written as markup. A returned call may be a promise of its own, and the word gone would only
+ * hide it from this rule.
+ *
+ * Nothing is offered for a declared return type, which says a promise, or below a `@ts-` comment, which
+ * would then be the thing left over.
+ */
+function withoutAsync(member: ts.ClassElement, fn: ts.MethodDeclaration | ts.ArrowFunction | ts.FunctionExpression) {
+  const { body } = fn;
+  if (ts.isPropertyDeclaration(member) && member.type !== undefined) return undefined;
+  if (body === undefined || fn.type !== undefined || fn.asteriskToken !== undefined) return undefined;
+  if (!(ts.isBlock(body) ? returnsMarkup(body) : isMarkup(body)) || awaits(body)) return undefined;
+
+  const word = fn.modifiers?.find((one) => one.kind === ts.SyntaxKind.AsyncKeyword);
+  if (word === undefined) return undefined;
+  const source = member.getSourceFile().text;
+  if (source.slice(member.getFullStart(), word.getStart()).includes("@ts-")) return undefined;
+  const from = word.getStart();
+  const gap = /^\s*/.exec(source.slice(word.getEnd()))?.[0].length ?? 0;
+  const to = word.getEnd() + gap;
+  if (source.startsWith("/", to)) return undefined;
+  return { from, to, text: "", says: "`async` → removed from `render`" } satisfies TextEdit;
+}
+
+/** Whether the body awaits, itself rather than in a function inside it. */
+function awaits(node: ts.Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  if (ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier !== undefined)) return true;
+  // `await using x = …`, which the parser keeps as a flag of the list and not as a node.
+  if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.AwaitUsing) {
+    return true;
+  }
+  return ts.forEachChild(node, awaits) ?? false;
+}
+
+/** Whether every `return` of the body is markup, and there is one. */
+function returnsMarkup(body: ts.Block): boolean {
+  let some = false;
+  const strays = (node: ts.Node): boolean => {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+    if (ts.isReturnStatement(node)) {
+      some = true;
+      return node.expression === undefined || !isMarkup(node.expression);
+    }
+    return ts.forEachChild(node, strays) ?? false;
+  };
+  return !strays(body) && some;
+}
+
+/** Markup or `null` as written, on every side of a condition. */
+function isMarkup(node: ts.Expression): boolean {
+  if (ts.isParenthesizedExpression(node)) return isMarkup(node.expression);
+  if (ts.isConditionalExpression(node)) return isMarkup(node.whenTrue) && isMarkup(node.whenFalse);
+  return (
+    ts.isJsxElement(node) ||
+    ts.isJsxSelfClosingElement(node) ||
+    ts.isJsxFragment(node) ||
+    node.kind === ts.SyntaxKind.NullKeyword
+  );
 }
 
 export const asyncRender = {
@@ -75,9 +139,16 @@ export const asyncRender = {
 
     for (const member of cls.members) {
       if (member.name === undefined || !ts.isIdentifier(member.name) || member.name.text !== "render") continue;
+      if (
+        ts.canHaveModifiers(member) &&
+        ts.getModifiers(member)?.some((one) => one.kind === ts.SyntaxKind.StaticKeyword)
+      ) {
+        continue;
+      }
 
       if (ts.isMethodDeclaration(member) && isAsync(member.modifiers)) {
-        found.push({ component: self.name, written: "method", ...positionOf(member) });
+        const edit = withoutAsync(member, member);
+        found.push({ component: self.name, written: "method", ...(edit ? { edit } : {}), ...positionOf(member) });
         continue;
       }
 
@@ -85,9 +156,10 @@ export const asyncRender = {
       // likelier to be talked out of, since a field's type is inferred from what it is given.
       if (ts.isPropertyDeclaration(member) && member.initializer !== undefined) {
         const written = member.initializer;
-        const isAsyncFunction =
-          (ts.isArrowFunction(written) || ts.isFunctionExpression(written)) && isAsync(written.modifiers);
-        if (isAsyncFunction) found.push({ component: self.name, written: "field", ...positionOf(member) });
+        if ((ts.isArrowFunction(written) || ts.isFunctionExpression(written)) && isAsync(written.modifiers)) {
+          const edit = withoutAsync(member, written);
+          found.push({ component: self.name, written: "field", ...(edit ? { edit } : {}), ...positionOf(member) });
+        }
       }
     }
 
