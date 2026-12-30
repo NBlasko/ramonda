@@ -3,7 +3,7 @@ import { hookNamed, invokedOnTheSpot, isStatic, isThisUse, memberName } from "..
 import { propsCallbackOf } from "./props-callback";
 import { heritage, walkRenders } from "./render-reach";
 import type { Resolver } from "./rule";
-import { crossesToTheBrowser } from "./crosses-to-the-browser";
+import { crossesToTheBrowser, isReplacedAtTheStart } from "./crosses-to-the-browser";
 import { askedOnce, type ShownValues, shownValuesOf } from "./shown-value";
 
 /**
@@ -280,17 +280,30 @@ function isOwnMember(node: ts.Node): boolean {
 
 /** `this.props.children`, or a local holding it. */
 function isChildren(node: ts.Node, resolve: Resolver): boolean {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text === "children";
+  if (ts.isPropertyAccessExpression(node)) return node.name.text === "children" && isOwnProps(node.expression, resolve);
   if (!ts.isIdentifier(node)) return false;
   const declared = resolve(node)?.declarations?.[0];
   if (declared === undefined) return false;
-  if (ts.isBindingElement(declared)) return (declared.propertyName ?? declared.name).getText() === "children";
-  return (
-    ts.isVariableDeclaration(declared) &&
+  if (ts.isBindingElement(declared)) {
+    const from = declared.parent.parent;
+    return (
+      (declared.propertyName ?? declared.name).getText() === "children" &&
+      ts.isVariableDeclaration(from) &&
+      from.initializer !== undefined &&
+      isOwnProps(from.initializer, resolve)
+    );
+  }
+  return ts.isVariableDeclaration(declared) &&
     declared.initializer !== undefined &&
-    ts.isPropertyAccessExpression(declared.initializer) &&
-    declared.initializer.name.text === "children"
-  );
+    !ts.isIdentifier(declared.initializer)
+    ? isChildren(declared.initializer, resolve)
+    : false;
+}
+
+/** `this.props`, or a `const` holding it. */
+function isOwnProps(node: ts.Expression, resolve: Resolver): boolean {
+  const held = heldIn(node, resolve);
+  return isOwnMember(held) && ts.isPropertyAccessExpression(held) && held.name.text === "props";
 }
 
 /** Every class a server render surely builds, and the markup it surely sends. */
@@ -410,7 +423,10 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     shownIn(cls) {
       let known = shownValues.get(cls);
       if (known === undefined) {
-        known = shownValuesOf(cls, resolve, first, once, (field) => crossesToTheBrowser(cls, field, resolve));
+        known = shownValuesOf(cls, resolve, first, once, {
+          crosses: (field) => crossesToTheBrowser(cls, field, resolve),
+          isReplaced: (field) => isReplacedAtTheStart(cls, field, resolve),
+        });
         shownValues.set(cls, known);
       }
       return known;

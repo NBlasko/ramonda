@@ -1,4 +1,4 @@
-import { Component, created, state } from "@ramonda/core";
+import { Component, created, mounted, state } from "@ramonda/core";
 
 /** Every way a value goes on from where it is read: which part of an object, which argument, which write. */
 
@@ -175,6 +175,92 @@ class Doubling extends Component {
   }
 }
 
+class Annotated extends Component {
+  @state screen: { width: number } = window.screen; // REPORT its width is read below
+  @state langs?: readonly string[] = navigator.languages; // REPORT `undefined` is not in the page
+  @state width = window.innerWidth; // REPORT only the browser writes it
+  @state isClient = false;
+  @mounted() watch(env: string) {
+    if (env === "server") return;
+    this.width = window.innerWidth;
+    window.addEventListener("resize", () => {
+      this.width = window.innerWidth;
+    });
+  }
+  render() {
+    let height;
+    if (typeof window !== "undefined") {
+      height = window.innerHeight; // REPORT the guard holds on the server
+    } else {
+      height = 1024;
+    }
+    let store = window.localStorage; // quiet: another takes its place
+    if (!store) store = memory;
+    store.getItem("seen");
+    const { matchMedia = noMedia } = window; // quiet: the default is called
+    matchMedia("print");
+    const viewport = window.visualViewport!; // REPORT read in the next line
+    const scale = viewport.scale;
+    const compact = window.innerWidth < 600 || !this.isClient; // quiet: `true` on both sides
+    const layout = (() => ({ width: window.innerWidth, columns: 3 }))(); // quiet
+    const typed = { width: window.innerWidth, columns: 3 } satisfies object; // quiet
+    let round: unknown = [];
+    round = [round, window.scrollX]; // REPORT shown, and inside itself
+    return (
+      <p onclick={() => scale}>
+        {this.screen.width}
+        {this.langs?.length ?? 0}
+        {this.width}
+        {height}
+        {compact ? "small" : "wide"}
+        {layout.columns + typed.columns}
+        {round}
+        <Section item={{ children: "menu" }}>
+          <Late />
+        </Section>
+      </p>
+    );
+  }
+}
+declare const memory: Storage;
+declare const noMedia: (query: string) => unknown;
+
+/** Shows the children of something it was given, and its own only later. */
+class Section extends Component {
+  @state ready = false;
+  render() {
+    return (
+      <div>
+        {this.props.item.children}
+        {this.ready ? this.props.children : null}
+      </div>
+    );
+  }
+}
+
+class Late extends Component {
+  render() {
+    return <p>{window.innerWidth}</p>; // quiet: Section keeps it
+  }
+}
+
+class Measuring extends Component {
+  @state isClient = false;
+  measure() {
+    return window.scrollX; // quiet: the class that is built shows it on a branch
+  }
+  render() {
+    return <p>{this.measure()}</p>;
+  }
+}
+
+class Guarding extends Measuring {
+  measure() {
+    const raw = super.measure();
+    return this.isClient ? raw : 0;
+  }
+}
+
 export class Ways extends Component {
   render() {
     return (
@@ -185,6 +271,8 @@ export class Ways extends Component {
         <Untouched />
         <Given />
         <Doubling />
+        <Annotated />
+        <Guarding />
       </div>
     );
   }

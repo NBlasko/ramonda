@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
-import { type FirstRender, walkFirstRender } from "./first-render";
+import { type FirstRender, onTheServer, walkFirstRender } from "./first-render";
 import { heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
@@ -33,6 +33,12 @@ export interface ShownValues {
 /** Where in an object the value is, outermost first: `["layout", "width"]`, and `"0"` for an array's first. */
 type Path = readonly string[];
 const WHOLE: Path = [];
+/** Deeper than an object is written by hand. A value put inside itself has a longer place every time round. */
+const DEEPEST = 6;
+
+function deeper(name: string, path: Path): Path {
+  return path.length < DEEPEST ? [name, ...path] : WHOLE;
+}
 
 /**
  * Answers each question once while one read is being followed. A question met again inside its own answer is a
@@ -64,7 +70,8 @@ export function shownValuesOf(
   resolve: Resolver,
   first: FirstRender,
   once: Once,
-  crosses: (field: ts.PropertyDeclaration) => boolean,
+  /** Whether both sides show one value for the field, and whether a lifecycle replaces what it began with. */
+  { crosses, isReplaced }: Record<"crosses" | "isReplaced", (field: ts.PropertyDeclaration) => boolean>,
 ): ShownValues {
   /** Every place the first render names something, by the name: a local or a helper, a member, a prop. */
   const names = new Map<string, ts.Identifier[]>();
@@ -96,8 +103,8 @@ export function shownValuesOf(
     collect(node);
   });
 
-  const memberNamed = (name: string): ts.ClassElement | undefined => {
-    for (const one of chain) {
+  const memberNamed = (name: string, among = chain): ts.ClassElement | undefined => {
+    for (const one of among) {
       const found = one.members.find((member) => memberName(member) === name);
       if (found !== undefined) return found;
     }
@@ -113,6 +120,14 @@ export function shownValuesOf(
     );
   };
 
+  /** The member `this.name` is, or `super.name`, which begins at the bases. */
+  const memberOf = (owner: ts.Node, name: string): ts.ClassElement | undefined =>
+    memberNamed(name, owner.kind === ts.SyntaxKind.SuperKeyword ? chain.slice(1) : chain);
+  const reaches = (use: ts.Node, member: ts.ClassElement): boolean => {
+    const taken = takenFrom(use);
+    return taken !== undefined && memberOf(taken.owner, taken.name) === member;
+  };
+
   /** The calls the first render makes to this function, or the reads of a getter. `undefined` for the render. */
   const callsOf = (fn: ts.Node): ts.Node[] | undefined => {
     if (ts.isGetAccessorDeclaration(fn)) return members.get(memberName(fn) ?? "") ?? [];
@@ -121,7 +136,8 @@ export function shownValuesOf(
     if (member !== undefined) {
       const name = memberName(member) ?? "";
       if (name === "render") return undefined;
-      return ((isStatic(member) ? statics : members).get(name) ?? []).flatMap(calledAt);
+      const uses = isStatic(member) ? statics.get(name) : members.get(name)?.filter((use) => reaches(use, member));
+      return (uses ?? []).flatMap(calledAt);
     }
     if (ts.isFunctionDeclaration(fn)) return usesOf(fn).flatMap(calledAt);
     if (ts.isVariableDeclaration(fn.parent)) return usesOf(fn.parent).flatMap(calledAt);
@@ -191,7 +207,7 @@ export function shownValuesOf(
     const taken = takenFrom(callee);
     const declared: ts.Node | undefined =
       taken !== undefined && isThis(taken.owner)
-        ? memberNamed(taken.name)
+        ? memberOf(taken.owner, taken.name)
         : ts.isIdentifier(callee) || (taken !== undefined && ts.isIdentifier(taken.owner) && isOwnClass(taken.owner))
           ? resolve(callee)?.declarations?.[0]
           : undefined;
@@ -239,6 +255,7 @@ export function shownValuesOf(
       }
       // `window.innerWidth > 900 && this.isClient`: both sides answer the right half's `false`.
       if (isAnd(parent) && at === parent.left && startsFalse(parent.right)) return false;
+      if (isOr(parent) && at === parent.left && startsTrue(parent.right)) return false;
       if (ts.isJsxAttribute(parent) || ts.isJsxSpreadAttribute(parent)) return showsAttribute(parent, path);
       if (first.keepsToItself(at)) return false;
 
@@ -252,11 +269,11 @@ export function shownValuesOf(
       }
 
       if (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) {
-        path = [keyOf(parent.name), ...path];
+        path = deeper(keyOf(parent.name), path);
       } else if (ts.isArrayLiteralExpression(parent)) {
         const index = parent.elements.findIndex((element) => element === at);
-        path = parent.elements.slice(0, index + 1).some(ts.isSpreadElement) ? WHOLE : [String(index), ...path];
-      } else if (!holdsWhole(parent)) path = WHOLE;
+        path = parent.elements.slice(0, index + 1).some(ts.isSpreadElement) ? WHOLE : deeper(String(index), path);
+      } else if (!holdsWhole(parent, at)) path = WHOLE;
       at = parent;
     }
     return false;
@@ -288,6 +305,13 @@ export function shownValuesOf(
     );
   };
 
+  const startsTrue = (node: ts.Expression): boolean => {
+    if (ts.isParenthesizedExpression(node)) return startsTrue(node.expression);
+    return (
+      ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken && startsFalse(node.operand)
+    );
+  };
+
   const isCaught = (node: ts.Node): boolean => {
     for (let at = node; at.parent !== undefined; at = at.parent) {
       if (ts.isTryStatement(at.parent) && at === at.parent.tryBlock) {
@@ -305,11 +329,23 @@ export function shownValuesOf(
   };
 
   const failsLater = (node: ts.Node, fails: (use: ts.Node) => boolean): boolean => {
-    const holder = ts.isBindingElement(node) ? node : node.parent;
+    let at = node;
+    while (
+      ts.isParenthesizedExpression(at.parent) ||
+      ts.isAsExpression(at.parent) ||
+      ts.isNonNullExpression(at.parent)
+    ) {
+      at = at.parent;
+    }
+    const holder = ts.isBindingElement(node) ? node : at.parent;
+    // `const { matchMedia = fake } = window` has something to call.
+    if (ts.isBindingElement(holder) && holder.initializer !== undefined) return false;
     const uses =
-      ts.isBindingElement(holder) || (ts.isVariableDeclaration(holder) && holder.initializer === node)
-        ? usesOf(holder)
-        : ts.isPropertyDeclaration(holder) && fields.get(memberName(holder) ?? "") === holder && !crosses(holder)
+      ts.isBindingElement(holder) || (ts.isVariableDeclaration(holder) && holder.initializer === at)
+        ? ts.isIdentifier(holder.name) && !isWrittenAfter(holder.name, holder.end, resolve)
+          ? usesOf(holder)
+          : []
+        : ts.isPropertyDeclaration(holder) && fields.get(memberName(holder) ?? "") === holder && !isReplaced(holder)
           ? (members.get(memberName(holder) ?? "") ?? [])
           : [];
     return uses.some((use) => fails(use) && !isCaught(use));
@@ -388,13 +424,27 @@ function isWrittenAfter(name: ts.Identifier, from: number, resolve: Resolver): b
         node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
         ts.isIdentifier(node.left) &&
         node.left.text === name.text &&
-        resolve(node.left)?.declarations?.[0] === declared
+        resolve(node.left)?.declarations?.[0] === declared &&
+        !isTheOtherHalf(node, from)
       ) {
         return true;
       }
       return ts.forEachChild(node, look);
     }) ?? false
   );
+}
+
+/** Whether a write stands in an `else` to where the value was put, or where no side goes. */
+function isTheOtherHalf(write: ts.Node, from: number): boolean {
+  for (let at = write; at.parent !== undefined && !ts.isFunctionLike(at); at = at.parent) {
+    const parent = at.parent;
+    if (!ts.isIfStatement(parent) || at === parent.expression) continue;
+    const then = parent.thenStatement;
+    if (at === parent.elseStatement && from > then.pos && from <= then.end) return true;
+    const answer = onTheServer(parent.expression);
+    if (answer !== undefined && answer !== (at === then)) return true;
+  }
+  return false;
 }
 
 function throwsAgain(block: ts.Node): boolean {
@@ -434,16 +484,26 @@ function functionAround(node: ts.Node): ts.Node | undefined {
 }
 
 /** An object with the value in it, handed on as it is. */
-function holdsWhole(node: ts.Node): boolean {
+function holdsWhole(node: ts.Node, held: ts.Node): boolean {
+  if (ts.isConditionalExpression(node)) return held !== node.condition;
+  if (ts.isCallExpression(node)) return isCalledHere(withoutParentheses(node.expression));
   return (
     ts.isObjectLiteralExpression(node) ||
     ts.isSpreadAssignment(node) ||
     ts.isJsxExpression(node) ||
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
-    ts.isNonNullExpression(node) ||
-    (ts.isCallExpression(node) && isCalledHere(node.expression))
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node)
   );
+}
+
+function withoutParentheses(node: ts.Expression): ts.Expression {
+  return ts.isParenthesizedExpression(node) ? withoutParentheses(node.expression) : node;
+}
+
+function isOr(node: ts.Node): node is ts.BinaryExpression {
+  return ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.BarBarToken;
 }
 
 function isAnd(node: ts.Node): node is ts.BinaryExpression {
