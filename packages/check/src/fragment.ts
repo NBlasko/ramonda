@@ -136,3 +136,23 @@ export function packageRootOf(from: string): string | undefined {
     dir = up;
   }
 }
+
+/**
+ * The name and version of the package in this directory.
+ *
+ * They belong to the graph because two versions of one package can be installed at once: the node
+ * ids collide while the graphs differ, so a fragment that does not say which version it describes
+ * is a map that cannot be told from another map.
+ */
+export function packageOf(dir: string): { name: string; version: string } {
+  try {
+    const raw = ts.sys.readFile(`${dir}/package.json`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { name?: string; version?: string };
+      if (parsed.name) return { name: parsed.name, version: parsed.version ?? "0.0.0" };
+    }
+  } catch {
+    // A malformed package.json is `tsc`'s news to break, not this tool's.
+  }
+  return { name: dir.split(/[/\\]/).pop() ?? "app", version: "0.0.0" };
+}

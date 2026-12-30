@@ -5,8 +5,8 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { fileMayHoldABlock, mayHoldABlock, virtualFile } from "@ramonda/css/compiler";
 import { toAuthorEdits } from "./authorEdits";
 import ts from "typescript";
-import { declarationEntryOf, fingerprint, packageRootOf } from "./fragment";
-import { type Installed, type ReachedRead, installedPackages, readsReached } from "./installed";
+import { declarationEntryOf, fingerprint, packageOf, packageRootOf } from "./fragment";
+import { type Installed, type ReachedRead, declaredName, installedPackages, readsReached } from "./installed";
 import type { ComponentGraph, GraphEdge, GraphNode, NodeFirstRender, Where } from "./graph";
 import { hookNamed, isThisUse, positionOf } from "./syntax";
 import { coreExportName, importedFromPackage } from "./rules/core-import";
@@ -813,7 +813,7 @@ export function analyzeProgram(
       const symbol = resolve(name);
       if (symbol === undefined) return undefined;
       const spliced = splicedFor(symbol);
-      const node = spliced?.components.get(symbol.name);
+      const node = spliced?.components.get(declaredName(symbol));
       return node === undefined ? undefined : new Set(node.stableProps ?? []);
     },
     typeLiterals: (expression: ts.Expression, absentAs?: string) => {
@@ -2367,7 +2367,9 @@ export function analyzeProgram(
         // …and that symbol is the local binding, which for `{ Counter }` beside
         // `import { Counter } from "./Counter"` is the IMPORT. One more hop reaches the class.
         if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-        const target = symbol ? (components.get(symbol) ?? splicedFor(symbol)?.components.get(symbol.name)) : undefined;
+        const target = symbol
+          ? (components.get(symbol) ?? splicedFor(symbol)?.components.get(declaredName(symbol)))
+          : undefined;
         if (target) found.push(target);
       }
     }
@@ -2644,7 +2646,7 @@ export function analyzeProgram(
     if (!ts.isIdentifier(node)) return undefined;
     const symbol = resolve(node);
     if (!symbol) return undefined;
-    const direct = components.get(symbol) ?? splicedFor(symbol)?.components.get(symbol.name);
+    const direct = components.get(symbol) ?? splicedFor(symbol)?.components.get(declaredName(symbol));
     if (direct) return direct;
 
     /**
@@ -2691,7 +2693,7 @@ export function analyzeProgram(
       unjudgedPackages.add(name);
       notes.push(
         `whether a server may render what this app shows of ${name} is not known — ` +
-          `that package ships no graph, or one an older ramonda-check wrote`,
+          `that package's graph is missing, was written by an older ramonda-check, or is of another version`,
       );
     }
     return reads;
@@ -2971,7 +2973,7 @@ export function analyzeProgram(
             // after all — this is exactly the boundary a fragment exists to cross.
             const across = splicedFor(symbol);
             const context = across?.contexts.get(symbol.name);
-            const hook = across?.components.get(symbol.name);
+            const hook = across?.components.get(declaredName(symbol));
             if (context) {
               if (context.half === "provides") self.provides.add(context.fact.id);
               else if (!context.fact.optional && !self.consumes.has(context.fact.id)) {
@@ -3890,7 +3892,7 @@ export function analyzeProgram(
     // The module may be one this run does not read, in which case its package's fragment is where
     // the class is declared — a lazily loaded page from an INSTALLED package resolved to nothing
     // before, and the whole chunk went unjudged.
-    return components.get(declared) ?? splicedFor(declared)?.components.get(declared.name);
+    return components.get(declared) ?? splicedFor(declared)?.components.get(declaredName(declared));
   }
 
   /**
@@ -4576,26 +4578,6 @@ function componentKind(cls: ts.ClassDeclaration, checker: ts.TypeChecker): "comp
     current = baseClass(base, checker);
   }
   return undefined;
-}
-
-/**
- * The name and version of the package the tsconfig sits in.
- *
- * They belong to the graph because two versions of one package can be installed at once: the node
- * ids collide while the graphs differ, so a fragment that does not say which version it describes
- * is a map that cannot be told from another map.
- */
-function packageOf(dir: string): { name: string; version: string } {
-  try {
-    const raw = ts.sys.readFile(`${dir}/package.json`);
-    if (raw) {
-      const parsed = JSON.parse(raw) as { name?: string; version?: string };
-      if (parsed.name) return { name: parsed.name, version: parsed.version ?? "0.0.0" };
-    }
-  } catch {
-    // A malformed package.json is `tsc`'s news to break, not this tool's.
-  }
-  return { name: dir.split(/[/\\]/).pop() ?? "app", version: "0.0.0" };
 }
 
 /**

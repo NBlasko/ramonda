@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import ts from "typescript";
-import { type LoadedFragment, loadFragment, packageRootOf } from "./fragment";
+import { type LoadedFragment, loadFragment, packageOf, packageRootOf } from "./fragment";
 import type { GraphNode, SureRead } from "./graph";
 
 /** A component or hook of an installed package, as the package's own graph describes it. */
@@ -25,7 +25,7 @@ export function installedPackages(notes: string[]): InstalledPackages {
 
   const at = (root: string): LoadedFragment | undefined => {
     if (read.has(root)) return read.get(root);
-    const { fragment, refused } = loadFragment(root, nameOf(root) ?? root);
+    const { fragment, refused } = loadFragment(root, packageOf(root).name);
     if (refused) notes.push(refused);
     read.set(root, fragment);
     return fragment;
@@ -38,32 +38,38 @@ export function installedPackages(notes: string[]): InstalledPackages {
       if (file === undefined || !(file.isDeclarationFile || file.fileName.includes("node_modules"))) return undefined;
       const root = packageRootOf(file.fileName);
       if (root === undefined) return undefined;
-      const known = at(root)?.graph.nodes.filter((node) => isMounted(node) && node.name === symbol.name) ?? [];
-      const exported = known.filter((node) => node.exported === true);
-      // Two of one name cannot be told apart, and a wrong answer is worse than none.
-      const [node, another] = exported.length > 0 ? exported : known;
-      return node === undefined || another !== undefined ? undefined : { node, root };
+      const node = onlyOne(at(root), declaredName(symbol));
+      return node === undefined ? undefined : { node, root };
     },
     withId(id, from) {
-      const own = nameOf(from);
       const name = packageIn(id);
-      const root = own === name ? from : installedNear(name, from);
-      const node = root === undefined ? undefined : at(root)?.graph.nodes.find((one) => one.id === id);
-      return root === undefined || node === undefined ? undefined : { node, root };
+      const root = packageOf(from).name === name ? from : installedNear(name, from);
+      if (root === undefined) return undefined;
+      const graph = at(root);
+      // An id holds the file, and another version of the package may keep the class in another one.
+      const node = graph?.graph.nodes.find((one) => one.id === id) ?? onlyOne(graph, id.slice(id.indexOf("#") + 1));
+      return node === undefined ? undefined : { node, root };
     },
   };
 }
 
-function isMounted(node: GraphNode): boolean {
-  return node.kind === "component" || node.kind === "hook";
+/** What a class is called where it is written: the symbol of an `export default class Chart` is `default`. */
+export function declaredName(symbol: ts.Symbol): string {
+  const declared = symbol.declarations?.[0];
+  return declared !== undefined && ts.isClassDeclaration(declared) && declared.name !== undefined
+    ? declared.name.text
+    : symbol.name;
 }
 
-function nameOf(root: string): string | undefined {
-  try {
-    return (JSON.parse(ts.sys.readFile(`${root}/package.json`) ?? "{}") as { name?: string }).name;
-  } catch {
-    return undefined;
-  }
+/**
+ * The component or hook of this name. Not where there are two: `exported` marks a class with the keyword and
+ * not one exported in a list, so the marked one may be the one an app cannot reach.
+ */
+function onlyOne(fragment: LoadedFragment | undefined, name: string): GraphNode | undefined {
+  const [node, another] = (fragment?.graph.nodes ?? []).filter(
+    (one) => (one.kind === "component" || one.kind === "hook") && one.name === name,
+  );
+  return another === undefined ? node : undefined;
 }
 
 /** `@acme/ui/src/Grid.tsx#Grid` is `@acme/ui`'s. */
@@ -94,7 +100,8 @@ export interface ReachedRead extends SureRead {
 /**
  * Every read of the browser the first render of this component surely makes, its own and those of what it
  * surely builds, in this package or another. `unjudged` names each package on the way that says nothing of
- * it: one that ships no graph, or one written before the graph carried this.
+ * it: one that ships no graph, one written before the graph carried this, or one
+ * that no longer has the component.
  */
 export function readsReached(
   start: Installed,
@@ -105,9 +112,11 @@ export function readsReached(
   const seen = new Set<string>();
   const queue = [{ ...start, through: [start.node.name ?? start.node.id] }];
   for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-    if (seen.has(next.node.id)) continue;
-    seen.add(next.node.id);
     const { node, root, through } = next;
+    // Two versions of one package have the same ids, and are two packages.
+    const place = `${root} ${node.id}`;
+    if (seen.has(place)) continue;
+    seen.add(place);
     if (node.firstRender === undefined) {
       unjudged.add(packageIn(node.id));
       continue;

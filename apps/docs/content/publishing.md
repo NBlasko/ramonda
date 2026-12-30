@@ -41,6 +41,8 @@ dependency, and it stops the build on a fault as it does anywhere else.
   behind, but only where the types changed as well.
 - **Export a class where you declare it**: `export class Chart`. A class exported further down, in a list, is
   taken for one of the package's own.
+- **Give each class a name of its own.** The app finds a component in the graph by its name, and of two that
+  share one it says nothing.
 
 ## What an app is told
 

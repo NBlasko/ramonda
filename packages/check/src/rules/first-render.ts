@@ -280,10 +280,14 @@ function fieldsIn(cls: ts.ClassDeclaration, chain: readonly ts.ClassLikeDeclarat
   return fields;
 }
 
-/** The class a tag or a `this.use` names, when this program declares it. */
+function isInstalled(file: ts.SourceFile): boolean {
+  return file.isDeclarationFile || file.fileName.includes("/node_modules/");
+}
+
+/** The class a tag or a `this.use` names, when this program declares it. An installed one's graph speaks for it. */
 function classNamed(name: ts.Node, resolve: Resolver): ts.ClassDeclaration | undefined {
   return resolve(name)?.declarations?.find(
-    (one): one is ts.ClassDeclaration => ts.isClassDeclaration(one) && !one.getSourceFile().isDeclarationFile,
+    (one): one is ts.ClassDeclaration => ts.isClassDeclaration(one) && !isInstalled(one.getSourceFile()),
   );
 }
 
