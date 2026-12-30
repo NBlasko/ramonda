@@ -105,7 +105,7 @@
     "format": "biome format --write src"
   },
   "dependencies": {
-    "magic-string": "^1.5.3"
+    "magic-string": "^1.5.4"
   },
   "peerDependencies": {
     "prettier": "^3",
@@ -116,10 +116,10 @@
     "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
     "prettier": "^3.10.3",
-    "shiki": "^4.8.2",
+    "shiki": "^4.8.3",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",
-    "vite": "8.4.5",
+    "vite": "8.4.6",
     "vite-7": "npm:vite@7.3.8",
     "vitest": "^5.1.2"
   },
