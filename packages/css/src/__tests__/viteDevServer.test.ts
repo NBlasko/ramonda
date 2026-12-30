@@ -510,7 +510,7 @@ describe.each(VITES)("on %s", (_name, create) => {
     expect(reloads()).toBe(1);
   });
 
-  test("a file whose first request failed reloads the page once, not at every save", async () => {
+  test("a file whose first request failed does not reload the page at every save", async () => {
     const broken = (n: number) => `const p = @@( display: nonsense${n}; );\nexport default p;\n`;
     const { sent, server, second } = await serve(`import("./second");\n${withDisplay("flex")}`, undefined, broken(0));
     await server.transformRequest("/src/main.ts");
@@ -519,8 +519,10 @@ describe.each(VITES)("on %s", (_name, create) => {
       writeFileSync(second, broken(n));
       server.watcher.emit("change", second);
       await new Promise((resolve) => setTimeout(resolve, 100));
+      // The page asks again, as one that uses the file does.
+      await expect(server.transformRequest("/src/second.ts")).rejects.toThrow();
     }
-    expect(sent.filter((one) => one.type === "full-reload")).toHaveLength(1);
+    expect(sent.filter((one) => one.type === "full-reload")).toHaveLength(0);
   });
 
   test("a first request under way when its file loses its last block reloads the page too", async () => {
@@ -534,6 +536,30 @@ describe.each(VITES)("on %s", (_name, create) => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     await finish();
     expect(sent.filter((one) => one.type === "full-reload")).toHaveLength(1);
+  });
+
+  test("a save told of after the first request read it does not reload the page", async () => {
+    const page = `const p = @@( display: flex; );\nexport default p;\n`;
+    const { hold, sent, server, second } = await serve(`import("./second");\n${withDisplay("flex")}`, undefined, page);
+    await server.transformRequest("/src/main.ts");
+    const finish = await hold("/src/second.ts");
+    server.watcher.emit("change", second);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await finish();
+    expect(sent.filter((one) => one.type === "full-reload")).toHaveLength(0);
+  });
+
+  test("a file only the server read gives the browser its rules, and not its text", async () => {
+    const { server, second } = await serve(
+      withDisplay("flex"),
+      undefined,
+      `const secret = "NOT-FOR-THE-BROWSER";\nconst p = @@( display: flex; );\nexport default [p, secret];\n`,
+    );
+    await server.transformRequest("/src/second.ts", { ssr: true });
+    const answer = await server.transformRequest(`${second}.ramonda-css.css`);
+    expect(defined(answer?.code ?? "")).toEqual(["r-disp-flex"]);
+    const encoded = [...(answer?.code ?? "").matchAll(/base64,([\w+/=]+)/g)].map((one) => atob(one[1] ?? ""));
+    expect(JSON.stringify([answer, encoded])).not.toContain("NOT-FOR-THE-BROWSER");
   });
 
   /** The text of the file goes into the stylesheet's source map, so the address must not name just any file. */

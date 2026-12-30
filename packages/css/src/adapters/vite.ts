@@ -123,7 +123,7 @@ export interface CssPluginLike {
   load(
     this: unknown,
     id: string,
-  ): string | { code: string; map: ViteMap } | null | Promise<{ code: string; map: ViteMap }>;
+  ): string | { code: string; map: ViteMap } | null | Promise<string | { code: string; map: ViteMap }>;
   transform: {
     order: "pre";
     handler(this: unknown, code: string, id: string): { code: string; map: ViteMap } | null;
@@ -280,11 +280,18 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
    */
   const handed = new Map<string, Set<string>>();
 
-  /** Files the transform was handed, in any environment: the only ones a stylesheet is read for. */
+  /**
+   * Files the transform was handed, in any environment: the only ones a stylesheet is read for. Its TEXT goes
+   * into the map only where that environment was handed the file. A server module may be one Vite refuses the
+   * browser, and a server render is not checked against `server.fs`.
+   */
   const transformed = new Set<string>();
 
-  /** Files a request was begun for, by environment. A module Vite knows only from an `import` is not here. */
-  const requested = new Set<string>();
+  /**
+   * What each file's first request read, by environment, until the file is read through or refused. A module
+   * Vite knows only from an `import` is not here.
+   */
+  const firstRead = new Map<string, string>();
 
   const inEnvironment = (hook: unknown, file: string) =>
     `${(hook as { environment?: EnvironmentLike } | undefined)?.environment?.name ?? ""}\0${file}`;
@@ -309,7 +316,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   }
 
   /** A file's stylesheet as the dev server serves it, made from the text `content` where the disk may say. */
-  function served(key: string, file: string, content: string | undefined): { code: string; map: ViteMap } {
+  function served(key: string, file: string, content: string | undefined): string | { code: string; map: ViteMap } {
     // Empty is a file an editor has cleared and not written yet, and its rules are not gone.
     if (content !== undefined && content !== "") {
       const before = answeredFor.get(file);
@@ -320,6 +327,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
         // The file's own transform reports it, at the author's line.
       }
     }
+    if (!handed.has(key)) return sheet.cssFor(file);
     const { css, map } = sheet.cssWithMapFor(file, content);
     return { code: css, map: forVite(map) };
   }
@@ -441,7 +449,11 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
     const key = inEnvironment(this, file);
     const own = environment?.moduleGraph?.getModuleById(file);
     const firstRequest =
-      environment?.name === "client" && own !== undefined && own.isSelfAccepting === undefined && requested.has(key);
+      environment?.name === "client" &&
+      own !== undefined &&
+      own.isSelfAccepting === undefined &&
+      firstRead.has(key) &&
+      firstRead.get(key) !== code;
     // A file that has never held a block, and does not now, has nothing here to be stale.
     if (!firstRequest && !styled.has(file) && !mayHoldABlock(code)) return undefined;
 
@@ -477,8 +489,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       if (each !== undefined && each !== null) graph?.invalidateModule(each as never);
     }
     if (firstRequest) {
-      // Once: a request that FAILED leaves the module as unread as this, and its every save would reload.
-      requested.delete(key);
+      firstRead.delete(key);
       environment?.hot?.send({ type: "full-reload", triggeredBy: file });
     }
     if (sheetModule === undefined || sheetModule === null || context.modules === undefined) return undefined;
@@ -683,7 +694,12 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
      */
     load(id) {
       if (!id.endsWith(SUFFIX)) {
-        requested.add(inEnvironment(this, id));
+        if (production || building || !fileMayHoldABlock(id) || id.includes("node_modules")) return null;
+        const own = (this as { environment?: EnvironmentLike } | undefined)?.environment?.moduleGraph?.getModuleById(
+          id,
+        );
+        const text = own?.isSelfAccepting === undefined ? onDisk(id) : undefined;
+        if (text !== undefined) firstRead.set(inEnvironment(this, id), text);
         return null;
       }
       const file = id.slice(0, -SUFFIX.length);
@@ -766,6 +782,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
           // A config that does not read throws here, before any proof — and fixing it must still reach
           // this file, outside Vite's root for a package (round 3).
           if (error instanceof ConfigError) watchConfigs();
+          // Refused, so no answer is on its way: a save of it is Vite's to handle, as any broken file's is.
+          firstRead.delete(inEnvironment(this, file));
           throw error;
         }
         // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
