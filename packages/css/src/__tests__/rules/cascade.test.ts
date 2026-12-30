@@ -484,6 +484,8 @@ describe("a narrower shorthand after a var() shorthand", () => {
   });
 
   test.each([
+    ["a logical one and a physical side", "border-block: var(--b); border-top: var(--a);"],
+    ["a physical side and a logical one", "border-left: var(--a); border-inline: var(--b);"],
     ["two var() shorthands", "border: var(--x); border-top: var(--y);"],
     ["a family and its own member", "background: var(--b); background-position: var(--q);"],
     ["the same inside a condition", "@media (min-width: 40rem) { border: var(--x); border-top: var(--y); }"],
@@ -520,6 +522,10 @@ describe("a narrower shorthand after a var() shorthand", () => {
     [
       "an important longhand anywhere",
       "border-top-color: red !important; border-color: var(--a); border-top: var(--b);",
+    ],
+    [
+      "a physical side set again below a logical one",
+      "border-block: var(--b); border-top: var(--a); border-top-color: red; border-top-width: 1px; border-top-style: solid;",
     ],
     [
       "a logical side set again below, which has a prefixed name too",

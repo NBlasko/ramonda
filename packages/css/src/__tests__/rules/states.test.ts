@@ -365,6 +365,15 @@ describe("override-out-of-order between two states of one weight", () => {
     ["a combinator spaced two ways", "&:has(>img) { padding: 0; } &:not(:has(> img)) { padding: 4px; }"],
     ["a state in capitals", "&:HOVER { color: red; } &:not(:hover) { color: blue; }"],
     ["an attribute in capitals", "&[DATA-ON] { color: red; } &:not([data-on]) { color: blue; }"],
+    ["a theme and none of it", ".dark & { color: red; } &:not(.dark *) { color: blue; }"],
+    [
+      "a theme by its attribute, and none of it",
+      `[data-theme="dark"] & { color: red; } &:not([data-theme="dark"] *) { color: blue; }`,
+    ],
+    ["a theme's state, and none of the theme", ".app .dark:hover & { color: red; } &:not(.dark *) { color: blue; }"],
+    ["a child of one and no child of it", ".card > & { color: red; } &:not(.card > *) { color: blue; }"],
+    ["a child it has and no such thing inside", "&:has(> img) { padding: 0; } &:not(:has(img)) { padding: 1px; }"],
+    ["one of what it has none of", "&:has(> img) { padding: 0; } &:not(:has(img, video)) { padding: 1px; }"],
     ["a prefix denied, and a longer one", `&:not([href^="http"]) { color: red; } &[href^="https"] { color: blue; }`],
     [
       "the first children denied, and the first",
@@ -544,6 +553,14 @@ describe("override-out-of-order between two states of one weight", () => {
   /** The change to write, which is right wherever the second one always sets as much as the first. */
   test.each([
     ["&:hover { color: red; } &:focus { color: blue; }", "Set the first `color` under `&:hover:not(:focus)` instead."],
+    // An SVG attribute is read as it is written.
+    [
+      "& svg[viewBox]:hover { color: red; } & svg[viewBox]:focus { color: blue; }",
+      "`& svg[viewBox]:hover:not(:focus)`",
+    ],
+    // What stands beside the theme is not in it.
+    [".dark + & { color: red; } &:not(.dark *) { color: blue; }", "`.dark + &:is(.dark *)`"],
+    ["&:hover { border-top: var(--a); } &:focus { border-block: var(--b); }", "for when both hold"],
     // One subject, and another answer.
     [
       "&:hover { color: $(on) ? blue : gray; } &:focus { color: $(on) ? gray : blue; }",

@@ -11,7 +11,7 @@ import {
   standardFormOf,
   widthSlot,
 } from "../flatten";
-import { SHORTHANDS } from "../keywords.generated";
+import { MAY_CLEAR, SHORTHANDS } from "../keywords.generated";
 import { neverTogether } from "../../runtime/conditions";
 import {
   type Branches,
@@ -166,7 +166,12 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
 /** The names a declaration is filed under: its own, and everything it sets, so two that overlap meet. */
 function filedUnder(property: string): Iterable<string> {
   const standard = standardFormOf(property);
-  return new Set([property, ...setsOf(property), ...(standard === undefined ? [] : [aliasKey(standard)])]);
+  return new Set([
+    property,
+    ...setsOf(property),
+    ...(MAY_CLEAR[property] ?? []),
+    ...(standard === undefined ? [] : [aliasKey(standard)]),
+  ]);
 }
 
 /** The names to look an earlier rival of a declaration up under. */

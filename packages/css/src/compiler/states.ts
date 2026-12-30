@@ -101,10 +101,8 @@ const simplesOf = remember(5_000, (compound): readonly string[] => {
     .map(plain);
 });
 
-/** One spelling of a simple selector: `:HOVER` is `:hover`, `:has(>img)` is `:has(> img)`, `[DISABLED]` is `[disabled]`. */
+/** One spelling of a simple selector: `:HOVER` is `:hover`, and `:has(>img)` is `:has(> img)`. An attribute stays, `viewBox` being one in SVG. */
 function plain(simple: string): string {
-  if (simple.startsWith("["))
-    return simple.replace(/^\[\s*[^\s~|^$*=\]]+/, (name) => name.replace(/\s/g, "").toLowerCase());
   if (!simple.startsWith(":")) return simple;
   const opens = simple.indexOf("(");
   if (opens === -1) return simple.toLowerCase();
@@ -134,7 +132,7 @@ function attributeOf(simple: string): AttributeTest | undefined {
   );
   if (found === null) return undefined;
   return {
-    name: found[1],
+    name: found[1].toLowerCase(),
     how: found[2],
     value: found[3] ?? found[4] ?? found[5],
     any: found[6]?.toLowerCase() === "i",
@@ -185,8 +183,9 @@ function dashed(one: { how: string; value: string }, other: { how: string; value
  */
 function deniesAlso(denied: string, simple: string): boolean {
   if (denied === simple) return true;
-  const attribute = /^\[\s*([^\s~|^$*=\]]+)/.exec(simple)?.[1];
-  if (attribute !== undefined && denied === `[${attribute}]`) return true;
+  const attribute = /^\[\s*([^\s~|^$*=\]]+)/.exec(simple)?.[1].toLowerCase();
+  if (attribute !== undefined && denied.replace(/\s/g, "").toLowerCase() === `[${attribute}]`) return true;
+  if (hasWithin(simple, denied)) return true;
   if (countWithin(simple, denied)) return true;
   const [language, of] = [languageOf(simple), languageOf(denied)];
   if (language !== undefined && of !== undefined) return `${language}-`.startsWith(`${of}-`);
@@ -258,6 +257,17 @@ function languagesApart(one: string, other: string): boolean {
 function emptyApart(one: string, other: string): boolean {
   if (one !== ":empty" || !other.startsWith(":has(")) return false;
   return armsOf(other.slice(5, -1)).every(({ text }) => !/^[+~]/.test(text.trim()));
+}
+
+/** Whether whatever has the first has the second: `:has(> img)` is a `:has(img)`, and so is `:has(img, b)` denied. */
+function hasWithin(one: string, other: string): boolean {
+  if (!one.startsWith(":has(") || !other.startsWith(":has(")) return false;
+  const wide = armsOf(other.slice(5, -1)).map(({ text }) => text);
+  return armsOf(one.slice(5, -1)).every(({ text }) =>
+    wide.some(
+      (each) => text === each || text === `> ${each}` || (each.startsWith("~ ") && text === `+ ${each.slice(2)}`),
+    ),
+  );
 }
 
 /** Whether a simple selector is an element's name. */
@@ -455,8 +465,27 @@ function sameSteps(a: readonly Step[], b: readonly Step[], own: boolean): boolea
 function mayMeet(one: string, other: string): boolean {
   const a = pathOf(one);
   const b = pathOf(other);
-  if (a === undefined || b === undefined || !sameSteps(a.from, b.from, true)) return false;
+  if (a === undefined || b === undefined || !sameSteps(standingIn(a), standingIn(b), true)) return false;
   return a.above.length === 0 || b.above.length === 0 || sameSteps(a.above, b.above, false);
+}
+
+/**
+ * The steps from the block's own element, which also says what it stands in: `.dark &` is a `.dark *`, so
+ * `&:not(.dark *)` is never that one. A step reached by a `+` or a `~` further down holds nothing.
+ */
+function standingIn({ above, from }: Path): readonly Step[] {
+  const said: string[] = [];
+  for (let index = above.length - 1; index >= 0; index--) {
+    const reached = index === above.length - 1 ? from[0].reached : above[index + 1].reached;
+    if (reached !== " " && reached !== ">") break;
+    for (const each of [...above[index].simples, above[index].simples.join(""), written(above.slice(index))]) {
+      said.push(`${each} *`, `${each} &`);
+      if (index === above.length - 1 && reached === ">") said.push(`${each} > *`, `${each} > &`);
+    }
+  }
+  if (said.length === 0) return from;
+  const own = { ...from[0], simples: [...from[0].simples, ...new Set(said.map((each) => `${AS_ONE}${each})`))] };
+  return [own, ...from.slice(1)];
 }
 
 /** Every longhand a property sets, by its standard form: the tables list no prefixed name. */
@@ -489,7 +518,9 @@ function allShared(one: string, other: string, isSet: (name: string) => boolean)
   const leaves = setsOf(other).filter((name) => first.has(name) && SHORTHANDS[name] === undefined);
   // `-webkit-border-before-color` is `border-block-start-color` by another name, and nobody writes it.
   const standard = leaves.filter((name) => !name.startsWith("-"));
-  const shared = standard.length > 0 ? standard : leaves;
+  // A physical one and a logical one share no name: what the physical one sets answers for both.
+  const sides = [...sidesOf(one, other), ...sidesOf(other, one)];
+  const shared = standard.length > 0 ? standard : leaves.length > 0 ? leaves : sides;
   const byOthers = (name: string) => {
     const others = MAY_CLEAR[name] ?? logicalOf(name);
     return others.length > 0 && others.every(isSet);
@@ -497,12 +528,22 @@ function allShared(one: string, other: string, isSet: (name: string) => boolean)
   return shared.length > 0 && shared.every((name) => isSet(name) || byOthers(name));
 }
 
+/** The longhands of a physical property that a logical one may set: `border-top-color`, of `border-block`. */
+function sidesOf(physical: string, logical: string): string[] {
+  const may = MAY_CLEAR[standardFormOf(logical) ?? logical];
+  return may === undefined
+    ? []
+    : setsOf(physical).filter((each) => SHORTHANDS[each] === undefined && may.includes(each));
+}
+
 /** Whether two properties set anything in common, as `border-color` and `border-top` do. */
 export function overlap(one: string, other: string): boolean {
   if (conflict(one, other)) return true;
   if (one.startsWith("--") || other.startsWith("--")) return false;
   const sets = new Set(setsOf(one));
-  return setsOf(other).some((each) => sets.has(each));
+  if (setsOf(other).some((each) => sets.has(each))) return true;
+  // `border-block` is the top and the bottom in one writing mode, and `border-top` is one of the two.
+  return sidesOf(one, other).length > 0 || sidesOf(other, one).length > 0;
 }
 
 /** Whether a declaration reaches the sheet as a shorthand, in the layer they all share. */
@@ -838,6 +879,9 @@ function denying(simples: readonly string[]): string {
   const [inner, ...others] = simples.length === 1 ? (armsWithin(simples[0], ":not") ?? []) : [];
   const text = inner?.join("") ?? "";
   if (text !== "" && others.length === 0 && !text.includes(AS_ONE)) return text;
+  // What is not outside the theme is in it.
+  if (inner?.length === 1 && others.length === 0 && text.startsWith(AS_ONE))
+    return `:is(${text.slice(AS_ONE.length, -1)})`;
   return `:not(${simples.join("")})`;
 }
 
