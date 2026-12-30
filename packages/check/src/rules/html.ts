@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { unwrap } from "./follow-value";
 import type { JsxElementLike } from "./rule";
 
 /**
@@ -68,12 +69,15 @@ export const NOT_INSIDE_ITSELF: ReadonlySet<string> = new Set(["a", "button", "f
  *
  * ## Where it gives up
  *
+ * An element handed to a function, `this.frame(<Row />)`: what the function puts around it is written there.
+ *
  * A function DECLARATION, a class, or the top of the file. At that point the element is a return
  * value and where it lands is decided by whoever calls it — which this cannot see, so it says
  * nothing rather than guess.
  */
 export function enclosingElement(element: JsxElementLike): JsxElementLike | undefined {
   let at: ts.Node | undefined = element.parent;
+  let from: ts.Node = element;
 
   while (at !== undefined) {
     if (ts.isJsxElement(at) || ts.isJsxSelfClosingElement(at)) return at;
@@ -89,6 +93,12 @@ export function enclosingElement(element: JsxElementLike): JsxElementLike | unde
       ts.isArrayLiteralExpression(at);
 
     if (!transparent) return undefined;
+    // `this.frame(<tr />)`: the function puts it wherever it does.
+    if (ts.isCallExpression(at) && at.arguments.some((one) => one === from)) {
+      const isACallback = ts.isArrowFunction(unwrap(from as ts.Expression));
+      if (!isACallback) return undefined;
+    }
+    from = at;
     at = at.parent;
   }
   return undefined;

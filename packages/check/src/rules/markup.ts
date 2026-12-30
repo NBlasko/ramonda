@@ -1,12 +1,14 @@
 import ts from "typescript";
 import type { NodeMarkup } from "../graph";
 import { isTopLevelVariable } from "../installed";
-import { isStatic, isThisUse, memberName, thisMemberWritten, writesUnder } from "../syntax";
+import { argumentsOf, isStatic, isThisUse, memberName, thisMemberWritten, writesUnder } from "../syntax";
 import { coreElementTag } from "./coreElements";
 import { isNothing, openingOf, tagOf } from "./element";
 import { classNamed, isChildren, isOwnProps } from "./first-render";
 import { leaves } from "./guard-walk";
 import { NOT_INSIDE_ITSELF, enclosingElement } from "./html";
+import { unwrap } from "./follow-value";
+import { propsCallbackOf } from "./props-callback";
 import { heritage } from "./render-reach";
 import type { JsxElementLike, Resolver } from "./rule";
 
@@ -250,15 +252,19 @@ export function markupReader(resolve: Resolver): {
       };
       const look = (node: ts.Node): boolean => {
         if (ts.isCallExpression(node) && isThisUse(node)) {
-          for (const given of node.arguments) {
-            if (!ts.isArrowFunction(given) && !ts.isFunctionExpression(given)) continue;
-            const [self] = given.parameters;
-            if (self === undefined) continue;
+          const written = node.arguments[1];
+          const callback = propsCallbackOf(written, cls, resolve);
+          // One this cannot read may hand on anything. An object written here hands on what it says.
+          if (callback === undefined && written !== undefined && !ts.isObjectLiteralExpression(unwrap(written))) {
+            return true;
+          }
+          const self = callback && argumentsOf(callback)[0];
+          if (self !== undefined) {
             const hands = (at: ts.Node): boolean =>
               ts.isIdentifier(at) && resolve(at)?.declarations?.[0] === self
                 ? !readsElse(at)
                 : ts.forEachChild(at, (child) => hands(child) || undefined) === true;
-            if (!ts.isIdentifier(self.name) || hands(given.body)) return true;
+            if (!ts.isIdentifier(self.name) || callback?.body === undefined || hands(callback.body)) return true;
           }
         }
         return ts.forEachChild(node, (child) => look(child) || undefined) === true;
@@ -420,7 +426,8 @@ export function markupReader(resolve: Resolver): {
       mentionsOfChildren(chain).every((node) => met.has(node)) &&
       readsOf(carriers).every((node) => followed.has(node)) &&
       !mayBeShownUnseen(render) &&
-      !isGivenToAHook();
+      !isGivenToAHook() &&
+      !chain.some(keepsItsProps);
     const around = isOnePlace && isAllFollowed() ? first : undefined;
     if (outermost.size === 0 && inside.size === 0 && around === undefined) return undefined;
     return {
@@ -496,6 +503,27 @@ export function markupReader(resolve: Resolver): {
   return { ofTag, ofClass };
 }
 
+/** Whether a constructor does more with what it is given than hand it to `super`: `this.kids = props.children`. */
+function keepsItsProps(cls: ts.ClassLikeDeclaration): boolean {
+  const made = cls.members.find((one) => ts.isConstructorDeclaration(one) && one.body !== undefined);
+  if (made === undefined || !ts.isConstructorDeclaration(made)) return false;
+  // The root of them all is core's `Component`, read from source where a package maps it.
+  if (cls.heritageClauses?.some((one) => one.token === ts.SyntaxKind.ExtendsKeyword) !== true) return false;
+  const names = new Set(made.parameters.map((one) => one.name.getText()));
+  if (made.parameters.some((one) => !ts.isIdentifier(one.name))) return true;
+  const uses = (node: ts.Node): boolean => {
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword) return false;
+    // `this.props = props` puts them where every read of them is seen.
+    const isKept = ts.isExpressionStatement(node) && ts.isBinaryExpression(node.expression);
+    if (isKept && thisMemberWritten(node.expression.left) === "props") return false;
+    if (ts.isIdentifier(node) && names.has(node.text)) {
+      return !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node);
+    }
+    return ts.forEachChild(node, (child) => uses(child) || undefined) === true;
+  };
+  return made.body !== undefined && uses(made.body);
+}
+
 /** Whether this use of a constant only shows it, asks about it, or reads off it. */
 function leavesAsItIs(node: ts.Node): boolean {
   let at = node;
@@ -503,15 +531,23 @@ function leavesAsItIs(node: ts.Node): boolean {
   const { parent } = at;
   if (ts.isPropertyAccessExpression(parent)) return ONLY_READS.has(parent.name.text);
   if (ts.isJsxExpression(parent)) return !ts.isJsxAttribute(parent.parent);
-  if (ts.isBinaryExpression(parent)) return parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken;
+  if (ts.isConditionalExpression(parent) && parent.condition === at) return true;
+  // What it comes to may be filled in its place: `(isOdd ? left : right).push(<p />)`.
+  const isPassedOn =
+    ts.isConditionalExpression(parent) || ts.isArrayLiteralExpression(parent) || ts.isBinaryExpression(parent);
+  if (isPassedOn) return !isAssignment(parent) && leavesAsItIs(parent);
   return (
     ts.isReturnStatement(parent) ||
-    ts.isConditionalExpression(parent) ||
-    ts.isArrayLiteralExpression(parent) ||
     ts.isSpreadElement(parent) ||
     ts.isPrefixUnaryExpression(parent) ||
     ts.isIfStatement(parent)
   );
+}
+
+function isAssignment(node: ts.Node): boolean {
+  if (!ts.isBinaryExpression(node)) return false;
+  const { kind } = node.operatorToken;
+  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 }
 
 function holdsAnArray(node: ts.Node | undefined): boolean {

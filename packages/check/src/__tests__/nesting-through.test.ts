@@ -254,6 +254,29 @@ test("a class that sets its props keeps what is known of its children", () => {
   expect(graph.nodes.find((node) => node.name === "Box")?.markup).toEqual({ outermost: ["ul"], around: ["ul"] });
 });
 
+/** The router and core read core's `Component` from source, and it does more with its props than keep them. */
+test("core's own base class, read from source, leaves what is known of a component's children", () => {
+  const { graph } = project({
+    "tsconfig.json": JSON.stringify({
+      extends: join(fixtures, "tsconfig.base.json"),
+      compilerOptions: { paths: { "@ramonda/core": ["./core/index.ts"] } },
+      include: ["*.tsx", "core/*.ts", join(fixtures, "jsx-runtime.ts")],
+    }),
+    "package.json": '{ "name": "@acme/kit", "types": "index.d.ts" }',
+    "core/package.json": '{ "name": "@ramonda/core" }',
+    "core/index.ts": `interface Base { props: any }
+      declare function proxy(one: any): any; declare function runtime(one: any, props: any): any;
+      export abstract class Component<P = any> implements Base {
+        props: any; run: any;
+        constructor(props: P) { this.props = proxy(this); this.run = runtime(this, props); }
+        abstract render(): any;
+      }`,
+    "a.tsx": `import { Component } from "@ramonda/core";
+      export class Box extends Component { render() { return <ul>{this.props.children}</ul>; } }`,
+  });
+  expect(graph.nodes.find((node) => node.name === "Box")?.markup).toEqual({ outermost: ["ul"], around: ["ul"] });
+});
+
 /** What a run says of the components of one file, as a package. */
 const markupOf = (source: string) =>
   Object.fromEntries(
@@ -313,6 +336,26 @@ describe("where children stand is said only when every way they are handed on is
       "body() { return <button>{this.props.children}</button>; }",
     ],
     ["a quoted key", 'const { "children": kids } = this.props; if (this.props.href) return <a>{kids}</a>;'],
+    [
+      "a hook given a props callback by name",
+      "if (this.props.on) return null;",
+      "sheet = this.use(Modal, this.opts); opts(self: any) { return { children: self.props.children }; }",
+    ],
+    [
+      "a hook given a props callback in a cast",
+      "if (this.props.on) return null;",
+      "sheet = this.use(Modal, ((self: any) => ({ children: self.props.children })) as any);",
+    ],
+    [
+      "a hook given a props callback this cannot read",
+      "if (this.props.on) return null;",
+      "sheet = this.use(Modal, field);",
+    ],
+    [
+      "a field its constructor fills from the props",
+      "if (this.props.on) return <a>{this.kids}</a>;",
+      "kids: any; constructor(props: any) { super(props); this.kids = props.children; }",
+    ],
     ["a cast constant of the props", "const rest = this.props as any; if (rest.href) return <a {...rest} />;"],
     ["a second name for the props", "const one = this.props; const two = one; if (two.href) return <a {...two} />;"],
     ["the component handed to a function", "if (this.props.href) return field(this);"],
@@ -421,6 +464,13 @@ test("what is filled or written again after it is made is not what was written f
       row(): any { return <tr />; } plain() { this.row = () => <li />; } render() { return this.row(); } }
     export class Hidden extends Component<Props> {
       #row: any = () => <tr />; plain() { this.#row = () => <li />; } render() { return this.#row(); } }
+    export class Columns extends Component<Props> {
+      render() {
+        const left: any[] = [], right: any[] = [];
+        this.props.rows.forEach((row, at) => (at % 2 ? left : right).push(<p key={row.id} />));
+        if (this.props.on) return left;
+        return <li />;
+      } }
     export class Written extends Component<Props> {
       view: any = () => <tr />;
       open() { this.view = () => <div />; }
@@ -433,6 +483,7 @@ test("what is filled or written again after it is made is not what was written f
     Mapped: { outermost: ["li"], mayBeNothing: true },
     Parts: { outermost: ["td", "th"] },
     Written: undefined,
+    Columns: undefined,
     Cast: undefined,
     Short: undefined,
     Shared: undefined,
@@ -481,4 +532,20 @@ test("a certificate counts a class given out as a constant, by the name an app i
   const { covers, onAServer } = certify(run, made.at(-1)!, { name: "@acme/kit", version: "1.0.0" });
   expect(covers.exported).toBe(1);
   expect(onAServer?.browserOnly.map((one) => one.name)).toEqual(["Chart"]);
+});
+
+test("an element handed to a function stands where the function puts it", () => {
+  const run = project({
+    "app.tsx": `import { Component, bootstrap, list } from "@ramonda/core";
+      class Row extends Component { render() { return <tr />; } }
+      class App extends Component {
+        rows = [{ id: "a" }];
+        frame(row: any) { return <table><tbody>{row}</tbody></table>; }
+        render() {
+          return <div>{this.frame(<Row />)}{this.frame(<tr />)}{this.rows.map((row) => <Row key={row.id} />)}</div>;
+        }
+      }
+      bootstrap(<App />, null);`,
+  });
+  expect(run.findings["tag-needs-its-parent"].map((one) => one.givenBy)).toEqual(["Row"]);
 });
