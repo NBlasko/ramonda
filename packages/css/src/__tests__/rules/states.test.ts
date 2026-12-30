@@ -147,14 +147,6 @@ describe("override-out-of-order between two states of one weight", () => {
       "one set again under a condition of its own",
       "@media print { &:hover { color: red; } } &:focus { color: blue; @media (min-width: 40rem) { color: cyan; } }",
     ],
-    [
-      "a longhand set again in a `when` with no `else`",
-      "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { padding-left: 1px; } }",
-    ],
-    [
-      "a longhand set again in two branches of three",
-      "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { padding-left: 1px; } else when $(y) { color: red; } else { padding-left: 3px; } }",
-    ],
     ["an empty one and one with something beside it", "&:empty { color: red; } &:has(+ .x) { color: blue; }"],
     [
       "states of a pseudo-element, denied on the element",
@@ -552,6 +544,32 @@ describe("override-out-of-order between two states of one weight", () => {
     const print = "@media print { &:hover { padding: 4px; } } ";
     expect(findings(`${print}&:focus { padding-top: 1px; padding-left: 2px; }`)).toHaveLength(2);
     expect(findings(`${print}&:focus { padding-top: 1px; padding: 2px; }`)).toHaveLength(1);
+  });
+
+  /** Each branch has a line of its own, and each of those may lose. */
+  test.each([
+    [
+      "a `when` with no `else`",
+      "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { padding-left: 1px; } }",
+      2,
+    ],
+    [
+      "two branches of three",
+      "&:hover { padding-left: 2px; } &:focus { padding: 9px; when $(x) { padding-left: 1px; } else when $(y) { color: red; } else { padding-left: 3px; } }",
+      3,
+    ],
+  ])("a longhand set again in %s settles nothing", (_what, css, reports) => {
+    expect(findings(css).map((one) => one.rule)).toEqual(Array(reports).fill("override-out-of-order"));
+  });
+
+  test.each([
+    ["branches", "when $(a) { &:focus { color: blue; } } when $(b) { &:focus { color: green; } }"],
+    [
+      "conditions",
+      "&:focus { color: blue; } @media print { &:focus { gap: 1px; } } when $(b) { &:focus { color: green; } }",
+    ],
+  ])("one state in two %s is two faults", (_what, css) => {
+    expect(findings(`&:hover { color: red; } ${css}`)).toHaveLength(2);
   });
 
   test("where `:not()` would win over its own longhand, a rule for both is told", () => {

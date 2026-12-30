@@ -544,12 +544,15 @@ export interface UnderSelector {
 }
 
 /**
- * One word per declaration and rival state: `padding` and `padding-left` in one state need one change. Two
- * that set nothing in common are two faults, or an ignore on the first would hide the second.
+ * One word per declaration and rival PLACE: `padding` and `padding-left` in one state need one change. Two
+ * that set nothing in common are two faults, and so are two in two branches or under two conditions, or an
+ * ignore on the first would hide the second.
  */
 export class Told {
   private readonly under = new Map<string, string[]>();
-  private readonly list = (earlier: Written, later: Written) => `${earlier.at}|${later.selector}`;
+  constructor(private readonly branches: Branches) {}
+  private readonly list = (earlier: Written, later: Written) =>
+    [earlier.at, innermost(this.branches, later.at), ...later.conditions, later.selector].join("|");
 
   has(earlier: Written, later: Written): boolean {
     const names = this.under.get(this.list(earlier, later));

@@ -386,6 +386,19 @@ describe("an override the sheet's order will not honour", () => {
     ).toEqual([]);
   });
 
+  /** A `not` denies what stands beside it, and these two can both hold. */
+  test.each([
+    ["a query that is itself a `not`", "@media not (hover: hover)", "@media not screen and (hover: hover)"],
+    [
+      "a container asked for more, which may be another box",
+      "@container (min-width: 40rem) and (min-height: 20rem)",
+      "@container not (min-width: 40rem)",
+    ],
+  ])("a `not` beside %s", (_what, first, second) => {
+    const found = checkNamedFree(`${first} { color: red; }\n${second} { color: blue; }`);
+    expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
+  });
+
   /** Measured in Chromium in both load orders: pieces stand above every shorthand that stays whole. */
   test.each([
     ["two whole ones, the later one narrower", "border: var(--a);", "border-top: var(--b);"],

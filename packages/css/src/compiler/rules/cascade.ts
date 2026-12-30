@@ -128,7 +128,7 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
     else list.push(one);
   };
   const told = new Set<number | undefined>();
-  const pairs = new Told();
+  const pairs = new Told(branches);
 
   for (const [index, later] of flat.entries()) {
     if (later.selector === "") continue;

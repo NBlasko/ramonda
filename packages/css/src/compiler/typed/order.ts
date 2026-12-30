@@ -267,7 +267,7 @@ export function orderAcrossBlocks(
     );
     const left = standing(all, branches);
     const said = new Set<number>();
-    const pairs = new Told();
+    const pairs = new Told(branches);
     for (const [index, later] of left.entries()) {
       if (said.has(later.at)) continue;
       const earlier = left

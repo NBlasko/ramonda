@@ -246,10 +246,16 @@ function denies(a: readonly string[], b: readonly string[]): boolean {
     const found = /^(@media|@supports|@container(?: [\w-]+)?) not (.*)$/i.exec(one);
     if (found === null || LOOSE.test(one)) return false;
     const [, rule, query] = found;
+    const box = /^@container/i.test(rule);
     const asked = new Set(
-      b.flatMap((other) =>
-        other.startsWith(`${rule} `) && !LOOSE.test(other) ? partsOf(other.slice(rule.length + 1)) : [],
-      ),
+      b
+        .filter((other) => other.startsWith(`${rule} `) && !LOOSE.test(other))
+        // Two queries about different features may find two boxes, as {@link bySubject} says.
+        .filter((other) => !box || featuresAsked(other) === featuresAsked(one))
+        .map((other) => other.slice(rule.length + 1))
+        // A query with a `not` of its own asks for none of its parts.
+        .filter((other) => !/^not\b/i.test(other))
+        .flatMap(partsOf),
     );
     return partsOf(query).every((part) => asked.has(part) || part === "all");
   });
