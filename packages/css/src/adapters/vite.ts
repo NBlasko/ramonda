@@ -98,6 +98,14 @@ export interface HotUpdate {
   readonly modules?: readonly unknown[];
 }
 
+/** What a hook's `this.environment` offers, from Vite 6 on. */
+interface EnvironmentLike {
+  name?: string;
+  moduleGraph?: { getModuleById(id: string): { url: string; isSelfAccepting?: boolean } | undefined };
+  hot?: { send(payload: { type: string; triggeredBy?: string }): void };
+  transformRequest?(url: string): Promise<unknown>;
+}
+
 /** What `reconfigure` needs of Vite's module graph, and nothing more. */
 interface ModuleGraphLike {
   getModuleById(id: string): unknown;
@@ -112,10 +120,19 @@ export interface CssPluginLike {
   buildStart(this: unknown): void;
   config(this: unknown, userConfig: unknown, environment: { mode?: string; command?: string } | undefined): object;
   resolveId(this: unknown, id: string): string | null;
-  load(this: unknown, id: string): string | { code: string; map: ViteMap } | null;
+  load(
+    this: unknown,
+    id: string,
+    options?: { ssr?: boolean },
+  ): string | { code: string; map: ViteMap } | null | Promise<string | { code: string; map: ViteMap }>;
   transform: {
     order: "pre";
-    handler(this: unknown, code: string, id: string): { code: string; map: ViteMap } | null;
+    handler(
+      this: unknown,
+      code: string,
+      id: string,
+      options?: { ssr?: boolean },
+    ): { code: string; map: ViteMap } | null;
   };
   handleHotUpdate(this: unknown, context: HotUpdate): Promise<ModulesBack>;
   hotUpdate(this: unknown, context: HotUpdate): Promise<ModulesBack>;
@@ -255,6 +272,82 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   const answeredFor = new Map<string, string>();
 
   /**
+   * The last few texts each file's transform was handed.
+   *
+   * The disk's own text among them says no earlier plugin rewrites it, so the disk says what the rules are.
+   * That is what `load` needs to know: a request may read a file before a save and compile it after. Vite
+   * drops its answer, but the sheet is ours and took the old rules back.
+   *
+   * One set per environment, because a plugin may rewrite a file for the browser and not for the server.
+   *
+   * What this cannot tell: a plugin that starts rewriting a text it used to leave alone, because something other
+   * than the file changed. And the sheet is one for all environments, so a file rewritten in only one of them may
+   * be served the other's rules when both are asked for in turn. A new text in the file puts the first right.
+   */
+  const handed = new Map<string, Set<string>>();
+
+  /**
+   * Files the transform was handed, in any environment: the only ones a stylesheet is read for. Its TEXT goes
+   * into the map only where that environment was handed the file. A server module may be one Vite refuses the
+   * browser, and a server render is not checked against `server.fs`.
+   */
+  const transformed = new Set<string>();
+
+  /**
+   * What each file's first request read, by environment, until the file is read through or refused. A module
+   * Vite knows only from an `import` is not here.
+   */
+  const firstRead = new Map<string, string>();
+
+  /** Vite 5 has no `this.environment`, and says in the options which side it asks for. */
+  const inEnvironment = (hook: unknown, file: string, options?: { ssr?: boolean }) => {
+    const { environment } = (hook ?? {}) as { environment?: EnvironmentLike };
+    return `${environment?.name ?? (options?.ssr ? "ssr" : "client")}\0${file}`;
+  };
+
+  /**
+   * Files the page was already reloaded for. Once each: a request another tool refused is over, and looks here
+   * like one still under way.
+   */
+  const reloadedFor = new Set<string>();
+
+  function noteHanded(key: string, code: string): void {
+    const texts = handed.get(key) ?? new Set<string>();
+    texts.delete(code);
+    texts.add(code);
+    for (const oldest of texts) {
+      if (texts.size <= 10) break;
+      texts.delete(oldest);
+    }
+    handed.set(key, texts);
+  }
+
+  function onDisk(file: string): string | undefined {
+    try {
+      return readFileSync(file, "utf8");
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** A file's stylesheet as the dev server serves it, made from the text `content` where the disk may say. */
+  function served(key: string, file: string, content: string | undefined): string | { code: string; map: ViteMap } {
+    // Empty is a file an editor has cleared and not written yet, and its rules are not gone.
+    if (content !== undefined && content !== "") {
+      const before = answeredFor.get(file);
+      answeredFor.set(file, content);
+      try {
+        if (handed.get(key)?.has(content) || (before !== undefined && before !== content)) compile(file, content);
+      } catch {
+        // The file's own transform reports it, at the author's line.
+      }
+    }
+    if (!handed.has(key)) return sheet.cssFor(file);
+    const { css, map } = sheet.cssWithMapFor(file, content);
+    return { code: css, map: forVite(map) };
+  }
+
+  /**
    * What a file compiles to, and the only place the sheet is told.
    *
    * `undefined` for a file with no blocks — which is still told to the sheet, and only if it had
@@ -362,8 +455,23 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
     if (!fileMayHoldABlock(file) || file.includes("node_modules")) return undefined;
 
     const code = await context.read();
+    /**
+     * Saved during its first request: the browser is about to get the old JavaScript, and nothing would tell it.
+     * Vite sends no update for a module it has not finished reading, and a stylesheet made from the new text
+     * would not define the old classes. Asked before the text is: the old one may hold a block nothing here saw.
+     */
+    const environment = (this as { environment?: EnvironmentLike } | undefined)?.environment;
+    const key = inEnvironment(this, file);
+    const own = environment?.moduleGraph?.getModuleById(file);
+    const firstRequest =
+      environment?.name === "client" &&
+      own !== undefined &&
+      own.isSelfAccepting === undefined &&
+      !reloadedFor.has(key) &&
+      firstRead.has(key) &&
+      firstRead.get(key) !== code;
     // A file that has never held a block, and does not now, has nothing here to be stale.
-    if (!styled.has(file) && !mayHoldABlock(code)) return undefined;
+    if (!firstRequest && !styled.has(file) && !mayHoldABlock(code)) return undefined;
 
     answeredFor.set(file, code);
     try {
@@ -386,6 +494,20 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       (this as { environment?: { moduleGraph?: ModuleGraphLike } } | undefined)?.environment?.moduleGraph ??
       context.server?.moduleGraph;
     const sheetModule = graph?.getModuleById(file + SUFFIX);
+    /**
+     * A request under way now began with the old text, and its answer must not be the one Vite keeps.
+     *
+     * Vite drops such an answer when the module was INVALIDATED after the request began. The update it
+     * makes of a save is dated separately and not compared (`lastHMRTimestamp`, in Vite 7 and 8), so the old
+     * stylesheet, or the old class names, stood until the next save. Invalidating here is what dates it.
+     */
+    for (const each of [...(context.modules ?? []), sheetModule]) {
+      if (each !== undefined && each !== null) graph?.invalidateModule(each as never);
+    }
+    if (firstRequest) {
+      reloadedFor.add(key);
+      environment?.hot?.send({ type: "full-reload", triggeredBy: file });
+    }
     if (sheetModule === undefined || sheetModule === null || context.modules === undefined) return undefined;
     return [...context.modules, sheetModule] as never[];
   }
@@ -586,28 +708,40 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
      * declaration that wrote it. The file's text goes into the map, so the browser shows it without
      * asking the server for a path it may not serve. A build writes one sheet and needs neither.
      */
-    load(id) {
-      if (!id.endsWith(SUFFIX)) return null;
+    load(id, options) {
+      if (!id.endsWith(SUFFIX)) {
+        if (production || building || !fileMayHoldABlock(id) || id.includes("node_modules")) return null;
+        const own = (this as { environment?: EnvironmentLike } | undefined)?.environment?.moduleGraph?.getModuleById(
+          id,
+        );
+        const text = own?.isSelfAccepting === undefined ? onDisk(id) : undefined;
+        if (text !== undefined) firstRead.set(inEnvironment(this, id, options), text);
+        return null;
+      }
       const file = id.slice(0, -SUFFIX.length);
       if (production || building) return sheet.cssFor(file);
-      let content: string | undefined;
-      try {
-        content = readFileSync(file, "utf8");
-      } catch {
-        content = undefined;
-      }
-      // Empty is a file an editor has cleared and not written yet, and its rules are not gone.
-      if (content !== undefined && content !== "") {
-        const before = answeredFor.get(file);
-        answeredFor.set(file, content);
-        try {
-          if (before !== undefined && before !== content) compile(file, content);
-        } catch {
-          // The file's own transform reports it, at the author's line.
-        }
-      }
-      const { css, map } = sheet.cssWithMapFor(file, content);
-      return { code: css, map: forVite(map) };
+      /**
+       * Only a file the transform was handed is read. Its text goes into the map, and this address is the
+       * browser's to write: measured, `/any/path.ramonda-css.css` answered with that file's text, from outside
+       * the project too, where Vite's own `server.fs` rules refuse it. A file never compiled has no rules.
+       */
+      if (!transformed.has(file)) return sheet.cssFor(file);
+      const content = onDisk(file);
+      const key = inEnvironment(this, file, options);
+      if (content === undefined || content === "" || handed.get(key)?.has(content)) return served(key, file, content);
+      /**
+       * Not handed to the transform yet, so the file's JavaScript goes first: it says whether an earlier
+       * plugin rewrites this text. A browser asks for both at once after a save, and the stylesheet used to
+       * be answered before that was known. No file's transform waits for its stylesheet, so this ends.
+       */
+      const environment = (this as { environment?: EnvironmentLike } | undefined)?.environment;
+      const url = environment?.moduleGraph?.getModuleById(file)?.url;
+      if (url === undefined || environment?.transformRequest === undefined) return served(key, file, content);
+      return environment.transformRequest(url).then(
+        // Read again: the file may have been saved while its JavaScript was on the way.
+        () => served(key, file, onDisk(file)),
+        () => served(key, file, onDisk(file)),
+      );
     },
 
     /**
@@ -617,7 +751,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
      */
     transform: {
       order: "pre",
-      handler(this: unknown, code, id) {
+      handler(this: unknown, code, id, options) {
         // Our own stylesheet, coming back round. Read by `load` and never transformed.
         if (id.endsWith(SUFFIX)) return null;
 
@@ -654,6 +788,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
           }
         };
         if (mayHoldABlock(code)) watchConfigs();
+        transformed.add(file);
+        noteHanded(inEnvironment(this, file, options), code);
 
         let result: ReturnType<typeof compile>;
         try {
@@ -662,6 +798,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
           // A config that does not read throws here, before any proof — and fixing it must still reach
           // this file, outside Vite's root for a package (round 3).
           if (error instanceof ConfigError) watchConfigs();
+          // Refused, so no answer is on its way: a save of it is Vite's to handle, as any broken file's is.
+          firstRead.delete(inEnvironment(this, file, options));
           throw error;
         }
         // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).
@@ -670,6 +808,10 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
         proved.add(file);
         try {
           if (!proveNeedsFor(file, configFor(file), code, result !== undefined, configFor, root)) proved.delete(file);
+        } catch (error) {
+          // Refused, as above.
+          firstRead.delete(inEnvironment(this, file, options));
+          throw error;
         } finally {
           if (proved.has(file) && !mayHoldABlock(code)) watchConfigs();
         }
