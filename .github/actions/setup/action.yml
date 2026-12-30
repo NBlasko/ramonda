@@ -15,7 +15,7 @@ inputs:
     default: ""
   node-version:
     description: >-
-      A Node major other than `.nvmrc`'s, for the one job that runs the suite on the oldest Node the
+      A Node major other than `.nvmrc`'s, for the jobs that run the suite on the oldest Node the
       packages' `engines` allow. Empty everywhere else, so `.nvmrc` stays the one place CI's Node is set.
     required: false
     default: ""
@@ -69,7 +69,7 @@ runs:
     # `turbo-Linux-test-` also matched `turbo-Linux-test-css-…`, and the `test` job could restore the
     # newest css cache and miss on every package of its own (review).
     #
-    # The Node version is in the key, because turbo's task hash does not hold it: the `node-24` job
+    # The Node version is in the key, because turbo's task hash does not hold it: a Node 24 job
     # restoring a Node 26 job's cache replayed every test as a hit and ran none on Node 24 (review).
     - name: Cache turbo
       if: inputs.turbo-cache == 'true'
