@@ -5794,6 +5794,10 @@ Measured 2026-10-07 — each of these still compiles, or is still undecided:
   `supports-a-media-feature` (`@supports (min-width: 40rem)` always true, `(orientation: landscape)`
   never). See `build-number-properties.mjs` and `build-media-values.mjs`.
 
+- **A rule for both states, where the two hold on two different ancestors.** With a card in a card,
+  `.card:hover &` can hold by the outer one and `.card:focus-within &` by the inner. The rule for both,
+  `.card:hover:focus-within &`, asks for one card with the two, so there the pair is still a tie, and
+  nothing is reported. `:not()` is not told for an ancestor, since it asks for SOME card without the state.
 - **Two values of one feature the mode table does not name.** `@media (min-height: 20rem)` against
   `(min-height: 40rem)`, or `(min-width: 640px)` against `(min-width: 40rem)`, share a slot and both hold
   on a tall screen, so another file can reverse them. `exclusive` takes two values of one feature as

@@ -392,6 +392,9 @@ function stricter(one: string, other: string): string | undefined {
   return both.includes("+") && both.includes("~") ? "+" : undefined;
 }
 
+/** Whether what is reached one way is reached the other way too: every child is a descendant. */
+const reaches = (one: string, other: string): boolean => stricter(one, other) === one;
+
 /** Whether two rows of steps name the same elements, and in states that can hold together. */
 function sameSteps(a: readonly Step[], b: readonly Step[], own: boolean): boolean {
   if (a.length !== b.length) return false;
@@ -831,11 +834,17 @@ function without(selector: string, others: readonly string[]): string | undefine
     // What only the other one names above the element cannot be denied from here.
     if (against.above.length > 0 && against.above.length !== path.above.length) return undefined;
     const offset = path.above.length - against.above.length;
-    const more = [...against.above, ...against.from].map(({ simples }, index) =>
+    const theirs = [...against.above, ...against.from];
+    // `.dark > &:active` is not there under every `.dark &:active`, so denying that one denies too much.
+    if (theirs.some(({ reached }, index) => index > 0 && !reaches(steps[index + offset].reached, reached)))
+      return undefined;
+    const more = theirs.map(({ simples }, index) =>
       simples.filter((one) => !steps[index + offset].simples.includes(one)),
     );
     const at = more.findIndex((one) => one.length > 0);
     if (at === -1 || more.some((one, index) => index !== at && one.length > 0)) return undefined;
+    // A card in a card: `.card:not(:focus) &` asks for SOME card without it, and the other may have it.
+    if (steps.slice(at + offset + 1).some(({ reached }) => reached === " " || reached === "~")) return undefined;
     // One engine's own name: the others drop the whole rule that has it, and with it the first state.
     if (more[at].some((one) => /(?<!:):-[a-z]/i.test(one))) return undefined;
     const denied = denying(more[at]);

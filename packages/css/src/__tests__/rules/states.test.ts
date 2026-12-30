@@ -509,6 +509,25 @@ describe("override-out-of-order between two states of one weight", () => {
   /** The change to write, which is right wherever the second one always sets as much as the first. */
   test.each([
     ["&:hover { color: red; } &:focus { color: blue; }", "Set the first `color` under `&:hover:not(:focus)` instead."],
+    // The later one is a child's only, and the first would lose the element further down.
+    [
+      ".dark:hover & { color: red; } .dark > &:active { color: blue; }",
+      "Set `color` under `.dark:hover > &:active` too",
+    ],
+    // One card can stand in another, and `:not()` would ask for any card without the focus.
+    [
+      ".card:hover & { color: red; } .card:focus-within & { color: blue; }",
+      "Set `color` under `.card:hover:focus-within &` too",
+    ],
+    [
+      "& .item:hover .x { color: red; } & .item:focus-within .x { color: blue; }",
+      "Set `color` under `& .item:hover:focus-within .x` too",
+    ],
+    // A parent is one element, so it can be denied.
+    [
+      ".card:hover > & { color: red; } .card:focus-within > & { color: blue; }",
+      "Set the first `color` under `.card:hover:not(:focus-within) > &` instead.",
+    ],
     ["&:hover { padding-left: 2px; } &:focus { padding: 9px; }", "first `padding-left` under `&:hover:not(:focus)`"],
     ["&:hover::before { color: red; } &:focus::before { color: blue; }", "`&:hover:not(:focus)::before`"],
     ["& > a:hover { color: red; } & > a:focus { color: blue; }", "`& > a:hover:not(:focus)`"],
@@ -519,7 +538,7 @@ describe("override-out-of-order between two states of one weight", () => {
       "@media print { &:hover { color: red; } } @media print { @supports (display: grid) { &:focus { color: blue; } } }",
       "too, under the same `@media print` and `@supports (display: grid)`, for when both hold.",
     ],
-    ["&:hover ::before { color: red; } &:focus ::before { color: blue; }", "`&:hover:not(:focus) ::before`"],
+    ["&:hover ::before { color: red; } &:focus ::before { color: blue; }", "`&:hover:focus ::before` too"],
     [
       "&:hover { color: red; } @media print { &:hover { gap: 1px; } } &:focus { color: blue; }",
       "`&:hover:not(:focus)`",
