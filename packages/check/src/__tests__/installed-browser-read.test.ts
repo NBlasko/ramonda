@@ -313,6 +313,76 @@ export const answer = renderPage(<Page />);
     expect(notes).toEqual([]);
   });
 
+  test("nothing is said of two versions a package has under two names", () => {
+    const meter = "@acme/inner/src/Meter.tsx#Meter";
+    const inner = (nodes: object[]) => ({ name: "@acme/inner", exports: "Meter", nodes });
+    const { reads, notes } = app(
+      {
+        "node_modules/@acme/outer": {
+          name: "@acme/outer",
+          exports: "Dash",
+          dependencies: { "@acme/inner": "2", "inner-v1": "npm:@acme/inner@1" },
+          nodes: [node("@acme/outer/src/Dash.tsx#Dash", { builds: [meter] })],
+        },
+        "node_modules/@acme/inner": inner([node(meter, {})]),
+        "node_modules/inner-v1": inner([node(meter, reading("localStorage"))]),
+      },
+      `import { Dash } from "@acme/outer";`,
+      "Dash",
+    );
+    expect(reads).toEqual([]);
+    expect(notes.join()).toContain("of @acme/inner is not known");
+  });
+
+  /** What a component does with a prop is in its source alone, and an older graph has nothing on children. */
+  test("a package installed as source is read where its graph does not say", () => {
+    const entry = `import { Component } from "@ramonda/core";
+export class Card extends Component { render() { return <section>{this.props.children}</section>; } }
+export class Label extends Component<{ text: unknown }> { render() { return <p>{this.props.text}</p>; } }
+`;
+    const nodes = ["Card", "Label"].map((name) => node(`@acme/cards/index.tsx#${name}`));
+    const { own } = app(
+      { "node_modules/@acme/cards": { name: "@acme/cards", entry, types: "index.tsx", nodes } },
+      `import { Card, Label } from "@acme/cards";
+class Size extends Component { render() { return <p>{window.innerWidth}</p>; } }
+class Boxed extends Component { render() { return <Card><Size /><Label text={window.innerHeight} /></Card>; } }`,
+      "Boxed",
+    );
+    expect(own.sort()).toEqual(["Boxed: window.innerHeight", "Size: window.innerWidth"]);
+  });
+
+  /** Bundled in from `node_modules`, where nothing but the package's own build ever sees it. */
+  test("what a package bundles of an installed one is read, or said not to be known", () => {
+    rmSync(join(root, "node_modules"), { recursive: true, force: true });
+    const entry = `import { Component } from "@ramonda/core";
+export class Meter extends Component { render() { return <p>{window.innerWidth}</p>; } }
+`;
+    const meters = { name: "@acme/meters", entry, types: "index.tsx", nodes: [], graphless: true };
+    install("node_modules/@acme/meters", meters);
+    install("node_modules/@acme/older", {
+      name: "@acme/older",
+      exports: "Old",
+      nodes: [node("@acme/older/a.tsx#Old")],
+    });
+    write("lib/package.json", JSON.stringify({ name: "@acme/lib", version: "1.0.0" }));
+    write(
+      "lib/index.tsx",
+      `import { Component } from "@ramonda/core";
+import { Meter } from "@acme/meters";
+import { Old } from "@acme/older";
+export class Dash extends Component { render() { return <Meter />; } }
+export class Other extends Component { render() { return <Old />; } }
+`,
+    );
+    const at = project("lib/tsconfig.json", ["index.tsx"], {});
+    const result = analyzeProject(at);
+    const facts = Object.fromEntries(result.graph.nodes.map((one) => [one.name, one.firstRender]));
+    expect(facts.Dash).toMatchObject({ reads: [{ read: "window.innerWidth" }] });
+    expect(facts.Other).toEqual({ unjudged: ["@acme/older"] });
+    const said = renderCertificate(certify(result, join(root, "lib"), { name: "@acme/lib", version: "1.0.0" }));
+    expect(said).toContain("Not known for what it builds of @acme/older");
+  });
+
   /** With no graph to ask, its source is still there to read, and the app's own markup is inside it. */
   test("a wrapper installed as source, with no graph, is read from its source", () => {
     const entry = `import { Component } from "@ramonda/core";
@@ -398,10 +468,36 @@ export class Chart extends Component { width = window.innerWidth; render() { ret
   });
 
   /** A mark says that a file exports the class, and not that the package does. */
-  test("two of one name are told apart by nothing, so neither is reported", () => {
+  test("two of one name are told apart by nothing, so neither is reported and a note says so", () => {
     const plain = node("@acme/charts/src/plain/Chart.tsx#Chart", {}, false);
     const charts = { name: "@acme/charts", exports: "Chart", nodes: [chart, plain] };
-    const { reads } = app({ "node_modules/@acme/charts": charts }, `import { Chart } from "@acme/charts";`, "Chart");
+    const { reads, notes } = app(
+      { "node_modules/@acme/charts": charts },
+      `import { Chart } from "@acme/charts";`,
+      "Chart",
+    );
     expect(reads).toEqual([]);
+    expect(notes.join()).toContain("of @acme/charts is not known");
+  });
+
+  test("a component its package's graph does not have is a note", () => {
+    const charts = { name: "@acme/charts", exports: "Chart", nodes: [] };
+    const { reads, notes } = app(
+      { "node_modules/@acme/charts": charts },
+      `import { Chart } from "@acme/charts";`,
+      "Chart",
+    );
+    expect(reads).toEqual([]);
+    expect(notes.join()).toContain("of @acme/charts is not known");
+  });
+
+  test("a component built of what nobody knows is a note as well", () => {
+    const charts = {
+      name: "@acme/charts",
+      exports: "Chart",
+      nodes: [node("@acme/charts/src/Chart.tsx#Chart", { unjudged: ["@acme/internal"] })],
+    };
+    const { notes } = app({ "node_modules/@acme/charts": charts }, `import { Chart } from "@acme/charts";`, "Chart");
+    expect(notes.join()).toContain("of @acme/internal is not known");
   });
 });

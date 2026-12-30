@@ -102,6 +102,8 @@ export interface NodeFirstRender {
   builds?: string[];
   /** Whether it puts its children on the page, on no branch. */
   showsChildren?: true;
+  /** The packages it has bundled in something of that says nothing of its own first render. */
+  unjudged?: string[];
 }
 
 export interface SureRead {

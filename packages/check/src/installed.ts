@@ -14,7 +14,10 @@ export interface Installed {
 export interface InstalledPackages {
   /** The graph of the package installed here, or `undefined` for one that ships none that can be trusted. */
   at(root: string): LoadedFragment | undefined;
-  /** What an app's name for a component or a hook leads to, when an installed package declared it. */
+  /**
+   * What an app's name for a component or a hook leads to, when an installed package that ships a graph
+   * declared it. One the graph does not have, or has twice, comes with no `firstRender`: nothing is known.
+   */
   named(symbol: ts.Symbol): Installed | undefined;
   /** The node a graph of the package at `from` names, in that package or in one it uses. */
   withId(id: string, from: string): Installed | undefined;
@@ -38,12 +41,15 @@ export function installedPackages(notes: string[]): InstalledPackages {
       if (file === undefined || !(file.isDeclarationFile || file.fileName.includes("node_modules"))) return undefined;
       const root = packageRootOf(file.fileName);
       if (root === undefined) return undefined;
-      const node = onlyOne(at(root), declaredName(symbol));
-      return node === undefined ? undefined : { node, root };
+      const fragment = at(root);
+      if (fragment === undefined || !symbol.declarations?.some(ts.isClassDeclaration)) return undefined;
+      const name = declaredName(symbol);
+      const id = `${packageOf(root).name}/#${name}`;
+      return { node: onlyOne(fragment, name) ?? { id, kind: "component", name, at: id }, root };
     },
     withId(id, from) {
       const name = packageIn(id);
-      const root = packageOf(from).name === name ? from : installedNear(externals(from).get(name), from);
+      const root = packageOf(from).name === name ? from : installedNear(externals(from).get(name) ?? [], from);
       if (root === undefined) return undefined;
       const graph = at(root);
       // An id holds the file, and another version of the package may keep the class in another one.
@@ -73,11 +79,11 @@ function onlyOne(fragment: LoadedFragment | undefined, name: string): GraphNode 
 }
 
 /**
- * The packages this one expects to find installed, each with the folder it is installed in: another name than
+ * The packages this one expects to find installed, each with the folders it is installed in: another name than
  * its own for `"inner-v1": "npm:@acme/inner@1"`. What it uses beside these, a bundler puts into its own files.
  */
-export function externals(root: string): ReadonlyMap<string, string> {
-  const found = new Map<string, string>();
+export function externals(root: string): ReadonlyMap<string, readonly string[]> {
+  const found = new Map<string, string[]>();
   let about: Record<string, unknown> = {};
   try {
     about = JSON.parse(ts.sys.readFile(`${root}/package.json`) ?? "{}") as Record<string, unknown>;
@@ -87,7 +93,9 @@ export function externals(root: string): ReadonlyMap<string, string> {
   for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
     for (const [folder, version] of Object.entries(about[field] ?? {})) {
       const alias = /^npm:(@?[^@]+)/.exec(String(version));
-      found.set(alias?.[1] ?? folder, folder);
+      const name = alias?.[1] ?? folder;
+      const folders = found.get(name) ?? [];
+      if (!folders.includes(folder)) found.set(name, [...folders, folder]);
     }
   }
   return found;
@@ -101,9 +109,9 @@ export function packageIn(id: string): string {
     .join("/");
 }
 
-/** Where a package installed at `from` finds another, the way a module is looked for. */
-function installedNear(name: string | undefined, from: string): string | undefined {
-  if (name === undefined) return undefined;
+/** Where a package installed at `from` finds another, the way a module is looked for. Of two there is no telling. */
+function installedNear([name, another]: readonly string[], from: string): string | undefined {
+  if (name === undefined || another !== undefined) return undefined;
   let dir = ts.sys.realpath?.(from) ?? from;
   for (;;) {
     const root = `${dir}/node_modules/${name}`;
@@ -122,8 +130,8 @@ export interface ReachedRead extends SureRead {
 /**
  * Every read of the browser the first render of this component surely makes, its own and those of what it
  * surely builds, in this package or another. `unjudged` names each package on the way that says nothing of
- * it: one that ships no graph, one written before the graph carried this, or one
- * that no longer has the component.
+ * it: one that ships no graph, one written before the graph carried this, or one that does not have the
+ * component.
  */
 export function readsReached(
   start: Installed,
@@ -143,6 +151,7 @@ export function readsReached(
       unjudged.add(packageIn(node.id));
       continue;
     }
+    for (const name of node.firstRender.unjudged ?? []) unjudged.add(name);
     for (const read of node.firstRender.reads ?? []) reads.push({ ...read, through });
     for (const id of node.firstRender.builds ?? []) {
       const built = withId(id, root);

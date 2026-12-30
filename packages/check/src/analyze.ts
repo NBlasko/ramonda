@@ -2700,7 +2700,7 @@ export function analyzeProgram(
       unjudgedPackages.add(name);
       notes.push(
         `whether a server may render what this app shows of ${name} is not known — ` +
-          `that package's graph is missing, was written by an older ramonda-check, or is of another version`,
+          `that package's graph is missing, was written by an older ramonda-check, or does not have it`,
       );
     }
     return reads;
@@ -4330,6 +4330,7 @@ export function analyzeProgram(
       if (!owned(id)) continue;
       const reads: SureRead[] = [];
       const builds = new Set<string>();
+      const unjudged = new Set<string>();
       const inside = new Set([cls]);
       for (const one of inside) {
         for (const { node, read, absent } of readsInTheFirstRender(one, resolver, new Set())) {
@@ -4337,21 +4338,25 @@ export function analyzeProgram(
         }
         const { classes, installed } = first.builtBy(one);
         for (const built of classes) {
-          const node = nodeOfClass.get(built);
-          if (node === undefined) continue;
-          if (isBundled(node.id)) inside.add(built);
-          else builds.add(node.id);
+          // One installed as source and with no graph has no node here either.
+          const id = nodeOfClass.get(built)?.id ?? `${pathOf(built.getSourceFile().fileName)}#${built.name?.text}`;
+          if (isBundled(id)) inside.add(built);
+          else builds.add(id);
         }
         for (const built of new Set(installed.values())) {
-          if (!isBundled(built.node.id)) builds.add(built.node.id);
-          else
-            for (const { read, absent, at } of readsReached(built, packages.withId).reads)
-              reads.push({ read, absent, at });
+          if (!isBundled(built.node.id)) {
+            builds.add(built.node.id);
+            continue;
+          }
+          const reached = readsReached(built, packages.withId);
+          for (const { read, absent, at } of reached.reads) reads.push({ read, absent, at });
+          for (const name of reached.unjudged) unjudged.add(name);
         }
       }
       facts.set(id, {
         ...(reads.length > 0 ? { reads } : {}),
         ...(builds.size > 0 ? { builds: [...builds].sort() } : {}),
+        ...(unjudged.size > 0 ? { unjudged: [...unjudged].sort() } : {}),
         ...(first.showsChildren(cls) ? { showsChildren: true as const } : {}),
       });
     }

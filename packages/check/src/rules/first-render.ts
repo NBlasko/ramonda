@@ -280,16 +280,11 @@ function fieldsIn(cls: ts.ClassDeclaration, chain: readonly ts.ClassLikeDeclarat
   return fields;
 }
 
-/**
- * The class a tag or a `this.use` names, when there is source to read it from. Not one an installed package's
- * graph speaks for: a package installed as source and with no graph is read as the app's own is.
- */
+/** The class a tag or a `this.use` names, when there is source to read it from. */
 function classNamed(name: ts.Node, resolve: Resolver): ts.ClassDeclaration | undefined {
-  const cls = resolve(name)?.declarations?.find(
+  return resolve(name)?.declarations?.find(
     (one): one is ts.ClassDeclaration => ts.isClassDeclaration(one) && !one.getSourceFile().isDeclarationFile,
   );
-  const isInstalled = cls?.getSourceFile().fileName.includes("/node_modules/") === true;
-  return isInstalled && resolve.installed(name) !== undefined ? undefined : cls;
 }
 
 /**
@@ -361,10 +356,11 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
 
   /** `site` builds the class this names, of this program or of an installed package. */
   const build = (name: ts.Node, site: ts.Node, into: Building): void => {
-    const cls = classNamed(name, resolve);
-    if (cls !== undefined) into.classes.add(cls);
-    const installed = cls === undefined ? resolve.installed(name) : undefined;
+    // Of a package installed as source the graph is asked first, as no rule runs over its files.
+    const installed = resolve.installed(name);
+    const cls = installed === undefined ? classNamed(name, resolve) : undefined;
     if (installed !== undefined) into.installed.set(site, installed);
+    if (cls !== undefined) into.classes.add(cls);
   };
 
   /** A call or a member whose answer is asked about or put away, and is on the page where that is. */
@@ -374,12 +370,11 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
   const showsChildren = new Map<ts.ClassDeclaration, boolean>();
   /** Whether a wrapper surely puts its children on the page. An installed one's graph says, and Ramonda's own do. */
   const passesChildren = (tag: ts.JsxTagNameExpression): boolean => {
+    const isHost = ts.isIdentifier(tag) && /^[a-z]/.test(tag.text);
+    if (isHost) return true;
+    if (resolve.installed(tag)?.node.firstRender?.showsChildren === true) return true;
     const cls = classNamed(tag, resolve);
-    if (cls === undefined) {
-      const isHost = ts.isIdentifier(tag) && /^[a-z]/.test(tag.text);
-      if (isHost || resolve.coreName(tag) !== undefined || resolve.fromPackage(tag, "@ramonda/router")) return true;
-      return resolve.installed(tag)?.node.firstRender?.showsChildren === true;
-    }
+    if (cls === undefined) return resolve.coreName(tag) !== undefined || resolve.fromPackage(tag, "@ramonda/router");
     return showsItsChildren(cls);
   };
   const showsItsChildren = (cls: ts.ClassDeclaration): boolean => {
