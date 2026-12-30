@@ -82,7 +82,11 @@ describe("a package's graph", () => {
         ],
       },
       Row: { outermost: ["tr"], around: ["tr"] },
-      Rows: { outermost: ["tr"], mayBeNothing: true },
+      Rows: {
+        outermost: ["tr"],
+        mayBeNothing: true,
+        sometimes: [{ tag: "tr", when: [{ prop: "rows", set: true }] }],
+      },
       Handed: { sometimes: either, shows: [{ tags: ["button"], when: unset }] },
       Rest: { sometimes: either, shows: [{ tags: ["button"], when: unset }] },
       Styled: { outermost: ["label"], inside: ["label"], around: ["label"] },
@@ -508,7 +512,7 @@ test("what is filled or written again after it is made is not what was written f
     Filled: li,
     Chosen: undefined,
     Given: undefined,
-    Mapped: { outermost: ["li"], mayBeNothing: true },
+    Mapped: { outermost: ["li"], mayBeNothing: true, sometimes: [{ tag: "li", when: [{ prop: "rows", set: true }] }] },
     Parts: { outermost: ["td", "th"] },
     Written: undefined,
     Columns: li,
@@ -534,7 +538,10 @@ test("two components that show each other are read the same whichever comes firs
     render() { return <ul>{list(this.props.rows, (row) => <Item key={row.id} rows={[]} />)}</ul>; } }`;
   const [one, other] = [markupOf(`${item}\n${menu}`), markupOf(`${menu}\n${item}`)];
   expect(one).toEqual(other);
-  expect(one).toEqual({ Item: { outermost: ["li"], inside: ["a"] }, Menu: { outermost: ["ul"], inside: ["a"] } });
+  expect(one).toEqual({
+    Item: { outermost: ["li"], inside: ["a"] },
+    Menu: { outermost: ["ul"], sometimes: [{ tag: "a", inside: true, when: [{ prop: "rows", set: true }] }] },
+  });
 });
 
 test("of two members of one name the one a render reads is read", () => {

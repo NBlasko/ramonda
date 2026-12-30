@@ -294,7 +294,18 @@
       "firstRender": {},
       "markup": {
         "outermost": ["tr"],
-        "mayBeNothing": true
+        "mayBeNothing": true,
+        "sometimes": [
+          {
+            "tag": "tr",
+            "when": [
+              {
+                "prop": "rows",
+                "set": true
+              }
+            ]
+          }
+        ]
       }
     },
     {

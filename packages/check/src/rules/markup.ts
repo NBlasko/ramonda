@@ -101,6 +101,11 @@ function asAPlace(tags: readonly string[]): readonly string[] {
   return [...[...further].sort(), ...tags.slice(-1)];
 }
 
+function hasABreak(node: ts.Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  return ts.isBreakStatement(node) || ts.forEachChild(node, (child) => hasABreak(child) || undefined) === true;
+}
+
 /** Whether a statement may end the run it stands in, somewhere in it: a return, a throw, a break. */
 function leavesSomewhere(node: ts.Node): boolean {
   if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
@@ -125,9 +130,8 @@ function distinct<One extends { when?: PropTest[] }>(all: readonly One[]): One[]
 /** Everything a component gives, with the conditions: what it surely gives has none. */
 function givenBy(markup: NodeMarkup | undefined): readonly SometimesGiven[] {
   if (markup === undefined) return [];
-  // One that may give nothing says under `sometimes` what that rests on, where it is the app's to say.
-  const said = new Set((markup.sometimes ?? []).filter((one) => one.inside !== true).map((one) => one.tag));
-  const outermost = (markup.outermost ?? []).filter((tag) => !said.has(tag));
+  // One that may give nothing says under `sometimes` when it does not, as far as that is known.
+  const outermost = markup.mayBeNothing === true ? [] : (markup.outermost ?? []);
   return [
     ...outermost.map((tag) => ({ tag })),
     ...(markup.inside ?? []).map((tag) => ({ tag, inside: true })),
@@ -428,7 +432,8 @@ export function markupReader(resolve: Resolver): {
           shared = [];
         }
         if (leaves(at)) return "never";
-        return clauses.every((one) => one.statements.some(leaves)) ? isNone : join(when, "app");
+        const isNoWayPast = clauses.every((one) => one.statements.some(leaves)) && !hasABreak(at.caseBlock);
+        return isNoWayPast ? isNone : join(when, "app");
       };
       all(body.statements, from);
       return either(leaves(body) ? ways : [...ways, NOTHING]);
@@ -538,8 +543,9 @@ export function markupReader(resolve: Resolver): {
       const [item] = callback === undefined ? [] : argumentsOf(callback as ts.SignatureDeclaration);
       const each = isMap ? callee.expression : call.arguments[0];
       if (item !== undefined && each !== undefined) rows.set(item, each);
-      const given = answered(callback, above, when);
-      return given === NOTHING ? NOTHING : { ...given, mayBeNothing: true };
+      // No row without an item, so a list of the app's is the app's to say.
+      const given = answered(callback, above, each === undefined ? "app" : join(when, conditions.isFilled(each)));
+      return given === NOTHING ? NOTHING : { ...given, inside: new Set(), mayBeNothing: true };
     };
 
     /** One step deeper: in the tags that are surely there, and in each place that may be. */
@@ -608,7 +614,7 @@ export function markupReader(resolve: Resolver): {
       !chain.some(keepsItsProps);
     const around = isOnePlace && isAllFollowed() ? first : undefined;
     const isSure = (one: SometimesGiven): boolean =>
-      one.inside === true ? inside.has(one.tag) : outermost.has(one.tag) && (!mayBeNothing || one.when === undefined);
+      one.inside === true ? inside.has(one.tag) : outermost.has(one.tag) && !mayBeNothing;
     const given = distinct(sometimes.filter((one) => !isSure(one)));
     const shown = distinct(shows);
     // One place, and shown whatever the app writes, is what `around` says already.
@@ -796,10 +802,14 @@ export function givenHere(opening: ts.JsxOpeningLikeElement, resolve: Resolver):
 }
 
 /** The tags a component puts around its children, once for each place they may stand in with what is on the tag. */
-export function placesOfChildren(opening: ts.JsxOpeningLikeElement, resolve: Resolver): readonly (readonly string[])[] {
+export function placesOfChildren(
+  opening: ts.JsxOpeningLikeElement,
+  resolve: Resolver,
+  child?: ts.Node,
+): readonly (readonly string[])[] {
   const markup = resolve.markupOf(opening.tagName);
   if (markup?.around !== undefined) return [markup.around];
-  const shown = (markup?.shows ?? []).filter((one) => mayShow(one.when, opening, resolve));
+  const shown = (markup?.shows ?? []).filter((one) => mayShow(one.when, opening, resolve, child));
   return [...new Map(shown.map((one) => [one.tags.join(" "), one.tags])).values()];
 }
 
@@ -823,7 +833,7 @@ export function surroundingsOf(element: JsxElementLike, resolve: Resolver): Surr
     const tag = tagOf(at);
     const opening = openingOf(at);
     const by = tag === undefined ? { by: opening.tagName.getText() } : {};
-    const places = tag === undefined ? placesOfChildren(opening, resolve) : [[tag]];
+    const places = tag === undefined ? placesOfChildren(opening, resolve, element) : [[tag]];
     if (places.length === 0) break;
     for (const tags of places) {
       const inOrder = [...tags].reverse().map((one) => ({ tag: one, ...by }));

@@ -790,7 +790,8 @@ A tag it gives only sometimes is under `sometimes`, and a place its children sta
 One that waits for data of the component's own, `this.user ? <a /> : <button />`, has no `when`, as it may show at
 any moment: an `<a>` around it is reported. One that rests on a prop is judged by what the tag writes, so
 `<a><Action /></a>` is left alone and `<a><Action href="/x" /></a>` is not. Where neither can be read, a sum over
-a prop, a field filled from one, a context, a spread, nothing is claimed.
+a prop, a context, a spread, nothing is claimed. Nor is it of a field when a method that touches it, or one that
+calls that method, reads a prop: asking a server with one, `await load(this.props.id)`, is all right.
 
 **A graph describes what a project ships**, so test files are left out: `__tests__/`, `test/`,
 `tests/`, `*.test.*` and `*.spec.*`, judged relative to the directory holding the tsconfig. A test's

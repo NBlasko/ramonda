@@ -808,11 +808,14 @@ export function analyzeProgram(
     },
     isSurelyThere: (expression: ts.Expression) => {
       // Without it a type does not say that a value may be missing.
-      const { strict, strictNullChecks = strict } = program.getCompilerOptions();
-      if (strictNullChecks !== true) return false;
+      const isStrictUnlessSaid = Number(ts.versionMajorMinor.split(".")[0]) >= 6;
+      const { strict = isStrictUnlessSaid, strictNullChecks = strict } = program.getCompilerOptions();
+      if (!strictNullChecks) return false;
       const type = checker.getTypeAtLocation(expression);
       const THERE = ts.TypeFlags.StringLike | ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive;
-      return (type.isUnion() ? type.types : [type]).every((member) => (member.flags & THERE) !== 0);
+      return (type.isUnion() ? type.types : [type]).every(
+        (member) => (member.flags & THERE) !== 0 && !(member.isStringLiteral() && member.value === ""),
+      );
     },
     propertyNames: (expression: ts.Expression) => propertyNames(checker.getTypeAtLocation(expression), checker),
     hookOptions: (hook: ts.Expression) => hookOptions(checker.getTypeAtLocation(hook), checker),
