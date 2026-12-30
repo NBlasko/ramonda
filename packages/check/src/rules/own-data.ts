@@ -1,8 +1,7 @@
 import ts from "typescript";
-import { contains, hookNamed, isThisUse, memberName, writesUnder } from "../syntax";
+import { contains, hookNamed, isStatic, isThisUse, memberName, writesUnder } from "../syntax";
 import { classNamed } from "./first-render";
 import { unwrap } from "./follow-value";
-import { propsCallbackOf } from "./props-callback";
 import { hasDecorator, heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
@@ -10,26 +9,13 @@ import type { Resolver } from "./rule";
  * Whether a value is data of the component's own, which may come to be anything at any moment: `this.user`, filled by
  * what a server answers, `this.isOpen`, turned by a click.
  *
- * The other answer is that the app has a say in it, or that nothing is known. A field may follow a prop by many ways, a
- * `@watchProp`, a method called with it, a write under a condition, and a list of them is never whole. So it is asked
- * the other way round: a field is the component's own when nothing that touches it has to do with a prop or a
- * context, in any part of the same method and of each method that calls it. That is said of less than is true, and what
- * is not said is left alone.
- *
- * Two mentions of a prop do not count, as neither decides what a field holds: what a server is asked with, `await
- * load(this.props.id)`, and the app being told, `this.props.onchange?.(this.text)`.
+ * The other answer is that the app has a say in it, or that nothing is known. A prop reaches a field by more ways than
+ * can be listed, a `@watchProp`, a method called with it, a button that only it shows. So the question is asked of the
+ * whole component, and the other way round: its fields are its own when every prop in it is only shown, or is what a
+ * server is asked with. The uses that are neither, and do nothing to a field, are the ones listed in {@link judge}. Any
+ * other use of a prop, a context, or the component itself handed to a function, and nothing is said of any field.
  */
 export type OwnData = (value: ts.Expression) => boolean;
-
-/** What a piece of code mentions. */
-interface Mentions {
-  /** A prop, the component itself handed out, a base with no source: the app may have a say through it. */
-  isApps: boolean;
-  /** The component itself goes somewhere, which may write any of its fields: `Object.assign(this, …)`, `this[key]`. */
-  isHandedOut: boolean;
-  /** Members read through `this`. */
-  members: ReadonlySet<string>;
-}
 
 /** `rows` holds the list each row callback's parameter comes from. */
 export function ownDataOf(
@@ -38,372 +24,396 @@ export function ownDataOf(
   rows: ReadonlyMap<ts.Node, ts.Expression>,
 ): OwnData {
   if (cls === undefined) return () => false;
-  const members = [cls, ...heritage(cls, resolve)].flatMap((one) => [...one.members]);
+  const master = masterOf(cls, resolve);
+  return (value) => master.isOwn(value, rows);
+}
 
-  /** `await this.set(this.props.on)` and `Promise.resolve(this.props.on)` ask nobody. */
-  const comesBack = (callee: ts.Expression): boolean => {
-    if (!ts.isPropertyAccessExpression(callee)) return false;
-    if (ts.isIdentifier(callee.expression)) return callee.expression.text === "Promise";
-    if (callee.expression.kind !== ts.SyntaxKind.ThisKeyword) return false;
-    const own = members.filter((one) => memberName(one) === callee.name.text);
-    return own.length === 0 || own.some((one) => !ts.isMethodDeclaration(one) || writesAField(one));
+interface Master {
+  isOwn(value: ts.Expression, rows: ReadonlyMap<ts.Node, ts.Expression>): boolean;
+}
+
+const masters = new WeakMap<Resolver, WeakMap<ts.ClassLikeDeclaration, Master>>();
+
+/** Read once a run for each class. */
+function masterOf(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
+  let known = masters.get(resolve);
+  if (known === undefined) {
+    known = new WeakMap();
+    masters.set(resolve, known);
+  }
+  let master = known.get(cls);
+  if (master === undefined) {
+    master = readMaster(cls, resolve);
+    known.set(cls, master);
+  }
+  return master;
+}
+
+/** What may come of one use of something of the app's. */
+type Use = "harmless" | "harmful";
+
+function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
+  const chain = ownChain(cls, resolve);
+  const members = (chain ?? []).flatMap((one) => one.members.filter((member) => !isStatic(member)));
+  const named = new Map<string, ts.ClassElement[]>();
+  for (const one of members) {
+    const name = memberName(one);
+    if (name !== undefined) named.set(name, [...(named.get(name) ?? []), one]);
+  }
+
+  /** The members and the locals whose value has something of the app's in it. */
+  const theirs = new Set<string | ts.Node>();
+  /** Those of them that were not asked about yet. */
+  const added: (string | ts.Node)[] = [];
+  const mark = (one: string | ts.Node): void => {
+    if (theirs.has(one)) return;
+    theirs.add(one);
+    added.push(one);
   };
 
-  const known = new Map<ts.Node, Mentions>();
-  /** `self` is the name a hook's props callback has for the component. */
-  const mentionsOf = (root: ts.Node, self?: string): Mentions => {
-    const before = known.get(root);
+  /** Whether running this may change the component: it writes, or names a method that does. */
+  const acting = new Map<ts.Node, boolean>();
+  const acts = (node: ts.Node | undefined): boolean => {
+    if (node === undefined) return false;
+    const before = acting.get(node);
     if (before !== undefined) return before;
-    const found = { isApps: false, isHandedOut: false, members: new Set<string>() };
-    known.set(root, found);
-    const look = (node: ts.Node): void => {
-      if (ts.isTypeNode(node) || (ts.isExpressionStatement(node) && isTold(node.expression))) return;
-      if (node.kind === ts.SyntaxKind.SuperKeyword && !ts.isCallExpression(node.parent)) found.isApps = true;
-      if (ts.isPropertyAccessExpression(node)) {
-        if (node.name.text === "props") found.isApps = true;
-        const isOwn = node.expression.kind === ts.SyntaxKind.ThisKeyword;
-        if (isOwn || (self !== undefined && ts.isIdentifier(node.expression) && node.expression.text === self)) {
-          found.members.add(node.name.text);
-          return;
+    // One that calls itself does what the rest of it does.
+    acting.set(node, false);
+    let isActing = false;
+    writesUnder(node, false, (target) => {
+      if (rootOf(target) !== undefined) isActing = true;
+    });
+    const look = (at: ts.Node): void => {
+      if (isActing) return;
+      if (ts.isAwaitExpression(at) || (at.kind === ts.SyntaxKind.ThisKeyword && !isReadOff(at))) isActing = true;
+      if (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression)) {
+        // `this.rows.push(row)`, and `this.session.open()`, which may do anything.
+        const { name, expression } = at.expression;
+        const root = rootOf(expression);
+        if (root !== undefined && root !== "props" && !ONLY_READS.has(name.text)) isActing = true;
+      }
+      if (ts.isPropertyAccessExpression(at) && at.expression.kind === ts.SyntaxKind.ThisKeyword) {
+        for (const one of named.get(at.name.text) ?? [])
+          if (functionOf(one) !== undefined && acts(one)) isActing = true;
+      }
+      const local = ts.isIdentifier(at) && !isAName(at) ? resolve(at)?.declarations?.[0] : undefined;
+      if (local !== undefined && ts.isVariableDeclaration(local) && isLocal(local) && !contains(node, local)) {
+        if (acts(local.initializer)) isActing = true;
+      }
+      ts.forEachChild(at, look);
+    };
+    look(node);
+    acting.set(node, isActing);
+    return isActing;
+  };
+
+  /**
+   * Where a value goes, from where it is read. It is harmless where it is only shown, asked with, or compared to
+   * decide what is shown, and where a name is given to it, which is then asked about in its turn.
+   */
+  const judge = (read: ts.Node): Use => {
+    for (let at = read; ; at = at.parent) {
+      const { parent } = at;
+      if (isOnlyPassedOn(parent) || isPlainOperator(parent)) continue;
+      if (ts.isConditionalExpression(parent)) {
+        if (at === parent.condition && (acts(parent.whenTrue) || acts(parent.whenFalse))) return "harmful";
+        continue;
+      }
+      if (ts.isBinaryExpression(parent)) {
+        const { kind } = parent.operatorToken;
+        if (kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment) return "harmful";
+        if (at === parent.left && acts(parent.right)) return "harmful";
+        continue;
+      }
+      if (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) {
+        const isAskedWith = ASKED_WITH.has(parent.name.getText()) && isOfAQuery(parent);
+        if (isAskedWith) return "harmless";
+        continue;
+      }
+      if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) {
+        if (at === parent.expression) {
+          if ((parent.arguments ?? []).some(acts)) return "harmful";
+          continue;
         }
+        const others = (parent.arguments ?? []).filter((one) => one !== at);
+        if (ts.isCallExpression(parent) && isThisUse(parent)) continue;
+        const isOnItself = rootOf(parent.expression) !== undefined && rootOf(parent.expression) !== "props";
+        if (isOnItself && actsWhenCalled(parent.expression)) return "harmful";
+        if (others.some(acts)) return "harmful";
+        if (ts.isCallExpression(parent) && isAsked(parent)) return "harmless";
+        continue;
       }
-      if (node.kind === ts.SyntaxKind.ThisKeyword) {
-        const taken = takenApart(node);
-        if (taken === undefined) found.isHandedOut = true;
-        if (taken === undefined || taken.includes("props")) found.isApps = true;
-        for (const name of taken ?? []) found.members.add(name);
+      if (ts.isJsxExpression(parent)) {
+        if (!ts.isJsxAttribute(parent.parent)) return acts(attributesAround(parent)) ? "harmful" : "harmless";
+        continue;
       }
-      if (ts.isCallExpression(node) && isAsked(node) && !comesBack(node.expression)) {
-        look(node.expression);
-        for (const one of node.arguments) if (!isPlain(one)) look(one);
-        return;
+      if (ts.isJsxAttribute(parent) || ts.isJsxSpreadAttribute(parent)) {
+        const opening = parent.parent.parent;
+        const isShown = ts.isJsxAttribute(parent) && isATag(opening.tagName) && parent.name.getText() !== "disabled";
+        const whole = ts.isJsxOpeningElement(opening) ? opening.parent : opening;
+        return !isShown && acts(whole) ? "harmful" : "harmless";
+      }
+      if (ts.isVariableDeclaration(parent)) {
+        if ((ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const) === 0) return "harmful";
+        nameEach(parent.name);
+        return "harmless";
+      }
+      if (ts.isArrowFunction(parent) || ts.isFunctionExpression(parent)) continue;
+      if (ts.isReturnStatement(parent)) {
+        const fn = functionAround(parent);
+        if (fn === undefined) return "harmful";
+        if (ts.isClassLike(fn.parent)) return answers(fn as ts.ClassElement);
+        at = fn;
+        if (ts.isFunctionDeclaration(fn)) return "harmful";
+        continue;
+      }
+      if (ts.isPropertyDeclaration(parent)) return answers(parent);
+      if (ts.isIfStatement(parent) || ts.isSwitchStatement(parent) || ts.isCaseClause(parent)) {
+        const statement = ts.isCaseClause(parent) ? parent.parent.parent : parent;
+        const fn = functionAround(parent);
+        // What comes after a return rests on it as well, so it is asked of the whole function.
+        if (fn === undefined || acts(leavesSomewhere(statement) ? fn : statement)) return "harmful";
+        if (!leavesSomewhere(statement)) return "harmless";
+        if (ts.isClassLike(fn.parent)) return answers(fn as ts.ClassElement);
+        at = fn;
+        continue;
+      }
+      if (ts.isForOfStatement(parent)) {
+        if (acts(parent) || leavesSomewhere(parent)) return "harmful";
+        if (!ts.isVariableDeclarationList(parent.initializer)) return "harmful";
+        for (const one of parent.initializer.declarations) nameEach(one.name);
+        return "harmless";
+      }
+      // A call for what it does, `console.log(this.props.id)`: were the component given to it, that is asked too.
+      return ts.isExpressionStatement(parent) ? "harmless" : "harmful";
+    }
+  };
+
+  /** A member that answers with it is the app's as well, and what a render gives is only shown. */
+  const answers = (member: ts.ClassElement): Use => {
+    const name = memberName(member);
+    if (name === undefined) return "harmful";
+    if (name !== "render") mark(name);
+    return "harmless";
+  };
+
+  const nameEach = (name: ts.BindingName): void => {
+    if (ts.isIdentifier(name)) mark(name.parent);
+    else for (const one of name.elements) if (ts.isBindingElement(one)) nameEach(one.name);
+  };
+
+  /** Every place that reads this member, or this local. */
+  const readsOf = (one: string | ts.Node): ts.Node[] => {
+    const found: ts.Node[] = [];
+    const text = typeof one === "string" ? one : (one as ts.VariableDeclaration | ts.BindingElement).name.getText();
+    const look = (node: ts.Node): void => {
+      if (typeof one === "string") {
+        if (ts.isPropertyAccessExpression(node) && node.name.text === text && isTheComponent(node.expression)) {
+          found.push(node);
+        }
+        if (ts.isBindingElement(node) && (node.propertyName ?? node.name).getText() === text) {
+          const from = node.parent.parent;
+          const isOfThis = ts.isVariableDeclaration(from) && from.initializer?.kind === ts.SyntaxKind.ThisKeyword;
+          if (isOfThis) nameEach(node.name);
+        }
+      } else if (ts.isIdentifier(node) && node.text === text && !isAName(node)) {
+        // The name in `{ enabled }` is the member's, and there is only one in reach to be meant.
+        const isIt = ts.isShorthandPropertyAssignment(node.parent) || resolve(node)?.declarations?.[0] === one;
+        if (isIt) found.push(node);
       }
       ts.forEachChild(node, look);
     };
-    look(root);
+    if (typeof one === "string") for (const member of members) look(member);
+    else look(functionAround(one) ?? one);
     return found;
   };
 
-  return (value) => {
-    let isApps = false;
-    let isData = false;
-    const seen = new Set<string | ts.Node>();
-
-    const take = ({ isApps: isTheirs, members: names }: Mentions, isAskedOf: boolean): void => {
-      if (isTheirs) isApps = true;
-      for (const name of names) lookAtMember(name, isAskedOf);
-    };
-
-    /** `isAskedOf`: the value rests on it, and is not only written by what mentions it. */
-    const lookAtMember = (name: string, isAskedOf: boolean): void => {
-      const key = `${name} ${isAskedOf}`;
-      if (isApps || seen.has(key)) return;
-      seen.add(key);
-      const named = members.filter((one) => memberName(one) === name);
-      if (named.length === 0) isApps = true;
-      for (const one of named) {
-        if (!ts.isPropertyDeclaration(one)) take(mentionsOf(one), isAskedOf);
-        else lookAtField(one, name, isAskedOf);
-      }
-    };
-
-    const lookAtField = (field: ts.PropertyDeclaration, name: string, isAskedOf: boolean): void => {
-      const made = field.initializer && unwrap(field.initializer);
-      if (made !== undefined && ts.isCallExpression(made) && isThisUse(made)) {
-        lookAtHook(made);
-        isData ||= isAskedOf;
-        return;
-      }
-      if (made !== undefined) take(mentionsOf(made), isAskedOf);
-      // It is there to change, whoever writes it: a form's model is written through a lens.
-      if (hasDecorator(field, "state", resolve) || hasDecorator(field, "persist", resolve)) isData ||= isAskedOf;
-      for (const one of members) {
-        if (one === field) continue;
-        const { members: named, isHandedOut } = mentionsOf(one);
-        if (!isView(one)) {
-          if (isHandedOut) isApps = true;
-          if (!named.has(name)) continue;
-          if (isAskedOf && writes(one, name)) isData = true;
-          lookAtWriter(one);
-          continue;
-        }
-        for (const written of functionsIn(one)) {
-          const says = mentionsOf(written.fn);
-          if (says.isHandedOut) isApps = true;
-          if (!says.members.has(name) || !writes(written.fn, name)) continue;
-          if (isAskedOf) isData = true;
-          // One under a name may be given to anything the render shows.
-          if (written.isInAnAttribute) lookAtUse(written.fn, true);
-          else take(mentionsOf(one), false);
-        }
-      }
-    };
-
-    /** A member that may write the field: all it does, and all that may bring it to run. */
-    const lookAtWriter = (member: ts.ClassElement): void => {
-      if (isApps || seen.has(member)) return;
-      seen.add(member);
-      const isGivenProps = ts.isConstructorDeclaration(member) && member.parameters.length > 0;
-      if (isGivenProps || hasDecorator(member, "watchProp", resolve)) isApps = true;
-      take(mentionsOf(member), false);
-      const name = memberName(member);
-      if (name === undefined) return;
-      for (const one of members) {
-        if (one === member || !mentionsOf(one).members.has(name)) continue;
-        if (!isView(one)) lookAtWriter(one);
-        else for (const use of usesIn(one, name)) lookAtUse(use, false);
-      }
-    };
-
-    /** A use in a render, where all that counts is what it stands under: `this.props.editable && <button … />`. */
-    const lookAtUse = (use: ts.Node, isWhole: boolean): void => {
-      if (isWhole) take(mentionsOf(use), false);
-      let at = use;
-      while (at.parent !== undefined && !ts.isClassLike(at.parent)) {
-        const { parent } = at;
-        // `<Kid onpick={this.pick} canPick={this.props.canPick} />`, and `<Panel open={this.props.open}>` around it.
-        const opening = ts.isJsxAttributes(parent)
-          ? parent.parent
-          : ts.isJsxElement(parent)
-            ? parent.openingElement
-            : undefined;
-        for (const one of opening?.attributes.properties ?? []) {
-          const isAsked =
-            ts.isJsxSpreadAttribute(one) || !isATag(opening?.tagName) || one.name.getText() === "disabled";
-          if (one !== at && isAsked) lookAtValue(one, false);
-        }
-        if (ts.isBlock(parent) || ts.isCaseOrDefaultClause(parent)) {
-          for (const before of parent.statements) {
-            if (before === at) break;
-            if (!ts.isVariableStatement(before) && !ts.isExpressionStatement(before)) lookAtValue(before, false);
-          }
-        }
-        const decides =
-          ts.isConditionalExpression(parent) && at !== parent.condition
-            ? parent.condition
-            : ts.isBinaryExpression(parent) && at === parent.right
-              ? parent.left
-              : ts.isCallExpression(parent) && at !== parent.expression
-                ? parent
-                : (ts.isIfStatement(parent) || ts.isSwitchStatement(parent) || ts.isForOfStatement(parent)) &&
-                    at !== parent.expression
-                  ? parent.expression
-                  : undefined;
-        // What a row is made for is the list, and what is in the row is on the way here already.
-        if (decides === parent) lookAtList(parent as ts.CallExpression, at);
-        else if (decides !== undefined) lookAtValue(decides, false);
-        at = parent;
-      }
-    };
-
-    const lookAtList = (call: ts.CallExpression, handed: ts.Node): void => {
-      lookAtValue(call.expression, false);
-      for (const one of call.arguments) if (one !== handed) lookAtValue(one, false);
-    };
-
-    /** A query answers with the server's data. Any other hook is read only where its source is there. */
-    const lookAtHook = (use: ts.CallExpression): void => {
-      const hook = use.arguments[0] && hookNamed(use.arguments[0]);
-      if (hook === undefined) return;
-      const callback = propsCallbackOf(use.arguments[1], cls, resolve);
-      const given = callback ?? use.arguments[1];
-      const self = callback?.parameters[0]?.name;
-      const name = self !== undefined && ts.isIdentifier(self) ? self.text : undefined;
-      if (self !== undefined && name === undefined) isApps = true;
-      if (resolve.fromPackage(hook, "@ramonda/query")) {
-        for (const one of given === undefined ? [] : enabledIn(given)) take(mentionsOf(one, name), false);
-        return;
-      }
-      const source = classNamed(hook, resolve);
-      // Not a class: the consumer of a context, which may say what the component stands in.
-      if (source === undefined || usesAContext(source, resolve)) isApps = true;
-      if (given !== undefined) take(mentionsOf(given, name), false);
-    };
-
-    /** An expression and the names in it, each by what it was made of. */
-    const lookAtValue = (root: ts.Node, isAskedOf: boolean): void => {
-      if (isApps || seen.has(root)) return;
-      seen.add(root);
-      take(mentionsOf(root), isAskedOf);
-      const look = (node: ts.Node): void => {
-        const isAName =
-          (ts.isPropertyAccessExpression(node.parent) || ts.isPropertyAssignment(node.parent)) &&
-          node.parent.name === node;
-        if (ts.isTypeNode(node) || isAName) return;
-        if (ts.isIdentifier(node)) lookAtName(node, root, isAskedOf);
-        ts.forEachChild(node, look);
-      };
-      look(root);
-    };
-
-    const lookAtName = (name: ts.Identifier, root: ts.Node, isAskedOf: boolean): void => {
-      let at: ts.Node | undefined = ts.isShorthandPropertyAssignment(name.parent)
-        ? undefined
-        : resolve(name)?.declarations?.[0];
-      if (ts.isShorthandPropertyAssignment(name.parent)) isApps = true;
-      if (at === undefined || contains(root, at)) return;
-      while (ts.isBindingElement(at)) at = at.parent.parent;
-      if (ts.isParameter(at)) {
-        const list = rows.get(at);
-        if (list !== undefined) lookAtValue(list, isAskedOf);
-        // In a render each callback is met with the call it is given to.
-        else if (isAskedOf || !isInACallback(at)) isApps = true;
-        return;
-      }
-      if (!ts.isVariableDeclaration(at) || ts.isSourceFile(at.parent.parent.parent)) return;
-      const isConst = (ts.getCombinedNodeFlags(at) & ts.NodeFlags.Const) !== 0;
-      if (!isConst || at.initializer === undefined) isApps = true;
-      else if (at.initializer.kind === ts.SyntaxKind.ThisKeyword) take(mentionsOf(at), isAskedOf);
-      else lookAtValue(at.initializer, isAskedOf);
-    };
-
-    lookAtValue(value, true);
-    return isData && !isApps;
+  /** `this`, and the name a hook's props callback has for it. */
+  const isTheComponent = (node: ts.Expression): boolean => {
+    if (node.kind === ts.SyntaxKind.ThisKeyword) return true;
+    const declared = ts.isIdentifier(node) ? resolve(node)?.declarations?.[0] : undefined;
+    return declared !== undefined && ts.isParameter(declared) && isOfAUse(declared);
   };
 
-  /** What is read to show the page, and changes nothing but in the handlers written in it. */
-  function isView(member: ts.ClassElement): boolean {
-    return (
-      memberName(member) === "render" || ts.isGetAccessorDeclaration(member) || hasDecorator(member, "compute", resolve)
-    );
+  /** Whether each prop, and all that is made of one, comes to nothing but what the page shows. */
+  const isItsOwn = (): boolean => {
+    if (chain === undefined) return false;
+    let isFree = true;
+    const look = (node: ts.Node): void => {
+      if (node.kind === ts.SyntaxKind.SuperKeyword && !ts.isCallExpression(node.parent)) isFree = false;
+      if (node.kind === ts.SyntaxKind.ThisKeyword && !isReadOff(node)) {
+        const isForwarded =
+          ts.isCallExpression(node.parent) && resolve.coreName(node.parent.expression) === "forwarded";
+        if (!isForwarded || judge(node) === "harmful") isFree = false;
+      }
+      // The component a hook is given by name may be handed on from there.
+      if (ts.isIdentifier(node) && !ts.isParameter(node.parent) && !isReadOff(node) && isTheComponent(node))
+        isFree = false;
+      ts.forEachChild(node, look);
+    };
+    mark("props");
+    for (const one of members) {
+      look(one);
+      if (hasDecorator(one, "watchProp", resolve) && acts(one)) isFree = false;
+      if (ts.isConstructorDeclaration(one) && usesItsParameters(one)) isFree = false;
+      const made = ts.isPropertyDeclaration(one) && one.initializer !== undefined ? unwrap(one.initializer) : undefined;
+      const name = memberName(one);
+      const isAHook = made !== undefined && ts.isCallExpression(made) && isThisUse(made);
+      if (isAHook && name !== undefined && !isReadable(made, resolve)) mark(name);
+    }
+    for (let one = added.pop(); isFree && one !== undefined; one = added.pop()) {
+      if (readsOf(one).some((read) => judge(read) === "harmful")) isFree = false;
+    }
+    return isFree;
+  };
+
+  let isFree: boolean | undefined;
+
+  /** Whether anything ever writes this field. */
+  const changes = new Map<string, boolean>();
+  const isChanged = (name: string, fields: readonly ts.PropertyDeclaration[]): boolean => {
+    const before = changes.get(name);
+    if (before !== undefined) return before;
+    const isIt = (node: ts.Node): boolean =>
+      (ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        MUTATES.has(node.expression.name.text) &&
+        rootOf(node.expression.expression) === name) ||
+      ts.forEachChild(node, (child) => isIt(child) || undefined) === true;
+    let is = fields.some((one) => hasDecorator(one, "state", resolve) || hasDecorator(one, "persist", resolve));
+    for (const one of members) {
+      writesUnder(one, false, (target) => {
+        if (rootOf(target) === name) is = true;
+      });
+      is ||= isIt(one);
+    }
+    changes.set(name, is);
+    return is;
+  };
+
+  const isOwn: Master["isOwn"] = (value, rows) => {
+    isFree ??= isItsOwn();
+    if (!isFree) return false;
+    let isData = false;
+    let isTheirs = false;
+    const seen = new Set<string | ts.Node>();
+
+    const lookAtMember = (name: string): void => {
+      if (seen.has(name)) return;
+      seen.add(name);
+      const all = named.get(name) ?? [];
+      if (theirs.has(name) || all.length === 0) isTheirs = true;
+      const fields = all.filter(ts.isPropertyDeclaration);
+      for (const one of all) {
+        const made = ts.isPropertyDeclaration(one) ? one.initializer && unwrap(one.initializer) : undefined;
+        if (made !== undefined && ts.isCallExpression(made) && isThisUse(made)) isData = true;
+        else if (!ts.isPropertyDeclaration(one)) look(one);
+        else if (made !== undefined) look(made);
+      }
+      if (fields.length > 0 && isChanged(name, fields)) isData = true;
+    };
+
+    const look = (node: ts.Node): void => {
+      if (ts.isTypeNode(node)) return;
+      if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
+        lookAtMember(node.name.text);
+        return;
+      }
+      if (ts.isIdentifier(node) && !isAName(node)) lookAtName(node);
+      ts.forEachChild(node, look);
+    };
+
+    const lookAtName = (name: ts.Identifier): void => {
+      const declared = resolve(name)?.declarations?.[0];
+      if (declared === undefined || seen.has(declared)) return;
+      seen.add(declared);
+      if (theirs.has(declared)) isTheirs = true;
+      const keys: string[] = [];
+      let at: ts.Node = declared;
+      for (; ts.isBindingElement(at); at = at.parent.parent) keys.unshift((at.propertyName ?? at.name).getText());
+      if (ts.isParameter(at)) {
+        const list = rows.get(at);
+        if (list !== undefined) look(list);
+        // One of a callback inside what is asked about is given what the call around it was.
+        else if (
+          ![value, ...seen].some(
+            (one) => typeof one !== "string" && contains(one, at) && one !== at && one !== declared,
+          )
+        ) {
+          isTheirs = !isInACallback(at) || isTheirs;
+        }
+        return;
+      }
+      if (!ts.isVariableDeclaration(at) || !isLocal(at)) return;
+      const isConst = (ts.getCombinedNodeFlags(at) & ts.NodeFlags.Const) !== 0;
+      if (!isConst || at.initializer === undefined) isTheirs = true;
+      else if (at.initializer.kind === ts.SyntaxKind.ThisKeyword && keys[0] !== undefined) lookAtMember(keys[0]);
+      else look(at.initializer);
+    };
+
+    look(value);
+    return isData && !isTheirs;
+  };
+
+  return { isOwn };
+
+  /** `this.set(…)` does what the method does, and `this.session.open(…)` may do anything. */
+  function actsWhenCalled(callee: ts.Expression): boolean {
+    const at = unwrap(callee);
+    if (!ts.isPropertyAccessExpression(at)) return true;
+    if (at.expression.kind === ts.SyntaxKind.ThisKeyword) return acts(at) || !named.has(at.name.text);
+    return !ONLY_READS.has(at.name.text);
+  }
+
+  /** The tag around a value shown between its tags, when a component may do more with it than show it. */
+  function attributesAround(shown: ts.JsxExpression): ts.Node | undefined {
+    const around = ts.isJsxElement(shown.parent) ? shown.parent.openingElement : undefined;
+    return around === undefined || isATag(around.tagName) ? undefined : around;
+  }
+
+  /** Whether this stands in what a query is given. */
+  function isOfAQuery(node: ts.Node): boolean {
+    for (let at = node; at.parent !== undefined && !ts.isClassLike(at); at = at.parent) {
+      const call = at.parent;
+      if (ts.isCallExpression(call) && isThisUse(call)) {
+        const hook = call.arguments[0] && hookNamed(call.arguments[0]);
+        return hook !== undefined && resolve.fromPackage(hook, "@ramonda/query");
+      }
+    }
+    return false;
   }
 }
 
-/** `<button>`, and not `<Button>`. */
-function isATag(name: ts.JsxTagNameExpression | undefined): boolean {
-  return name !== undefined && ts.isIdentifier(name) && /^[a-z]/.test(name.text);
-}
-
-/** Whether a method writes any field, or hands the component to what may. */
-function writesAField(member: ts.ClassElement): boolean {
-  let isWritten = false;
-  writesUnder(member, false, (target) => {
-    if (unwrap(target).kind !== ts.SyntaxKind.Identifier) isWritten = true;
-  });
-  const look = (node: ts.Node): boolean =>
-    (node.kind === ts.SyntaxKind.ThisKeyword && !isATarget(node)) ||
-    (ts.isCallExpression(node) && thisMember(node.expression) !== undefined) ||
-    ts.forEachChild(node, (child) => look(child) || undefined) === true;
-  return isWritten || look(member);
-}
-
-/** `this` where a member of it is read. */
-const isATarget = (node: ts.Node): boolean => ts.isPropertyAccessExpression(node.parent);
-
-function thisMember(node: ts.Expression): string | undefined {
-  const isOwn = ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword;
-  return isOwn ? node.name.text : undefined;
-}
-
-/** Whether a member writes this field, or calls something on it: `this.rows.push(row)`. */
-function writes(member: ts.Node, name: string): boolean {
-  let isWritten = false;
-  writesUnder(member, false, (target) => {
-    if (rootOf(target) === name) isWritten = true;
-  });
-  const look = (node: ts.Node): boolean =>
-    (ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      rootOf(node.expression.expression) === name) ||
-    ts.forEachChild(node, (child) => look(child) || undefined) === true;
-  return isWritten || look(member);
-}
-
-/** `rows` of `this.rows[0].name`. */
-function rootOf(target: ts.Expression): string | undefined {
-  let at = unwrap(target);
-  while (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at)) {
-    if (ts.isPropertyAccessExpression(at) && at.expression.kind === ts.SyntaxKind.ThisKeyword) return at.name.text;
-    at = unwrap(at.expression);
+/** The class and those of the app it extends, up to core's own, or `undefined` when one between them has no source. */
+function ownChain(cls: ts.ClassLikeDeclaration, resolve: Resolver): ts.ClassLikeDeclaration[] | undefined {
+  const chain: ts.ClassLikeDeclaration[] = [];
+  for (const one of [cls, ...heritage(cls, resolve)]) {
+    chain.push(one);
+    const base = one.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+    if (base === undefined) return chain;
+    const name = resolve.coreName(base.expression);
+    if (name === "Component" || name === "Hook") return chain;
   }
   return undefined;
 }
 
-/** The functions written in a member, and whether each stands in an attribute, `onclick={() => { … }}`. */
-function functionsIn(member: ts.ClassElement): { fn: ts.Node; isInAnAttribute: boolean }[] {
-  const found: { fn: ts.Node; isInAnAttribute: boolean }[] = [];
-  const look = (node: ts.Node, isInAnAttribute: boolean): void => {
-    const isFunction = ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node);
-    if (isFunction) found.push({ fn: node, isInAnAttribute });
-    ts.forEachChild(node, (child) => look(child, ts.isJsxAttribute(node) || (isInAnAttribute && !isFunction)));
-  };
-  look(member, false);
-  return found;
-}
-
-function usesIn(member: ts.ClassElement, name: string): ts.Node[] {
-  const found: ts.Node[] = [];
-  const look = (node: ts.Node): void => {
-    const isOwn = ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword;
-    if (isOwn && node.name.text === name) found.push(node);
-    // `const { go } = this`: where it goes from there is not read, so the whole member is what it stands under.
-    if (node.kind === ts.SyntaxKind.ThisKeyword && takenApart(node)?.includes(name)) found.push(member);
-    ts.forEachChild(node, look);
-  };
-  look(member);
-  return found;
-}
-
-/** The names taken in `const { user, props } = this`, and `undefined` where `this` goes somewhere else. */
-function takenApart(node: ts.Node): string[] | undefined {
-  const { parent } = node;
-  if (ts.isElementAccessExpression(parent) && ts.isStringLiteralLike(parent.argumentExpression)) {
-    return [parent.argumentExpression.text];
-  }
-  if (!ts.isVariableDeclaration(parent) || !ts.isObjectBindingPattern(parent.name)) return undefined;
-  if (parent.name.elements.some((one) => one.dotDotDotToken !== undefined)) return undefined;
-  return parent.name.elements.map((one) => (one.propertyName ?? one.name).getText());
-}
-
-const ANSWERS: ReadonlySet<string> = new Set(["then", "catch", "finally"]);
-
-/** A call whose answer is waited for: `await load(id)`, `load(id).then(…)`. */
-function isAsked(call: ts.CallExpression): boolean {
-  if (ts.isPropertyAccessExpression(call.expression) && ANSWERS.has(call.expression.name.text)) return false;
-  let at: ts.Node = call.parent;
-  while (ts.isParenthesizedExpression(at)) at = at.parent;
-  return ts.isAwaitExpression(at) || (ts.isPropertyAccessExpression(at) && ANSWERS.has(at.name.text));
-}
-
-/** The app being told, `this.props.onchange?.(this.text)`, where nothing comes back. */
-function isTold(expression: ts.Expression): boolean {
-  const call = unwrap(expression);
-  if (!ts.isCallExpression(call) || !call.arguments.every(isPlain)) return false;
-  const callee = unwrap(call.expression);
-  if (!ts.isPropertyAccessExpression(callee) || !ts.isPropertyAccessExpression(callee.expression)) return false;
-  return callee.expression.name.text === "props" && callee.expression.expression.kind === ts.SyntaxKind.ThisKeyword;
-}
-
-/** Calls nothing and holds no function. */
-function isPlain(node: ts.Node): boolean {
-  if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isFunctionLike(node)) return false;
-  return ts.forEachChild(node, (child) => (isPlain(child) ? undefined : true)) !== true;
-}
-
-/** What decides whether a query asks at all, and the whole of what it is given where that cannot be told. */
-function enabledIn(given: ts.Node): ts.Node[] {
-  const found: ts.Node[] = [];
-  let isWhole = !ts.isFunctionLike(given) && !ts.isObjectLiteralExpression(given);
-  const look = (node: ts.Node): void => {
-    if (ts.isSpreadAssignment(node)) isWhole = true;
-    if (ts.isObjectLiteralElement(node) && node.name?.getText().replaceAll(/["']/g, "") === "enabled") found.push(node);
-    ts.forEachChild(node, look);
-  };
-  look(given);
-  return isWhole ? [given] : found;
-}
-
-/** Whether a parameter is one of a function handed to a call: `rows.map((row) => …)`. */
-function isInACallback(parameter: ts.ParameterDeclaration): boolean {
-  let at: ts.Node = parameter.parent;
-  while (ts.isParenthesizedExpression(at.parent) || ts.isAsExpression(at.parent)) at = at.parent;
-  return ts.isCallExpression(at.parent);
+/**
+ * Whether what a hook holds can be told from its source: it is a query, or a class of the app's that is its own master
+ * and asks no context, which may say what the component stands in.
+ */
+function isReadable(use: ts.CallExpression, resolve: Resolver): boolean {
+  const hook = use.arguments[0] && hookNamed(use.arguments[0]);
+  if (hook === undefined) return false;
+  if (resolve.fromPackage(hook, "@ramonda/query")) return true;
+  const source = classNamed(hook, resolve);
+  return source !== undefined && !usesAContext(source, resolve);
 }
 
 /** Whether a hook, one it uses, or a class any of them extends asks a context, or uses what has no source to read. */
 function usesAContext(hook: ts.ClassLikeDeclaration, resolve: Resolver, seen = new Set<ts.Node>()): boolean {
   if (seen.has(hook)) return false;
   seen.add(hook);
+  const chain = ownChain(hook, resolve);
   const look = (node: ts.Node): boolean => {
     if (ts.isCallExpression(node) && isThisUse(node) && node.arguments[0] !== undefined) {
       const used = hookNamed(node.arguments[0]);
@@ -414,5 +424,144 @@ function usesAContext(hook: ts.ClassLikeDeclaration, resolve: Resolver, seen = n
     }
     return ts.forEachChild(node, (child) => look(child) || undefined) === true;
   };
-  return [hook, ...heritage(hook, resolve)].some(look);
+  return chain === undefined || chain.some(look);
+}
+
+/** The options of a query that say what is asked, and not what is shown or whether it is asked at all. */
+const ASKED_WITH: ReadonlySet<string> = new Set(["key", "fetch"]);
+
+/** What changes the thing it is called on. */
+const MUTATES: ReadonlySet<string> = new Set(
+  "push pop shift unshift splice sort reverse fill copyWithin set add delete clear".split(" "),
+);
+
+/** What is called on a value of any kind and leaves it as it is. */
+const ONLY_READS: ReadonlySet<string> = new Set(
+  (
+    "map filter find findIndex findLast some every includes indexOf at slice concat join flat flatMap reduce keys " +
+    "values entries has get toString toFixed toUpperCase toLowerCase trim split startsWith endsWith replace " +
+    "replaceAll padStart padEnd toLocaleString toSorted toReversed"
+  ).split(" "),
+);
+
+/** `rows` of `this.rows[0].name`. */
+function rootOf(target: ts.Expression): string | undefined {
+  let at = unwrap(target);
+  while (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at) || ts.isCallExpression(at)) {
+    if (ts.isPropertyAccessExpression(at) && at.expression.kind === ts.SyntaxKind.ThisKeyword) return at.name.text;
+    at = unwrap(at.expression);
+  }
+  return undefined;
+}
+
+/** `this.name`, and `const { name } = this`. Anything else done with the component may do anything. */
+function isReadOff(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isPropertyAccessExpression(parent)) return true;
+  if (!ts.isVariableDeclaration(parent) || !ts.isObjectBindingPattern(parent.name)) return false;
+  return parent.name.elements.every((one) => one.dotDotDotToken === undefined);
+}
+
+/** A method, an accessor, or a field that holds a function. */
+function functionOf(member: ts.ClassElement): ts.Node | undefined {
+  if (ts.isMethodDeclaration(member) || ts.isAccessor(member)) return member.body;
+  const held = ts.isPropertyDeclaration(member) && member.initializer ? unwrap(member.initializer) : undefined;
+  return held !== undefined && (ts.isArrowFunction(held) || ts.isFunctionExpression(held)) ? held : undefined;
+}
+
+function functionAround(node: ts.Node): ts.FunctionLikeDeclaration | undefined {
+  let at = node.parent;
+  while (at !== undefined && !ts.isFunctionLike(at) && !ts.isClassLike(at)) at = at.parent;
+  return at !== undefined && ts.isFunctionLike(at) ? (at as ts.FunctionLikeDeclaration) : undefined;
+}
+
+/** A name that says which member is meant, and is not itself a value. */
+function isAName(node: ts.Identifier): boolean {
+  const { parent } = node;
+  if (ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) return parent.name === node;
+  if (ts.isBindingElement(parent)) return parent.name === node || parent.propertyName === node;
+  if (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) return parent.name === node;
+  return ts.isJsxAttribute(parent) || ts.isMethodDeclaration(parent) || ts.isPropertyDeclaration(parent);
+}
+
+function isLocal(declared: ts.VariableDeclaration): boolean {
+  return ts.isVariableDeclarationList(declared.parent) && !ts.isSourceFile(declared.parent.parent.parent);
+}
+
+/** Parentheses, casts, and the literals, spreads and templates a value is put in on its way. */
+function isOnlyPassedOn(node: ts.Node): boolean {
+  return (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isPropertyAccessExpression(node) ||
+    ts.isElementAccessExpression(node) ||
+    ts.isObjectLiteralExpression(node) ||
+    ts.isArrayLiteralExpression(node) ||
+    ts.isSpreadElement(node) ||
+    ts.isSpreadAssignment(node) ||
+    ts.isTemplateExpression(node) ||
+    ts.isTemplateSpan(node) ||
+    ts.isAwaitExpression(node)
+  );
+}
+
+function isPlainOperator(node: ts.Node): boolean {
+  if (ts.isTypeOfExpression(node) || ts.isVoidExpression(node)) return true;
+  if (!ts.isPrefixUnaryExpression(node)) return false;
+  return node.operator !== ts.SyntaxKind.PlusPlusToken && node.operator !== ts.SyntaxKind.MinusMinusToken;
+}
+
+const ANSWERS: ReadonlySet<string> = new Set(["then", "catch", "finally"]);
+
+/** A call whose answer is waited for: `await load(id)`, `load(id).then(…)`. `Promise` itself asks nobody. */
+function isAsked(call: ts.CallExpression): boolean {
+  const { expression } = call;
+  if (ts.isPropertyAccessExpression(expression)) {
+    if (ANSWERS.has(expression.name.text) || expression.expression.getText() === "Promise") return false;
+  }
+  let at: ts.Node = call.parent;
+  while (ts.isParenthesizedExpression(at)) at = at.parent;
+  return ts.isAwaitExpression(at) || (ts.isPropertyAccessExpression(at) && ANSWERS.has(at.name.text));
+}
+
+/** The component a hook's props callback is given: `this.use(Sheet, (self) => ({ … }))`. */
+function isOfAUse(parameter: ts.ParameterDeclaration): boolean {
+  const callback = parameter.parent;
+  if (callback.parameters[0] !== parameter) return false;
+  let at: ts.Node = callback;
+  while (ts.isParenthesizedExpression(at.parent) || ts.isAsExpression(at.parent)) at = at.parent;
+  return ts.isCallExpression(at.parent) && isThisUse(at.parent);
+}
+
+/** Whether a parameter is one of a function handed to a call: `rows.map((row) => …)`. */
+function isInACallback(parameter: ts.ParameterDeclaration): boolean {
+  let at: ts.Node = parameter.parent;
+  while (ts.isParenthesizedExpression(at.parent) || ts.isAsExpression(at.parent)) at = at.parent;
+  return ts.isCallExpression(at.parent);
+}
+
+/** Whether a constructor does more with what it is given than hand it to `super`. */
+function usesItsParameters(made: ts.ConstructorDeclaration): boolean {
+  if (made.parameters.some((one) => !ts.isIdentifier(one.name))) return true;
+  const names = new Set(made.parameters.map((one) => one.name.getText()));
+  const uses = (node: ts.Node): boolean => {
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword) return false;
+    if (ts.isIdentifier(node) && names.has(node.text) && !isAName(node)) return true;
+    return ts.forEachChild(node, (child) => uses(child) || undefined) === true;
+  };
+  return made.body !== undefined && uses(made.body);
+}
+
+/** `<button>`, and not `<Button>`. */
+function isATag(name: ts.JsxTagNameExpression): boolean {
+  return ts.isIdentifier(name) && /^[a-z]/.test(name.text);
+}
+
+/** Whether a statement may end the run it stands in, somewhere in it: a return, a throw, a break. */
+export function leavesSomewhere(node: ts.Node): boolean {
+  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+  if (ts.isReturnStatement(node) || ts.isThrowStatement(node) || ts.isBreakOrContinueStatement(node)) return true;
+  return ts.forEachChild(node, (child) => leavesSomewhere(child) || undefined) === true;
 }

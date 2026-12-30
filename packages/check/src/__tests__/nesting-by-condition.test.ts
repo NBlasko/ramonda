@@ -9,6 +9,7 @@ const HEAD = `import { Component, Hook, bootstrap, list, state, createContext, c
   type Props = { children?: any; href?: string; kind?: string; on?: boolean; items?: any[]; [key: string]: any };
   class Inner extends Component<Props> { render() { return this.props.href ? <a /> : <p />; } }
   class Kid extends Component<Props> { render() { return <div>{this.props.children}</div>; } }
+  class Toggle extends Hook<any> { @state on: any = false; set(value: any) { this.on = value; } }
   declare const load: () => Promise<any>; declare const other: any; const LINKS = ['/a', '/b'];`;
 
 /** The findings about a component `Box` with these members, where it is written in `<a>`. */
@@ -118,6 +119,26 @@ describe("a link that shows when data of the component's own says so", () => {
       "row(one: any) { return <a key={one} />; } render() { return <nav>{list(LINKS, this.row)}</nav>; }",
     ],
     ["rows of a list written there", "render() { return <nav>{['/a', '/b'].map((one) => <a key={one} />)}</nav>; }"],
+    [
+      "`null` after `undefined`",
+      "@state user: any; render() { if (this.user === undefined) return <p />; if (this.user === null) return <a />; return <b />; }",
+    ],
+    [
+      "a hook it sets on its own",
+      "t = this.use(Toggle); go() { this.t.set(true); } render() { return this.t.on ? <a /> : <p>{this.props.title}</p>; }",
+    ],
+    [
+      "props shown under names and in words",
+      "@state on = false; go() { this.on = !this.on; } render() { const { title, label = 'x' } = this.props; const text = `${title}: ${label}`; return <div title={text}>{label}<button onclick={this.go} />{this.on && <a />}</div>; }",
+    ],
+    [
+      "a prop that shows what does nothing",
+      "@state on = false; go() { this.on = !this.on; } render() { return <div>{this.props.title && <h2>{this.props.title}</h2>}<button onclick={this.go} />{this.on && <a />}</div>; }",
+    ],
+    [
+      "props handed to a component beside",
+      "@state on = false; go() { this.on = !this.on; } render() { return <div><Kid rows={this.props.items} /><button onclick={this.go} />{this.on && <a />}</div>; }",
+    ],
     [
       "a row beside other markup",
       "@state rows: any[] = []; render() { return <><p />{this.rows.map((one) => <a key={one.id} />)}</>; }",
@@ -339,6 +360,50 @@ describe("nothing is claimed where the app has a say that is not read", () => {
       "what the other branch rules out",
       "@state url = ''; render() { return this.url ? <p /> : <Inner href={this.url} />; }",
     ],
+    [
+      "a handler that uses a name taken from the props",
+      "@state on = false; render() { const { value } = this.props; return <div><button onclick={() => { this.on = value; }} />{this.on && <a />}</div>; }",
+    ],
+    [
+      "one that asks a name taken from the props",
+      "@state on = false; render() { const { may } = this.props; return <div><button onclick={() => { if (may) this.on = true; }} />{this.on && <a />}</div>; }",
+    ],
+    [
+      "a button in a getter that a prop shows",
+      "@state on = false; go() { this.on = true; } get bar() { return <button onclick={this.go} />; } render() { return <div>{this.props.edit && this.bar}{this.on && <a />}</div>; }",
+    ],
+    [
+      "a hook it sets from a prop",
+      "t = this.use(Toggle); @created go() { this.t.set(this.props.on); } render() { return this.t.on ? <a /> : <p />; }",
+    ],
+    [
+      "a field of a hook it writes from a prop",
+      "t = this.use(Toggle); @created go() { this.t.on = this.props.on; } render() { return this.t.on ? <a /> : <p />; }",
+    ],
+    [
+      "a hook it sets when a prop changes",
+      "t = this.use(Toggle); @watchProp((props: any) => props.on) go(on: any) { this.t.set(on); } render() { return this.t.on ? <a /> : <p />; }",
+    ],
+    [
+      "a word that never changes",
+      "kind = 'button'; label() { return this.kind.toUpperCase(); } render() { return this.kind === 'link' ? <a /> : <p>{this.label()}</p>; }",
+    ],
+    [
+      "a list that never changes",
+      "links = ['/a']; count() { return this.links.map((one) => one).length; } render() { return this.links.length > 4 ? <a /> : <p>{this.count()}</p>; }",
+    ],
+    [
+      "the component handed to what is waited for",
+      "@state on = false; @created async go() { await other(this); } render() { return this.on ? <a /> : <p />; }",
+    ],
+    [
+      "a name for what this holds, against this",
+      "@state url = ''; render() { const { url } = this; return url ? <p /> : <Inner href={this.url} />; }",
+    ],
+    [
+      "a getter against what it reads",
+      "@state url = ''; get isEmpty() { return !this.url; } render() { return this.isEmpty ? <Inner href={this.url} /> : <p />; }",
+    ],
     ["a constant that says no", "render() { return false ? <a /> : <p />; }"],
     [
       "a field set in the constructor",
@@ -396,6 +461,9 @@ describe("nothing is claimed where the app has a say that is not read", () => {
     expect(run('{ key: ["user", self.props.id], fetch: () => load() }')).toBe(1);
     expect(run('{ key: ["user"], enabled: self.props.on === true, fetch: load }')).toBe(0);
     expect(run('{ key: ["user"], ...self.props.query }')).toBe(0);
+    expect(run('{ key: ["user"], fetch: load, initialData: self.props.user }')).toBe(0);
+    expect(run('{ key: ["user"], fetch: load, placeholderData: self.props.user }')).toBe(0);
+    expect(run("{ key: [], ...((enabled) => ({ enabled }))(self.props.on) }")).toBe(0);
   });
 
   test("a hook given a prop", () => {
@@ -459,6 +527,8 @@ describe("a link that shows when a prop says so", () => {
   test("rows of a list it is given", () => {
     const boxes = [
       "render() { return <><p />{this.props.items?.map((one) => <a key={one} />)}</>; }",
+      "render() { return <nav>{[...(this.props.items ?? [])].map((one) => <a key={one} />)}</nav>; }",
+      "render() { return <nav>{Object.keys(this.props.items ?? {}).map((one) => <a key={one} />)}</nav>; }",
       "render() { return <nav>{(this.props.items ?? []).filter((one) => one).map((one) => <a key={one} />)}</nav>; }",
       "row(one: any) { return <li><a href={one} /></li>; } render() { return <ul>{list(this.props.items!, this.row)}</ul>; }",
     ];
@@ -565,9 +635,12 @@ describe("where children stand under a condition", () => {
           class List extends Component<Props> { render() {
             return this.props.on ? <ul>{this.props.children}</ul> : <div>{this.props.children}</div>; } }
           class Row extends Component<Props> { render() { return this.props.on ? <p /> : <li />; } }
+          class Only extends Component<Props> { render() { return this.props.href ? <a /> : null; } }
+          class Show extends Component<Props> { render() { return this.props.on ? this.props.children : null; } }
+          class Boxed extends Component<Props> { render() { return this.props.on ? <div>{this.props.children}</div> : null; } }
           class Card extends Component<Props> { @state on = false; render() {
             return <Wrap on={this.on}>{this.on ? <p /> : this.props.children}</Wrap>; } }
-          class App extends Component<Props> { @state url = ""; render() { return ${page}; } }
+          class App extends Component<Props> { @state url = ""; get isEmpty() { return !this.url; } render() { return ${page}; } }
           bootstrap(<App />, null);`,
       }).findings;
     const links = (page: string) => run(page)["interactive-inside-interactive"].length;
@@ -575,6 +648,12 @@ describe("where children stand under a condition", () => {
     expect(links("<Wrap on={this.url}><Inner href={this.url} /></Wrap>")).toBe(1);
     expect(links("<Wrap on={this.url.length > 3}><Inner href={this.url} /></Wrap>")).toBe(0);
     expect(links("<Card><a /></Card>")).toBe(0);
+    expect(links("<Wrap on={this.isEmpty}><Inner href={this.url} /></Wrap>")).toBe(0);
+    expect(links("<Wrap on={!this.url}><Only href={this.url} /></Wrap>")).toBe(0);
+    expect(links("<Wrap on><Only href={this.url} /></Wrap>")).toBe(1);
+    expect(links("<Wrap on={!this.url}><Show on={this.url}><a /></Show></Wrap>")).toBe(0);
+    expect(links("<Wrap on><Show on={this.url}><a /></Show></Wrap>")).toBe(1);
+    expect(links("<Wrap on={!this.url}><Boxed on={this.url}><a /></Boxed></Wrap>")).toBe(0);
     const rows = run("<List on={!this.url}><Row on={this.url} /></List>");
     expect(rows["parent-with-a-foreign-child"]).toEqual([]);
     expect(rows["tag-needs-its-parent"]).toEqual([]);
@@ -598,6 +677,42 @@ describe("where children stand under a condition", () => {
     expect(said("<Box><tr /></Box>")).toEqual([["tr", "Box"]]);
     expect(said("<table><Box on><tr /></Box></table>")).toEqual([]);
   });
+});
+
+test("a tag it gives twice under two props is reported once", () => {
+  const run = project({
+    "app.tsx": `${HEAD}
+      class Box extends Component<Props> { render() { return <>{this.props.x && <li />}{this.props.y && <li />}</>; } }
+      class App extends Component { render() { return <div><Box x y /></div>; } }
+      bootstrap(<App />, null);`,
+  });
+  expect(run.findings["tag-needs-its-parent"]).toHaveLength(1);
+});
+
+test("a page that gives its own fields to many components is read in no time", () => {
+  const fields = Array.from({ length: 40 }, (_, at) => at);
+  const start = performance.now();
+  const run = project({
+    "app.tsx": `${HEAD}
+      class Many extends Component<Props> { render() { return <>${fields
+        .slice(0, 8)
+        .map((at) => `{this.props.p${at} && <a />}`)
+        .join("")}</>; } }
+      class App extends Component {
+        ${fields.map((at) => `@state f${at} = 0; set${at}() { this.f${at} = this.f${(at + 1) % 40}; }`).join("\n")}
+        render() { return <div>${fields
+          .map(
+            (at) =>
+              `<a><Many ${fields
+                .slice(0, 8)
+                .map((one) => `p${one}={this.f${(at + one) % 40}}`)
+                .join(" ")} /></a>`,
+          )
+          .join("")}</div>; } }
+      bootstrap(<App />, null);`,
+  });
+  expect(run.findings["interactive-inside-interactive"]).toHaveLength(40);
+  expect(performance.now() - start).toBeLessThan(5_000);
 });
 
 describe("components that show their children in more than one place", () => {

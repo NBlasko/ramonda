@@ -101,7 +101,9 @@ export const tagNeedsItsParent = {
      */
     const around = surroundingsOf(element, resolve);
 
+    const reported = new Set<string>();
     return needy.flatMap(({ tag: one, isSometimes, when }) => {
+      if (reported.has(one)) return [];
       const wants = NEEDS_PARENT[one] ?? [];
       /**
        * `<table><tr>` is legal HTML, and a browser's `appendChild` keeps it as written. The PARSER puts a
@@ -116,6 +118,7 @@ export const tagNeedsItsParent = {
           (!wants.includes(found) || isMovedByTheParser(found)) && mayMeet(when, isThere),
       );
       if (wrong === undefined) return [];
+      reported.add(one);
       return [
         {
           tag: one,

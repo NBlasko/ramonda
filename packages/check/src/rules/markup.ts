@@ -11,7 +11,8 @@ import { unwrap } from "./follow-value";
 import { propsCallbackOf } from "./props-callback";
 import { heritage } from "./render-reach";
 import type { JsxElementLike, Resolver } from "./rule";
-import { ALWAYS, type When, conditionsIn, join, mayShow, ofProps, or } from "./when";
+import { leavesSomewhere } from "./own-data";
+import { ALWAYS, UNSAID, type When, conditionsIn, join, mayMeet, mayShow, ofProps, or } from "./when";
 
 /**
  * What a component's markup is to the markup around it: the tags it surely gives, and the ones its children stand
@@ -107,13 +108,6 @@ function asAPlace(tags: readonly string[]): readonly string[] {
 function hasABreak(node: ts.Node): boolean {
   if (ts.isFunctionLike(node)) return false;
   return ts.isBreakStatement(node) || ts.forEachChild(node, (child) => hasABreak(child) || undefined) === true;
-}
-
-/** Whether a statement may end the run it stands in, somewhere in it: a return, a throw, a break. */
-function leavesSomewhere(node: ts.Node): boolean {
-  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
-  if (ts.isReturnStatement(node) || ts.isThrowStatement(node) || ts.isBreakOrContinueStatement(node)) return true;
-  return ts.forEachChild(node, (child) => leavesSomewhere(child) || undefined) === true;
 }
 
 /** Each once, sorted, and nothing under a condition that is there without one. */
@@ -549,8 +543,13 @@ export function markupReader(resolve: Resolver): {
       const each = isMap ? callee.expression : call.arguments[0];
       if (item !== undefined && each !== undefined) rows.set(item, each);
       // No row without an item, so a list of the app's is the app's to say.
-      const given = answered(callback, above, each === undefined ? "app" : join(when, conditions.isFilled(each)));
-      return given === NOTHING ? NOTHING : { ...given, inside: new Set(), mayBeNothing: true };
+      const isFilled = each === undefined ? "app" : conditions.isFilled(each);
+      const isUnread = isFilled === "app";
+      const given = answered(callback, above, join(when, isFilled));
+      if (given === NOTHING) return NOTHING;
+      // Nobody writes a list to stay empty, so of one that cannot be read what is in a row counts as in it.
+      const inside = isUnread ? given.inside : new Set<string>();
+      return { ...given, inside, mayBeNothing: true };
     };
 
     /** One step deeper: in the tags that are surely there, and in each place that may be. */
@@ -798,17 +797,18 @@ export interface GivenHere {
 export function givenHere(opening: ts.JsxOpeningLikeElement, resolve: Resolver): GivenHere[] {
   const markup = resolve.markupOf(opening.tagName);
   if (markup === undefined) return [];
-  const sure = [
-    ...(markup.outermost ?? []).map((tag) => ({ tag, inside: false, isSometimes: false, when: [] })),
-    ...(markup.inside ?? []).map((tag) => ({ tag, inside: true, isSometimes: false, when: [] })),
-  ];
-  const isSure = new Set(sure.map((one) => `${one.tag} ${one.inside}`));
-  const found: GivenHere[] = [...sure];
+  const found: GivenHere[] = [];
   for (const { tag, inside = false, when } of markup.sometimes ?? []) {
-    if (isSure.has(`${tag} ${inside}`)) continue;
     const isThere = mayShow(when, opening, resolve);
     if (isThere !== undefined) found.push({ tag, inside, isSometimes: true, when: isThere });
   }
+  const isFound = (tag: string): boolean => found.some((one) => one.tag === tag && !one.inside);
+  for (const tag of markup.outermost ?? []) {
+    if (markup.mayBeNothing !== true) found.push({ tag, inside: false, isSometimes: false, when: [] });
+    // It gives this or nothing, so where it may not stand the component is wrong each time it shows anything.
+    else if (!isFound(tag)) found.push({ tag, inside: false, isSometimes: true, when: UNSAID });
+  }
+  for (const tag of markup.inside ?? []) found.push({ tag, inside: true, isSometimes: false, when: [] });
   return found;
 }
 
@@ -825,11 +825,14 @@ export function placesOfChildren(
   child?: ts.Node,
 ): readonly Place[] {
   const markup = resolve.markupOf(opening.tagName);
-  if (markup?.around !== undefined) return [{ tags: markup.around, when: [] }];
-  return (markup?.shows ?? []).flatMap(({ tags, when }) => {
+  const { around, shows = [] } = markup ?? {};
+  if (around !== undefined && shows.length === 0) return [{ tags: around, when: [] }];
+  const places = shows.flatMap(({ tags, when }) => {
     const isThere = mayShow(when, opening, resolve, child);
     return isThere === undefined ? [] : [{ tags, when: isThere }];
   });
+  // Shown, they stand there, whatever that rests on.
+  return places.length === 0 && around !== undefined ? [{ tags: around, when: UNSAID }] : places;
 }
 
 /** What an element stands in, through every component whose markup is known. */
@@ -848,18 +851,26 @@ export function surroundingsOf(element: JsxElementLike, resolve: Resolver): Surr
   const all: Around[] = [];
   // A component may put nothing around its children, and then the next one out is straight around.
   let isBare = true;
+  /** What the components on the way out rest on. */
+  let passed: readonly PropTest[] = [];
   for (let at = enclosingElement(element, resolve); at !== undefined; at = enclosingElement(at, resolve)) {
     const tag = tagOf(at);
     const opening = openingOf(at);
     const by = tag === undefined ? { by: opening.tagName.getText() } : {};
     const places = tag === undefined ? placesOfChildren(opening, resolve, element) : [{ tags: [tag], when: [] }];
     if (places.length === 0) break;
-    for (const { tags, when } of places) {
+    const before = passed;
+    for (const { tags, when: own } of places) {
+      if (!mayMeet(before, own)) continue;
+      const when = [...before, ...own];
       const inOrder = [...tags].reverse().map((one) => ({ tag: one, ...by, when }));
       all.push(...inOrder);
       const [first] = inOrder;
       if (isBare && first !== undefined) nearest.set(JSON.stringify(first), first);
     }
+    const [first, ...others] = places;
+    if (others.length === 0) passed = [...before, ...(first?.when ?? [])];
+    else if (places.every((one) => one.when.length > 0)) passed = [...before, ...UNSAID];
     isBare &&= places.some(({ tags }) => tags.length === 0);
   }
   return { nearest: [...nearest.values()], isSure: nearest.size === 1 && !isBare, all };

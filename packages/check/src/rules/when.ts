@@ -1,10 +1,11 @@
 import ts from "typescript";
 import type { PropTest } from "../graph";
-import { contains } from "../syntax";
+import { contains, memberName } from "../syntax";
 import { unwrap } from "./follow-value";
 import { isOwnProps } from "./first-render";
 import { leaves } from "./guard-walk";
 import { ownDataOf } from "./own-data";
+import { heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
 /**
@@ -19,6 +20,10 @@ import type { Resolver } from "./rule";
  *   context, which is how a component asks what it stands in. Nothing is claimed.
  * - `"never"` — the tests rule each other out.
  */
+export type When = readonly PropTest[] | "app" | "never";
+
+export const ALWAYS: When = [];
+
 /**
  * A test of data of the component's own is held under a name no prop has, so that `this.on` and `!this.on` rule each
  * other out while a class is read. Outside it says nothing, and {@link ofProps} takes it away.
@@ -28,10 +33,6 @@ const OWN = "= ";
 const isOfOwnData = (test: PropTest): boolean => test.prop.startsWith(OWN);
 
 export const ofProps = (when: readonly PropTest[]): PropTest[] => when.filter((test) => !isOfOwnData(test));
-
-export type When = readonly PropTest[] | "app" | "never";
-
-export const ALWAYS: When = [];
 
 /** Both hold. */
 export function join(one: When, other: When): When {
@@ -58,21 +59,21 @@ export function or(one: When, other: When): When {
 }
 
 /**
- * Whether what two tags rest on may hold at once: `<Wrap link={!this.url}><Action href={this.url} /></Wrap>` never
- * does. Two different questions about one value are not weighed against each other, and nothing is claimed.
+ * Whether what two tags rest on is known to hold at once. `<Wrap link={!this.url}><Action href={this.url} /></Wrap>`
+ * never shows both, and two conditions may rule each other out by more ways than can be read. So one of them has to be
+ * free of any, or the two have to say the same.
  */
 export function mayMeet(one: readonly PropTest[], other: readonly PropTest[]): boolean {
-  if (join(one, other) === "never") return false;
-  const names = (test: PropTest): string[] =>
-    isOfOwnData(test)
-      ? (test.prop.slice(OWN.length).match(/(?<![\w$.])(?:this\.)?[A-Za-z_$][\w$]*/g) ?? [])
-      : [`this.props.${test.prop}`];
-  return !one.some((test) =>
-    other.some((against) => !isSame(test, against) && names(test).some((name) => names(against).includes(name))),
-  );
+  const says = (all: readonly PropTest[], few: readonly PropTest[]): boolean =>
+    few.every((test) => all.some((known) => isSame(known, test)));
+  return says(one, other) || says(other, one);
 }
 
-const isSame = (one: PropTest, other: PropTest): boolean => JSON.stringify(one) === JSON.stringify(other);
+/** Something that has to hold, and is not known: it is like no other. */
+export const UNSAID: readonly PropTest[] = [{ prop: `${OWN}?`, set: undefined }];
+
+const isSame = (one: PropTest, other: PropTest): boolean =>
+  one.prop !== `${OWN}?` && JSON.stringify(one) === JSON.stringify(other);
 
 function rulesOut(one: PropTest, other: PropTest): boolean {
   if (one.prop !== other.prop) return false;
@@ -97,6 +98,18 @@ export interface Conditions {
 
 type Literal = string | number | boolean | null;
 
+const known = new WeakMap<Resolver, WeakMap<ts.ClassLikeDeclaration, Conditions>>();
+
+/** The conditions of the class a tag is written in, read once a run. */
+function conditionsAt(cls: ts.ClassLikeDeclaration | undefined, resolve: Resolver): Conditions {
+  if (cls === undefined) return conditionsIn(cls, resolve);
+  const ofRun = known.get(resolve) ?? new WeakMap<ts.ClassLikeDeclaration, Conditions>();
+  known.set(resolve, ofRun);
+  const conditions = ofRun.get(cls) ?? conditionsIn(cls, resolve);
+  ofRun.set(cls, conditions);
+  return conditions;
+}
+
 /**
  * `rows` holds the list each row callback's parameter comes from: `row(item)` of `list(this.items, this.row)`.
  */
@@ -105,9 +118,20 @@ export function conditionsIn(
   resolve: Resolver,
   rows: ReadonlyMap<ts.Node, ts.Expression> = new Map(),
 ): Conditions {
+  const chain = cls === undefined ? [] : [cls, ...heritage(cls, resolve)];
   const isOwnData = ownDataOf(cls, resolve, rows);
   const whenData = (value: ts.Expression, test: Omit<PropTest, "prop">): When =>
-    isOwnData(value) ? [{ prop: `${OWN}${value.getText()}`, ...test }] : "app";
+    isOwnData(value) ? [{ prop: `${OWN}${nameOf(value)}`, ...test }] : "app";
+
+  /** `url` of `const { url } = this` is `this.url`. */
+  const nameOf = (value: ts.Expression): string => {
+    const declared = ts.isIdentifier(value) ? resolve(value)?.declarations?.[0] : undefined;
+    const from = declared && ts.isBindingElement(declared) ? declared.parent.parent : undefined;
+    const isOfThis = from !== undefined && ts.isVariableDeclaration(from) && isThis(from.initializer);
+    return isOfThis
+      ? `this.${((declared as ts.BindingElement).propertyName ?? (declared as ts.BindingElement).name).getText()}`
+      : value.getText();
+  };
 
   /** The constants being followed: two may name each other. */
   const followed = new Set<ts.Node>();
@@ -135,7 +159,8 @@ export function conditionsIn(
         const same = isLiteral(left, right) ?? isLiteral(right, left);
         if (same !== undefined) return [isEqual === wanted ? same : { ...same, not: true }];
         const literal = literalOf(unwrap(right));
-        if (literal !== undefined) {
+        // `null` is not `undefined`, and here both are one: the whole question is the name then.
+        if (literal !== undefined && literal.isNull !== true) {
           return whenData(unwrap(left), { is: literal.value, ...(isEqual === wanted ? {} : { not: true }) });
         }
       }
@@ -162,8 +187,16 @@ export function conditionsIn(
     const list = unwrap(written);
     const prop = propRead(list, resolve);
     if (prop !== undefined) return [{ prop, set: true }];
-    if (ts.isArrayLiteralExpression(list))
-      return list.elements.some((one) => !ts.isSpreadElement(one)) ? ALWAYS : "app";
+    if (ts.isArrayLiteralExpression(list)) {
+      const [first] = list.elements;
+      if (list.elements.some((one) => !ts.isSpreadElement(one))) return ALWAYS;
+      return first !== undefined && ts.isSpreadElement(first) ? isFilled(first.expression) : "app";
+    }
+    // `Object.entries(this.props.map)`, `Array.from(rows)`.
+    const [of] = ts.isCallExpression(list) ? list.arguments : [];
+    const maker =
+      ts.isCallExpression(list) && ts.isPropertyAccessExpression(list.expression) && list.expression.expression;
+    if (of !== undefined && maker && ["Object", "Array"].includes(maker.getText())) return isFilled(of);
     if (ts.isBinaryExpression(list)) return isFilled(list.left);
     const isPart =
       ts.isCallExpression(list) &&
@@ -188,13 +221,22 @@ export function conditionsIn(
     return { prop, is: literal.value };
   };
 
-  /** What a `const` of the same function holds. */
-  const constantOf = (expression: ts.Expression): ts.Expression | undefined => {
-    if (!ts.isIdentifier(expression)) return undefined;
-    const declared = resolve(expression)?.declarations?.[0];
+  /** What a `const` holds, and what a getter or a `@compute` answers when that is all there is to it. */
+  const constantOf = (written: ts.Expression): ts.Expression | undefined => {
+    const expression = ts.isCallExpression(written) ? written.expression : written;
+    if (ts.isPropertyAccessExpression(expression) && isThis(expression.expression)) {
+      const isIt = (one: ts.ClassElement): boolean =>
+        memberName(one) === expression.name.text &&
+        (ts.isCallExpression(written) ? ts.isMethodDeclaration(one) : ts.isGetAccessorDeclaration(one));
+      const member = chain.flatMap((one) => one.members.filter(isIt))[0] as ts.MethodDeclaration | undefined;
+      const [only, ...more] = member?.parameters.length === 0 ? (member.body?.statements ?? []) : [];
+      return only !== undefined && more.length === 0 && ts.isReturnStatement(only) ? only.expression : undefined;
+    }
+    if (!ts.isIdentifier(written)) return undefined;
+    const declared = resolve(written)?.declarations?.[0];
     if (declared === undefined || !ts.isVariableDeclaration(declared)) return undefined;
     const isConst = (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0;
-    return isConst && !contains(declared, expression) ? declared.initializer : undefined;
+    return isConst && !contains(declared, written) ? declared.initializer : undefined;
   };
 
   const isCase = (subject: ts.Expression, among: readonly ts.Expression[], isDefault: boolean): When => {
@@ -258,7 +300,18 @@ export function conditionsIn(
 }
 
 /** What gives a part of a list. */
-const PARTS: ReadonlySet<string> = new Set(["filter", "slice", "toSorted", "toReversed", "sort", "reverse", "concat"]);
+const PARTS: ReadonlySet<string> = new Set([
+  "filter",
+  "slice",
+  "toSorted",
+  "toReversed",
+  "sort",
+  "reverse",
+  "concat",
+  "flat",
+  "flatMap",
+  "map",
+]);
 
 /**
  * What has to hold for what stands under these tests to show where this tag is written, or `undefined` where it may
@@ -277,7 +330,7 @@ export function mayShow(
   if (when === undefined || when.length === 0) return [];
   let at: ts.Node | undefined = opening;
   while (at !== undefined && !ts.isClassLike(at)) at = at.parent;
-  const conditions = conditionsIn(at, resolve);
+  const conditions = conditionsAt(at, resolve);
   const left = conditions.atTag(when, opening);
   if (typeof left === "string" || !ofProps(left).every(isPresence)) return undefined;
 
@@ -293,6 +346,10 @@ export function mayShow(
     if (!isForIt && asked.some((name) => names.has(name))) return undefined;
   }
   return left;
+}
+
+function isThis(node: ts.Node | undefined): boolean {
+  return node?.kind === ts.SyntaxKind.ThisKeyword;
 }
 
 function isAName(node: ts.Expression): boolean {
@@ -336,8 +393,16 @@ function namesIn(root: ts.Node, resolve: Resolver, seen = new Set<ts.Node>()): S
       }
     }
     if (ts.isPropertyAccessExpression(node)) {
-      if (node.expression.kind === ts.SyntaxKind.ThisKeyword) found.add(`this.${node.name.text}`);
-      else look(node.expression);
+      if (!isThis(node.expression)) look(node.expression);
+      else {
+        found.add(`this.${node.name.text}`);
+        // A getter, or a method: what it reads.
+        const member = resolve(node.name)?.declarations?.[0];
+        if (member !== undefined && !ts.isPropertyDeclaration(member) && !seen.has(member)) {
+          seen.add(member);
+          for (const one of namesIn(member, resolve, seen)) found.add(one);
+        }
+      }
       return;
     }
     if (ts.isIdentifier(node)) {
@@ -345,7 +410,10 @@ function namesIn(root: ts.Node, resolve: Resolver, seen = new Set<ts.Node>()): S
       if (declared === undefined || seen.has(declared)) return;
       seen.add(declared);
       found.add(node.text);
-      const held = ts.isVariableDeclaration(declared) ? declared.initializer : undefined;
+      let from: ts.Node = declared;
+      while (ts.isBindingElement(from)) from = from.parent.parent;
+      if (ts.isBindingElement(declared)) found.add(`this.${(declared.propertyName ?? declared.name).getText()}`);
+      const held = ts.isVariableDeclaration(from) ? from.initializer : undefined;
       if (held !== undefined) for (const one of namesIn(held, resolve, seen)) found.add(one);
       return;
     }
