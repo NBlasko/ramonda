@@ -255,6 +255,30 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   const answeredFor = new Map<string, string>();
 
   /**
+   * The texts a save has replaced, the last few of each file.
+   *
+   * A request may read a file before a save and compile it after. Its answer is dropped by Vite, but the
+   * sheet is ours: it took the old rules back, and served them. By the text, because a transform is not told
+   * which request it is for. A file an earlier plugin rewrites matches nothing here, and is compiled as ever.
+   */
+  const replaced = new Map<string, Set<string>>();
+
+  /** Takes what the disk says now as what the file's rules answer for. */
+  function answerFor(file: string, code: string): void {
+    const before = answeredFor.get(file) ?? compiled.get(file)?.source;
+    answeredFor.set(file, code);
+    const old = replaced.get(file) ?? new Set<string>();
+    if (before !== undefined) old.add(before);
+    old.delete(code);
+    // Only a request still under way can bring one back, so a long session keeps no more than these.
+    for (const oldest of old) {
+      if (old.size <= 10) break;
+      old.delete(oldest);
+    }
+    replaced.set(file, old);
+  }
+
+  /**
    * What a file compiles to, and the only place the sheet is told.
    *
    * `undefined` for a file with no blocks — which is still told to the sheet, and only if it had
@@ -328,6 +352,9 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       });
     }
 
+    // Compiled for the request that asked, and the sheet keeps the rules of the text that replaced it.
+    if (replaced.get(file)?.has(code)) return result;
+
     if (result === undefined) {
       compiled.delete(file);
       if (styled.has(file)) {
@@ -365,7 +392,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
     // A file that has never held a block, and does not now, has nothing here to be stale.
     if (!styled.has(file) && !mayHoldABlock(code)) return undefined;
 
-    answeredFor.set(file, code);
+    answerFor(file, code);
     try {
       compile(file, code);
     } catch {
@@ -386,6 +413,16 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       (this as { environment?: { moduleGraph?: ModuleGraphLike } } | undefined)?.environment?.moduleGraph ??
       context.server?.moduleGraph;
     const sheetModule = graph?.getModuleById(file + SUFFIX);
+    /**
+     * A request under way now began with the old text, and its answer must not be the one Vite keeps.
+     *
+     * Vite drops such an answer when the module was INVALIDATED after the request began. The update it
+     * makes of a save is dated separately and not compared (`lastHMRTimestamp`, in Vite 7 and 8), so the old
+     * stylesheet, or the old class names, stood until the next save. Invalidating here is what dates it.
+     */
+    for (const each of [...(context.modules ?? []), sheetModule]) {
+      if (each !== undefined && each !== null) graph?.invalidateModule(each as never);
+    }
     if (sheetModule === undefined || sheetModule === null || context.modules === undefined) return undefined;
     return [...context.modules, sheetModule] as never[];
   }
@@ -599,7 +636,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       // Empty is a file an editor has cleared and not written yet, and its rules are not gone.
       if (content !== undefined && content !== "") {
         const before = answeredFor.get(file);
-        answeredFor.set(file, content);
+        answerFor(file, content);
         try {
           if (before !== undefined && before !== content) compile(file, content);
         } catch {

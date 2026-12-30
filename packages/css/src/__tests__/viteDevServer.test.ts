@@ -83,6 +83,47 @@ async function serve(source: string, config?: string, alongside?: string) {
   const second = join(root, "src", "second.ts");
   if (alongside !== undefined) writeFileSync(second, alongside);
 
+  /** Keeps a request in the middle of its transforms, as a slow one is, until it is let go. */
+  const holding = {
+    suffix: undefined as string | undefined,
+    reached: () => {},
+    at: "transform",
+    until: Promise.resolve(),
+    async here(at: string, id: string) {
+      if (holding.at !== at || holding.suffix === undefined || !id.endsWith(holding.suffix)) return false;
+      holding.suffix = undefined;
+      holding.reached();
+      await holding.until;
+      return true;
+    },
+    plugin: {
+      name: "hold-a-request",
+      async load(id: string) {
+        // The text as it was when the request began, whatever is written while it waits.
+        const text = id.endsWith("main.ts") ? readFileSync(file, "utf8") : null;
+        return (await holding.here("load", id)) ? text : null;
+      },
+      async transform(_code: string, id: string) {
+        await holding.here("transform", id);
+        return null;
+      },
+    },
+  };
+  /** Asks for a module and answers once the request is held, with the way to let it finish. */
+  async function hold(url: string, at = "transform") {
+    holding.at = at;
+    let letGo = () => {};
+    holding.until = new Promise((resolve) => (letGo = resolve));
+    const reached = new Promise<void>((resolve) => (holding.reached = resolve));
+    holding.suffix = url;
+    const answer = server.transformRequest(url);
+    await reached;
+    return async () => {
+      letGo();
+      await answer;
+    };
+  }
+
   const server = await createServer({
     root,
     logLevel: "silent",
@@ -93,7 +134,7 @@ async function serve(source: string, config?: string, alongside?: string) {
     // about chokidar noticing a file; the change event is emitted below, which is the input the
     // plugin is under test for.
     server: { middlewareMode: true, ws: false, watch: null },
-    plugins: [ramondaCss({ runtime }) as never],
+    plugins: [ramondaCss({ runtime }) as never, holding.plugin as never],
   });
   servers.push(server);
 
@@ -172,7 +213,7 @@ async function serve(source: string, config?: string, alongside?: string) {
     return /--space-gutter:\s*([^;]+)/.exec(readFileSync(sheet, "utf8"))?.[1] ?? "(not in it)";
   };
 
-  return { save, saveConfig, variable, firstLoad, fetchBoth, server, second };
+  return { save, saveConfig, variable, firstLoad, fetchBoth, hold, server, second };
 }
 
 const withDisplay = (display: string) =>
@@ -338,6 +379,43 @@ describe.each(VITES)("on %s", (_name, create) => {
       await saved;
       await early;
       expect((await fetchBoth()).css).toEqual([`r-pt-${px}px`]);
+    }
+  });
+
+  /**
+   * A request that began before a save and ends after it has the old text. Vite drops such an answer when the
+   * module was invalidated meanwhile, but a save counts only as an update: it kept the old one until the next.
+   */
+  test.each(["/src/main.ts.ramonda-css.css", "/src/main.ts"])(
+    "a request for %s still under way when the file is saved is not kept",
+    async (url) => {
+      const { save, hold, firstLoad, fetchBoth } = await serve(withDisplay("flex"));
+      await firstLoad();
+      await save(withDisplay("grid"));
+      const finish = await hold(url);
+      await save(withDisplay("block"));
+      await finish();
+      expect(await fetchBoth()).toEqual({ css: ["r-disp-block"], js: ["r-disp-block"] });
+    },
+  );
+
+  test("a file read before a save and compiled after it does not put its old rules back", async () => {
+    const { save, hold, firstLoad, server } = await serve(withDisplay("flex"));
+    await firstLoad();
+    await save(withDisplay("grid"));
+    const finish = await hold("/src/main.ts", "load");
+    await save(withDisplay("block"));
+    await finish();
+    const css = await server.transformRequest("/src/main.ts.ramonda-css.css");
+    expect(defined(css?.code ?? "")).toEqual(["r-disp-block"]);
+  });
+
+  test("a save that puts an earlier text back serves that text's rules", async () => {
+    const { save, firstLoad, fetchBoth } = await serve(withDisplay("flex"));
+    await firstLoad();
+    for (const display of ["grid", "flex", "grid", "flex"]) {
+      await save(withDisplay(display));
+      expect(await fetchBoth()).toEqual({ css: [`r-disp-${display}`], js: [`r-disp-${display}`] });
     }
   });
 
