@@ -3,7 +3,7 @@ import { unwrap } from "./follow-value";
 import ts from "typescript";
 import { positionOf } from "../syntax";
 import { guardsDev } from "./dev-guard";
-import type { ModuleRule } from "./rule";
+import type { ModuleRule, TextEdit } from "./rule";
 
 /**
  * A `__DEV__` guard written as an operator rather than as an `if`.
@@ -33,6 +33,8 @@ export interface DevGuardAsAnExpressionIssue {
   written: "&&" | "?:";
   /** What the guard runs, as the reader will find it on the line. */
   guarding: string;
+  /** The `if`, where writing one changes nothing else about the line. */
+  edit?: TextEdit;
   file: string;
   line: number;
   column: number;
@@ -70,6 +72,39 @@ function armIsNothing(written: ts.Expression): boolean {
 function shorten(node: ts.Node): string {
   const text = node.getText().replace(/\s+/g, " ");
   return text.length > 48 ? `${text.slice(0, 45)}…` : text;
+}
+
+/**
+ * The statement written as an `if`, or nothing where that would change more than the spelling:
+ *
+ * - it is not in a block: `if (a) __DEV__ && f(); else g();` would hand its `else` to the new `if`;
+ * - what is guarded reads as something else at the start of a statement, `{` or `function`;
+ * - the text that goes holds a comment, or the other arm does something, as `void close()` does.
+ */
+function asAnIf(
+  statement: ts.ExpressionStatement,
+  condition: ts.Expression,
+  guarded: ts.Expression,
+  otherwise?: ts.Expression,
+): { edit?: TextEdit } {
+  const { parent, expression } = statement;
+  if (!ts.isBlock(parent) && !ts.isSourceFile(parent) && !ts.isCaseOrDefaultClause(parent)) return {};
+  if (/^(?:\{|(?:async\s+)?function\b|class\b|let\b)/.test(guarded.getText())) return {};
+
+  const text = statement.getSourceFile().text;
+  const between = text.slice(condition.getEnd(), guarded.getStart());
+  const after = text.slice(guarded.getEnd(), expression.getEnd());
+  if (!/^\s*(?:&&|\?)\s*$/.test(between)) return {};
+  if (!(otherwise === undefined ? /^$/ : /^\s*:\s*(?:undefined|null|void 0)$/).test(after)) return {};
+
+  return {
+    edit: {
+      from: expression.getStart(),
+      to: expression.getEnd(),
+      text: `if (${condition.getText()}) ${guarded.getText()}`,
+      says: `\`__DEV__ ${otherwise === undefined ? "&&" : "?"} …\` → \`if (__DEV__) …\``,
+    },
+  };
 }
 
 export const devGuardAsAnExpression = {
@@ -116,6 +151,7 @@ export const devGuardAsAnExpression = {
           found.push({
             written: "&&" as const,
             guarding: shorten(chained),
+            ...asAnIf(node, (unwrap(written) as ts.BinaryExpression).left, chained),
             ...positionOf(node),
           });
         }
@@ -126,6 +162,7 @@ export const devGuardAsAnExpression = {
           found.push({
             written: "?:" as const,
             guarding: shorten(bare.whenTrue),
+            ...asAnIf(node, bare.condition, bare.whenTrue, bare.whenFalse),
             ...positionOf(node),
           });
         }

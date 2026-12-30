@@ -1,7 +1,8 @@
 import ts from "typescript";
 import { coreDecoratorName } from "./core-import";
 import { positionOf } from "../syntax";
-import type { Rule } from "./rule";
+import { withoutDecorator } from "./decorator-edit";
+import type { Rule, RuleContext, TextEdit } from "./rule";
 
 /**
  * A decorator that answers a question with ONE answer, declared more than once on the same class.
@@ -56,6 +57,8 @@ export interface DuplicateDecoratorIssue {
    * two `@catchError` are on two different methods, and the fault is that the class has two answers.
    */
   member?: string;
+  /** Takes one of a `redundant` pair away, when they are side by side. */
+  edit?: TextEdit;
   file: string;
   line: number;
   column: number;
@@ -139,6 +142,19 @@ const said = (issue: DuplicateDecoratorIssue): string => {
   );
 };
 
+/**
+ * The edit for a `redundant` pair, only when the one before this is the same decorator.
+ *
+ * With another between them the two are not the same place: that one wraps what the inner gives and is
+ * wrapped by the outer, so which of the pair goes can change what it sees.
+ */
+function withoutTheSecond(second: ts.Decorator, name: string, resolve: RuleContext["resolve"]): TextEdit | undefined {
+  const all = ts.getDecorators(second.parent as ts.HasDecorators) ?? [];
+  const before = all[all.indexOf(second) - 1];
+  if (before === undefined || coreDecoratorName(before, resolve) !== name) return undefined;
+  return withoutDecorator(second, `the second \`@${name}\` → removed`);
+}
+
 export const duplicateDecorators = {
   id: "duplicate-decorators",
 
@@ -183,7 +199,7 @@ export const duplicateDecorators = {
      * which is how the mistake surfaced.
      */
     const perClass = new Map<string, { count: number; at: ts.Node; kind: "class" | "member" }>();
-    const perMember = new Map<string, { count: number; at: ts.Node; member: string }>();
+    const perMember = new Map<string, { count: number; at: ts.Node; member: string; name: string; edit?: TextEdit }>();
 
     const count = (node: ts.Node, kind: "class" | "member", member?: string): void => {
       for (const decorator of ts.getDecorators(node as ts.HasDecorators) ?? []) {
@@ -220,8 +236,10 @@ export const duplicateDecorators = {
         if (member !== undefined) {
           const key = `${member} ${name}`;
           const previous = perMember.get(key);
-          if (previous) previous.count += 1;
-          else perMember.set(key, { count: 1, at: decorator, member });
+          if (previous) {
+            previous.count += 1;
+            previous.edit ??= withoutTheSecond(decorator, name, resolve);
+          } else perMember.set(key, { count: 1, at: decorator, member, name });
         }
       }
     };
@@ -243,15 +261,16 @@ export const duplicateDecorators = {
       });
     }
 
-    for (const [key, { count: times, at, member }] of perMember) {
+    for (const { count: times, at, member, name, edit } of perMember.values()) {
       if (times < 2) continue;
       found.push({
         component: self.name,
-        decorator: key.split(" ")[1],
+        decorator: name,
         count: times,
         kind: "member",
         effect: "redundant",
         member,
+        ...(edit ? { edit } : {}),
         ...positionOf(at),
       });
     }

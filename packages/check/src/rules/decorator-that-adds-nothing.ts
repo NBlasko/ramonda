@@ -1,7 +1,8 @@
 import ts from "typescript";
 import { memberName, positionOf } from "../syntax";
 import { coreDecorators } from "./lifecycle-env";
-import type { Rule, RuleContext } from "./rule";
+import { withoutDecorator } from "./decorator-edit";
+import type { Rule, RuleContext, TextEdit } from "./rule";
 
 /**
  * Two decorators on one member giving it the same thing, so one of them does nothing.
@@ -47,6 +48,8 @@ export interface DecoratorThatAddsNothingIssue {
   already: string;
   /** The capability itself, in the words the report prints. */
   capability: string;
+  /** Takes the decorator away: the other one gives the member everything it gave. */
+  edit: TextEdit;
   file: string;
   line: number;
   column: number;
@@ -119,7 +122,12 @@ export const decoratorThatAddsNothing = {
       /** capability → the decorator that claimed it first, which is the one that stays. */
       const claimed = new Map<string, string>();
 
-      for (const { name, node } of decoratorsOn(member, context)) {
+      // The one that gives the most claims first, whatever order they are written in: of `@persist @state`
+      // it is the `@persist` that adds nothing, and taking the `@state` away would take the signal with it.
+      const written = decoratorsOn(member, context).sort(
+        (a, b) => (GIVES.get(b.name)?.length ?? 0) - (GIVES.get(a.name)?.length ?? 0),
+      );
+      for (const { name, node } of written) {
         for (const capability of GIVES.get(name) ?? []) {
           const already = claimed.get(capability);
           if (already === undefined) {
@@ -135,6 +143,7 @@ export const decoratorThatAddsNothing = {
             adds: name,
             already,
             capability,
+            edit: withoutDecorator(node, `\`@${name}\` beside \`@${already}\` → removed`),
             ...positionOf(node),
           });
           // One report per member, whichever capability collided first — the same cap `claimMember`
