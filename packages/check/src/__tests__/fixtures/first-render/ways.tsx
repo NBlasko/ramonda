@@ -1,0 +1,191 @@
+import { Component, created, state } from "@ramonda/core";
+
+/** Every way a value goes on from where it is read: which part of an object, which argument, which write. */
+
+class InAnObject extends Component {
+  layout = { width: window.innerWidth, columns: 3 }; // quiet: the page has the columns
+  deep = { size: { width: window.innerWidth, columns: 3 } }; // quiet
+  quoted = { "page-x": window.pageXOffset }; // REPORT shown
+  measure() {
+    return { width: window.innerWidth, columns: 3 }; // quiet
+  }
+  render() {
+    const { layout } = this;
+    const pair = [window.scrollX, 2]; // quiet: the second is shown
+    const [, two] = pair;
+    const shown = [window.scrollY, 2]; // REPORT the first is
+    const { columns, ...others } = { columns: 3, height: window.innerHeight }; // REPORT the rest has it
+    return (
+      <div>
+        {layout.columns + this.deep.size.columns + this.measure().columns + two + columns}
+        <Columns layout={{ width: window.innerHeight, columns: 3 }} />
+        {shown[0]}
+        {others.height}
+        {this.quoted["page-x"]}
+      </div>
+    );
+  }
+}
+
+class Columns extends Component {
+  render() {
+    return <p>{this.props.layout.columns}</p>;
+  }
+}
+
+class Missing extends Component {
+  storage = window.localStorage; // REPORT asked for an item in the next field
+  seen = this.storage.getItem("seen");
+  langs = [...navigator.languages]; // REPORT it throws
+  render() {
+    const session = window.sessionStorage; // REPORT asked in the next line
+    const item = session.getItem("a");
+    const { matchMedia } = window; // REPORT called
+    matchMedia("print");
+    const kept = window.indexedDB; // quiet: asked first
+    kept?.open("a");
+    try {
+      localStorage.getItem("x"); // REPORT it is thrown again
+    } catch (error) {
+      throw error;
+    }
+    return <button onclick={() => item}>x</button>;
+  }
+}
+
+class Rewritten extends Component {
+  @state isClient = false;
+  @state chart?: string;
+  #own = window.outerWidth; // quiet: both sides write it
+  size = { width: window.outerHeight }; // quiet: and this
+  @created() fill() {
+    this.#own = 800;
+    this.size.width = 800;
+  }
+  render() {
+    let width = window.scrollY; // quiet: 800 in the first render
+    if (!this.isClient) width = 800;
+    let label = "";
+    if (window.scrollX > 9 /* REPORT each half writes the label */) label = "far";
+    else label = "near";
+    const wide = window.innerWidth > 9; // quiet: `chart` starts with nothing
+    return (
+      <p>
+        {width}
+        {label}
+        {wide && this.chart ? "a" : "b"}
+        {this.#own + this.size.width}
+      </p>
+    );
+  }
+}
+
+class Untouched extends Component {
+  @state ratio = window.devicePixelRatio; // REPORT `track` writes nothing
+  @state mobile = navigator.userAgent.includes("Mobi"); // REPORT a server answers for no browser
+  @state touch = navigator.platform.includes("iP"); // REPORT it throws
+  @state name = (window.localStorage?.getItem("name") ?? "a").trim(); // REPORT shown
+  @state langs = typeof window !== "undefined" && [navigator.language]; // quiet: an array is in the page
+  @created() load() {
+    this.track();
+  }
+  track() {}
+  get narrow() {
+    return window.innerWidth < 5; // REPORT taken out of `this`
+  }
+  render() {
+    const { narrow } = this;
+    return (
+      <p>
+        {this.ratio}
+        {this.mobile ? 1 : 2}
+        {this.touch}
+        {this.name}
+        {String(this.langs)}
+        {narrow}
+      </p>
+    );
+  }
+}
+
+class Given extends Component {
+  last = 0;
+  note(size: number) {
+    this.last = size;
+    return "x";
+  }
+  double(size: number) {
+    return size * 2;
+  }
+  render() {
+    return (
+      <p>
+        {this.note(window.innerHeight)}
+        {this.double(window.innerWidth) /* REPORT its answer is made of it */}
+      </p>
+    );
+  }
+}
+
+/** Each used twice in the next: asked again every time, it took twice as long at every step. */
+class Doubling extends Component {
+  render() {
+    const v0 = window.innerWidth;
+    const v1 = v0 + v0 / 2;
+    const v2 = v1 + v1 / 2;
+    const v3 = v2 + v2 / 2;
+    const v4 = v3 + v3 / 2;
+    const v5 = v4 + v4 / 2;
+    const v6 = v5 + v5 / 2;
+    const v7 = v6 + v6 / 2;
+    const v8 = v7 + v7 / 2;
+    const v9 = v8 + v8 / 2;
+    const v10 = v9 + v9 / 2;
+    const v11 = v10 + v10 / 2;
+    const v12 = v11 + v11 / 2;
+    const v13 = v12 + v12 / 2;
+    const v14 = v13 + v13 / 2;
+    const v15 = v14 + v14 / 2;
+    const v16 = v15 + v15 / 2;
+    const v17 = v16 + v16 / 2;
+    const v18 = v17 + v17 / 2;
+    const v19 = v18 + v18 / 2;
+    const v20 = v19 + v19 / 2;
+    const v21 = v20 + v20 / 2;
+    const v22 = v21 + v21 / 2;
+    const v23 = v22 + v22 / 2;
+    const v24 = v23 + v23 / 2;
+    const v25 = v24 + v24 / 2;
+    const v26 = v25 + v25 / 2;
+    const v27 = v26 + v26 / 2;
+    const v28 = v27 + v27 / 2;
+    const v29 = v28 + v28 / 2;
+    const v30 = v29 + v29 / 2;
+    const v31 = v30 + v30 / 2;
+    const v32 = v31 + v31 / 2;
+    const v33 = v32 + v32 / 2;
+    const v34 = v33 + v33 / 2;
+    const v35 = v34 + v34 / 2;
+    const v36 = v35 + v35 / 2;
+    const v37 = v36 + v36 / 2;
+    const v38 = v37 + v37 / 2;
+    const v39 = v38 + v38 / 2;
+    const v40 = v39 + v39 / 2;
+    return <button onclick={() => v40}>x</button>;
+  }
+}
+
+export class Ways extends Component {
+  render() {
+    return (
+      <div>
+        <InAnObject />
+        <Missing />
+        <Rewritten />
+        <Untouched />
+        <Given />
+        <Doubling />
+      </div>
+    );
+  }
+}

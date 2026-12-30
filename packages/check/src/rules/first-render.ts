@@ -4,7 +4,7 @@ import { propsCallbackOf } from "./props-callback";
 import { heritage, walkRenders } from "./render-reach";
 import type { Resolver } from "./rule";
 import { crossesToTheBrowser } from "./crosses-to-the-browser";
-import { type ShownValues, shownValuesOf } from "./shown-value";
+import { askedOnce, type ShownValues, shownValuesOf } from "./shown-value";
 
 /**
  * What a server render SURELY runs: the classes it surely builds, and in each of them the code on no
@@ -41,8 +41,8 @@ export interface FirstRender {
   keepsToItself(child: ts.Node): boolean;
   /** Where the values this class reads end up. */
   shownIn(cls: ts.ClassDeclaration): ShownValues;
-  /** Whether the component this tag names shows, in its first render, what it is given as this prop. */
-  showsProp(tag: ts.JsxTagNameExpression, name: string): boolean;
+  /** Whether the component this tag names shows, in its first render, what it is given as this prop, or what is at `path` in that. */
+  showsProp(tag: ts.JsxTagNameExpression, name: string, path: readonly string[]): boolean;
   /** What a rule has reported: two classes over one base run the same line. */
   reported: Set<ts.Node>;
 }
@@ -401,6 +401,7 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     });
   }
 
+  const once = askedOnce();
   const shownValues = new Map<ts.ClassDeclaration, ShownValues>();
   const first: FirstRender = {
     builds: (cls) => built.has(cls),
@@ -409,14 +410,14 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     shownIn(cls) {
       let known = shownValues.get(cls);
       if (known === undefined) {
-        known = shownValuesOf(cls, resolve, first, (field) => crossesToTheBrowser(cls, field, resolve));
+        known = shownValuesOf(cls, resolve, first, once, (field) => crossesToTheBrowser(cls, field, resolve));
         shownValues.set(cls, known);
       }
       return known;
     },
-    showsProp(tag, name) {
+    showsProp(tag, name, path) {
       const cls = classNamed(tag, resolve);
-      return cls !== undefined && first.shownIn(cls).showsProp(name);
+      return cls !== undefined && first.shownIn(cls).showsProp(name, path);
     },
     reported: new Set(),
   };

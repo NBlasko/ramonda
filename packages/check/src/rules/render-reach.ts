@@ -392,6 +392,22 @@ export function walkRenders(cls: ts.ClassDeclaration, reach: RenderReach): void 
         }
       }
 
+      // `const { total } = this` runs the getter as well.
+      if (ts.isBindingElement(current) && current.dotDotDotToken === undefined) {
+        const declared = current.parent.parent;
+        const name = current.propertyName ?? current.name;
+        if (
+          ts.isIdentifier(name) &&
+          ts.isVariableDeclaration(declared) &&
+          declared.initializer?.kind === ts.SyntaxKind.ThisKeyword
+        ) {
+          const found = nearest(own, name.text);
+          if (found !== undefined && ts.isGetAccessorDeclaration(found) && found.body) {
+            walk(found.body, [...through, name.text], true, depth + 1);
+          }
+        }
+      }
+
       if (ts.isCallExpression(current)) {
         const callee = current.expression;
 

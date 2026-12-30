@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { memberName, thisMemberWritten, writesUnder } from "../syntax";
+import { memberName, writesUnder } from "../syntax";
 import { browserRead, unwrapped } from "./browser-read-in-the-first-render";
 import { onTheServer } from "./first-render";
 import { clientOnlyBecause, isServerOnly } from "./lifecycle-env";
@@ -22,33 +22,64 @@ export function crossesToTheBrowser(
   const typed = ts.isIdentifier(field.name) && resolve.holdsOnlyText(field.name);
   if (isCarried && !typed && !(field.type === undefined && isAPrimitive(field.initializer, resolve))) return true;
 
-  const name = memberName(field);
-  return [cls, ...heritage(cls, resolve)].some((one) =>
+  const name = memberName(field) ?? "";
+  const chain = [cls, ...heritage(cls, resolve)];
+  return chain.some((one) =>
     one.members.some((member) => {
       const isBefore = hasDecorator(member, "created", resolve);
       if (!isBefore && !(isCarried && hasDecorator(member, "mounted", resolve))) return false;
       if (clientOnlyBecause(member, { resolve }) !== undefined) return false;
       if (!isCarried && isServerOnly(member, { resolve })) return false;
-      let written = false;
-      writesUnder(member, true, (target) => (written ||= thisMemberWritten(target) === name));
-      return written || callsOut(member);
+      return mayWrite(member, name, chain, new Set());
     }),
   );
 }
 
-/** Whether a call under this hands the component on: `this.fill()`, `fill(this)`. */
-function callsOut(member: ts.Node): boolean {
+/** Whether this member writes the field, or calls one that does, or hands the component to code not read here. */
+function mayWrite(
+  member: ts.ClassElement,
+  field: string,
+  chain: readonly ts.ClassLikeDeclaration[],
+  seen: Set<ts.Node>,
+): boolean {
+  if (seen.has(member)) return false;
+  seen.add(member);
+  let written = false;
+  writesUnder(member, true, (target) => (written ||= fieldWritten(target) === field));
+  if (written) return true;
+
   return (
     ts.forEachChild(member, function look(node): true | undefined {
       if (ts.isCallExpression(node)) {
-        const callee = node.expression;
-        if (ts.isPropertyAccessExpression(callee) && callee.expression.kind === ts.SyntaxKind.ThisKeyword) return true;
         if (node.arguments.some((argument) => argument.kind === ts.SyntaxKind.ThisKeyword)) return true;
+        const callee = node.expression;
+        if (ts.isPropertyAccessExpression(callee) && isThis(callee.expression)) {
+          const called = chain.flatMap((one) => one.members.filter((each) => memberName(each) === callee.name.text));
+          if (called.length === 0 || called.some((each) => mayWrite(each, field, chain, seen))) return true;
+        }
       }
       return ts.forEachChild(node, look);
     }) ?? false
   );
 }
+
+function isThis(node: ts.Node): boolean {
+  return node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword;
+}
+
+/** The field a write lands in: `w` for `this.w = 1` and for `this.w.inner = 1`. */
+function fieldWritten(target: ts.Expression): string | undefined {
+  let at = target;
+  while (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at)) {
+    if (at.expression.kind !== ts.SyntaxKind.ThisKeyword) at = at.expression;
+    else if (ts.isPropertyAccessExpression(at)) return at.name.text;
+    else return ts.isStringLiteralLike(at.argumentExpression) ? at.argumentExpression.text : undefined;
+  }
+  return undefined;
+}
+
+/** The methods of a string that answer an array. */
+const ANSWERS_AN_ARRAY: ReadonlySet<string> = new Set(["split", "match", "matchAll"]);
 
 /**
  * A primitive by how it is written, for a read whose type this analyzer does not have — it never loads the
@@ -68,9 +99,20 @@ function isAPrimitive(value: ts.Expression | undefined, resolve: Resolver): bool
   if (ts.isTemplateExpression(at) || ts.isPrefixUnaryExpression(at)) return true;
   if (ts.isBinaryExpression(at)) {
     const operator = at.operatorToken.kind;
-    if (operator !== ts.SyntaxKind.QuestionQuestionToken && operator !== ts.SyntaxKind.BarBarToken) return true;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken) {
+      return onTheServer(at.left) === false || isAPrimitive(at.right, resolve);
+    }
     // On a server the read answers nothing, so the default is the value.
-    return isAPrimitive(at.right, resolve);
+    const isTheRight =
+      operator === ts.SyntaxKind.QuestionQuestionToken ||
+      operator === ts.SyntaxKind.BarBarToken ||
+      operator === ts.SyntaxKind.CommaToken;
+    return !isTheRight || isAPrimitive(at.right, resolve);
+  }
+  // `navigator.userAgent.includes("Mobi")`: what a primitive answers is one too, but for a few.
+  const method = ts.isCallExpression(at) ? at.expression : at;
+  if (ts.isPropertyAccessExpression(method) && !ANSWERS_AN_ARRAY.has(method.name.text)) {
+    if (isAPrimitive(method.expression, resolve)) return true;
   }
   return browserRead(at, resolve) !== undefined || endsAtAnAbsentRead(at, resolve);
 }

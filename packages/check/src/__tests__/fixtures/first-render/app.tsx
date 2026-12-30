@@ -1,5 +1,6 @@
 import { Component, bootstrap, compute, created, list, mounted, renderPage, state } from "@ramonda/core";
 import { createRoutes, RouteOutlet } from "@ramonda/router";
+import { Ways } from "./ways";
 import { Installed } from "./installed";
 import { readLocale, savedLocale, savedPrefs } from "./helpers";
 import { Again, Based, Handed, Own } from "./base";
@@ -464,6 +465,7 @@ const more = createRoutes({
   "/themed": <Themed />,
   "/followed": <Followed />,
   "/chosen": <Chosen />,
+  "/ways": <Ways />,
   "/handed": <Passing />,
   "/not-shown": <NotShown />,
   "/asking": <Asking />,

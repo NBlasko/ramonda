@@ -4,6 +4,7 @@ import { type Half, walkFirstRender } from "./first-render";
 import { isTheGlobal } from "./globals";
 import { namesThePlatform } from "./platform";
 import type { Resolver, Rule } from "./rule";
+import type { ShownValues } from "./shown-value";
 
 /**
  * Something only a browser knows — the window's size, what is in `localStorage`, the reader's language —
@@ -159,16 +160,22 @@ function onlyAskedOrWritten(node: ts.Node): boolean {
 }
 
 /** Whether a server render throws at this read, rather than going on with `undefined`. */
-function throwsThere({ absent }: Read, node: ts.Node): boolean {
-  if (!absent || ts.isBindingElement(node)) return false;
-  if (ts.isIdentifier(node)) return true;
+function throwsThere({ absent }: Read, node: ts.Node, values: ShownValues): boolean {
+  if (!absent) return false;
+  // Bare, the name itself is what is missing: a `ReferenceError`, whatever is done with it.
+  if (ts.isIdentifier(node) || (!ts.isBindingElement(node) && needsAValue(node))) return !values.isCaught(node);
+  return values.failsLater(node, needsAValue);
+}
+
+/** Whether `undefined` standing here throws: a member read off it, called, spread or destructured. */
+function needsAValue(node: ts.Node): boolean {
   let at = node;
   while (ts.isParenthesizedExpression(at.parent) || ts.isAsExpression(at.parent) || ts.isNonNullExpression(at.parent)) {
     at = at.parent;
   }
   const parent = at.parent;
-  // `const { width } = window.screen`
-  if (ts.isVariableDeclaration(parent)) return !ts.isIdentifier(parent.name);
+  if (ts.isVariableDeclaration(parent)) return parent.initializer === at && !ts.isIdentifier(parent.name);
+  if (ts.isSpreadElement(parent)) return true;
   return (
     (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent) || ts.isCallExpression(parent)) &&
     parent.expression === at &&
@@ -217,7 +224,7 @@ export const browserReadInTheFirstRender = {
         const values = first.shownIn(cls);
         // A helper two fields call is reported for the one that is shown.
         const isShown = values.shows(node) && (half === "render" || values.showsField(through[0] ?? ""));
-        if (isShown || (throwsThere(read, node) && !values.isCaught(node))) {
+        if (isShown || throwsThere(read, node, values)) {
           first.reported.add(node);
           found.push({ component: self.name, ...read, half, through: [...through], ...positionOf(node) });
         }
