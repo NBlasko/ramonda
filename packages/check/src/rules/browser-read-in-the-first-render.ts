@@ -176,27 +176,16 @@ function throwsThere({ absent }: Read, node: ts.Node): boolean {
   );
 }
 
-/** Whether the server's value is an array or an object: by its type, or by the default written for a server. */
-function holdsAnObject(value: ts.Expression, resolve: Resolver): boolean {
-  const at = unwrapped(value);
-  if (ts.isBinaryExpression(at) && isADefault(at.operatorToken.kind)) return holdsAnObject(at.right, resolve);
-  if (ts.isArrayLiteralExpression(at) || ts.isObjectLiteralExpression(at)) return true;
-  return !resolve.holdsOnlyText(at) && resolve.propertyNames(at) !== undefined;
-}
-
-function isADefault(operator: ts.SyntaxKind): boolean {
-  return operator === ts.SyntaxKind.QuestionQuestionToken || operator === ts.SyntaxKind.BarBarToken;
-}
-
 /**
  * Whether a field crosses to the browser as the server has it, so both sides show one answer. `@state` and
  * `@persist` are carried in the page, but for a primitive the field's own initializer gave: the browser runs
- * that again. So an array or an object crosses, and so does anything a lifecycle wrote on the server.
+ * that again. So this is `false` only for a value known to be a primitive, in a class with no server
+ * lifecycle that writes the field or calls something that may.
  */
 function travels(cls: ts.ClassDeclaration, field: ts.PropertyDeclaration, resolve: Resolver): boolean {
   if (!hasDecorator(field, "state", resolve) && !hasDecorator(field, "persist", resolve)) return false;
-  const value = field.initializer;
-  if (value !== undefined && holdsAnObject(value, resolve)) return true;
+  const typed = ts.isIdentifier(field.name) && resolve.holdsOnlyText(field.name);
+  if (!typed && !(field.type === undefined && isAPrimitive(field.initializer, resolve))) return true;
 
   const name = memberName(field);
   return [cls, ...heritage(cls, resolve)].some((one) =>
@@ -205,9 +194,39 @@ function travels(cls: ts.ClassDeclaration, field: ts.PropertyDeclaration, resolv
       if (clientOnlyBecause(member, { resolve }) !== undefined) return false;
       let written = false;
       writesUnder(member, true, (target) => (written ||= thisMemberWritten(target) === name));
-      return written;
+      return written || callsOut(member);
     }),
   );
+}
+
+/** Whether a call under this hands the component on: `this.fill()`, `fill(this)`. */
+function callsOut(member: ts.Node): boolean {
+  return (
+    ts.forEachChild(member, function look(node): true | undefined {
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        if (ts.isPropertyAccessExpression(callee) && callee.expression.kind === ts.SyntaxKind.ThisKeyword) return true;
+        if (node.arguments.some((argument) => argument.kind === ts.SyntaxKind.ThisKeyword)) return true;
+      }
+      return ts.forEachChild(node, look);
+    }) ?? false
+  );
+}
+
+/**
+ * A primitive by how it is written, for a read whose type this analyzer does not have — it never loads the
+ * DOM library: the read alone, with a primitive for a default, compared, or in a template.
+ */
+function isAPrimitive(value: ts.Expression | undefined, resolve: Resolver): boolean {
+  if (value === undefined) return false;
+  const at = unwrapped(value);
+  if (ts.isTemplateExpression(at) || ts.isPrefixUnaryExpression(at)) return true;
+  if (ts.isBinaryExpression(at)) {
+    const operator = at.operatorToken.kind;
+    if (operator !== ts.SyntaxKind.QuestionQuestionToken && operator !== ts.SyntaxKind.BarBarToken) return true;
+    return isAPrimitive(at.left, resolve) && (resolve.holdsOnlyText(at.right) || isAPrimitive(at.right, resolve));
+  }
+  return browserRead(at, resolve) !== undefined;
 }
 
 export const browserReadInTheFirstRender = {

@@ -1,6 +1,7 @@
 import { Component, bootstrap, compute, created, list, mounted, renderPage, state } from "@ramonda/core";
 import { createRoutes, RouteOutlet } from "@ramonda/router";
-import { readLocale, savedLocale } from "./helpers";
+import { Installed } from "./installed";
+import { readLocale, savedLocale, savedPrefs } from "./helpers";
 import { Again, Based, Own } from "./base";
 import { ByName, Guarded, Listening, Sized, Tip } from "./hooks";
 
@@ -219,11 +220,45 @@ class Unwrapped extends Component {
 class Carried extends Component {
   @state filled = window.innerWidth; // quiet: the server writes another
   @state languages = navigator.languages ?? ["en"]; // quiet: an array is in the page
+  @state saved: string[] = JSON.parse(window.localStorage?.getItem("s") ?? "[]"); // quiet: the same
+  @state prefs: Record<string, string> = savedPrefs(); // quiet: an object
+  form = this.use(Tip, () => ({ content: window.innerWidth })); // quiet: the hook shows it, or does not
   @created({ env: "server" }) fill() {
     this.filled = 800;
   }
   render() {
-    return <p>{this.filled + String(this.languages)}</p>;
+    return <p>{this.filled + String([this.languages, this.saved, this.prefs, this.form])}</p>;
+  }
+}
+
+/** The same, through a helper. */
+class CarriedByAHelper extends Component {
+  @state filled = window.innerWidth; // quiet
+  @created({ env: "server" }) fill() {
+    this.set();
+  }
+  set() {
+    this.filled = 800;
+  }
+  render() {
+    return <p>{this.filled}</p>;
+  }
+}
+
+/** What a render only asks about is not on the page, and nor is what an installed wrapper may keep. */
+class Asking extends Component {
+  body() {
+    return <Chart />;
+  }
+  render() {
+    return this.body() ? (
+      <div>
+        <CarriedByAHelper />
+        <Installed>
+          <Chart />
+        </Installed>
+      </div>
+    ) : null;
   }
 }
 
@@ -252,7 +287,13 @@ class AdminApp extends Component {
 }
 bootstrap(<AdminApp />, document.body);
 
-const more = createRoutes({ "/holding": <Holding />, "/carried": <Carried />, "/fixed": <Fixed /> });
+const more = createRoutes({
+  "/holding": <Holding />,
+  "/carried": <Carried />,
+  "/fixed": <Fixed />,
+  "/asking": <Asking />,
+  "/helper": <CarriedByAHelper />,
+});
 const routes = createRoutes(more, { "/": <Page />, "/named": <Named /> });
 
 class App extends Component {
@@ -267,6 +308,9 @@ class App extends Component {
 
 export async function serve(ready: boolean) {
   if (!ready) return undefined;
+  let view = <Admin />;
+  if (ready) view = <App />;
+  await renderPage(view); // quiet: `Admin` may not be what is rendered
   return renderPage(<App />);
 }
 

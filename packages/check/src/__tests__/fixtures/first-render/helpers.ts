@@ -9,3 +9,11 @@ export function savedLocale(): string {
     return "en";
   }
 }
+
+export function savedPrefs(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem("prefs") ?? "{}");
+  } catch {
+    return {};
+  }
+}

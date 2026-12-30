@@ -880,7 +880,9 @@ test.each(Object.entries(pages))("%s renders on the server and hydrates", async 
   const opened = new URL(address, window.location.origin);
   // A hash is never sent to a server, and a page baked at build was rendered before anyone's query.
   const asked = new URL(opened.pathname, opened);
-  if (plan().server.includes(route)) asked.search = opened.search;
+  // Not found is rendered on request too, but for a site with no server at all.
+  const perRequest = plan().server;
+  if (perRequest.includes(route) || (route === "*" && perRequest.length > 0)) asked.search = opened.search;
 
   window.history.replaceState(null, "", asked);
   const { html, redirect } = await renderOnServer({ url: asked });

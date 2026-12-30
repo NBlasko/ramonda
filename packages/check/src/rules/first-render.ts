@@ -192,7 +192,10 @@ export function walkFirstRender(
 export interface Start {
   body: ts.Node;
   name: string;
-  /** The field, when it is one and what it holds is what the component has: no subclass writes it again. */
+  /**
+   * The field, when this is what the component has in it. Not where a subclass writes it again, and not for a
+   * hook: what its props read is the hook's to show.
+   */
   field?: ts.PropertyDeclaration;
 }
 
@@ -214,12 +217,12 @@ function fieldsIn(chain: readonly ts.ClassLikeDeclaration[], resolve: Resolver):
       if (!ts.isPropertyDeclaration(member) || member.initializer === undefined || isStatic(member)) continue;
       const name = memberName(member);
       if (name === undefined) continue;
-      const field = written.has(name) ? undefined : member;
+      const isHook = ts.isCallExpression(member.initializer) && isThisUse(member.initializer);
+      fields.push({ body: member.initializer, name, field: isHook || written.has(name) ? undefined : member });
       written.add(name);
-      fields.push({ body: member.initializer, name, field });
-      if (!ts.isCallExpression(member.initializer) || !isThisUse(member.initializer)) continue;
+      if (!isHook || !ts.isCallExpression(member.initializer)) continue;
       const callback = propsCallbackOf(member.initializer.arguments[1], one, resolve);
-      if (callback?.body !== undefined) fields.push({ body: callback.body, name, field });
+      if (callback?.body !== undefined) fields.push({ body: callback.body, name });
     }
   }
   return fields;
@@ -262,6 +265,11 @@ function isMarkup(node: ts.Node): node is ts.JsxElement | ts.JsxSelfClosingEleme
   return ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node);
 }
 
+/** `this.header`, which may be a getter that answers markup. */
+function isOwnMember(node: ts.Node): boolean {
+  return ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword;
+}
+
 /** `this.props.children`, or a local holding it. */
 function isChildren(node: ts.Node, resolve: Resolver): boolean {
   if (ts.isPropertyAccessExpression(node)) return node.name.text === "children";
@@ -289,16 +297,18 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     queue.push(cls);
   };
 
-  /** What a call or a declaration holds is on the page where its name is, and not where it is written. */
+  /** A call or a member whose answer is asked about or put away, and is on the page where that is. */
   const isPutAway = (node: ts.Node): boolean =>
-    ts.isVariableDeclaration(node) ||
-    (ts.isCallExpression(node.parent) && node.parent.arguments.some((argument) => argument === node));
+    (isMarkup(node) || ts.isCallExpression(node) || isOwnMember(node)) && !inPlace(node);
 
   const showsChildren = new Map<ts.ClassDeclaration, boolean>();
-  /** Whether a wrapper surely puts its children on the page. One this program does not hold is taken to. */
+  /** Whether a wrapper surely puts its children on the page. An installed one is not read, but for Ramonda's own. */
   const passesChildren = (tag: ts.JsxTagNameExpression): boolean => {
     const cls = classNamed(tag, resolve);
-    if (cls === undefined) return true;
+    if (cls === undefined) {
+      const isHost = ts.isIdentifier(tag) && /^[a-z]/.test(tag.text);
+      return isHost || resolve.coreName(tag) !== undefined || resolve.fromPackage(tag, "@ramonda/router");
+    }
     const known = showsChildren.get(cls);
     if (known !== undefined) return known;
     // Answered before it is read, for a wrapper that wraps itself.
@@ -375,18 +385,21 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
       }
     });
     walkFirstRender(next, "render", resolve, (node) => {
-      if (isPutAway(node) || (isMarkup(node) && !inPlace(node))) return "skip";
+      if (isPutAway(node)) return "skip";
       return show(node);
     });
   }
   return { builds: (cls) => built.has(cls), sends: (element) => sent.has(element), reported: new Set() };
 }
 
-/** The value a name holds: `renderPage(app)` with `const app = <App />`. */
+/** The value a `const` holds: `renderPage(app)` with `const app = <App />`. A `let` may hold another by then. */
 function heldIn(expression: ts.Expression, resolve: Resolver): ts.Expression {
   if (!ts.isIdentifier(expression)) return expression;
   const declared = resolve(expression)?.declarations?.[0];
-  return declared !== undefined && ts.isVariableDeclaration(declared) && declared.initializer !== undefined
+  return declared !== undefined &&
+    ts.isVariableDeclaration(declared) &&
+    declared.initializer !== undefined &&
+    (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0
     ? declared.initializer
     : expression;
 }
