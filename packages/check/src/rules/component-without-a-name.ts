@@ -40,8 +40,8 @@ export interface ComponentWithoutANameIssue {
  * `const Card = class` as `class Card`, when that is all the `const` does.
  *
  * Only the words before the body are written, so what is in it — a style block, another fault's edit —
- * is not touched. Nothing is offered where the class goes by another name inside, where a type or a
- * namespace of the same name would meet the class, which is a type too, or where a comment would go.
+ * is not touched. Nothing is offered where the class goes by another name inside, where the name is a type
+ * as well, or where a comment would go.
  */
 function declared(written: ts.ClassExpression): TextEdit | undefined {
   const { parent } = written;
@@ -58,18 +58,52 @@ function declared(written: ts.ClassExpression): TextEdit | undefined {
   if (written.name !== undefined && written.name.text !== name) return undefined;
   const scope = statement.parent;
   if (!ts.isSourceFile(scope) && !ts.isBlock(scope) && !ts.isModuleBlock(scope)) return undefined;
-  const meets = scope.statements.some(
-    (one) =>
-      (ts.isInterfaceDeclaration(one) || ts.isTypeAliasDeclaration(one) || ts.isModuleDeclaration(one)) &&
-      one.name.text === name,
-  );
-  if (meets) return undefined;
+  if (isATypeToo(written.getSourceFile(), name)) return undefined;
 
   const from = list.getStart();
   const to = written.name?.getEnd() ?? written.getStart() + "class".length;
   const goes = written.getSourceFile().text.slice(from, to);
   if (goes.includes("/*") || goes.includes("//")) return undefined;
   return { from, to, text: `class ${name}`, says: `\`const ${name} = class\` → \`class ${name}\`` };
+}
+
+/**
+ * Whether the file has this name as a type: declared, imported, passed on, or only read as one.
+ *
+ * A `const` is no type and a class is, so the class would meet the declaration, or answer in place of a
+ * type from an outer scope or the browser: `(e: Event) => …` beside a component called `Event`.
+ */
+function isATypeToo(file: ts.SourceFile, name: string): boolean {
+  const named = (node: ts.Node | undefined) => node !== undefined && ts.isIdentifier(node) && node.text === name;
+  let found = false;
+  (function look(node: ts.Node): void {
+    if (
+      ts.isInterfaceDeclaration(node) ||
+      ts.isTypeAliasDeclaration(node) ||
+      ts.isModuleDeclaration(node) ||
+      ts.isTypeParameterDeclaration(node) ||
+      ts.isImportSpecifier(node) ||
+      ts.isImportClause(node) ||
+      ts.isNamespaceImport(node) ||
+      (ts.isExportSpecifier(node) && node.parent.parent.moduleSpecifier !== undefined)
+    ) {
+      found ||= named(node.name);
+    } else if (ts.isTypeReferenceNode(node)) {
+      let first = node.typeName;
+      while (ts.isQualifiedName(first)) first = first.left;
+      found ||= named(first);
+    } else if (ts.isExpressionWithTypeArguments(node) && !isExtendedByAClass(node)) {
+      found ||= named(node.expression);
+    }
+    if (!found) ts.forEachChild(node, look);
+  })(file);
+  return found;
+}
+
+/** `class A extends Card` reads the value; `implements Card` and an interface's `extends Card` the type. */
+function isExtendedByAClass(node: ts.ExpressionWithTypeArguments): boolean {
+  const { parent } = node;
+  return ts.isHeritageClause(parent) && parent.token === ts.SyntaxKind.ExtendsKeyword && ts.isClassLike(parent.parent);
 }
 
 export const componentWithoutAName = {
