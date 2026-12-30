@@ -228,7 +228,7 @@ export const browserReadInTheFirstRender = {
 
     const found: BrowserReadInTheFirstRenderIssue[] = [];
     const readIn = (half: Half): void =>
-      walkFirstRender(cls, half, resolve, (node, through) => {
+      walkFirstRender(cls, half, resolve, (node, through, { isBefore }) => {
         const read = browserRead(node, resolve);
         if (read === undefined) return;
         if (isWritten(node) || first.reported.has(node)) return "skip";
@@ -238,9 +238,9 @@ export const browserReadInTheFirstRender = {
         if (isAsked && !read.absent) return "skip";
         // A helper two fields call is reported for the one that is shown.
         const isShown =
-          half !== "lifecycle" &&
+          (half !== "lifecycle" || isBefore === true) &&
           values.shows(isAsked ? node.parent : node) &&
-          (half === "render" || values.showsField(through[0] ?? ""));
+          (half !== "field" || values.showsField(through[0] ?? ""));
         if (isShown || (!isAsked && throwsThere(read, node, values))) {
           first.reported.add(node);
           found.push({ component: self.name, ...read, half, through: [...through], ...positionOf(node) });

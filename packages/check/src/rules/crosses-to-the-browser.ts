@@ -167,7 +167,7 @@ function isAPrimitive(value: ts.Expression | undefined, resolve: Resolver): bool
   if (ts.isBinaryExpression(at)) {
     const operator = at.operatorToken.kind;
     if (operator === ts.SyntaxKind.AmpersandAmpersandToken) {
-      return onTheServer(at.left) === false || isAPrimitive(at.right, resolve);
+      return onTheServer(at.left) === false || endsAbsent(at.left, resolve) || isAPrimitive(at.right, resolve);
     }
     // On a server the read answers nothing, so the default is the value.
     const isTheRight =
@@ -182,6 +182,15 @@ function isAPrimitive(value: ts.Expression | undefined, resolve: Resolver): bool
     if (isAPrimitive(method.expression, resolve)) return true;
   }
   return browserRead(at, resolve) !== undefined || isAbsent(at, resolve);
+}
+
+/** `typeof window !== "undefined" && window.matchMedia && …`: a server stops at the one it does not have. */
+function endsAbsent(left: ts.Expression, resolve: Resolver): boolean {
+  const at = unwrapped(left);
+  if (ts.isBinaryExpression(at) && at.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+    return endsAbsent(at.left, resolve) || endsAbsent(at.right, resolve);
+  }
+  return isAbsent(at, resolve);
 }
 
 /** `window.localStorage?.getItem("theme")`: with nothing to ask, the whole chain answers `undefined`. */

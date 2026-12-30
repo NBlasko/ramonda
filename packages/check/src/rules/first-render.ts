@@ -110,7 +110,7 @@ function mayLeave(node: ts.Node): boolean {
 }
 
 /** Whether this node is where a branch or a loop's body begins, so what runs around it may not run it. */
-function onABranch(node: ts.Node): boolean {
+export function onABranch(node: ts.Node): boolean {
   const parent = node.parent;
   if (parent === undefined) return false;
 
@@ -213,6 +213,8 @@ export interface Start {
    * hook: what its props read is the hook's to show.
    */
   field?: ts.PropertyDeclaration;
+  /** Whether this is a lifecycle that runs before the render, so the page shows what it wrote. */
+  isBefore?: boolean;
 }
 
 /** The nearest `render`, which is the one that runs. */
@@ -226,8 +228,11 @@ function renderIn(chain: readonly ts.ClassLikeDeclaration[]): Start[] {
 
 /** `@created` and `@mounted` that do not say they are the browser's: a server render runs and awaits them. */
 function lifecyclesIn(chain: readonly ts.ClassLikeDeclaration[], resolve: Resolver): Start[] {
+  const created = runOnTheServer(chain, ["created"], { resolve });
   return runOnTheServer(chain, ["created", "mounted"], { resolve }).flatMap((method) =>
-    method.body === undefined ? [] : [{ body: method.body, name: memberName(method) ?? "" }],
+    method.body === undefined
+      ? []
+      : [{ body: method.body, name: memberName(method) ?? "", isBefore: created.includes(method) }],
   );
 }
 

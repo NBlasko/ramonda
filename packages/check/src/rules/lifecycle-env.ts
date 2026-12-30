@@ -120,8 +120,11 @@ export function runOnTheServer(
   const methods = chain.flatMap((one) => one.members.filter(ts.isMethodDeclaration));
   const found = new Set<ts.MethodDeclaration>();
   for (const method of methods) {
-    if (!coreDecorators(method, context).some(({ name }) => lifecycles.includes(name))) continue;
-    if (clientOnlyBecause(method, context) !== undefined) continue;
+    // Each decorator by itself: `@mounted() @onWindow("resize") measure()` is run by the first on a server.
+    const isRun = coreDecorators(method, context).some(
+      ({ decorator, name }) => lifecycles.includes(name) && envOf(decorator) !== "client",
+    );
+    if (!isRun) continue;
     const nearest = methods.find((one) => one.name.getText() === method.name.getText());
     if (nearest !== undefined) found.add(nearest);
   }

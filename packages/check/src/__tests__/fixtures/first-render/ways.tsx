@@ -1,4 +1,4 @@
-import { Component, compute, created, mounted, state } from "@ramonda/core";
+import { Component, compute, created, mounted, onWindow, state } from "@ramonda/core";
 
 /** Every way a value goes on from where it is read: which part of an object, which argument, which write. */
 
@@ -279,7 +279,7 @@ class ByTheCall extends Component {
     this.last = window.innerWidth; // quiet: the page has what was there before
     const { isClient } = this;
     const wide = window.innerWidth > 900; // quiet: `isClient` starts at `false`
-    const greets = window.innerHeight > 900; // REPORT a server has the user already
+    const greets = window.innerHeight > 900; // quiet: `user` is another question
     let theme: string;
     try {
       theme = localStorage.getItem("theme") ?? "light"; // REPORT the `catch` is the server's answer
@@ -411,6 +411,45 @@ class Settled extends Component {
 declare const store: { subscribe(run: () => void): () => void };
 declare const fallback: { width: number; columns: number };
 
+class Asked extends Component {
+  @state loading = true;
+  @state open = false;
+  @state items: string[] = [];
+  @state dark =
+    typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches; // REPORT
+  @state size = 0;
+  width = 0;
+  @created() load() {
+    this.width = window.innerWidth; // REPORT a plain field is not in the page
+    this.size = window.innerHeight; // quiet: `@state` is
+  }
+  @mounted() @onWindow("resize") measure() {
+    this.size = window.matchMedia("print").matches ? 1 : 2; // REPORT the first of the two runs it
+  }
+  render() {
+    const wide = window.innerWidth > 900; // quiet: each is asked with another question
+    const tall = window.innerHeight > 900; // REPORT it chooses the text
+    const both = window.outerWidth > 900 && window.outerHeight > 900; // REPORT
+    const itself = itself && this.props.x;
+    let label = "a";
+    if (window.scrollX > 9) {
+      if (this.open) label = "b"; // quiet: closed on both sides
+    }
+    return (
+      <p {...{ onscroll: window.scrollY, title: "x" }}>
+        {wide && !this.loading ? "a" : "b"}
+        {wide && this.items.length > 0 ? "a" : "b"}
+        {wide && itself ? "a" : "b"}
+        {tall && "tall"}
+        {both ? "a" : "b"}
+        {label}
+        {this.dark ? 1 : 2}
+        {this.width + this.size}
+      </p>
+    );
+  }
+}
+
 export class Ways extends Component {
   render() {
     return (
@@ -426,6 +465,7 @@ export class Ways extends Component {
         <Starting />
         <Loaded />
         <Settled />
+        <Asked />
         <Guarding />
       </div>
     );

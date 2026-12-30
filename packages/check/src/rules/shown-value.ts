@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
-import { type FirstRender, isOwnProps, onTheServer, walkFirstRender } from "./first-render";
+import { browserRead } from "./browser-read-in-the-first-render";
+import { type FirstRender, isOwnProps, onABranch, onTheServer, walkFirstRender } from "./first-render";
 import { runOnTheServer } from "./lifecycle-env";
 import { heritage } from "./render-reach";
 import type { Resolver } from "./rule";
@@ -16,7 +17,13 @@ import type { Resolver } from "./rule";
  *
  * Only a way followed all the way to the markup counts. What it cannot follow — a prop of an installed
  * component, a hook's props, a value pushed into an array, a local written again further down — it does not
- * call shown, so a rule asking stays quiet there.
+ * call shown, so a rule asking stays quiet there. It is quiet too where the read is joined to a question it
+ * cannot answer, `wide && this.open`: both sides may answer that half's `false`.
+ *
+ * ## Where it still calls a value shown that is not
+ *
+ * One written over by anything but `name = …`: `sizes.width = 800`, `[width] = [800]`, a later key of the
+ * same literal, `this.width = 800` in the render itself, or a lifecycle writing through `const self = this`.
  */
 export interface ShownValues {
   /** Whether what this expression answers is surely part of what the first render shows. */
@@ -215,6 +222,9 @@ export function shownValuesOf(
   const decides = (statement: ts.Node): boolean =>
     ts.forEachChild(statement, function look(node): true | undefined {
       if (ts.isFunctionLike(node)) return undefined;
+      // `if (narrow) { if (this.open) return … }`: the inner question may keep both sides out.
+      const isOwnArm = node.parent === statement || ts.isCaseOrDefaultClause(node.parent);
+      if (!isOwnArm && onABranch(node)) return undefined;
       if (ts.isReturnStatement(node) && node.expression !== undefined && showsReturn(node, WHOLE)) return true;
       if (
         ts.isBinaryExpression(node) &&
@@ -279,9 +289,12 @@ export function shownValuesOf(
       if (ts.isBinaryExpression(parent) && isAssignment(parent.operatorToken.kind)) {
         return at === parent.right && showsTarget(parent.left, path, parent.end);
       }
-      // `window.innerWidth > 900 && this.isClient`: both sides answer the right half's `false`.
-      if (isAnd(parent) && at === parent.left && startsFalse(parent.right)) return false;
-      if (isOr(parent) && at === parent.left && startsTrue(parent.right)) return false;
+      // `window.innerWidth > 900 && this.isClient`: both sides may answer the right half's `false`. Only
+      // something written there to be shown, or another read of the browser, makes the left half the choice.
+      if (isAnd(parent) && at === parent.left && !isWrittenToShow(parent.right) && !readsTheBrowser(parent.right)) {
+        return false;
+      }
+      if (isOr(parent) && at === parent.left && isAnotherQuestion(parent.right)) return false;
       if (ts.isJsxAttribute(parent) || ts.isJsxSpreadAttribute(parent)) return showsAttribute(parent, path);
       if (first.keepsToItself(at)) return false;
 
@@ -314,52 +327,24 @@ export function shownValuesOf(
     const name = ts.isJsxAttribute(attribute) ? attribute.name.getText() : undefined;
     const isHost = ts.isIdentifier(tag.tagName) && /^[a-z]/.test(tag.tagName.text);
     const isInTheHtml = isHost
-      ? name === undefined || !/^(on|ref$|key$)/.test(name)
+      ? !/^(on|ref$|key$)/.test(name ?? path[0] ?? "")
       : name !== undefined && first.showsProp(tag.tagName, name, path);
     return isInTheHtml && shows(ts.isJsxSelfClosingElement(tag) ? tag : tag.parent);
   };
 
-  /** A field this class starts at `false` or nothing: the documented `isClient`. */
-  const startsFalse = (node: ts.Expression): boolean => {
-    if (ts.isParenthesizedExpression(node)) return startsFalse(node.expression);
-    if (isAnd(node)) return startsFalse(node.left) || startsFalse(node.right);
-    // `const { isClient } = this`, `const ready = this.isClient`
-    if (ts.isIdentifier(node)) {
-      const declared = resolve(node)?.declarations?.[0];
-      if (declared === undefined || (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0) return false;
-      if (ts.isVariableDeclaration(declared)) {
-        return declared.initializer !== undefined && startsFalse(declared.initializer);
-      }
-      const bound = takenFrom(declared);
-      return bound !== undefined && isThis(bound.owner) && fieldStartsFalse(bound.name);
-    }
-    const taken = takenFrom(node);
-    return taken !== undefined && isThis(taken.owner) && fieldStartsFalse(taken.name);
-  };
-  const fieldStartsFalse = (name: string): boolean => {
-    const field = memberNamed(name);
-    // `@compute get ready() { return this.isClient; }`
-    if (field !== undefined && ts.isGetAccessorDeclaration(field)) {
-      const only = field.body?.statements.length === 1 ? field.body.statements[0] : undefined;
-      const answer = only !== undefined && ts.isReturnStatement(only) ? only.expression : undefined;
-      return answer !== undefined && once(field, "startsFalse", () => startsFalse(answer));
-    }
-    if (field === undefined || !ts.isPropertyDeclaration(field) || isReplaced(field)) return false;
-    const start = field.initializer;
+  /** A question whose answer in the first render is not known here: `this.isClient`, `!this.loading`, `x > 0`. */
+  const isAnotherQuestion = (node: ts.Expression): boolean => {
+    const at = withoutParentheses(node);
+    if (readsTheBrowser(at)) return false;
     return (
-      start === undefined ||
-      start.kind === ts.SyntaxKind.FalseKeyword ||
-      start.kind === ts.SyntaxKind.NullKeyword ||
-      (ts.isIdentifier(start) && start.text === "undefined")
+      ts.isPrefixUnaryExpression(at) ||
+      (ts.isBinaryExpression(at) && !isOr(at)) ||
+      at.kind === ts.SyntaxKind.TrueKeyword
     );
   };
-
-  const startsTrue = (node: ts.Expression): boolean => {
-    if (ts.isParenthesizedExpression(node)) return startsTrue(node.expression);
-    return (
-      ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken && startsFalse(node.operand)
-    );
-  };
+  const readsTheBrowser = (node: ts.Node): boolean =>
+    browserRead(node, resolve) !== undefined ||
+    (ts.forEachChild(node, (child) => readsTheBrowser(child) || undefined) ?? false);
 
   const isCaught = (node: ts.Node): boolean => {
     for (let at = node; at.parent !== undefined; at = at.parent) {
@@ -516,7 +501,10 @@ function isIfMissing(write: ts.BinaryExpression): boolean {
 function isAskedFirst(write: ts.Node, name: string): boolean {
   for (let at = write; at.parent !== undefined && !ts.isFunctionLike(at); at = at.parent) {
     const parent = at.parent;
-    if (ts.isIfStatement(parent) && at !== parent.expression && names(parent.expression, name)) return true;
+    if (ts.isIfStatement(parent) && at !== parent.expression && names(parent.expression, name)) {
+      // `!this.isClient || width === undefined` is asked of more than the value.
+      return !isOr(parent.expression);
+    }
   }
   return false;
 }
@@ -607,6 +595,19 @@ function holdsWhole(node: ts.Node, held: ts.Node): boolean {
 
 function withoutParentheses(node: ts.Expression): ts.Expression {
   return ts.isParenthesizedExpression(node) ? withoutParentheses(node.expression) : node;
+}
+
+/** Markup, a text or a number: what `wide && <Sidebar />` shows. */
+function isWrittenToShow(node: ts.Expression): boolean {
+  const at = withoutParentheses(node);
+  return (
+    ts.isJsxElement(at) ||
+    ts.isJsxSelfClosingElement(at) ||
+    ts.isJsxFragment(at) ||
+    ts.isLiteralExpression(at) ||
+    ts.isTemplateExpression(at) ||
+    ts.isConditionalExpression(at)
+  );
 }
 
 function isOr(node: ts.Node): node is ts.BinaryExpression {
