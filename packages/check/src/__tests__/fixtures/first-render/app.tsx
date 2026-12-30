@@ -2,7 +2,7 @@ import { Component, bootstrap, compute, created, list, mounted, renderPage, stat
 import { createRoutes, RouteOutlet } from "@ramonda/router";
 import { Installed } from "./installed";
 import { readLocale, savedLocale, savedPrefs } from "./helpers";
-import { Again, Based, Own } from "./base";
+import { Again, Based, Handed, Own } from "./base";
 import { ByName, Guarded, Listening, Sized, Tip } from "./hooks";
 
 /** Every read here runs on the server. */
@@ -95,6 +95,7 @@ class Page extends Component {
         <Slotted header={<Chart />} />
         <Based />
         <Again />
+        <Handed />
         <Own />
         <Early />
         {innerHeight + name}
@@ -161,7 +162,7 @@ class Early extends Component {
   @state ready = false;
   render() {
     if (typeof window === "undefined") return null;
-    const first = document.cookie; // REPORT the line above never leaves
+    const first = document.cookie.length; // REPORT it throws, and the line above never leaves
     if (!this.ready) return <p>{first}</p>;
     return <p>{window.innerWidth}</p>; // quiet: after a return on a branch
   }
@@ -245,6 +246,36 @@ class CarriedByAHelper extends Component {
   }
 }
 
+/** What a reader saved, with a default: the server shows the default, and it is not in the page. */
+class Themed extends Component {
+  @state theme = window.localStorage?.getItem("theme") ?? "light"; // REPORT shown
+  @state dark = window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ?? false; // REPORT shown
+  render() {
+    return <p className={this.theme}>{this.dark}</p>;
+  }
+}
+
+/** Read in the first render, and not in what it shows. */
+class NotShown extends Component {
+  @state isClient = false;
+  tools = { width: window.innerWidth, save() {} }; // quiet: only a handler takes from it
+  render() {
+    const width = window.innerWidth; // quiet: shown behind the branch
+    const height = window.innerHeight; // REPORT shown
+    return (
+      <div>
+        <button onclick={this.tools.save}>save</button>
+        {this.isClient ? width : height}
+        {height}
+        <ClientOnly>{window.scrollX}</ClientOnly>
+        <ClientOnly>{window.localStorage.length /* REPORT it throws, whoever shows it */}</ClientOnly>
+      </div>
+    );
+  }
+}
+
+const itself: unknown = createRoutes(itself);
+
 /** What a render only asks about is not on the page, and nor is what an installed wrapper may keep. */
 class Asking extends Component {
   body() {
@@ -291,6 +322,8 @@ const more = createRoutes({
   "/holding": <Holding />,
   "/carried": <Carried />,
   "/fixed": <Fixed />,
+  "/themed": <Themed />,
+  "/not-shown": <NotShown />,
   "/asking": <Asking />,
   "/helper": <CarriedByAHelper />,
 });
@@ -301,6 +334,7 @@ class App extends Component {
     return (
       <div>
         <RouteOutlet routes={routes} />
+        <RouteOutlet routes={itself} />
       </div>
     );
   }

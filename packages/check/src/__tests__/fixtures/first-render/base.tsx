@@ -1,4 +1,5 @@
 import { Component } from "@ramonda/core";
+import { ByName } from "./hooks";
 
 class Shared extends Component {
   language = navigator.language; // REPORT the render of what extends it shows it
@@ -19,6 +20,19 @@ export class Based extends Shared {
   }
   kept() {
     return window.scrollY; // REPORT the inherited render calls this one
+  }
+}
+
+class Handing extends Component {
+  options() {
+    return { at: window.visualViewport.scale }; // quiet: Handed writes its own
+  }
+  byName = this.use(ByName, this.options);
+}
+
+export class Handed extends Handing {
+  options() {
+    return { at: window.screen.width }; // REPORT it throws
   }
 }
 

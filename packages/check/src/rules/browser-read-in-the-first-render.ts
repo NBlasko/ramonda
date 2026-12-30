@@ -160,6 +160,15 @@ function onlyAskedOrWritten(node: ts.Node): boolean {
   );
 }
 
+/** The declaration of the local this read is the value of, or is a part of: `const { innerWidth } = window`. */
+function heldBy(node: ts.Node): ts.Node | undefined {
+  for (let at = node; at !== undefined && !ts.isStatement(at) && !ts.isFunctionLike(at); at = at.parent) {
+    if (ts.isBindingElement(at)) return at;
+    if (ts.isVariableDeclaration(at)) return ts.isIdentifier(at.name) ? at : undefined;
+  }
+  return undefined;
+}
+
 /** Whether a server render throws at this read, rather than going on with `undefined`. */
 function throwsThere({ absent }: Read, node: ts.Node): boolean {
   if (!absent || ts.isBindingElement(node)) return false;
@@ -224,7 +233,8 @@ function isAPrimitive(value: ts.Expression | undefined, resolve: Resolver): bool
   if (ts.isBinaryExpression(at)) {
     const operator = at.operatorToken.kind;
     if (operator !== ts.SyntaxKind.QuestionQuestionToken && operator !== ts.SyntaxKind.BarBarToken) return true;
-    return isAPrimitive(at.left, resolve) && (resolve.holdsOnlyText(at.right) || isAPrimitive(at.right, resolve));
+    // On a server the read answers nothing, so the default is the value.
+    return resolve.holdsOnlyText(at.right) || isAPrimitive(at.right, resolve);
   }
   return browserRead(at, resolve) !== undefined;
 }
@@ -262,25 +272,36 @@ export const browserReadInTheFirstRender = {
     if (!first.builds(cls)) return [];
 
     const found: BrowserReadInTheFirstRenderIssue[] = [];
-    /** The members of this component its first render reads. */
+    /** The members of this component its first render shows. */
     const shown = new Set<string>();
+    /** A read a local holds, reported where the first render uses the local. */
+    const held = new Map<ts.Node, () => void>();
 
     const readIn = (half: Half): void =>
       walkFirstRender(cls, half, resolve, (node, through, { field }) => {
         if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
-          if (half === "render") shown.add(node.name.text);
+          if (half === "render" && first.reachesThePage(node)) shown.add(node.name.text);
+        }
+        if (held.size > 0 && ts.isIdentifier(node) && isBareRead(node) && first.reachesThePage(node)) {
+          for (const declared of resolve(node)?.declarations ?? []) held.get(declared)?.();
         }
         const isShown =
-          half === "render" || (field !== undefined && shown.has(through[0] ?? "") && !travels(cls, field, resolve));
+          (half === "render" && first.reachesThePage(node)) ||
+          (field !== undefined && shown.has(through[0] ?? "") && !travels(cls, field, resolve));
         if (!isShown && ts.isTryStatement(node.parent) && node === node.parent.tryBlock) {
           if (node.parent.catchClause !== undefined) return "skip";
         }
         const read = browserRead(node, resolve);
         if (read === undefined) return;
-        if (!onlyAskedOrWritten(node) && (isShown || throwsThere(read, node)) && !first.reported.has(node)) {
+        if (onlyAskedOrWritten(node) || first.reported.has(node)) return "skip";
+        const report = (): void => {
+          if (first.reported.has(node)) return;
           first.reported.add(node);
           found.push({ component: self.name, ...read, half, through: [...through], ...positionOf(node) });
-        }
+        };
+        const local = half === "render" ? heldBy(node) : undefined;
+        if (throwsThere(read, node) || (isShown && local === undefined)) report();
+        else if (isShown && local !== undefined) held.set(local, report);
         return "skip";
       });
     // The render first: what a field holds matters where the render reads it.

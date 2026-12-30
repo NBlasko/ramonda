@@ -35,6 +35,11 @@ export interface FirstRender {
   builds(cls: ts.ClassLikeDeclaration): boolean;
   /** Whether this element is surely in the HTML a server sends. */
   sends(element: ts.Node): boolean;
+  /**
+   * Whether what is written here surely reaches the page, where it stands: not in an event or a `ref`, and
+   * not among children a component keeps until the browser.
+   */
+  reachesThePage(node: ts.Node): boolean;
   /** What a rule has reported: two classes over one base run the same line. */
   reported: Set<ts.Node>;
 }
@@ -175,7 +180,7 @@ export function walkFirstRender(
   visit: (node: ts.Node, through: readonly string[], start: Start) => "skip" | void,
 ): void {
   const chain = [cls, ...heritage(cls, resolve)];
-  for (const start of half === "render" ? renderIn(chain) : fieldsIn(chain, resolve)) {
+  for (const start of half === "render" ? renderIn(chain) : fieldsIn(cls, chain, resolve)) {
     walkRenders(cls, {
       resolve,
       from: [start],
@@ -209,7 +214,7 @@ function renderIn(chain: readonly ts.ClassLikeDeclaration[]): Start[] {
 }
 
 /** Every initializer, the bases' too, and a hook's props callback, which runs when the hook is made. */
-function fieldsIn(chain: readonly ts.ClassLikeDeclaration[], resolve: Resolver): Start[] {
+function fieldsIn(cls: ts.ClassDeclaration, chain: readonly ts.ClassLikeDeclaration[], resolve: Resolver): Start[] {
   const fields: Start[] = [];
   const written = new Set<string>();
   for (const one of chain) {
@@ -221,7 +226,7 @@ function fieldsIn(chain: readonly ts.ClassLikeDeclaration[], resolve: Resolver):
       fields.push({ body: member.initializer, name, field: isHook || written.has(name) ? undefined : member });
       written.add(name);
       if (!isHook || !ts.isCallExpression(member.initializer)) continue;
-      const callback = propsCallbackOf(member.initializer.arguments[1], one, resolve);
+      const callback = propsCallbackOf(member.initializer.arguments[1], cls, resolve);
       if (callback?.body !== undefined) fields.push({ body: callback.body, name });
     }
   }
@@ -352,15 +357,18 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     ts.forEachChild(node, readTree);
   };
 
+  const tables = new Set<ts.Node>();
   /** `createRoutes(moduleRoutes, { "/": <Home /> })`: each part's own routes. */
   const readTable = (table: ts.Expression): void => {
     const held = heldIn(table, resolve);
-    if (!ts.isCallExpression(held)) return;
+    // A table may name itself while it is being written.
+    if (!ts.isCallExpression(held) || tables.has(held)) return;
+    tables.add(held);
     if (!resolve.fromPackage(held.expression, "@ramonda/router", "createRoutes")) return;
     for (const part of held.arguments) {
       const routes = heldIn(part, resolve);
       if (ts.isObjectLiteralExpression(routes)) readTree(routes);
-      else if (routes !== table) readTable(part);
+      else readTable(part);
     }
   };
 
@@ -389,7 +397,20 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
       return show(node);
     });
   }
-  return { builds: (cls) => built.has(cls), sends: (element) => sent.has(element), reported: new Set() };
+
+  const reachesThePage = (node: ts.Node): boolean => {
+    for (let at = node; at.parent !== undefined && !ts.isFunctionLike(at); at = at.parent) {
+      if (ts.isJsxAttribute(at) && /^(on|ref$)/.test(at.name.getText())) return false;
+      if (ts.isJsxExpression(at) && keptByAComponent(at)) return false;
+    }
+    return true;
+  };
+  return {
+    builds: (cls) => built.has(cls),
+    sends: (element) => sent.has(element),
+    reachesThePage,
+    reported: new Set(),
+  };
 }
 
 /** The value a `const` holds: `renderPage(app)` with `const app = <App />`. A `let` may hold another by then. */

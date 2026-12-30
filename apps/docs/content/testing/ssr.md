@@ -51,8 +51,9 @@ const pages: Record<PathOf<typeof routes> | "*", string> = {
 test.each(Object.entries(pages))("%s renders on the server and hydrates", async (route, address) => {
   const opened = new URL(address, window.location.origin);
   const asked = new URL(opened.pathname, opened);
-  const perRequest = plan().server;
-  if (perRequest.includes(route) || (route === "*" && perRequest.length > 0)) asked.search = opened.search;
+  const { server, isr } = plan();
+  const hasServer = server.length + isr.length > 0;
+  if (server.includes(route) || (route === "*" && hasServer)) asked.search = opened.search;
 
   window.history.replaceState(null, "", asked);
   const { html, redirect } = await renderOnServer({ url: asked });
