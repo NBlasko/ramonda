@@ -123,10 +123,16 @@ export interface CssPluginLike {
   load(
     this: unknown,
     id: string,
+    options?: { ssr?: boolean },
   ): string | { code: string; map: ViteMap } | null | Promise<string | { code: string; map: ViteMap }>;
   transform: {
     order: "pre";
-    handler(this: unknown, code: string, id: string): { code: string; map: ViteMap } | null;
+    handler(
+      this: unknown,
+      code: string,
+      id: string,
+      options?: { ssr?: boolean },
+    ): { code: string; map: ViteMap } | null;
   };
   handleHotUpdate(this: unknown, context: HotUpdate): Promise<ModulesBack>;
   hotUpdate(this: unknown, context: HotUpdate): Promise<ModulesBack>;
@@ -293,8 +299,17 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
    */
   const firstRead = new Map<string, string>();
 
-  const inEnvironment = (hook: unknown, file: string) =>
-    `${(hook as { environment?: EnvironmentLike } | undefined)?.environment?.name ?? ""}\0${file}`;
+  /** Vite 5 has no `this.environment`, and says in the options which side it asks for. */
+  const inEnvironment = (hook: unknown, file: string, options?: { ssr?: boolean }) => {
+    const { environment } = (hook ?? {}) as { environment?: EnvironmentLike };
+    return `${environment?.name ?? (options?.ssr ? "ssr" : "client")}\0${file}`;
+  };
+
+  /**
+   * Files the page was already reloaded for. Once each: a request another tool refused is over, and looks here
+   * like one still under way.
+   */
+  const reloadedFor = new Set<string>();
 
   function noteHanded(key: string, code: string): void {
     const texts = handed.get(key) ?? new Set<string>();
@@ -452,6 +467,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       environment?.name === "client" &&
       own !== undefined &&
       own.isSelfAccepting === undefined &&
+      !reloadedFor.has(key) &&
       firstRead.has(key) &&
       firstRead.get(key) !== code;
     // A file that has never held a block, and does not now, has nothing here to be stale.
@@ -489,7 +505,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       if (each !== undefined && each !== null) graph?.invalidateModule(each as never);
     }
     if (firstRequest) {
-      firstRead.delete(key);
+      reloadedFor.add(key);
       environment?.hot?.send({ type: "full-reload", triggeredBy: file });
     }
     if (sheetModule === undefined || sheetModule === null || context.modules === undefined) return undefined;
@@ -692,14 +708,14 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
      * declaration that wrote it. The file's text goes into the map, so the browser shows it without
      * asking the server for a path it may not serve. A build writes one sheet and needs neither.
      */
-    load(id) {
+    load(id, options) {
       if (!id.endsWith(SUFFIX)) {
         if (production || building || !fileMayHoldABlock(id) || id.includes("node_modules")) return null;
         const own = (this as { environment?: EnvironmentLike } | undefined)?.environment?.moduleGraph?.getModuleById(
           id,
         );
         const text = own?.isSelfAccepting === undefined ? onDisk(id) : undefined;
-        if (text !== undefined) firstRead.set(inEnvironment(this, id), text);
+        if (text !== undefined) firstRead.set(inEnvironment(this, id, options), text);
         return null;
       }
       const file = id.slice(0, -SUFFIX.length);
@@ -711,7 +727,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
        */
       if (!transformed.has(file)) return sheet.cssFor(file);
       const content = onDisk(file);
-      const key = inEnvironment(this, file);
+      const key = inEnvironment(this, file, options);
       if (content === undefined || content === "" || handed.get(key)?.has(content)) return served(key, file, content);
       /**
        * Not handed to the transform yet, so the file's JavaScript goes first: it says whether an earlier
@@ -735,7 +751,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
      */
     transform: {
       order: "pre",
-      handler(this: unknown, code, id) {
+      handler(this: unknown, code, id, options) {
         // Our own stylesheet, coming back round. Read by `load` and never transformed.
         if (id.endsWith(SUFFIX)) return null;
 
@@ -773,7 +789,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
         };
         if (mayHoldABlock(code)) watchConfigs();
         transformed.add(file);
-        noteHanded(inEnvironment(this, file), code);
+        noteHanded(inEnvironment(this, file, options), code);
 
         let result: ReturnType<typeof compile>;
         try {
@@ -783,7 +799,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
           // this file, outside Vite's root for a package (round 3).
           if (error instanceof ConfigError) watchConfigs();
           // Refused, so no answer is on its way: a save of it is Vite's to handle, as any broken file's is.
-          firstRead.delete(inEnvironment(this, file));
+          firstRead.delete(inEnvironment(this, file, options));
           throw error;
         }
         // A package's needs, proved against the app's config: unmet, the build stops (DESIGN.md, rule 2).

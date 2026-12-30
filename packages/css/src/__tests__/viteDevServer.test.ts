@@ -525,6 +525,20 @@ describe.each(VITES)("on %s", (_name, create) => {
     expect(sent.filter((one) => one.type === "full-reload")).toHaveLength(0);
   });
 
+  test("a file another tool refuses reloads the page once at most", async () => {
+    const broken = (n: number) => `const = ${n};\n`;
+    const { sent, server, second } = await serve(`import("./second");\n${withDisplay("flex")}`, undefined, broken(0));
+    await server.transformRequest("/src/main.ts");
+    await expect(server.transformRequest("/src/second.ts")).rejects.toThrow();
+    for (const n of [1, 2, 3]) {
+      writeFileSync(second, broken(n));
+      server.watcher.emit("change", second);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await expect(server.transformRequest("/src/second.ts")).rejects.toThrow();
+    }
+    expect(sent.filter((one) => one.type === "full-reload").length).toBeLessThanOrEqual(1);
+  });
+
   test("a first request under way when its file loses its last block reloads the page too", async () => {
     const page = `const p = @@( display: flex; );\nexport default p;\n`;
     const { hold, sent, server, second } = await serve(`import("./second");\n${withDisplay("flex")}`, undefined, page);

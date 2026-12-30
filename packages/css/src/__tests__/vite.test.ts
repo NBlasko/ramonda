@@ -744,6 +744,18 @@ describe("a file's stylesheet, with its source map", () => {
     return file;
   };
 
+  /** Vite 5 has no `this.environment`; it says which side a request is for in the options. */
+  test("a file only the server compiled gives the browser no map, where only `ssr` tells the two apart", () => {
+    const file = onDisk(STYLED);
+    const plugin = ramondaCss();
+    plugin.config.call({}, {}, { mode: "development" });
+    plugin.transform.handler.call({}, STYLED, file, { ssr: true });
+    const forTheBrowser = atOnce(plugin.load.call({}, `${file}.ramonda-css.css`, { ssr: false }));
+    expect(typeof forTheBrowser).toBe("string");
+    expect(forTheBrowser).toContain("display:flex;");
+    expect(typeof atOnce(plugin.load.call({}, `${file}.ramonda-css.css`, { ssr: true }))).toBe("object");
+  });
+
   test("the dev server hands the map beside the CSS, with the file's own text in it", () => {
     const file = onDisk(STYLED);
     const plugin = ramondaCss();
