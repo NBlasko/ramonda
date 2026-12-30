@@ -482,7 +482,8 @@ export {};
   // about something the example never wrote. It belongs in a class.
   const needsClass =
     (/\bthis\./.test(written) || /^\s*return\s/m.test(written)) &&
-    !/^\s*(?:@|class |export class |abstract class )/m.test(written);
+    // What exports is a file already, and `return` in it is its own function's.
+    !/^\s*(?:@|class |export |abstract class )/m.test(written);
 
   // A block with a top-level `const` cannot be a class BODY — it has to be inside a method. Both
   // shapes parse, so the choice has to be made here rather than left to the first that does.
