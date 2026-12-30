@@ -81,6 +81,35 @@ export interface GraphNode {
    * and two rules either stayed silent on it or reported the very prop it declared.
    */
   stableProps?: string[];
+  /**
+   * What this component's first render surely does, for an app that renders on a server.
+   *
+   * In a library's fragment only, and on every component and hook in it, `{}` where there is nothing to
+   * say: a node without it is of a graph written before this was here, and an app is told so rather than
+   * told the component is safe.
+   */
+  firstRender?: NodeFirstRender;
+}
+
+/**
+ * A component that reads the browser is no fault in a package: a chart may be made for the browser alone.
+ * Whether it is one is the app's to say, which knows where it stands and whether a server renders it.
+ */
+export interface NodeFirstRender {
+  /** What it reads that only a browser knows: thrown at there, or shown differently by the two sides. */
+  reads?: SureRead[];
+  /** The ids of the components and hooks it builds on no branch, in this package or another. */
+  builds?: string[];
+  /** Whether it puts its children on the page, on no branch. */
+  showsChildren?: true;
+}
+
+export interface SureRead {
+  /** What was read, as written: `window.innerWidth`, `localStorage`. */
+  read: string;
+  /** Whether a server has no such thing, rather than an answer of its own. */
+  absent: boolean;
+  at: Where;
 }
 
 /**

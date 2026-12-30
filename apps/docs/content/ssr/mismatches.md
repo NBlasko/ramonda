@@ -52,7 +52,9 @@ it in `render()` is the bug, not the fix.)
 **Browser-only APIs read during a render** — `window.innerWidth`, `localStorage`,
 `matchMedia` — none exist on the server. `typeof window` does not guard them: a server render has a
 `window`, with none of these on it. `ramonda-check` reports such a read as
-[`browser-read-in-the-first-render`](/rules/browser-read-in-the-first-render).
+[`browser-read-in-the-first-render`](/rules/browser-read-in-the-first-render), and an installed component
+that makes one as
+[`installed-component-reads-the-browser`](/rules/installed-component-reads-the-browser).
 
 **A `<tr>` straight in a `<table>`.** The browser's HTML parser puts a `<tbody>` around it, so the page
 has an element your code did not write. Write the `<tbody>` yourself.

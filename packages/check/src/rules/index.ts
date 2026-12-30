@@ -42,6 +42,7 @@ import { functionUsedAsATag } from "./function-used-as-a-tag";
 import { objectAmongTheChildren } from "./object-among-the-children";
 import { propsWrittenByTheReceiver } from "./props-written-by-the-receiver";
 import { lazyImportsThatCollide } from "./lazy-imports-that-collide";
+import { installedComponentReadsTheBrowser } from "./installed-component-reads-the-browser";
 import { functionBuiltInTheMarkup } from "./function-built-in-the-markup";
 import { clickWithNoKeyboardPath } from "./click-with-no-keyboard-path";
 import { accessKey } from "./access-key";
@@ -189,6 +190,10 @@ export {
   propsWrittenByTheReceiver,
   type PropsWrittenByTheReceiverIssue,
 } from "./props-written-by-the-receiver";
+export {
+  installedComponentReadsTheBrowser,
+  type InstalledComponentReadsTheBrowserIssue,
+} from "./installed-component-reads-the-browser";
 export {
   lazyImportsThatCollide,
   type LazyImportsThatCollideIssue,
@@ -462,6 +467,7 @@ export const TREE_RULES = [duplicateId, headingSkipsALevel, moreThanOneMain, lan
  * table first and asks afterwards. See `ProjectRule`.
  */
 export const PROJECT_RULES = [
+  installedComponentReadsTheBrowser,
   lazyImportsThatCollide,
   fragmentLinkToNowhere,
   referenceToAnIdThatIsNotThere,

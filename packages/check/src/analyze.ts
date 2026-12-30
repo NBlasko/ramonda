@@ -5,12 +5,14 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { fileMayHoldABlock, mayHoldABlock, virtualFile } from "@ramonda/css/compiler";
 import { toAuthorEdits } from "./authorEdits";
 import ts from "typescript";
-import { declarationEntryOf, fingerprint, loadFragment, packageRootOf } from "./fragment";
-import type { ComponentGraph, GraphEdge, GraphNode, Where } from "./graph";
+import { declarationEntryOf, fingerprint, packageRootOf } from "./fragment";
+import { type Installed, type ReachedRead, installedPackages, readsReached } from "./installed";
+import type { ComponentGraph, GraphEdge, GraphNode, NodeFirstRender, Where } from "./graph";
 import { hookNamed, isThisUse, positionOf } from "./syntax";
 import { coreExportName, importedFromPackage } from "./rules/core-import";
 import type { FormType, FormValue, Resolver, Silencer } from "./rules/rule";
 import { domStub } from "./domStub";
+import { readsInTheFirstRender } from "./rules/browser-read-in-the-first-render";
 import { type FirstRender, SERVER_ENTRIES, firstRenderOf } from "./rules/first-render";
 import { DOM_STUB_FILE, isTheDomLib } from "./rules/platform";
 import { unwrap } from "./rules/follow-value";
@@ -767,6 +769,10 @@ export function analyzeProgram(
    */
   /** Whether this program renders on a server — set where the imports are read, below. */
   const serverRendering = { found: false };
+  /** The packages a note has been written about — see `readsOfInstalled`. */
+  const unjudgedPackages = new Set<string>();
+  /** The graphs of the packages this program is built on. */
+  const packages = installedPackages(notes);
   /** What a server render surely runs; built on the first `firstRender()`. */
   let firstRender: FirstRender | undefined;
   /** base → the classes that extend it directly; built on the first `subclassesOf`. */
@@ -798,6 +804,11 @@ export function analyzeProgram(
       if (members.some((member) => (member.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0)) return undefined;
       return members.every((member) => checker.isArrayType(member) || checker.isTupleType(member));
     },
+    installed: (name: ts.Node) => {
+      const symbol = resolve(name);
+      return symbol === undefined ? undefined : packages.named(symbol);
+    },
+    readsOfInstalled,
     installedStableProps: (name: ts.Node) => {
       const symbol = resolve(name);
       if (symbol === undefined) return undefined;
@@ -893,6 +904,8 @@ export function analyzeProgram(
 
   /** Every component and hook class, by the symbol of its declaration — see `ComponentNode.id`. */
   const components = new Map<ts.Symbol, ComponentNode>();
+  /** The same, by the class itself: what a walk over the source meets. */
+  const nodeOfClass = new Map<ts.ClassDeclaration, ComponentNode>();
   /** `const { Link } = createRouter(routes)` sites, resolved once the classes are all in. */
   const kitDestructures: ts.VariableDeclaration[] = [];
   /** What every rule found, one list per rule id. See `Findings`. */
@@ -1876,7 +1889,7 @@ export function analyzeProgram(
     const symbol = checker.getSymbolAtLocation(node.name);
     if (!symbol || components.has(symbol)) return;
     const pos = positionOf(node);
-    components.set(symbol, {
+    const made: ComponentNode = {
       id: idFor(pos.file, node.name.text),
       kind,
       name: node.name.text,
@@ -1893,7 +1906,9 @@ export function analyzeProgram(
       uses: new Set(),
       opaque: false,
       usesChildren: node.getText().includes("children"),
-    });
+    };
+    components.set(symbol, made);
+    nodeOfClass.set(node, made);
   }
 
   /** `bootstrap(<App />, el)` / `renderPage(<App />)` — where a tree starts. */
@@ -2665,13 +2680,29 @@ export function analyzeProgram(
     return root === undefined ? undefined : splice(root);
   }
 
+  /**
+   * What `installed` surely reads, and a note once for each package whose graph does not say: an app told
+   * nothing would take that for an answer.
+   */
+  function readsOfInstalled(installed: Installed): readonly ReachedRead[] {
+    const { reads, unjudged } = readsReached(installed, packages.withId);
+    for (const name of unjudged) {
+      if (unjudgedPackages.has(name)) continue;
+      unjudgedPackages.add(name);
+      notes.push(
+        `whether a server may render what this app shows of ${name} is not known — ` +
+          `that package ships no graph, or one an older ramonda-check wrote`,
+      );
+    }
+    return reads;
+  }
+
   function splice(root: string): SplicedPackage | undefined {
     const already = splicedPackages.get(root);
     if (already !== undefined) return already ?? undefined;
 
     const name = packageOf(root).name;
-    const { fragment, refused } = loadFragment(root, name);
-    if (refused) notes.push(refused);
+    const fragment = packages.at(root);
     if (!fragment) {
       splicedPackages.set(root, null);
       return undefined;
@@ -4272,6 +4303,32 @@ export function analyzeProgram(
    * A projection rather than a second walk: the issues and the graph are two readings of one pass,
    * so they cannot drift apart.
    */
+  /**
+   * `GraphNode.firstRender` for the classes a graph is of, by id. Of a library alone: an app is told of its
+   * own reads where they stand, and nobody splices it.
+   */
+  function firstRenders(owned: (id: string) => boolean): Map<string, NodeFirstRender> {
+    const first = resolver.firstRender();
+    const facts = new Map<string, NodeFirstRender>();
+    for (const [cls, { id }] of nodeOfClass) {
+      if (!owned(id)) continue;
+      const reads = readsInTheFirstRender(cls, resolver, new Set());
+      const { classes, installed } = first.builtBy(cls);
+      const builds = new Set([
+        ...[...classes].flatMap((one) => nodeOfClass.get(one)?.id ?? []),
+        ...[...installed.values()].map((one) => one.node.id),
+      ]);
+      facts.set(id, {
+        ...(reads.length > 0
+          ? { reads: reads.map(({ node, read, absent }) => ({ read, absent, at: whereOf(node) })) }
+          : {}),
+        ...(builds.size > 0 ? { builds: [...builds].sort() } : {}),
+        ...(first.showsChildren(cls) ? { showsChildren: true as const } : {}),
+      });
+    }
+    return facts;
+  }
+
   function buildGraph(): ComponentGraph {
     const nodes: GraphNode[] = [];
     /**
@@ -4374,6 +4431,14 @@ export function analyzeProgram(
      * same on both sides.
      */
     const owned = (id: string): boolean => scope === "app" || ownedBy === undefined || id.startsWith(ownedBy);
+
+    if (scope === "library") {
+      const facts = firstRenders(owned);
+      for (const node of nodes) {
+        const firstRender = facts.get(node.id);
+        if (firstRender !== undefined) node.firstRender = firstRender;
+      }
+    }
 
     return {
       schema: 1,
