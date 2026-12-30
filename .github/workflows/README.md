@@ -77,8 +77,8 @@ and arrow-field walk noted above, which CI does not run over this repository.
 **The runtime is part of the gate too.** A newer local Node accepts APIs CI does
 not have, so a green run here can still die on the first line there — which is how
 `fs.globSync` (Node 22) reached CI from a machine on Node 24 while CI was pinned to
-20. Two things came out of that: CI moved off 20 — it runs **Node 26** now, with one
-job on Node 24, the oldest the packages allow — and `pnpm check` starts with
+20. Two things came out of that: CI moved off 20 — it runs **Node 26** now, and the whole
+suite once more on Node 24, the oldest the packages allow — and `pnpm check` starts with
 `scripts/preflight-node.mjs`, which reads `.nvmrc` and warns when the local major
 differs. A warning, not a failure — a newer Node is not a mistake.
 
@@ -181,6 +181,11 @@ time at two, 47% at three, 35% at four and still 35% at six. `check-test-jobs.mj
 `shard:` list that is not exactly 1..N for the N in `--shard=…/N`, and a `Test (css)` without
 `if: always()` and a step that fails on a failed shard — GitHub SKIPS a job whose `needs` failed,
 and a skipped job satisfies a required status check, so a red shard would have merged.
+
+**The suite on Node 24 is split the same way**, and the same script holds it to the same rules: as
+one job it took 22 minutes, 13 of them with only `@ramonda/css` still running. `Test on Node 24`
+passes when `Node 24 (all but css)` and the four `Node 24 (css shard N)` have. It uploads no
+coverage and applies no css floor, which `Test (css)` does.
 
 Whole-repository result today: **95.51% of lines, 6325 of 6622, across 145 files**
 (core 83, query 14, devtools 13, form 11, router 10, lens 7, testing-library 7).

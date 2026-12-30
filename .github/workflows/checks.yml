@@ -405,19 +405,59 @@ jobs:
           src/__tests__/extension.test.ts
 
   # CI runs on `.nvmrc`'s Node, and the packages' `engines` still allow Node 24 — so a Node 26 API
-  # used by accident would pass every other job and break on a user's machine. This runs the whole
-  # build and suite on 24. No coverage upload and no `--filter`: it is not a half of the test split.
-  node-24:
-    name: Test on Node 24 (the oldest the packages allow)
+  # used by accident would pass every other job and break on a user's machine. These three run the
+  # whole build and suite on 24, split as the Node 26 jobs are: `@ramonda/css` in four shards, and
+  # everything else beside them.
+  #
+  # Measured 2026-12-30: as one job it took 22 min, the longest in CI by 15, and `@ramonda/css` alone
+  # was running for the last 13 of them. `check-test-jobs.mjs` holds this split to the same rules.
+  #
+  # Coverage is not uploaded, and the css floor is not applied here: it is a property of the whole
+  # suite, and `Test (css)` applies it.
+  node-24-rest:
+    name: Node 24 (all but css)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           node-version: "24"
       - name: Build and test on Node 24
-        run: pnpm exec turbo run build test
+        run: pnpm exec turbo run build test --filter=!@ramonda/css
+
+  node-24-css-shard:
+    name: Node 24 (css shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          node-version: "24"
+          cache-id: -${{ matrix.shard }}
+      - name: Test on Node 24
+        run: >-
+          pnpm exec turbo run test --filter=@ramonda/css --
+          --shard=${{ matrix.shard }}/4 --coverage.thresholds.lines=0
+
+  # One name for the whole of it, so a required status check has one thing to name. `always()` for the
+  # reason `Test (css)` has it: a skipped job satisfies a required check.
+  node-24:
+    name: Test on Node 24 (the oldest the packages allow)
+    runs-on: ubuntu-latest
+    needs: [node-24-rest, node-24-css-shard]
+    if: always()
+    steps:
+      - name: Every part passed
+        if: needs.node-24-rest.result != 'success' || needs.node-24-css-shard.result != 'success'
+        run: |
+          echo "all but css: ${{ needs.node-24-rest.result }}, css shards: ${{ needs.node-24-css-shard.result }}. See the Node 24 (…) jobs."
+          exit 1
 
   test:
     name: Test
