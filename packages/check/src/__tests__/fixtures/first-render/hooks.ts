@@ -1,7 +1,8 @@
 import { Hook, state } from "@ramonda/core";
 
 export class Sized extends Hook {
-  @state width = window.innerWidth; // REPORT a hook the page uses
+  @state width = window.innerWidth; // quiet: nothing here says who shows it
+  dark = window.matchMedia("(prefers-color-scheme: dark)"); // REPORT it throws
 }
 
 export class Guarded extends Hook {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeProject } from "../analyze";
@@ -6,42 +7,38 @@ import { analyzeProject } from "../analyze";
 const here = dirname(fileURLToPath(import.meta.url));
 const run = (fixture: string) => analyzeProject(join(here, "fixtures", fixture, "tsconfig.json")).findings;
 
-/** The fixture marks every line the rule must report, and says beside the others why it must not. */
+/**
+ * The fixture says beside each read whether it is one, and why: `REPORT` on every line that is. So the two
+ * lists are the same list, and a read that goes quiet is as red as one that starts to be reported.
+ */
 describe("a read of the browser in the first render", () => {
   const found = run("first-render")["browser-read-in-the-first-render"];
-  const said = found.map(
-    (issue) => `${basename(issue.file)} ${issue.component}: ${issue.read} via ${issue.through.join(" → ")}`,
-  );
 
-  test("is reported from a render, on no branch, and from what the render calls", () => {
-    expect(said.filter((_, at) => found[at]?.half === "render").sort()).toEqual([
-      "app.tsx Early: document.cookie via render",
-      "app.tsx Inner: navigator.language via render",
-      "app.tsx Page: screen via render → row",
-      "app.tsx Page: self.innerHeight via render",
-      "app.tsx Page: window.innerWidth via render",
-      "app.tsx Page: window.innerWidth via render → wide",
-      'app.tsx Page: window["devicePixelRatio"] via render',
-      "app.tsx Page: { innerHeight } = window via render",
-    ]);
+  test("is reported on every line marked so, and on no other", () => {
+    const folder = join(here, "fixtures", "first-render");
+    const marked = readdirSync(folder)
+      .filter((name) => /\.tsx?$/.test(name))
+      .flatMap((name) =>
+        readFileSync(join(folder, name), "utf8")
+          .split("\n")
+          .flatMap((line, at) => (line.includes("REPORT") ? [`${name}:${at + 1}`] : [])),
+      );
+    expect(marked).toHaveLength(21);
+    expect(found.map((issue) => `${basename(issue.file)}:${issue.line}`).sort()).toEqual(marked.sort());
   });
 
-  test("is reported from a field, a helper it calls, a base's field and a hook's props callback", () => {
-    expect(said.filter((_, at) => found[at]?.half === "field").sort()).toEqual([
-      "app.tsx Page: localStorage via held",
-      "app.tsx Page: matchMedia via many",
-      "app.tsx Page: window.innerWidth via width",
-      "app.tsx Page: window.outerWidth via listening",
-      "app.tsx Page: window.scrollX via byName",
-      "base.tsx Shared: navigator.language via language",
-      "helpers.ts Page: localStorage via locale → readLocale",
-      "hooks.ts Sized: window.innerWidth via width",
-    ]);
+  test("names the class that was built, and the way there from it", () => {
+    const said = found.map((issue) => `${issue.component}: ${issue.read} via ${issue.through.join(" → ")}`);
+    // The base's render calls the method the class that extends it writes.
+    expect(said).toContain("Based: window.scrollY via render → kept");
+    expect(said).toContain("Based: navigator.language via language");
+    expect(said).toContain("Page: localStorage via shownSaved → savedLocale");
+    expect(said).toContain("Page: window.innerWidth via render → wide");
   });
 
   /** `this.isClient ? <Chart /> : null` is what `/ssr/mismatches` tells a reader to write. */
   test("says nothing of a component only a branch shows, or one nothing builds", () => {
-    const quiet = ["Chart", "Wide", "Unused", "Named", "Guarded", "Based"];
+    const quiet = ["Chart", "Wide", "Unused", "Named", "Guarded"];
     expect(found.filter((issue) => quiet.includes(issue.component))).toEqual([]);
   });
 });

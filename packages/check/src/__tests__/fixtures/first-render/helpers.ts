@@ -4,7 +4,7 @@ export function readLocale(): string {
 
 export function savedLocale(): string {
   try {
-    return localStorage.getItem("locale") ?? "en";
+    return localStorage.getItem("locale") ?? "en"; // REPORT the render shows the one in `shownSaved`
   } catch {
     return "en";
   }

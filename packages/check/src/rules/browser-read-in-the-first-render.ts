@@ -20,15 +20,16 @@ import type { Resolver, Rule } from "./rule";
  *
  * `window` and `document` are objects, so `typeof window !== "undefined"` holds and guards nothing. On
  * them, `localStorage`, `innerWidth`, `matchMedia`, `screen` and the rest of `ABSENT` are `undefined`,
- * and all but the storage pair throw a `ReferenceError` written bare. `navigator` is there and describes
- * a browser nobody is using.
+ * and all but the storage pair throw a `ReferenceError` written bare, that pair too before Node 25. So are
+ * `navigator.language` and the rest of `navigator`, but for a `userAgent` of a browser nobody is using.
  *
  * ## Where it stays quiet
  *
  * On any branch, and in a component only a branch shows — see `first-render.ts`: that is the documented
- * way to show a thing only a browser knows. In a field, where the source answers for a server with no
- * such thing: `window.innerWidth ?? 800`, `window.localStorage?.getItem(…)`, a `try` with a `catch`. Not in
- * a render, where that is the mismatch.
+ * way to show a thing only a browser knows. And in a field whose read does not throw and which the first
+ * render does not read: the browser runs the initializer again, so a click handler finds the right value.
+ * A field the render does read is the mismatch, `?? 800` or a `catch` beside it or not: each side shows
+ * its own answer.
  */
 export interface BrowserReadInTheFirstRenderIssue {
   /** The component or hook. */
@@ -94,7 +95,8 @@ function unwrapped(node: ts.Expression): ts.Expression {
 
 /** Whether a server has this member of that owner, or an answer of its own. `undefined` for the rest. */
 function judged(owner: "window" | "document" | "navigator" | undefined, member: string): boolean | undefined {
-  if (owner === "navigator") return false;
+  // Measured: `userAgent` is the one a server answers, with a browser nobody is using.
+  if (owner === "navigator") return member !== "userAgent";
   if (owner === "window" && ABSENT.has(member)) return true;
   if (owner === "document" && ABSENT_ON_DOCUMENT.has(member)) return true;
   return undefined;
@@ -134,7 +136,12 @@ function isBareRead(node: ts.Identifier): boolean {
   const parent = node.parent;
   if (ts.isPropertyAccessExpression(parent)) return parent.expression === node;
   if (ts.isPropertyAssignment(parent)) return parent.initializer === node;
-  if (ts.isBindingElement(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent)) {
+  if (
+    ts.isBindingElement(parent) ||
+    ts.isVariableDeclaration(parent) ||
+    ts.isParameter(parent) ||
+    ts.isPropertyDeclaration(parent)
+  ) {
     return parent.initializer === node;
   }
   return !ts.isJsxAttribute(parent) && !ts.isClassElement(parent) && !ts.isObjectLiteralElement(parent)
@@ -151,41 +158,19 @@ function onlyAskedOrWritten(node: ts.Node): boolean {
   );
 }
 
-/** Whether the source says beside the read what to do where there is no such thing. */
-function answeredFor(node: ts.Node): boolean {
-  // Written bare it throws before anything beside it is read.
-  if (ts.isIdentifier(node)) return false;
+/** Whether a server render throws at this read, rather than going on with `undefined`. */
+function throwsThere({ absent }: Read, node: ts.Node): boolean {
+  if (!absent || ts.isBindingElement(node)) return false;
+  if (ts.isIdentifier(node)) return true;
   let at = node;
-  while (ts.isParenthesizedExpression(at.parent) || ts.isAsExpression(at.parent)) at = at.parent;
+  while (ts.isParenthesizedExpression(at.parent) || ts.isAsExpression(at.parent) || ts.isNonNullExpression(at.parent)) {
+    at = at.parent;
+  }
   const parent = at.parent;
-
-  if (ts.isBindingElement(at)) return at.initializer !== undefined;
-  if (
-    (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent) || ts.isCallExpression(parent)) &&
-    parent.expression === at
-  ) {
-    return parent.questionDotToken !== undefined;
-  }
-  if (ts.isConditionalExpression(parent)) return parent.condition === at;
-  if (ts.isIfStatement(parent) || ts.isPrefixUnaryExpression(parent)) return true;
-  if (!ts.isBinaryExpression(parent)) return false;
-
-  const operator = parent.operatorToken.kind;
-  const [asksWhetherItIsThere, other] = [
-    operator === ts.SyntaxKind.EqualsEqualsEqualsToken ||
-      operator === ts.SyntaxKind.EqualsEqualsToken ||
-      operator === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
-      operator === ts.SyntaxKind.ExclamationEqualsToken,
-    parent.left === at ? parent.right : parent.left,
-  ];
-  if (asksWhetherItIsThere) {
-    return other.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(other) && other.text === "undefined");
-  }
   return (
-    parent.left === at &&
-    (operator === ts.SyntaxKind.QuestionQuestionToken ||
-      operator === ts.SyntaxKind.BarBarToken ||
-      operator === ts.SyntaxKind.AmpersandAmpersandToken)
+    (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent) || ts.isCallExpression(parent)) &&
+    parent.expression === at &&
+    parent.questionDotToken === undefined
   );
 }
 
@@ -196,7 +181,7 @@ export const browserReadInTheFirstRender = {
   report: {
     severity: "error",
     reportedWhen:
-      "`localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` or another thing only a browser knows is read by code the first render surely runs — a render or a field's initializer, on no branch — in a project that renders on a server",
+      "`localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` or another thing only a browser knows is read by code the first render surely runs, on no branch, in a project that renders on a server: in a render, or in a field where the read throws there or the render reads the field",
     alsoReportedAs: "RMD007",
     heading: (found) => `${found.length} read(s) of the browser in the first render, which a server runs too:`,
     lines: (issue) => [
@@ -209,6 +194,8 @@ export const browserReadInTheFirstRender = {
       "browser nobody is using. Read it once the page is in a browser, and keep it in `@state`:\n\n" +
       "    @state wide = false;\n" +
       '    @mounted({ env: "client" }) measure() { this.wide = window.innerWidth > 900; }\n\n' +
+      "A default beside the read — `?? 800`, a `catch` — keeps the server from throwing, and the two sides\n" +
+      "still show two things. A field the render never reads may read the browser, where that does not throw.\n\n" +
       '`typeof window !== "undefined"` does not help: a server render has a `window`, with none of this\n' +
       "on it.\n\n" +
       "A component shown only once such a field is set — `this.isClient ? <Chart /> : <Skeleton />` —\n" +
@@ -216,18 +203,33 @@ export const browserReadInTheFirstRender = {
   },
 
   read(cls, { self, resolve }) {
-    const part = resolve.inTheFirstRender(cls);
-    if (part === undefined) return [];
+    const first = resolve.firstRender();
+    if (!first.builds(cls)) return [];
 
     const found: BrowserReadInTheFirstRenderIssue[] = [];
-    walkFirstRender(cls, part, resolve, (node, through, half) => {
-      const read = browserRead(node, resolve);
-      if (read === undefined) return;
-      if (!onlyAskedOrWritten(node) && !(half === "field" && answeredFor(node))) {
-        found.push({ component: self.name, ...read, half, through: [...through], ...positionOf(node) });
-      }
-      return "skip";
-    });
+    /** The members of this component its first render reads. */
+    const shown = new Set<string>();
+
+    const readIn = (half: Half): void =>
+      walkFirstRender(cls, half, resolve, (node, through) => {
+        if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
+          if (half === "render") shown.add(node.name.text);
+        }
+        const isShown = half === "render" || shown.has(through[0] ?? "");
+        if (!isShown && ts.isTryStatement(node.parent) && node === node.parent.tryBlock) {
+          if (node.parent.catchClause !== undefined) return "skip";
+        }
+        const read = browserRead(node, resolve);
+        if (read === undefined) return;
+        if (!onlyAskedOrWritten(node) && (isShown || throwsThere(read, node)) && !first.reported.has(node)) {
+          first.reported.add(node);
+          found.push({ component: self.name, ...read, half, through: [...through], ...positionOf(node) });
+        }
+        return "skip";
+      });
+    // The render first: what a field holds matters where the render reads it.
+    readIn("render");
+    readIn("field");
     return found;
   },
 } as const satisfies Rule<BrowserReadInTheFirstRenderIssue>;

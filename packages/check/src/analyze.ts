@@ -11,7 +11,7 @@ import { hookNamed, isThisUse, positionOf } from "./syntax";
 import { coreExportName, importedFromPackage } from "./rules/core-import";
 import type { FormType, FormValue, Resolver, Silencer } from "./rules/rule";
 import { domStub } from "./domStub";
-import { SERVER_ENTRIES, firstRenderOf } from "./rules/first-render";
+import { type FirstRender, SERVER_ENTRIES, firstRenderOf } from "./rules/first-render";
 import { DOM_STUB_FILE, isTheDomLib } from "./rules/platform";
 import { unwrap } from "./rules/follow-value";
 import { stablePropsOf } from "./rules/fresh-object-in-props";
@@ -767,8 +767,8 @@ export function analyzeProgram(
    */
   /** Whether this program renders on a server — set where the imports are read, below. */
   const serverRendering = { found: false };
-  /** What a server render surely runs; built on the first `inTheFirstRender`. */
-  let firstRender: ReturnType<typeof firstRenderOf> | undefined;
+  /** What a server render surely runs; built on the first `firstRender()`. */
+  let firstRender: FirstRender | undefined;
   /** base → the classes that extend it directly; built on the first `subclassesOf`. */
   let subclassMap: Map<ts.ClassLikeDeclaration, ts.ClassLikeDeclaration[]> | undefined;
   const resolver: Resolver = Object.assign(resolve, {
@@ -791,10 +791,7 @@ export function analyzeProgram(
     propertyNames: (expression: ts.Expression) => propertyNames(checker.getTypeAtLocation(expression), checker),
     hookOptions: (hook: ts.Expression) => hookOptions(checker.getTypeAtLocation(hook), checker),
     rendersOnServer: () => serverRendering.found,
-    inTheFirstRender: (cls: ts.ClassLikeDeclaration) => {
-      firstRender ??= firstRenderOf(sources, resolver);
-      return firstRender.get(cls);
-    },
+    firstRender: () => (firstRender ??= firstRenderOf(sources, resolver)),
     isArray: (expression: ts.Expression) => {
       const type = checker.getNonNullableType(checker.getTypeAtLocation(expression));
       const members = type.isUnion() ? type.types : [type];

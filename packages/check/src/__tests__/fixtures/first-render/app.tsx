@@ -1,15 +1,28 @@
-import { Component, compute, createRoutes, list, mounted, renderPage, state } from "@ramonda/core";
+import { Component, compute, list, mounted, renderPage, state } from "@ramonda/core";
+import { createRoutes } from "@ramonda/router";
 import { readLocale, savedLocale } from "./helpers";
-import { Based } from "./base";
+import { Again, Based, Own } from "./base";
 import { ByName, Guarded, Listening, Sized } from "./hooks";
 
 /** Every read here runs on the server. */
 class Page extends Component {
-  @state width = window.innerWidth; // REPORT a field
-  @state locale = readLocale(); // REPORT in helpers.ts, through a helper
+  @state width = window.innerWidth; // REPORT the render shows it
+  @state locale = readLocale(); // reported in helpers.ts, through a helper
   @state saved = savedLocale(); // quiet: it catches
-  @state guess = window.innerWidth ?? 800; // quiet: answered for
-  @state theme = window.localStorage?.getItem("theme") ?? "light"; // quiet: `?.`
+  @state guess = window.innerWidth ?? 800; // REPORT the render shows it, and each side its own
+  @state shownSaved = savedLocale(); // reported in helpers.ts: the same, through a `catch`
+  start = window.innerHeight; // quiet: only a handler reads it, and the browser has run this again
+  below = -window.scrollY; // quiet: the same
+  language = navigator.language || "en"; // REPORT the render shows it
+  bare = innerWidth; // REPORT it throws
+  store = localStorage; // REPORT it throws before Node 25
+  handlers = {
+    resize() {
+      return window.matchMedia("print"); // quiet: runs later
+    },
+  };
+
+  @state theme = window.localStorage?.getItem("theme") ?? "light"; // quiet: does not throw, not shown
   @state known = typeof localStorage === "undefined" ? "" : localStorage.getItem("a"); // quiet: a branch
   @state built = import.meta.env.SSR ? "en" : navigator.language; // quiet: a branch
   @state held = typeof window !== "undefined" ? localStorage.getItem("b") : ""; // REPORT the server has a window
@@ -20,10 +33,10 @@ class Page extends Component {
   sized = this.use(Sized);
   guarded = this.use(Guarded);
   byName = this.use(ByName, this.options);
-  listening = this.use(Listening, () => ({ width: window.outerWidth, on: () => window.scrollY })); // REPORT outerWidth
+  listening = this.use(Listening, () => ({ width: window.screen.width, on: () => window.scrollY })); // REPORT screen, it throws
 
   options() {
-    return { at: window.scrollX }; // REPORT a callback handed by name
+    return { at: window.visualViewport.scale }; // REPORT a callback handed by name
   }
 
   save = debounce(() => localStorage.setItem("a", "b")); // quiet: runs later
@@ -37,14 +50,23 @@ class Page extends Component {
   }
 
   row(name: string) {
-    return <li>{name + screen.width}</li>; // REPORT through list
+    return <li>{name + screen.width}</li>; // quiet: a list may be empty
   }
 
   chart() {
     return <Chart />;
   }
 
+  grab() {
+    return this.start + this.below;
+  }
+
   render() {
+    function later() {
+      return window.outerWidth; // quiet: only defined
+    }
+    const seen: unknown[] = [];
+    for (const one of ["a"]) seen.push(one, window.pageYOffset); // quiet: a loop
     const { innerHeight, name } = window; // REPORT a destructure
     return (
       <main onclick={() => localStorage.clear()}>
@@ -54,7 +76,15 @@ class Page extends Component {
         {typeof window !== "undefined" && window["devicePixelRatio"] /* REPORT */}
         {this.wide ? 1 : 2}
         {list(["a"], this.row)}
-        {["a"].map((one) => one + self.innerHeight) /* REPORT */}
+        {["a"].map((one) => one + self.innerHeight) /* quiet: a list may be empty */}
+        {(() => window.pageXOffset)() /* REPORT called on the spot */}
+        {this.props.format?.(window.scrollY) /* quiet: there may be nothing to call */}
+        {this.width + this.guess + this.language + this.shownSaved}
+        {this.isClient ? CHART : null}
+        <button onclick={later}>{"x"}</button>
+        <Layout>
+          <Chart />
+        </Layout>
         <ClientOnly>
           <Chart />
         </ClientOnly>
@@ -63,6 +93,8 @@ class Page extends Component {
         </Frame>
         <Slotted header={<Chart />} />
         <Based />
+        <Again />
+        <Own />
         <Early />
         {innerHeight + name}
       </main>
@@ -98,6 +130,19 @@ class Frame extends Component {
     return <div>{this.props.children}</div>;
   }
 }
+
+/** Hands its children to a component that keeps them until the browser. */
+class Layout extends Component {
+  render() {
+    return (
+      <div>
+        <ClientOnly>{this.props.children}</ClientOnly>
+      </div>
+    );
+  }
+}
+
+const CHART = <Chart />;
 
 class Slotted extends Component {
   render() {

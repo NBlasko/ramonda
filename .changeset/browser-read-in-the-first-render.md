@@ -2,11 +2,11 @@
 "@ramonda/check": minor
 ---
 
-New rule: `browser-read-in-the-first-render`. In a project that renders on a server, it reports `localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` and the like where the first render surely reads them: in a `render()` or what it calls, in a field's initializer, or in a hook's props callback.
+New rule: `browser-read-in-the-first-render`. In a project that renders on a server, it reports `localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` and the like where the first render surely reads them: in a `render()` or what it calls, and in a field where the read throws on the server or the render shows the field.
 
 Planted in an app with a test for every page, `window.innerWidth` in a render passed the build, the types and every test, because in a test the server half has a browser's `window` too. On a real server it is `undefined`. `typeof window !== "undefined"` does not guard against it: a server render has a `window`, with none of this on it.
 
-A read on any branch is not reported, and neither is a component that only a branch shows: `this.isClient ? <Chart /> : <Skeleton />` stays the way to show what only a browser knows.
+A read on any branch, or in a loop or a row callback, is not reported, and neither is a component that only a branch shows: `this.isClient ? <Chart /> : <Skeleton />` stays the way to show what only a browser knows.
 
 Also:
 

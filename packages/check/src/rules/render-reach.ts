@@ -77,7 +77,10 @@ export interface RenderReach {
   resolve: Resolver;
   /** Where to start, for a caller asking about less than every render and `@compute`. */
   from?: readonly { body: ts.Node; name: string }[];
-  /** Which nested functions run while the walk does, for a caller that asks it more strictly than `runsNow`. */
+  /**
+   * Which nested functions surely run where they are written, for a caller that asks it more strictly than
+   * `runsNow`. A function handed by name is not followed then: a list may be empty.
+   */
   runs?: (fn: ts.ArrowFunction | ts.FunctionExpression) => boolean;
 }
 
@@ -269,7 +272,7 @@ const CALLS_NOW: ReadonlySet<string> = new Set([
 ]);
 
 /** Whether this call runs a function it is handed before it answers: core's `list`, `rows.map`. */
-export function callsItNow(call: ts.CallExpression, resolve: Resolver): boolean {
+function callsItNow(call: ts.CallExpression, resolve: Resolver): boolean {
   const callee = call.expression;
   if (ts.isPropertyAccessExpression(callee) && CALLS_NOW.has(callee.name.text)) return true;
   return resolve.coreName(callee) === "list";
@@ -424,7 +427,7 @@ export function walkRenders(cls: ts.ClassDeclaration, reach: RenderReach): void 
 
         // `list(rows, this.row)`, `rows.map(rowOf)` — run here as the same function written in the call is.
         // The documented way to write a row, and nothing under it was read.
-        for (const handed of callsItNow(current, reach.resolve) ? current.arguments : []) {
+        for (const handed of reach.runs === undefined && callsItNow(current, reach.resolve) ? current.arguments : []) {
           if (
             ts.isPropertyAccessExpression(handed) &&
             handed.expression.kind === ts.SyntaxKind.ThisKeyword &&
@@ -453,7 +456,11 @@ export function walkRenders(cls: ts.ClassDeclaration, reach: RenderReach): void 
   };
 
   if (reach.from !== undefined) {
-    for (const { body, name } of reach.from) walk(body, [name], true, 0);
+    for (const { body, name } of reach.from) {
+      // Each start on its own: a helper two fields call may be a fault of one and not of the other.
+      seen.clear();
+      walk(body, [name], true, 0);
+    }
     return;
   }
 
