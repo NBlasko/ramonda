@@ -133,3 +133,5 @@ export declare function timeout(ms: string | number): (...args: unknown[]) => vo
 export declare function onWindow(type: string): (...args: unknown[]) => void;
 export declare function onDocument(type: string): (...args: unknown[]) => void;
 export declare function fetch(url: string): Promise<unknown>;
+
+export declare function forwarded(component: unknown, consumed: readonly string[]): Record<string, unknown>;

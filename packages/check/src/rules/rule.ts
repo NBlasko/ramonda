@@ -1,4 +1,5 @@
 import type ts from "typescript";
+import type { NodeMarkup } from "../graph";
 import type { Installed, ReachedRead } from "../installed";
 import type { FirstRender } from "./first-render";
 
@@ -585,6 +586,8 @@ export interface Resolver {
   installed(name: ts.Node): Installed | undefined;
   /** Every read of the browser an installed component's first render surely makes, through all it builds. */
   readsOfInstalled(one: Installed): readonly ReachedRead[];
+  /** What the component this tag names gives, and what its children stand in. See `markup.ts`. */
+  markupOf(tag: ts.JsxTagNameExpression): NodeMarkup | undefined;
   /** What a server render surely runs, read once per program. See `first-render.ts`. */
   firstRender(): FirstRender;
   /**

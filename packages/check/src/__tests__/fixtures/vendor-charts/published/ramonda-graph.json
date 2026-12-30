@@ -5,7 +5,7 @@
     "name": "@acme/charts",
     "version": "1.0.0"
   },
-  "hash": "sha256:62e2d7613a3d883ae5fcdb03edfa2390a103c00cc53ccdfc1250e5e0b1db1635",
+  "hash": "sha256:5fde7f2aa9a1f45ab354b6a67e2847d150e1e35de10578906ca4559c396d2aca",
   "describes": {
     "file": "published/index.d.ts",
     "hash": "sha256:847feb32d3696c78650f348572ecb7bd6a1bd9a93abbdf4b4a774782f12a44c8"
@@ -19,6 +19,9 @@
       "exported": true,
       "firstRender": {
         "builds": ["@acme/charts/src/index.tsx#Frame"]
+      },
+      "markup": {
+        "outermost": ["figure"]
       }
     },
     {
@@ -30,6 +33,10 @@
       "firstRender": {
         "builds": ["@acme/charts/src/index.tsx#Panel"],
         "showsChildren": true
+      },
+      "markup": {
+        "outermost": ["section"],
+        "around": ["section"]
       }
     },
     {
@@ -46,6 +53,9 @@
             "at": "@acme/charts/src/index.tsx:5:11"
           }
         ]
+      },
+      "markup": {
+        "outermost": ["p"]
       }
     },
     {
@@ -54,7 +64,11 @@
       "name": "Drawer",
       "at": "@acme/charts/src/index.tsx:55:1",
       "exported": true,
-      "firstRender": {}
+      "firstRender": {},
+      "markup": {
+        "outermost": ["aside"],
+        "around": ["aside"]
+      }
     },
     {
       "id": "@acme/charts/src/index.tsx#Frame",
@@ -63,6 +77,9 @@
       "at": "@acme/charts/src/index.tsx:12:1",
       "firstRender": {
         "builds": ["@acme/charts/src/index.tsx#Chart"]
+      },
+      "markup": {
+        "outermost": ["figure"]
       }
     },
     {
@@ -89,6 +106,10 @@
       "exported": true,
       "firstRender": {
         "showsChildren": true
+      },
+      "markup": {
+        "outermost": ["section"],
+        "around": ["section"]
       }
     },
     {
@@ -97,7 +118,10 @@
       "name": "SafeChart",
       "at": "@acme/charts/src/index.tsx:29:1",
       "exported": true,
-      "firstRender": {}
+      "firstRender": {},
+      "markup": {
+        "outermost": ["p"]
+      }
     },
     {
       "id": "@acme/charts/src/index.tsx#Themed",
@@ -107,6 +131,9 @@
       "exported": true,
       "firstRender": {
         "builds": ["@acme/charts/src/index.tsx#Media"]
+      },
+      "markup": {
+        "outermost": ["p"]
       }
     }
   ],

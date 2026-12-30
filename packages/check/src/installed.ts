@@ -40,8 +40,16 @@ export function installedPackages(notes: string[]): InstalledPackages {
       const file = symbol.declarations?.[0]?.getSourceFile();
       if (file === undefined || !(file.isDeclarationFile || file.fileName.includes("node_modules"))) return undefined;
       const root = packageRootOf(file.fileName);
-      // A constant may be anything made of a class, and share its name: `const Chart = clientOnly(ChartImpl)`.
-      if (root === undefined || !symbol.declarations?.some(ts.isClassDeclaration)) return undefined;
+      if (root === undefined) return undefined;
+      // A constant may be anything made of a class, and share its name: `const Chart = clientOnly(ChartImpl)`. The
+      // graph names the ones that are the class itself.
+      if (!symbol.declarations?.some(ts.isClassDeclaration)) {
+        // A member of an object it gives out may have the name of one, and be anything.
+        if (!symbol.declarations?.some(isTopLevelVariable)) return undefined;
+        const name = declaredName(symbol);
+        const [node, another] = at(root)?.graph.nodes.filter((one) => one.givenAs?.includes(name)) ?? [];
+        return node === undefined || another !== undefined ? undefined : { node, root };
+      }
       const fragment = at(root);
       // With no graph, one installed as source can be read, and one the app only declares is the app's own.
       const isReadElsewhere = !file.isDeclarationFile || !file.fileName.includes("/node_modules/");
@@ -60,6 +68,11 @@ export function installedPackages(notes: string[]): InstalledPackages {
       return node === undefined ? undefined : { node, root };
     },
   };
+}
+
+/** A constant of the file itself, and not a member of something in it. */
+export function isTopLevelVariable(declared: ts.Declaration): boolean {
+  return ts.isVariableDeclaration(declared) && ts.isSourceFile(declared.parent.parent.parent);
 }
 
 /**

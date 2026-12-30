@@ -1,6 +1,5 @@
 import ts from "typescript";
-import type { JsxElementLike } from "./rule";
-import { tagOf } from "./element";
+import type { JsxElementLike, Resolver } from "./rule";
 
 /**
  * What the HTML content model says about which tag goes inside which.
@@ -69,12 +68,17 @@ export const NOT_INSIDE_ITSELF: ReadonlySet<string> = new Set(["a", "button", "f
  *
  * ## Where it gives up
  *
+ * With `sure`, also at a call that is not a list: `this.frame(<Row />)`, `this.table((row) => <Row />)`. What the
+ * function puts around it is written there. Only for a rule that reports what an element stands IN. One that
+ * reports that nothing is around it has to be told of the `<label>` outside the call.
+ *
  * A function DECLARATION, a class, or the top of the file. At that point the element is a return
  * value and where it lands is decided by whoever calls it — which this cannot see, so it says
  * nothing rather than guess.
  */
-export function enclosingElement(element: JsxElementLike): JsxElementLike | undefined {
+export function enclosingElement(element: JsxElementLike, sure?: Resolver): JsxElementLike | undefined {
   let at: ts.Node | undefined = element.parent;
+  let from: ts.Node = element;
 
   while (at !== undefined) {
     if (ts.isJsxElement(at) || ts.isJsxSelfClosingElement(at)) return at;
@@ -90,13 +94,20 @@ export function enclosingElement(element: JsxElementLike): JsxElementLike | unde
       ts.isArrayLiteralExpression(at);
 
     if (!transparent) return undefined;
+    if (sure !== undefined && ts.isCallExpression(at) && at.expression !== from && !answersItsRows(at, sure)) return;
+    from = at;
     at = at.parent;
   }
   return undefined;
 }
 
-/** The nearest enclosing HOST tag, `undefined` when there is none or a component is in the way. */
-export function enclosingTag(element: JsxElementLike): string | undefined {
-  const enclosing = enclosingElement(element);
-  return enclosing === undefined ? undefined : tagOf(enclosing);
+/** `rows.map(…)`, `rows.flatMap(…)` or core's `list(rows, …)`, which gives what its callback does. */
+function answersItsRows(call: ts.CallExpression, resolve: Resolver): boolean {
+  const callee = call.expression;
+  const isMapped =
+    ts.isPropertyAccessExpression(callee) &&
+    /^(map|flatMap)$/.test(callee.name.text) &&
+    // A method of the component's own that has the name.
+    callee.expression.kind !== ts.SyntaxKind.ThisKeyword;
+  return isMapped || resolve.coreName(callee) === "list";
 }

@@ -1,0 +1,218 @@
+{
+  "schema": 1,
+  "scope": "library",
+  "package": {
+    "name": "@acme/markup",
+    "version": "1.0.0"
+  },
+  "hash": "sha256:2de5216db54da8585cea62c3b1c5691be212342ebd207c2963bae4f69d1c83ec",
+  "describes": {
+    "file": "published/index.d.ts",
+    "hash": "sha256:126f3ff55885903ef3bfad20d47d419e4b2ae2c77b696b560cd5370cce086627"
+  },
+  "nodes": [
+    {
+      "id": "@acme/markup/src/index.tsx#Action",
+      "kind": "component",
+      "name": "Action",
+      "at": "@acme/markup/src/index.tsx:30:1",
+      "exported": true,
+      "firstRender": {}
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Anchor",
+      "kind": "component",
+      "name": "Anchor",
+      "at": "@acme/markup/src/index.tsx:6:1",
+      "firstRender": {
+        "showsChildren": true
+      },
+      "markup": {
+        "outermost": ["a"],
+        "inside": ["a"],
+        "around": ["a"]
+      },
+      "givenAs": ["NavLink"]
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Beside",
+      "kind": "component",
+      "name": "Beside",
+      "at": "@acme/markup/src/index.tsx:140:1",
+      "exported": true,
+      "firstRender": {}
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Bullets",
+      "kind": "component",
+      "name": "Bullets",
+      "at": "@acme/markup/src/index.tsx:56:1",
+      "exported": true,
+      "firstRender": {
+        "showsChildren": true
+      },
+      "markup": {
+        "outermost": ["nav"],
+        "around": ["nav", "ul"]
+      }
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Guarded",
+      "kind": "component",
+      "name": "Guarded",
+      "at": "@acme/markup/src/index.tsx:152:1",
+      "exported": true,
+      "firstRender": {},
+      "markup": {
+        "outermost": ["a"],
+        "mayBeNothing": true
+      }
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Handed",
+      "kind": "component",
+      "name": "Handed",
+      "at": "@acme/markup/src/index.tsx:116:1",
+      "exported": true,
+      "firstRender": {}
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Keep",
+      "kind": "component",
+      "name": "Keep",
+      "at": "@acme/markup/src/index.tsx:67:1",
+      "exported": true,
+      "firstRender": {
+        "showsChildren": true
+      },
+      "markup": {
+        "around": []
+      }
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Maybe",
+      "kind": "component",
+      "name": "Maybe",
+      "at": "@acme/markup/src/index.tsx:109:1",
+      "exported": true,
+      "firstRender": {},
+      "markup": {
+        "outermost": ["tr"],
+        "mayBeNothing": true
+      }
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Parts",
+      "kind": "component",
+      "name": "Parts",
+      "at": "@acme/markup/src/index.tsx:89:1",
+      "exported": true,
+      "firstRender": {},
+      "markup": {
+        "outermost": ["caption", "tbody", "thead"]
+      }
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Rest",
+      "kind": "component",
+      "name": "Rest",
+      "at": "@acme/markup/src/index.tsx:124:1",
+      "exported": true,
+      "firstRender": {}
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Row",
+      "kind": "component",
+      "name": "Row",
+      "at": "@acme/markup/src/index.tsx:38:1",
+      "exported": true,
+      "firstRender": {},
+      "markup": {
+        "outermost": ["tr"],
+        "around": ["tr"]
+      }
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Rows",
+      "kind": "component",
+      "name": "Rows",
+      "at": "@acme/markup/src/index.tsx:47:1",
+      "exported": true,
+      "firstRender": {},
+      "markup": {
+        "outermost": ["tr"],
+        "mayBeNothing": true
+      }
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Styled",
+      "kind": "component",
+      "name": "Styled",
+      "at": "@acme/markup/src/index.tsx:133:1",
+      "exported": true,
+      "firstRender": {
+        "showsChildren": true
+      },
+      "markup": {
+        "outermost": ["label"],
+        "inside": ["label"],
+        "around": ["label"]
+      }
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Teaser",
+      "kind": "component",
+      "name": "Teaser",
+      "at": "@acme/markup/src/index.tsx:16:1",
+      "exported": true,
+      "firstRender": {
+        "builds": ["@acme/markup/src/index.tsx#Anchor"],
+        "showsChildren": true
+      },
+      "markup": {
+        "outermost": ["article"],
+        "inside": ["a"],
+        "around": ["article", "section"]
+      }
+    },
+    {
+      "id": "@acme/markup/src/index.tsx#Twice",
+      "kind": "component",
+      "name": "Twice",
+      "at": "@acme/markup/src/index.tsx:74:1",
+      "exported": true,
+      "firstRender": {
+        "showsChildren": true
+      },
+      "markup": {
+        "outermost": ["div"]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "@acme/markup/src/index.tsx#Guarded",
+      "to": "@acme/markup/src/index.tsx#Anchor",
+      "kind": "renders",
+      "via": "tag",
+      "at": "@acme/markup/src/index.tsx:155:12",
+      "always": true
+    },
+    {
+      "from": "@acme/markup/src/index.tsx#Rows",
+      "to": "@acme/markup/src/index.tsx#Row",
+      "kind": "renders",
+      "via": "tag",
+      "at": "@acme/markup/src/index.tsx:49:12",
+      "always": true
+    },
+    {
+      "from": "@acme/markup/src/index.tsx#Teaser",
+      "to": "@acme/markup/src/index.tsx#Anchor",
+      "kind": "renders",
+      "via": "tag",
+      "at": "@acme/markup/src/index.tsx:21:11",
+      "always": true
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import { dirname, resolve as resolvePath, sep } from "node:path";
 import ts from "typescript";
 import type { AnalyzeResult } from "./analyze";
+import type { GraphNode } from "./graph";
 import { type ReachedRead, installedPackages, readsReached } from "./installed";
 
 /**
@@ -133,7 +134,12 @@ function where(root: string, at: { file: string; line: number; column: number })
 function covered(graph: AnalyzeResult["graph"]): { components: number; exported: number } {
   const prefix = `${graph.package.name}/`;
   const own = graph.nodes.filter((node) => node.at.startsWith(prefix));
-  return { components: own.length, exported: own.filter((node) => node.exported).length };
+  return { components: own.length, exported: own.filter(isGivenOut).length };
+}
+
+/** Whether an app may show it, by its own name or by a constant that is it. */
+function isGivenOut(node: GraphNode): boolean {
+  return node.exported === true || (node.givenAs ?? []).length > 0;
 }
 
 function onAServer(graph: AnalyzeResult["graph"], root: string): OnAServer {
@@ -142,13 +148,14 @@ function onAServer(graph: AnalyzeResult["graph"], root: string): OnAServer {
   const browserOnly: OnAServer["browserOnly"] = [];
   const notSaid = new Set<string>();
   for (const node of graph.nodes) {
-    if (node.exported !== true || node.firstRender === undefined) continue;
+    if (!isGivenOut(node) || node.firstRender === undefined) continue;
     const { reads, unjudged } = readsReached({ node, root }, (id, from) => {
       const mine = own.get(id);
       return mine === undefined ? packages.withId(id, from) : { node: mine, root };
     });
     for (const name of unjudged) notSaid.add(name);
-    if (reads.length > 0) browserOnly.push({ name: node.name ?? node.id, reads });
+    if (reads.length > 0)
+      browserOnly.push({ name: (node.exported ? undefined : node.givenAs?.[0]) ?? node.name ?? node.id, reads });
   }
   return { browserOnly, unjudged: [...notSaid].sort() };
 }

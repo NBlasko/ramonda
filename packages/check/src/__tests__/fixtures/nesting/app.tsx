@@ -2,7 +2,7 @@ import { Component, bootstrap } from "@ramonda/core";
 
 declare const rows: { id: string }[];
 
-/** A component, so the rules have something they must stay quiet about. */
+/** A component that gives a tbody, and never shows its children. */
 class Body extends Component {
   render() {
     return (
@@ -46,7 +46,7 @@ class Tables extends Component {
           <details>
             <summary>More</summary>
           </details>
-          {/* Not reported: what <Body /> renders is decided inside it. */}
+          {/* REPORTED — <Body /> gives a tbody. The row is not: Body never shows it. */}
           <Body>
             <tr />
           </Body>
@@ -76,7 +76,7 @@ class Controls extends Component {
             <button type="button">one</button>
             <button type="button">two</button>
           </div>
-          {/* Not reported: a component in the way. */}
+          {/* REPORTED — a tbody again, now in a button. No button is in a button. */}
           <button type="button">
             <Body />
           </button>

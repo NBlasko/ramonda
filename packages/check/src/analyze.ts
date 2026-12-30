@@ -10,6 +10,7 @@ import {
   type Installed,
   type ReachedRead,
   declaredName,
+  isTopLevelVariable,
   externals,
   installedPackages,
   packageIn,
@@ -21,7 +22,8 @@ import { coreExportName, importedFromPackage } from "./rules/core-import";
 import type { FormType, FormValue, Resolver, Silencer } from "./rules/rule";
 import { domStub } from "./domStub";
 import { readsInTheFirstRender } from "./rules/browser-read-in-the-first-render";
-import { type FirstRender, SERVER_ENTRIES, firstRenderOf } from "./rules/first-render";
+import { markupReader } from "./rules/markup";
+import { type FirstRender, classNamed, givenOut, SERVER_ENTRIES, firstRenderOf } from "./rules/first-render";
 import { DOM_STUB_FILE, isTheDomLib } from "./rules/platform";
 import { unwrap } from "./rules/follow-value";
 import { stablePropsOf } from "./rules/fresh-object-in-props";
@@ -507,6 +509,8 @@ interface RouteView {
 interface SplicedPackage {
   /** Exported components and hooks, by name — the only ones an app can mount. */
   components: Map<string, ComponentNode>;
+  /** The class each of its constants is, by the constant's name: see `GraphNode.givenAs`. */
+  givenOut: Map<string, ComponentNode>;
   /**
    * The ones an app CANNOT import, by name — a kit's members, handed back through a factory rather
    * than the entry. Kept apart from `components` on purpose: nothing may mount these by writing the
@@ -817,11 +821,11 @@ export function analyzeProgram(
       return symbol === undefined ? undefined : packages.named(symbol);
     },
     readsOfInstalled,
+    markupOf: (tag: ts.JsxTagNameExpression) => markup.ofTag(tag),
     installedStableProps: (name: ts.Node) => {
       const symbol = resolve(name);
       if (symbol === undefined) return undefined;
-      const spliced = splicedFor(symbol);
-      const node = spliced?.components.get(declaredName(symbol));
+      const node = splicedComponent(symbol);
       return node === undefined ? undefined : new Set(node.stableProps ?? []);
     },
     typeLiterals: (expression: ts.Expression, absentAs?: string) => {
@@ -868,6 +872,9 @@ export function analyzeProgram(
     formReset: (node: ts.PropertyAccessExpression | ts.ElementAccessExpression | ts.BindingElement) =>
       formReset(node, theForm(), checker),
   });
+
+  /** What each component's markup is to the markup around it. */
+  const markup = markupReader(resolver);
 
   /** Symbol id → the context it belongs to, and which half of the pair it is. */
   const providerSymbols = new Map<ts.Symbol, ContextFact>();
@@ -2375,9 +2382,7 @@ export function analyzeProgram(
         // …and that symbol is the local binding, which for `{ Counter }` beside
         // `import { Counter } from "./Counter"` is the IMPORT. One more hop reaches the class.
         if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-        const target = symbol
-          ? (components.get(symbol) ?? splicedFor(symbol)?.components.get(declaredName(symbol)))
-          : undefined;
+        const target = symbol ? (components.get(symbol) ?? splicedComponent(symbol)) : undefined;
         if (target) found.push(target);
       }
     }
@@ -2654,7 +2659,7 @@ export function analyzeProgram(
     if (!ts.isIdentifier(node)) return undefined;
     const symbol = resolve(node);
     if (!symbol) return undefined;
-    const direct = components.get(symbol) ?? splicedFor(symbol)?.components.get(declaredName(symbol));
+    const direct = components.get(symbol) ?? splicedComponent(symbol);
     if (direct) return direct;
 
     /**
@@ -2690,6 +2695,14 @@ export function analyzeProgram(
     return root === undefined ? undefined : splice(root);
   }
 
+  /** The component or hook of an installed package that this names, by its class or by a constant that is it. */
+  function splicedComponent(symbol: ts.Symbol): ComponentNode | undefined {
+    const spliced = splicedFor(symbol);
+    const name = declaredName(symbol);
+    const cls = spliced?.components.get(name);
+    return cls ?? (symbol.declarations?.some(isTopLevelVariable) ? spliced?.givenOut.get(name) : undefined);
+  }
+
   /**
    * What `installed` surely reads, and a note once for each package whose graph does not say: an app told
    * nothing would take that for an answer.
@@ -2718,7 +2731,12 @@ export function analyzeProgram(
       return undefined;
     }
 
-    const here: SplicedPackage = { components: new Map(), contexts: new Map(), internals: new Map() };
+    const here: SplicedPackage = {
+      components: new Map(),
+      givenOut: new Map(),
+      contexts: new Map(),
+      internals: new Map(),
+    };
     const byId = new Map<string, ComponentNode>();
     const ambiguous = new Set<string>();
     /**
@@ -2796,6 +2814,14 @@ export function analyzeProgram(
         if (node.provider) here.contexts.set(node.provider, { fact, half: "provides" });
         if (node.consumer) here.contexts.set(node.consumer, { fact, half: "consumes" });
       }
+    }
+
+    // A name that two classes are given out under is neither.
+    const given = fragment.graph.nodes.flatMap((node) => (node.givenAs ?? []).map((name) => ({ name, id: node.id })));
+    for (const { name, id } of given) {
+      const made = byId.get(id);
+      const isOnly = given.filter((one) => one.name === name).length === 1;
+      if (made !== undefined && isOnly) here.givenOut.set(name, made);
     }
 
     for (const each of fragment.graph.edges) {
@@ -2981,7 +3007,7 @@ export function analyzeProgram(
             // after all — this is exactly the boundary a fragment exists to cross.
             const across = splicedFor(symbol);
             const context = across?.contexts.get(symbol.name);
-            const hook = across?.components.get(declaredName(symbol));
+            const hook = splicedComponent(symbol);
             if (context) {
               if (context.half === "provides") self.provides.add(context.fact.id);
               else if (!context.fact.optional && !self.consumes.has(context.fact.id)) {
@@ -3900,7 +3926,7 @@ export function analyzeProgram(
     // The module may be one this run does not read, in which case its package's fragment is where
     // the class is declared — a lazily loaded page from an INSTALLED package resolved to nothing
     // before, and the whole chunk went unjudged.
-    return components.get(declared) ?? splicedFor(declared)?.components.get(declaredName(declared));
+    return components.get(declared) ?? splicedComponent(declared);
   }
 
   /**
@@ -4371,6 +4397,39 @@ export function analyzeProgram(
     return facts;
   }
 
+  /**
+   * The exported constants that are a class under another type: see `GraphNode.givenAs`. By the name each is written
+   * under, as the declarations keep it. A name that stands for something else in another file is left out, as an
+   * app has only the name to go by.
+   */
+  function namesGivenOut(home: { name: string } | undefined): Map<ts.ClassDeclaration, string[]> {
+    const holders = new Map<string, Set<ts.Node>>();
+    const constants = new Set<string>();
+    for (const file of sources) {
+      // Another package compiled from source has names of its own.
+      const root = packageRootOf(file.fileName);
+      if (home !== undefined && root !== undefined && packageOf(root).name !== home.name) continue;
+      const module = checker.getSymbolAtLocation(file);
+      if (module === undefined) continue;
+      for (const one of checker.getExportsOfModule(module)) {
+        const symbol = one.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(one) : one;
+        const declared = symbol.valueDeclaration;
+        if (declared === undefined || declared.getSourceFile().isDeclarationFile) continue;
+        const name = givenOut(declared);
+        const holds = (name === undefined ? undefined : classNamed(name, resolver)) ?? declared;
+        if (holds !== declared) constants.add(symbol.name);
+        holders.set(symbol.name, (holders.get(symbol.name) ?? new Set()).add(holds));
+      }
+    }
+    const found = new Map<ts.ClassDeclaration, string[]>();
+    for (const [name, [held, another]] of [...holders].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      if (held === undefined || another !== undefined || !ts.isClassDeclaration(held)) continue;
+      if (!constants.has(name)) continue;
+      found.set(held, [...(found.get(held) ?? []), name]);
+    }
+    return found;
+  }
+
   function buildGraph(): ComponentGraph {
     const nodes: GraphNode[] = [];
     /**
@@ -4479,6 +4538,16 @@ export function analyzeProgram(
       for (const node of nodes) {
         const firstRender = facts.get(node.id);
         if (firstRender !== undefined) node.firstRender = firstRender;
+      }
+      const given = namesGivenOut(home);
+      const byId = new Map(nodes.map((one) => [one.id, one]));
+      for (const [cls, { id }] of nodeOfClass) {
+        const node = byId.get(id);
+        if (node === undefined || !owned(id)) continue;
+        const said = markup.ofClass(cls);
+        if (said !== undefined) node.markup = said;
+        const names = given.get(cls);
+        if (names !== undefined) node.givenAs = names;
       }
     }
 
