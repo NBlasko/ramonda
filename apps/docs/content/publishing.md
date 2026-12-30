@@ -118,7 +118,7 @@ $ ramonda-check tsconfig.json --certify
   ✓ plain     nothing needed an exemption written beside it
   ✓ current   the graph fingerprints the declaration file it ships
 
-  On a server: 1 of the 9 surely read the browser in the first render.
+  On a server: 1 of the 8 exported surely read the browser in the first render.
   That is no fault. An app that renders on a server is told to show them once it is in a browser.
       Chart — `window.innerWidth`, at @acme/charts/src/index.tsx:5:11
 ```

@@ -107,16 +107,14 @@ describe("the certificate of a package", () => {
       name: "@acme/charts",
       version: "1.0.0",
     });
-    // `Frame` too, which carries no `export`: a class exported in a list carries none either.
     expect(certificate.onAServer?.browserOnly.map((one) => one.name).sort()).toEqual([
       "Board",
       "Chart",
-      "Frame",
       "Media",
       "Themed",
     ]);
     const said = renderCertificate(certificate);
-    expect(said).toContain("On a server: 5 of the 9 surely read the browser");
+    expect(said).toContain("On a server: 4 of the 8 exported surely read the browser");
     expect(said).toContain("Board — `window.innerWidth` through Board → Frame → Chart");
     expect(said).toContain("Every claim holds");
   });
@@ -484,28 +482,56 @@ export { Chart$1 as Chart };
     expect(reads).toEqual(["Chart: window.innerWidth"]);
   });
 
-  /** The way `@ramonda/router` gives out its `Link`. */
-  test("a class given out as a constant of the same name is known too", () => {
-    const entry = `import { ComponentClassKind } from "@ramonda/core";
-export declare const Chart: ComponentClassKind;
+  test("but not where the file has a Chart of its own beside it", () => {
+    const entry = `import { Component } from "@ramonda/core";
+export declare class Chart extends Component {}
+declare class Chart$1 extends Component {}
+export { Chart$1 as Graph };
 `;
     const charts = { name: "@acme/charts", entry, nodes: [chart] };
-    const { reads } = app({ "node_modules/@acme/charts": charts }, `import { Chart } from "@acme/charts";`, "Chart");
-    expect(reads).toEqual(["Chart: window.innerWidth"]);
+    const { reads } = app({ "node_modules/@acme/charts": charts }, `import { Graph } from "@acme/charts";`, "Graph");
+    expect(reads).toEqual([]);
   });
 
-  /** The base's fields run, and its render too where the class that extends it writes none. */
-  test("a class that extends an installed one, and writes no render, reads what that one reads", () => {
-    const charts = { name: "@acme/charts", exports: "Chart", nodes: [chart] };
-    const { reads, notes } = app(
-      { "node_modules/@acme/charts": charts },
-      `import { Chart } from "@acme/charts";
-class Sales extends Chart {}
-class Other extends Chart { render() { return <p><Sales /></p>; } }`,
-      "Other",
-    );
-    expect(reads).toEqual(["Chart: window.innerWidth"]);
-    expect(notes).toEqual([]);
+  /** `export const Chart = clientOnly(ChartImpl)` may stand beside a class of that name, and wait for the browser. */
+  test("a constant is not taken for the class of its name", () => {
+    const entry = `import { ComponentClassKind } from "@ramonda/core";\nexport declare const Chart: ComponentClassKind;\n`;
+    const charts = { name: "@acme/charts", entry, nodes: [chart] };
+    const { reads } = app({ "node_modules/@acme/charts": charts }, `import { Chart } from "@acme/charts";`, "Chart");
+    expect(reads).toEqual([]);
+  });
+
+  describe("a class that extends an installed one", () => {
+    const shown = (body: string, more = "") =>
+      app(
+        { "node_modules/@acme/charts": { name: "@acme/charts", exports: "Chart", nodes: [chart] } },
+        `import { Chart } from "@acme/charts";
+class Sales extends Chart {${body}}${more}`,
+        "Sales",
+      );
+
+    test("and writes nothing of its own reads what that one reads", () => {
+      expect(shown("")).toMatchObject({ reads: ["Chart: window.innerWidth"], notes: [] });
+    });
+
+    test("and may have replaced the part that reads is not reported", () => {
+      expect(shown(" width = 800; ").reads).toEqual([]);
+      expect(shown(" measure() { return 800; } ").reads).toEqual([]);
+      expect(shown(" render() { return <p />; } ").reads).toEqual([]);
+    });
+
+    test("shows its children where that one does", () => {
+      const card = node("@acme/cards/src/Card.tsx#Card", { showsChildren: true });
+      const { own } = app(
+        { "node_modules/@acme/cards": { name: "@acme/cards", exports: "Card", nodes: [card] } },
+        `import { Card } from "@acme/cards";
+class Box extends Card {}
+class Size extends Component { render() { return <p>{window.innerWidth}</p>; } }
+class Boxed extends Component { render() { return <Box><Size /></Box>; } }`,
+        "Boxed",
+      );
+      expect(own).toEqual(["Size: window.innerWidth"]);
+    });
   });
 
   test("a package whose types are its source is known by its graph all the same", () => {

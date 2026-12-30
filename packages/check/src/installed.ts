@@ -40,18 +40,15 @@ export function installedPackages(notes: string[]): InstalledPackages {
       const file = symbol.declarations?.[0]?.getSourceFile();
       if (file === undefined || !(file.isDeclarationFile || file.fileName.includes("node_modules"))) return undefined;
       const root = packageRootOf(file.fileName);
-      if (root === undefined) return undefined;
+      // A constant may be anything made of a class, and share its name: `const Chart = clientOnly(ChartImpl)`.
+      if (root === undefined || !symbol.declarations?.some(ts.isClassDeclaration)) return undefined;
       const fragment = at(root);
       // With no graph, one installed as source can be read, and one the app only declares is the app's own.
       const isReadElsewhere = !file.isDeclarationFile || !file.fileName.includes("/node_modules/");
       if (fragment === undefined && isReadElsewhere) return undefined;
       const name = declaredName(symbol);
-      const node = onlyOne(fragment, name);
-      if (node !== undefined) return { node, root };
-      // A constant may be a component given out under another name than its class has, or not one at all.
-      if (!symbol.declarations?.some(ts.isClassDeclaration)) return undefined;
       const id = `${packageOf(root).name}/#${name}`;
-      return { node: { id, kind: "component", name, at: id }, root };
+      return { node: onlyOne(fragment, name) ?? { id, kind: "component", name, at: id }, root };
     },
     withId(id, from) {
       const name = packageIn(id);
@@ -67,7 +64,8 @@ export function installedPackages(notes: string[]): InstalledPackages {
 
 /**
  * What a class is called where it is written. The symbol of an `export default class Chart` is `default`, and a
- * bundler of declarations writes `Chart$1` where something else in the file is a `Chart`.
+ * bundler of declarations writes `Chart$1` where the file has another `Chart`: one it imports, or a class of its
+ * own, and then nothing says which of the two the graph's is.
  */
 export function declaredName(symbol: ts.Symbol): string {
   const declared = symbol.declarations?.[0];
@@ -75,7 +73,10 @@ export function declaredName(symbol: ts.Symbol): string {
     declared !== undefined && ts.isClassDeclaration(declared) && declared.name !== undefined
       ? declared.name.text
       : symbol.name;
-  return declared?.getSourceFile().isDeclarationFile === true ? name.replace(/\$\d+$/, "") : name;
+  const file = declared?.getSourceFile();
+  const plain = name.replace(/\$\d+$/, "");
+  if (plain === name || file?.isDeclarationFile !== true) return name;
+  return file.statements.some((one) => ts.isClassDeclaration(one) && one.name?.text === plain) ? name : plain;
 }
 
 /**

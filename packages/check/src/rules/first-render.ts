@@ -32,7 +32,7 @@ import { askedOnce, type ShownValues, shownValuesOf } from "./shown-value";
  *
  * A component behind `lazy()`, markup held in a variable or handed over in a prop, a route table handed
  * over in one or written in an installed package, a member read off another hook (`this.viewport.width`), and
- * what a class with a render of its own inherits from an installed one. Nor whether a missing object fails
+ * what a class with members of its own inherits from an installed one, and one given out as a constant. Nor whether a missing object fails
  * once it is handed back by a getter or given to a helper: `get store() { return window.localStorage; }`. Each
  * is a miss and not a wrong report.
  */
@@ -280,13 +280,18 @@ function fieldsIn(cls: ts.ClassDeclaration, chain: readonly ts.ClassLikeDeclarat
   return fields;
 }
 
-/** The installed class this one extends, at whatever depth, where no class between them writes a render. */
+/**
+ * The installed class this one extends, where neither it nor a class between them writes anything of its own. Any
+ * member may replace the one that reads the browser, and the package's graph does not say which one that is.
+ */
 function installedBase(cls: ts.ClassDeclaration, resolve: Resolver): ts.Expression | undefined {
   const chain = [cls, ...heritage(cls, resolve)];
   const clause = chain.at(-1)?.heritageClauses?.find((one) => one.token === ts.SyntaxKind.ExtendsKeyword);
   const base = clause?.types[0]?.expression;
   // Ramonda's own `Component` and `Hook` read nothing.
-  return base === undefined || resolve.coreName(base) !== undefined || renderIn(chain).length > 0 ? undefined : base;
+  return base === undefined || resolve.coreName(base) !== undefined || chain.some((one) => one.members.length > 0)
+    ? undefined
+    : base;
 }
 
 /** The class a tag or a `this.use` names, when there is source to read it from. */
@@ -389,6 +394,8 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
   const showsItsChildren = (cls: ts.ClassDeclaration): boolean => {
     const known = showsChildren.get(cls);
     if (known !== undefined) return known;
+    const base = installedBase(cls, resolve);
+    if (base !== undefined) return resolve.installed(base)?.node.firstRender?.showsChildren === true;
     // Answered before it is read, for a wrapper that wraps itself.
     showsChildren.set(cls, false);
     let found = false;
