@@ -170,6 +170,10 @@ describe("override-out-of-order between two states of one weight", () => {
       "a rule for both by one logical axis",
       "&:hover { padding: 1px; } &:focus { padding: 2px; } &:hover:focus { padding-inline: 3px; }",
     ],
+    [
+      "a choice with one important answer, which clears nothing important",
+      "&:hover { padding-left: 1px !important; padding: $(x) ? 4px !important : 8px; } &:focus { padding-left: 3px !important; }",
+    ],
     ["two whole shorthands, the wider one first", "&:hover { border: var(--a); } &:focus { border-top: var(--b); }"],
     ["one property by its two names", "&:hover { -webkit-appearance: none; } &:focus { appearance: auto; }"],
     ["a longer prefix denied", `&:not([href^="https"]) { color: red; } &[href^="http"] { color: blue; }`],
@@ -309,6 +313,18 @@ describe("override-out-of-order between two states of one weight", () => {
     [
       "a rule for both that counts a child otherwise",
       "&:first-child { color: red; } &:hover { color: blue; } &:nth-child(1):hover { color: green; }",
+    ],
+    [
+      "a rule for both of a physical side and a logical one",
+      "&:hover { padding: 4px; } &:focus { padding-inline: 8px; } &:hover:focus { padding-inline: 8px; }",
+    ],
+    [
+      "a rule for both that sets the logical side only",
+      "&:hover { margin-left: 4px; } &:focus { margin-inline: 8px; } &:hover:focus { margin-inline: 8px; }",
+    ],
+    [
+      "a rule for both by the later one's prefixed name",
+      "&:hover { transition: color 1s; } &:focus { -webkit-transition: opacity 1s; } &:hover:focus { -webkit-transition: opacity 1s; }",
     ],
     ["a prefix denied, and a longer one", `&:not([href^="http"]) { color: red; } &[href^="https"] { color: blue; }`],
     [
@@ -533,7 +549,7 @@ describe("override-out-of-order between two states of one weight", () => {
       "&:nth-child(2) { color: red; } &:nth-child(even) { color: blue; }",
       "Set `color` under `&:nth-child(2):nth-child(even)` too",
     ],
-    [".dark & { color: red; } .dark > & { color: blue; }", "Set `color` under `.dark > &` too"],
+    [".dark & { color: red; } .dark > & { color: blue; }", "Use `:not()` so that only one of the two holds."],
     [
       "&:hover { color: red; } &:-moz-focusring { color: blue; }",
       "Set `color` under `&:hover:-moz-focusring` too, for when both hold.",

@@ -44,6 +44,8 @@ interface Setting {
   readonly selector: string;
   /** The shorthand a split takes apart, which puts its pieces in a weaker layer — see `layerPathFor`. */
   readonly from?: string;
+  /** Which answer of a choice it is. */
+  readonly answer?: number;
   /** Whether the value could not be read, so nobody can say whether it splits. */
   readonly unread: boolean;
   /** The property and its value, when the value could be read. */
@@ -200,6 +202,7 @@ export function orderAcrossBlocks(
         const text = valueOf(property.initializer);
         const value = text === undefined ? undefined : canonicalValue(written, collapse(text));
         const at = shared ?? declarations++;
+        const answer = shared === undefined ? undefined : (answers.get(at) ?? 0);
         if (shared === undefined) taken.set(at, under);
         else answers.set(at, (answers.get(at) ?? 0) + 1);
         const pieces = value === undefined ? undefined : splitOf(written, value);
@@ -218,6 +221,7 @@ export function orderAcrossBlocks(
                 ? undefined
                 : `${piece}:${value.includes("var(") && !ts.isStringLiteralLike(property.initializer) ? property.initializer.getText() : (pieces?.[piece] ?? value)}`,
             at,
+            answer,
             node: property.name,
           });
         }

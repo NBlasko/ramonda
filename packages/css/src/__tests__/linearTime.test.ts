@@ -78,4 +78,20 @@ describe("read in linear time", () => {
       Array.from({ length: 100 }, (_, at) => `&.c${round}-${at} { color: rgb(${at}, 0, 0); }`).join(" ");
     expect(quickly(states, rules)).toBeLessThan(2_500);
   });
+
+  /** Every longhand of `all` built the sets of every rule again: 7 s. */
+  test("a rule for both states that sets `all`", () => {
+    const states = (round: number) =>
+      `&:hover { all: unset; } &:focus { all: revert; } &:hover:focus { all: revert; } &.c${round} { gap: 1px; }`;
+    expect(quickly(states, rules)).toBeLessThan(1_500);
+  });
+
+  /** The message spelled a selector out of each arm of one list against each of the other: 11 s. */
+  test("four states of sixty-four arms each", () => {
+    const list = (round: number, at: number) =>
+      Array.from({ length: 64 }, (_, arm) => `.a${round}-${at}-${arm}`).join(", ");
+    const states = (round: number) =>
+      [0, 1, 2, 3].map((at) => `&:is(${list(round, at)}) { color: rgb(${at}, 0, 0); }`).join(" ");
+    expect(quickly(states, rules)).toBeLessThan(2_500);
+  });
 });

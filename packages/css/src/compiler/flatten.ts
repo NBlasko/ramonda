@@ -76,6 +76,8 @@ export interface AtomicDeclaration {
   readonly important?: boolean;
   /** Where it was written, so a finding lands on it. */
   readonly at?: number;
+  /** Which answer of its value it is — see `Declaration.answer`. */
+  readonly answer?: number;
   /**
    * The shorthand a SPLIT produced this from, when one did.
    *
@@ -934,6 +936,7 @@ function built(
     arm,
     important,
     at: item.at,
+    ...(item.answer === undefined ? {} : { answer: item.answer }),
   };
 }
 

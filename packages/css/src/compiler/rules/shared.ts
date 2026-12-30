@@ -47,12 +47,12 @@ function answersOf(item: Declaration): BlockItem[] | undefined {
         : [];
   return answers
     .filter((one) => one.value.length > 0 && !one.value.some((part) => part.kind === "hole"))
-    .map((one) => ({
+    .map((one, answer) => ({
       kind: "rule",
       at: item.at,
       preludeEnd: item.at,
       prelude: `${CONDITION} ${HOLE}${one.hole}${HOLE}`,
-      items: [{ ...item, value: one.value, valueAt: one.value[0]?.at ?? item.valueAt }],
+      items: [{ ...item, answer, value: one.value, valueAt: one.value[0]?.at ?? item.valueAt }],
     }));
 }
 

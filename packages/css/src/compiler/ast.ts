@@ -39,6 +39,8 @@ export interface Declaration {
    * nothing yet — which is where a virtual file for an editor puts an empty slot.
    */
   readonly end?: number;
+  /** Which answer of its value this is, where the rules read each on its own — see `asGroups`. */
+  readonly answer?: number;
   /**
    * The property, as written. Case is folded for a normal property because CSS reads it that way,
    * and kept for a custom property (`--Accent`) because CSS does not.

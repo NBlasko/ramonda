@@ -7,6 +7,7 @@
 import { neverTogether } from "../runtime/conditions";
 import { type BlockItem } from "./ast";
 import { collapse, sameSpelling } from "./normalise";
+import { remember } from "./remember";
 import { MAY_CLEAR, SHORTHANDS } from "./keywords.generated";
 import { branchOf } from "./read";
 import {
@@ -712,7 +713,11 @@ export function settledTogether<T extends Written>(
         by,
         branches,
       );
-    return allShared(earlier.property, later.property, isSet) || (isSet(earlier.property) && isSet(later.property));
+    // Everything the two share, or all that ONE of them sets: what they fight over is part of either.
+    return (
+      [earlier.property, later.property].some((name) => isSet(name) || allShared(name, name, isSet)) ||
+      allShared(earlier.property, later.property, isSet)
+    );
   };
   const pairs = meetingArms(earlier, later);
   // Each two arms by themselves, and each way to match them: `&:hover:focus` and `&.on:focus` may be two
@@ -875,6 +880,9 @@ export function losesBecause<T extends Written>(
   const second = later.from ?? later.property;
   const shared = sharedArms(earlier.selector, later.selector);
   if (shared !== undefined) return `${why} ${shared}`;
+  const generic = `${why} Use \`:not()\` so that only one of the two holds.`;
+  // A spelling of a long list is nothing to write, and costs every arm of one against every arm of the other.
+  if (manyWays(earlier.selector) || manyWays(later.selector)) return generic;
   const rivals = all
     .slice(all.indexOf(earlier) + 1)
     .filter((one) => couldFight(earlier, one) && !branches.apart(earlier.at, one.at))
@@ -884,7 +892,7 @@ export function losesBecause<T extends Written>(
     one.conditions.every((each) => earlier.conditions.includes(each)) &&
     branches.around(earlier.at).includes(innermost(branches, one.at));
   const alone =
-    own && rivals.every(always)
+    own && rivals.every((one) => always(one) && !manyWays(one.selector))
       ? without(earlier.selector, [...new Set(rivals.map((one) => one.selector))])
       : undefined;
   if (alone !== undefined && losesNothing(earlier, alone, all, branches, () => false))
@@ -895,11 +903,20 @@ export function losesBecause<T extends Written>(
   const steps = both === undefined ? [] : [...both.above, ...both.from];
   if (steps.length > 0 && canBeWritten(steps)) {
     const selector = written(steps);
-    if (losesNothing(later, selector, all, branches, (one) => one.at === earlier.at)) {
+    // `.dark > &` says all that `.dark &` does, and is no rule for both: it is the second one again.
+    const weighs = (text: string) => armsOf(withParent(text, "&"))[0].weight;
+    const settles = heavier(weighs(selector), weighs(later.selector));
+    if (settles && losesNothing(later, selector, all, branches, (one) => one.at === earlier.at)) {
       return `${why} Set \`${second}\` under \`${selector}\` too, ${beside(later, branches)}for when both hold.`;
     }
   }
-  return `${why} Use \`:not()\` so that only one of the two holds.`;
+  return generic;
+}
+
+/** Whether a selector matches in more ways than a message can spell out. */
+function manyWays(selector: string): boolean {
+  const path = pathOf(selector);
+  return path !== undefined && [...path.above, ...path.from].some(({ simples }) => waysOf(simples).length > 8);
 }
 
 /**
@@ -1022,15 +1039,23 @@ function innermost(branches: Branches, at: number | undefined): string {
 }
 
 /** A declaration with where it is written, which every piece of a split and every answer shares. */
-export type Written = UnderSelector & { readonly at?: number };
+export type Written = UnderSelector & {
+  readonly at?: number;
+  /** Which answer it is, or a piece of, where the value chooses: four sides of one `4px` are one answer. */
+  readonly answer?: number;
+};
 
 /** `-webkit-user-select`, and not a custom property. */
 const isPrefixed = ({ property }: UnderSelector): boolean => /^-[a-z]/i.test(property);
 
 /** Every name a declaration sets: its own, the shorthand it is a piece of, and what those cover. */
-function setNames({ property, from = property }: UnderSelector): Set<string> {
-  return new Set([property, from, ...(SHORTHANDS[property] ?? []), ...(SHORTHANDS[from] ?? [])]);
-}
+const setNames = ({ property, from = property }: UnderSelector): ReadonlySet<string> => namesSetBy(property, from);
+
+const namesSetBy = remember(
+  2_000,
+  (property, from): ReadonlySet<string> =>
+    new Set([property, from, ...(SHORTHANDS[property] ?? []), ...(SHORTHANDS[from] ?? [])]),
+);
 
 /** A declaration with what else is written at the same place — the pieces, and the answers. */
 function byPlace<T extends Written>(all: readonly T[]): T[][] {
@@ -1059,18 +1084,20 @@ export function standing<T extends Written>(all: readonly T[], branches: Branche
     const { at } = together[0];
     const branch = innermost(branches, at);
     const around = branches.around(at);
-    const sets = new Map<string, number>();
+    const sets = new Map<string, Set<number | undefined>>();
     const stays = together.filter((one) => {
       const place = `${one.important === true}|${one.selector}|${one.conditions.join("|")}|`;
       // A split says the shorthand it was too: `border: 1px solid red` clears a whole `border` before it.
       for (const name of setNames(one)) {
-        sets.set(place + name, (sets.get(place + name) ?? 0) + 1);
+        const said = sets.get(place + name);
+        if (said === undefined) sets.set(place + name, new Set([one.answer]));
+        else said.add(one.answer);
       }
       const gone = (name: string) => around.some((each) => cleared.has(`${each}|${place}${name}`));
       return !gone(one.property) && !(covers("all", one.property) && gone("all"));
     });
     out.push(...stays.reverse());
-    for (const [name, times] of sets) if (times >= branches.answers(at)) cleared.add(`${branch}|${name}`);
+    for (const [name, said] of sets) if (said.size >= branches.answers(at)) cleared.add(`${branch}|${name}`);
   }
   return out.reverse();
 }
@@ -1089,11 +1116,11 @@ function answered<T extends Written>(answers: readonly T[], later: T, branches: 
     for (let arm = 1; arm <= arms; arm++) if (!seen.has(`${outer}${choice},${arm};`)) return false;
     return answersAll(outer);
   };
-  const times = new Map<number | undefined, number>();
+  const given = new Map<number | undefined, Set<number | undefined>>();
   for (const one of answers) {
-    const now = (times.get(one.at) ?? 0) + 1;
-    if (now >= branches.answers(one.at) && answersAll(innermost(branches, one.at))) return true;
-    times.set(one.at, now);
+    const said = given.get(one.at) ?? new Set();
+    given.set(one.at, said.add(one.answer));
+    if (said.size >= branches.answers(one.at) && answersAll(innermost(branches, one.at))) return true;
   }
   return false;
 }
