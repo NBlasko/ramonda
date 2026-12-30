@@ -1,7 +1,5 @@
 import { positionOf } from "../syntax";
-import { attributeRemoved } from "./attribute-edit";
-import { openingOf } from "./element";
-import type { ElementContext, ElementRule, TextEdit } from "./rule";
+import type { ElementContext, ElementRule } from "./rule";
 
 /**
  * An `aria-live` that undoes the urgency the role was chosen for.
@@ -33,6 +31,8 @@ import type { ElementContext, ElementRule, TextEdit } from "./rule";
  *
  * Redundant agreement — `role="alert" aria-live="assertive"` — is not reported. Saying one thing
  * twice is untidy, and this package reports faults rather than habits.
+ *
+ * No edit is offered: either half may be the mistake, and a message made to wait is not seen to change.
  */
 export interface LiveRegionThatContradictsItsRoleIssue {
   /** `alert` or `status`. */
@@ -41,8 +41,6 @@ export interface LiveRegionThatContradictsItsRoleIssue {
   brings: string;
   /** The politeness written beside it. */
   written: string;
-  /** Takes the `aria-live` away: the role already carries one. */
-  edit?: TextEdit;
   file: string;
   line: number;
   column: number;
@@ -96,7 +94,7 @@ export const liveRegionThatContradictsItsRole = {
    */
   evenWhenSpreading: true,
 
-  read(element, { tag, attr, overwritable, at }: ElementContext) {
+  read(_element, { attr, overwritable, at }: ElementContext) {
     const role = attr("role")?.trim().toLowerCase();
     if (role === undefined) return [];
     // A chain is a list of alternatives, and which one the browser takes is not asked here.
@@ -113,8 +111,6 @@ export const liveRegionThatContradictsItsRole = {
     if (written !== "polite" && written !== "assertive") return [];
     if (overwritable("role") || overwritable("aria-live")) return [];
 
-    // On a component it is a prop, and what the component does with it is not read here.
-    const edit = tag === undefined ? undefined : attributeRemoved(openingOf(element), "aria-live");
-    return [{ role, brings, written, ...(edit ? { edit } : {}), ...positionOf(at) }];
+    return [{ role, brings, written, ...positionOf(at) }];
   },
 } as const satisfies ElementRule<LiveRegionThatContradictsItsRoleIssue>;
