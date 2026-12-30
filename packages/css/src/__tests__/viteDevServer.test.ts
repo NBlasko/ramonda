@@ -525,6 +525,27 @@ describe.each(VITES)("on %s", (_name, create) => {
     expect(sent.filter((one) => one.type === "full-reload")).toHaveLength(0);
   });
 
+  test("a file refused for a token its package needs does not reload the page when it is saved", async () => {
+    const { sent, server } = await serve(
+      `import("./league/card");\n${withDisplay("flex")}`,
+      `import { kind } from "@ramonda/css/config";\nexport default { tokens: { $space: kind("length", { a: "1px" }) } };\n`,
+    );
+    const league = join(server.config.root, "src", "league");
+    mkdirSync(league);
+    writeFileSync(
+      join(league, "ramonda.css.ts"),
+      `import { kind } from "@ramonda/css/config";\nexport default { needs: { $color: kind("color", ["accent"]) } };\n`,
+    );
+    const card = join(league, "card.ts");
+    writeFileSync(card, withDisplay("flex"));
+    await server.transformRequest("/src/main.ts");
+    await expect(server.transformRequest("/src/league/card.ts")).rejects.toThrow(/accent/);
+    writeFileSync(card, withDisplay("grid"));
+    server.watcher.emit("change", card);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(sent.filter((one) => one.type === "full-reload")).toHaveLength(0);
+  });
+
   test("a file another tool refuses reloads the page once at most", async () => {
     const broken = (n: number) => `const = ${n};\n`;
     const { sent, server, second } = await serve(`import("./second");\n${withDisplay("flex")}`, undefined, broken(0));

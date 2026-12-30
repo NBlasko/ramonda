@@ -808,6 +808,10 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
         proved.add(file);
         try {
           if (!proveNeedsFor(file, configFor(file), code, result !== undefined, configFor, root)) proved.delete(file);
+        } catch (error) {
+          // Refused, as above.
+          firstRead.delete(inEnvironment(this, file, options));
+          throw error;
         } finally {
           if (proved.has(file) && !mayHoldABlock(code)) watchConfigs();
         }
