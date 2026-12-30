@@ -253,6 +253,8 @@ function denies(a: readonly string[], b: readonly string[]): boolean {
         // Two queries about different features may find two boxes, as {@link bySubject} says.
         .filter((other) => !box || featuresAsked(other) === featuresAsked(one))
         .map((other) => other.slice(rule.length + 1))
+        // `card (…)` is about the box of that name, and a query with no name about the nearest.
+        .filter((other) => !box || !/^[\w-]+ /.test(other))
         // A query with a `not` of its own asks for none of its parts.
         .filter((other) => !/^not\b/i.test(other))
         .flatMap(partsOf),

@@ -398,6 +398,11 @@ describe("an override the sheet's order will not honour", () => {
   test.each([
     ["a query that is itself a `not`", "@media not (hover: hover)", "@media not screen and (hover: hover)"],
     [
+      "a container of a name, which may be another box",
+      "@container card (min-width: 10rem) and (max-width: 40rem)",
+      "@container not (max-width: 40rem)",
+    ],
+    [
       "a container asked for more, which may be another box",
       "@container (min-width: 40rem) and (min-height: 20rem)",
       "@container not (min-width: 40rem)",
@@ -515,6 +520,10 @@ describe("a narrower shorthand after a var() shorthand", () => {
     [
       "an important longhand anywhere",
       "border-top-color: red !important; border-color: var(--a); border-top: var(--b);",
+    ],
+    [
+      "a logical side set again below, which has a prefixed name too",
+      "border-color: var(--a); border-block-start: var(--b); border-block-start-color: red;",
     ],
     [
       "sides set again below, whatever the writing mode",

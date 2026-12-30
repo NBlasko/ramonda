@@ -326,6 +326,10 @@ describe("override-out-of-order between two states of one weight", () => {
       "a rule for both by the later one's prefixed name",
       "&:hover { transition: color 1s; } &:focus { -webkit-transition: opacity 1s; } &:hover:focus { -webkit-transition: opacity 1s; }",
     ],
+    [
+      "a rule for both by the longhands of a logical border",
+      "&:hover { border-block-start: var(--a); } &:focus { border-block-start: var(--b); } &:hover:focus { border-block-start-color: red; border-block-start-width: 1px; border-block-start-style: solid; }",
+    ],
     ["a prefix denied, and a longer one", `&:not([href^="http"]) { color: red; } &[href^="https"] { color: blue; }`],
     [
       "the first children denied, and the first",

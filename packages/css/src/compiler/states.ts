@@ -454,7 +454,10 @@ const LOGICAL = new Map<string, readonly string[]>();
  */
 function allShared(one: string, other: string, isSet: (name: string) => boolean): boolean {
   const first = new Set(setsOf(one));
-  const shared = setsOf(other).filter((name) => first.has(name) && SHORTHANDS[name] === undefined);
+  const leaves = setsOf(other).filter((name) => first.has(name) && SHORTHANDS[name] === undefined);
+  // `-webkit-border-before-color` is `border-block-start-color` by another name, and nobody writes it.
+  const standard = leaves.filter((name) => !name.startsWith("-"));
+  const shared = standard.length > 0 ? standard : leaves;
   const byOthers = (name: string) => {
     const others = MAY_CLEAR[name] ?? logicalOf(name);
     return others.length > 0 && others.every(isSet);
