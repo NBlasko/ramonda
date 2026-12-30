@@ -329,6 +329,32 @@ describe("an `aria-*` that says the opposite of the element", () => {
   });
 });
 
+describe("an `aria-live` that undoes its role", () => {
+  test.each([
+    ["an alert made polite", '<p role="alert" aria-live="polite">x</p>', '<p role="alert">x</p>'],
+    [
+      "a status made assertive",
+      '<p aria-live={"assertive"} role="status" id="a">x</p>',
+      '<p role="status" id="a">x</p>',
+    ],
+    ["with the next attribute against it", '<p aria-live="polite"role="alert">x</p>', '<p role="alert">x</p>'],
+  ])("%s", (_name, jsx, expected) => {
+    const { text, before, after } = fixed("live-region-that-contradicts-its-role", markup(jsx));
+    expect(text).toBe(markup(expected));
+    expect([before, after]).toEqual([1, 0]);
+  });
+
+  test.each([
+    ["a spread may hold the same name", '<p {...rest} role="alert" aria-live="polite">x</p>'],
+    ["it is written twice", '<p role="alert" aria-live="off" aria-live="polite">x</p>'],
+    ["a comment sits before it", '<p role="alert" /* why */ aria-live="polite">x</p>'],
+  ])("is left to the reader when %s", (_name, jsx) => {
+    const { text, before } = fixed("live-region-that-contradicts-its-role", markup(jsx));
+    expect(text).toBe(markup(jsx));
+    expect(before).toBe(1);
+  });
+});
+
 /**
  * A file with a style block is checked as a rewritten copy, so an edit's place in it is not its place in
  * the file on disk: kilobytes of declarations go in front, and every block becomes a call.

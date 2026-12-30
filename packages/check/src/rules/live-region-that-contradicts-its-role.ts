@@ -1,5 +1,7 @@
 import { positionOf } from "../syntax";
-import type { ElementContext, ElementRule } from "./rule";
+import { attributeRemoved } from "./attribute-edit";
+import { openingOf } from "./element";
+import type { ElementContext, ElementRule, TextEdit } from "./rule";
 
 /**
  * An `aria-live` that undoes the urgency the role was chosen for.
@@ -39,6 +41,8 @@ export interface LiveRegionThatContradictsItsRoleIssue {
   brings: string;
   /** The politeness written beside it. */
   written: string;
+  /** Takes the `aria-live` away: the role already carries one. */
+  edit?: TextEdit;
   file: string;
   line: number;
   column: number;
@@ -93,7 +97,7 @@ export const liveRegionThatContradictsItsRole = {
    */
   evenWhenSpreading: true,
 
-  read(_element, { attr, overwritable, at }: ElementContext) {
+  read(element, { attr, overwritable, at }: ElementContext) {
     const role = attr("role")?.trim().toLowerCase();
     if (role === undefined) return [];
     // A chain is a list of alternatives, and which one the browser takes is not asked here.
@@ -110,6 +114,7 @@ export const liveRegionThatContradictsItsRole = {
     if (written !== "polite" && written !== "assertive") return [];
     if (overwritable("role") || overwritable("aria-live")) return [];
 
-    return [{ role, brings, written, ...positionOf(at) }];
+    const edit = attributeRemoved(openingOf(element), "aria-live");
+    return [{ role, brings, written, ...(edit ? { edit } : {}), ...positionOf(at) }];
   },
 } as const satisfies ElementRule<LiveRegionThatContradictsItsRoleIssue>;
