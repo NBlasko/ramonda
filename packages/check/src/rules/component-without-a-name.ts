@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { positionOf } from "../syntax";
-import type { ModuleRule } from "./rule";
+import type { ModuleRule, TextEdit } from "./rule";
 import { coreKindOf } from "./core-classes";
 
 /**
@@ -29,9 +29,85 @@ export interface ComponentWithoutANameIssue {
   kind: "component" | "hook";
   /** How it was written. */
   shape: "class-expression" | "anonymous-default";
+  /** The declaration, where the `const` already says the name. */
+  edit?: TextEdit;
   file: string;
   line: number;
   column: number;
+}
+
+/**
+ * `const Card = class` as `class Card`, when that is all the `const` does.
+ *
+ * Only the words before the body are written, so what is in it — a style block, another fault's edit —
+ * is not touched. Nothing is offered where the class goes by another name inside, where the name is a type
+ * as well, or where a comment would go.
+ */
+function declared(written: ts.ClassExpression): TextEdit | undefined {
+  const { parent } = written;
+  if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name) || parent.type !== undefined) return undefined;
+  const list = parent.parent;
+  if (!ts.isVariableDeclarationList(list)) return undefined;
+  const statement = list.parent;
+  if (!ts.isVariableStatement(statement) || list.declarations.length !== 1) return undefined;
+  if ((list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const || written.modifiers !== undefined) {
+    return undefined;
+  }
+
+  const name = parent.name.text;
+  if (written.name !== undefined && written.name.text !== name) return undefined;
+  const scope = statement.parent;
+  if (!ts.isSourceFile(scope) && !ts.isBlock(scope) && !ts.isModuleBlock(scope)) return undefined;
+  if (isATypeToo(written.getSourceFile(), name)) return undefined;
+
+  const from = list.getStart();
+  const to = written.name?.getEnd() ?? written.getStart() + "class".length;
+  const goes = written.getSourceFile().text.slice(from, to);
+  if (goes.includes("/*") || goes.includes("//")) return undefined;
+  return { from, to, text: `class ${name}`, says: `\`const ${name} = class\` → \`class ${name}\`` };
+}
+
+/**
+ * Whether the file has this name as a type: declared, imported, passed on, or only read as one.
+ *
+ * A `const` is no type and a class is, so the class would meet the declaration, or answer in place of a
+ * type from an outer scope or the browser: `(e: Event) => …` beside a component called `Event`.
+ *
+ * This file only. One that imports the component and has a type of its name fails its type check after the
+ * edit, which is where its author reads it.
+ */
+function isATypeToo(file: ts.SourceFile, name: string): boolean {
+  const named = (node: ts.Node | undefined) => node !== undefined && ts.isIdentifier(node) && node.text === name;
+  let found = false;
+  (function look(node: ts.Node): void {
+    if (
+      ts.isInterfaceDeclaration(node) ||
+      ts.isTypeAliasDeclaration(node) ||
+      ts.isModuleDeclaration(node) ||
+      ts.isTypeParameterDeclaration(node) ||
+      ts.isImportEqualsDeclaration(node) ||
+      ts.isImportSpecifier(node) ||
+      ts.isImportClause(node) ||
+      ts.isNamespaceImport(node) ||
+      (ts.isExportSpecifier(node) && node.parent.parent.moduleSpecifier !== undefined)
+    ) {
+      found ||= named(node.name);
+    } else if (ts.isTypeReferenceNode(node)) {
+      let first = node.typeName;
+      while (ts.isQualifiedName(first)) first = first.left;
+      found ||= named(first);
+    } else if (ts.isExpressionWithTypeArguments(node) && !isExtendedByAClass(node)) {
+      found ||= named(node.expression);
+    }
+    if (!found) ts.forEachChild(node, look);
+  })(file);
+  return found;
+}
+
+/** `class A extends Card` reads the value; `implements Card` and an interface's `extends Card` the type. */
+function isExtendedByAClass(node: ts.ExpressionWithTypeArguments): boolean {
+  const { parent } = node;
+  return ts.isHeritageClause(parent) && parent.token === ts.SyntaxKind.ExtendsKeyword && ts.isClassLike(parent.parent);
 }
 
 export const componentWithoutAName = {
@@ -70,7 +146,10 @@ export const componentWithoutAName = {
           : undefined;
       if (shape !== undefined) {
         const kind = coreKindOf(node as ts.ClassLikeDeclaration, context.resolve);
-        if (kind !== undefined) found.push({ kind, shape, ...positionOf(node) });
+        if (kind !== undefined) {
+          const edit = ts.isClassExpression(node) ? declared(node) : undefined;
+          found.push({ kind, shape, ...(edit ? { edit } : {}), ...positionOf(node) });
+        }
       }
       ts.forEachChild(node, look);
     })(file);

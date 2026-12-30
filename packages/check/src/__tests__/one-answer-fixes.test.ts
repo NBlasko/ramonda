@@ -12,13 +12,14 @@ afterEach(() => {
   for (const one of made.splice(0)) rmSync(one, { recursive: true, force: true });
 });
 
-/** A project of one file. */
-function project(source: string): { file: string; config: string } {
+/** A project of one file, and of a second one where a test names it. */
+function project(source: string, wide?: string): { file: string; config: string } {
   const folder = mkdtempSync(join(tmpdir(), "ramonda-one-answer-"));
   made.push(folder);
   const file = join(folder, "App.tsx");
   const config = join(folder, "tsconfig.json");
   writeFileSync(file, source);
+  if (wide !== undefined) writeFileSync(join(folder, "Wide.tsx"), wide);
   writeFileSync(
     config,
     JSON.stringify({
@@ -31,8 +32,8 @@ function project(source: string): { file: string; config: string } {
 }
 
 /** What `--fix` writes for this source, and how many reports there are before and after. */
-function fixed(rule: keyof Findings, source: string): { text: string; before: number; after: number } {
-  const { file, config } = project(source);
+function fixed(rule: keyof Findings, source: string, wide?: string): { text: string; before: number; after: number } {
+  const { file, config } = project(source, wide);
   const only = () => ({ [rule]: analyzeProject(config).findings[rule] }) as Findings;
   const first = only();
   applyFixes(first, true);
@@ -98,6 +99,233 @@ describe("the same decorator twice on one member", () => {
       `import { Component, catchError } from "@ramonda/core";\n` +
       `export class Panel extends Component { @catchError a() {} @catchError b() {} }\n`;
     expect(fixed("duplicate-decorators", source).text).toBe(source);
+  });
+});
+
+/** `Panel` with these members, and what it needs around it. */
+const panel = (body: string, base = "Component") =>
+  `import { Component, state } from "@ramonda/core";\n` +
+  `declare class Held extends Component { onPick: (id: string) => void; render(): null }\n` +
+  `export class Panel extends ${base} {${body}\n  n = 0;\n  render() { return null; }\n}\n`;
+
+describe("a function that reads `this`, written in a field", () => {
+  test.each([
+    ["one expression", "onPick = (id: string) => this.n + id;", "onPick(id: string) { return this.n + id; }"],
+    ["a body", "onPick = () => {\n    this.n = 1;\n  };", "onPick() {\n    this.n = 1;\n  }"],
+    ["an object", "onPick = () => ({ n: this.n });", "onPick() { return ({ n: this.n }); }"],
+    ["async", "private readonly save = async () => { await this.n; };", "private async save() { await this.n; }"],
+    ["a return type", "get2 = (): number => this.n;", "get2(): number { return this.n; }"],
+    ["a type parameter", "of = <T,>(x: T) => [x, this.n];", "of<T,>(x: T) { return [x, this.n]; }"],
+    ["no semicolon", "onPick = () => this.n", "onPick() { return this.n; }"],
+    [
+      "a comment above it and in the body",
+      "/** Kept. */\n  a = () => { /* kept */ this.n; };",
+      "/** Kept. */\n  a() { /* kept */ this.n; }",
+    ],
+  ])("%s", (_name, body, expected) => {
+    const { text, before, after } = fixed("arrow-fields", panel(`\n  ${body}`));
+    expect(text).toBe(panel(`\n  ${expected}`));
+    expect([before, after]).toEqual([1, 0]);
+  });
+
+  test.each([
+    ["it does not read `this`, so it leaves the class", "format = (x: number) => x + 1;"],
+    ["core binds no `#private` method", "#pick = () => this.n;"],
+    ["its parameters take their types from the field's", "onPick: (id: string) => void = (id) => { this.n; id; };"],
+    ["a decorator is on it", "@state onPick = () => this.n;"],
+    ["it is written over", "onPick = () => this.n; swap() { this.onPick = () => 2; }"],
+    ["a comment would be lost", "onPick = /* why */ () => this.n;"],
+    ["it is a `function`, whose `this` is the caller's", "onPick = function (this: { n: number }) { return this.n; };"],
+    ["it may be missing", "onPick? = () => this.n;"],
+  ])("is left to the reader when %s", (_name, body) => {
+    const source = panel(`\n  ${body}`);
+    const { text, before } = fixed("arrow-fields", source);
+    expect(text).toBe(source);
+    expect(before).toBeGreaterThan(0);
+  });
+
+  test.each([
+    [
+      "its last word is a `throw`, which a method's type does not say",
+      "fail = (m: string) => { this.n = 1; throw new Error(m); };",
+      "",
+    ],
+    [
+      "an interface beside the class has the member",
+      "onPick = () => this.n;",
+      "export interface Panel { onPick: () => number }\n",
+    ],
+  ])("is left to the reader when %s", (_name, body, beside) => {
+    const source = panel(`\n  ${body}`) + beside;
+    const { text, before } = fixed("arrow-fields", source);
+    expect(text).toBe(source);
+    expect(before).toBe(1);
+  });
+
+  test.each([
+    [
+      "every path throws",
+      "fail = () => { if (this.n) { throw new Error(); } else { throw new TypeError(); } };",
+      "",
+      "",
+    ],
+    [
+      "the merged interface is in a namespace with it",
+      "onPick = () => this.n;",
+      "namespace ui { export interface Panel { onPick: () => number }\n",
+      "}\n",
+    ],
+  ])("is left to the reader when %s", (_name, body, before, after) => {
+    const [first, ...rest] = panel(`\n  ${body}`).split("\n");
+    const source = `${first}\n${before}${rest.join("\n")}${after}`;
+    expect(fixed("arrow-fields", source).text).toBe(source);
+  });
+
+  test("is left to the reader when a class in another file extends this one and writes over it", () => {
+    const wide = (body: string) => `import { Panel } from "./App";\nexport class Wide extends Panel { ${body} }\n`;
+    const source = panel("\n  onPick = () => this.n;");
+    expect(fixed("arrow-fields", source, wide("swap() { this.onPick = () => 2; }")).text).toBe(source);
+    expect(fixed("arrow-fields", source, wide("swap() { this.onPick(); }")).text).not.toBe(source);
+  });
+
+  test("is left to the reader when another file adds the member to the class's type", () => {
+    const source = panel("\n  onPick = () => this.n;");
+    const adds = `export {};\ndeclare module "./App" { interface Panel { onPick: () => number } }\n`;
+    expect(fixed("arrow-fields", source, adds).text).toBe(source);
+  });
+
+  test("a `throw` on one path only does not stop it", () => {
+    const { text } = fixed("arrow-fields", panel("\n  a = () => { if (!this.n) throw new Error(); this.n = 2; };"));
+    expect(text).toBe(panel("\n  a() { if (!this.n) throw new Error(); this.n = 2; }"));
+  });
+
+  /** A method over an inherited field is TS2425. */
+  test("is left to the reader in a class with a base of the app's own", () => {
+    const source = panel("\n  onPick = (id: string) => void (this.n + id);", "Held");
+    expect(fixed("arrow-fields", source).text).toBe(source);
+  });
+});
+
+const kept = (code: string) => `import { Component, StableProps } from "@ramonda/core";\n${code}\n`;
+
+/** The edit stops at the word `class`, so a `;` after the body stays, for the app's formatter. */
+describe("a component held in a `const`", () => {
+  const body = "extends Component { render() { return null; } }";
+  test.each([
+    ["exported", `export const Card = class ${body};`, `export class Card ${body};`],
+    ["not exported", `const Card = class ${body};`, `class Card ${body};`],
+    ["named the same inside", `const Card = class Card ${body}`, `class Card ${body}`],
+    [
+      "read with `typeof`",
+      `const Card = class ${body};\nexport let one: typeof Card;`,
+      `class Card ${body};\nexport let one: typeof Card;`,
+    ],
+    ["with a type parameter", `const Card = class<T> ${body};`, `class Card<T> ${body};`],
+    [
+      "in a function",
+      `function made() { const Card = class ${body}; return Card; }`,
+      `function made() { class Card ${body}; return Card; }`,
+    ],
+    [
+      "with a style block",
+      "const Card = class extends Component { render() { return <p className={@@( color: red; )} />; } };",
+      "class Card extends Component { render() { return <p className={@@( color: red; )} />; } };",
+    ],
+  ])("%s", (_name, code, expected) => {
+    const { text, before, after } = fixed("component-without-a-name", kept(code));
+    expect(text).toBe(kept(expected));
+    expect([before, after]).toEqual([1, 0]);
+  });
+
+  test.each([
+    ["it goes by another name inside", `const Card = class Inner ${body};`],
+    ["a type of that name would meet the class", `const Card = class ${body};\ntype Card = InstanceType<typeof Card>;`],
+    ["a type of that name is imported", `import type { Card } from "./types";\nexport const Card = class ${body};`],
+    [
+      "one is imported under that name",
+      `import { type Other as Card } from "./types";\nexport const Card = class ${body};`,
+    ],
+    ["one is passed on under that name", `export type { Card } from "./types";\nconst Card = class ${body};`],
+    ["the name is read as a type, the browser's", `const Event = class ${body};\nexport const on = (e: Event) => e;`],
+    ["the name is read as a type, in part", `const Card = class ${body};\nexport let one: Card.Part;`],
+    ["a type parameter has the name", `function f<Card>(of: Card) { const Card = class ${body}; return [of, Card]; }`],
+    ["an alias has the name", `import Card = Types.Card;\nconst Card = class ${body};`],
+    ["it can be given another class", `let Card = class ${body};`],
+    ["the `const` has a type", `const Card: typeof Component = class ${body};`],
+    ["the `const` holds two things", `const one = 1, Card = class ${body};`],
+    ["a decorator is on it", `const Card = @StableProps("a") class ${body};`],
+    ["a comment would be lost", `const Card = /* why */ class ${body};`],
+    ["it has no name to take", `export default class ${body}`],
+    ["a call takes it", `declare const wrap: <T>(of: T) => T; const Card = wrap(class ${body});`],
+  ])("is left to the reader when %s", (_name, code) => {
+    const { text, before } = fixed("component-without-a-name", kept(code));
+    expect(text).toBe(kept(code));
+    expect(before).toBe(1);
+  });
+});
+
+const markup = (jsx: string) =>
+  `import { Component } from "@ramonda/core";\ndeclare const rest: object;\n` +
+  `export class Panel extends Component { render() { return ${jsx}; } }\n`;
+
+describe("an `aria-*` that says the opposite of the element", () => {
+  test.each([
+    ["last", '<input required aria-required="false" />', "<input required />"],
+    ["last, with nothing after it", '<input required aria-required="false"/>', "<input required/>"],
+    [
+      "first",
+      '<button aria-disabled={false} disabled type="button">x</button>',
+      '<button disabled type="button">x</button>',
+    ],
+    [
+      "on a line of its own",
+      '<input\n  required\n  aria-required="false"\n  name="a"\n/>',
+      '<input\n  required\n  name="a"\n/>',
+    ],
+    [
+      "with a style block beside it",
+      '<p hidden aria-hidden="false" className={@@( color: red; )} />',
+      "<p hidden className={@@( color: red; )} />",
+    ],
+  ])("%s", (_name, jsx, expected) => {
+    const { text, before, after } = fixed("aria-that-contradicts-the-tag", markup(jsx));
+    expect(text).toBe(markup(expected));
+    expect([before, after]).toEqual([1, 0]);
+  });
+
+  test.each([
+    [
+      "the next attribute touches it",
+      '<input required aria-required="false"name="a" />',
+      '<input required name="a" />',
+    ],
+    ["a box", '<input type="checkbox" checked aria-checked="false" />', '<input type="checkbox" checked />'],
+    ["a details", '<details open aria-expanded="false">x</details>', "<details open>x</details>"],
+  ])("and when %s", (_name, jsx, expected) => {
+    expect(fixed("aria-that-contradicts-the-tag", markup(jsx)).text).toBe(markup(expected));
+  });
+
+  test("two on one element both go", () => {
+    const jsx = '<input required aria-required="false" disabled aria-disabled="false" />';
+    const { text, before, after } = fixed("aria-that-contradicts-the-tag", markup(jsx));
+    expect(text).toBe(markup("<input required disabled />"));
+    expect([before, after]).toEqual([2, 0]);
+  });
+
+  test.each([
+    [
+      "`checked` does nothing on the tag, and `aria-checked` is its state",
+      '<div role="checkbox" tabIndex={0} checked aria-checked="false" />',
+    ],
+    ["the input may be no box", '<input type="text" checked aria-checked="false" />'],
+    ["`open` does nothing on the tag", '<button type="button" open aria-expanded="false">x</button>'],
+    ["it is written twice", '<input required aria-required="true" aria-required="false" />'],
+    ["a spread before it may hold the same name", '<input {...rest} required aria-required="false" />'],
+    ["a comment sits before it", '<input required /* why */ aria-required="false" />'],
+  ])("is left to the reader when %s", (_name, jsx) => {
+    const { text, before } = fixed("aria-that-contradicts-the-tag", markup(jsx));
+    expect(text).toBe(markup(jsx));
+    expect(before).toBe(1);
   });
 });
 
