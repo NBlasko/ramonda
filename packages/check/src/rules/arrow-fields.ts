@@ -38,7 +38,7 @@ const CORE_NAMES = new Set(["constructor", "render", "props", "options", "use"])
  * - a type on the field gives the arrow's parameters theirs, and a method has nowhere to put it;
  * - a method over a field some other base declares is TS2425, so only a class directly on core's;
  * - an interface merged with the class may hold the member too, and a method there is a duplicate;
- * - an arrow that ends in a `throw` is typed `never`, and a method `void`, which its callers would see;
+ * - an arrow that always throws is typed `never`, and a method `void`, which its callers would see;
  * - a field that is written over, decorated or optional is more than the function in it;
  * - a comment in the text that goes would go with it.
  */
@@ -59,16 +59,10 @@ function asMethod(
   const base = cls.heritageClauses?.find((one) => one.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
   const extended = base === undefined ? undefined : resolve.coreName(base);
   if (extended !== "Component" && extended !== "Hook") return undefined;
-  if (isWrittenOver(member.getSourceFile(), name.text)) return undefined;
-  if (
-    member.getSourceFile().statements.some((one) => ts.isInterfaceDeclaration(one) && one.name.text === cls.name?.text)
-  ) {
-    return undefined;
-  }
-  if (ts.isBlock(arrow.body) && arrow.type === undefined) {
-    const last = arrow.body.statements.at(-1);
-    if (last !== undefined && ts.isThrowStatement(last)) return undefined;
-  }
+  const files = new Set([cls, ...resolve.subclassesOf(cls)].map((one) => one.getSourceFile()));
+  if ([...files].some((file) => isWrittenOver(file, name.text))) return undefined;
+  if (cls.name !== undefined && hasAnInterface(member.getSourceFile(), cls.name.text)) return undefined;
+  if (ts.isBlock(arrow.body) && arrow.type === undefined && mayOnlyThrow(arrow.body)) return undefined;
 
   const text = member.getSourceFile().text;
   const { body, parameters, typeParameters, type } = arrow;
@@ -104,6 +98,31 @@ const KEPT = new Set([
   ts.SyntaxKind.PrivateKeyword,
   ts.SyntaxKind.OverrideKeyword,
 ]);
+
+/** Whether the file declares an interface of this name, at any depth. */
+function hasAnInterface(file: ts.SourceFile, name: string): boolean {
+  const look = (node: ts.Node): boolean =>
+    (ts.isInterfaceDeclaration(node) && node.name.text === name) || (ts.forEachChild(node, look) ?? false);
+  return look(file);
+}
+
+/**
+ * Whether the body may end in a `throw` on every path: it has one, no `return`, and its last statement is
+ * not a plain one that runs to its end.
+ */
+function mayOnlyThrow(body: ts.Block): boolean {
+  const last = body.statements.at(-1);
+  if (last === undefined || ts.isExpressionStatement(last) || ts.isVariableStatement(last)) return false;
+  let throws = false;
+  let returns = false;
+  (function look(node: ts.Node): void {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+    throws ||= ts.isThrowStatement(node);
+    returns ||= ts.isReturnStatement(node);
+    ts.forEachChild(node, look);
+  })(body);
+  return throws && !returns;
+}
 
 /** Whether anything in the file assigns a member of this name, on whatever object. */
 function isWrittenOver(file: ts.SourceFile, name: string): boolean {

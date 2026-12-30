@@ -65,20 +65,42 @@ const SAYS_THE_SAME: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
+ * The tags on which the HTML attribute sets the state. `hidden` does on every one.
+ *
+ * On any other it does nothing, and the `aria-*` is the state: `<div role="checkbox" checked
+ * aria-checked="false">` without its `aria-checked` has none.
+ */
+const SETS_IT: ReadonlyMap<string, readonly string[]> = new Map([
+  ["required", ["input", "select", "textarea"]],
+  ["disabled", ["button", "input", "select", "textarea", "fieldset", "optgroup", "option"]],
+  ["checked", ["input"]],
+  ["readonly", ["input", "textarea"]],
+  ["open", ["details", "dialog"]],
+]);
+
+/**
  * The attribute taken away, with the space before it.
  *
- * Nothing is offered beside a spread, which may hold the same name and would then say it in this one's
- * place, or where a comment sits before the attribute and would go with it.
+ * Nothing is offered where the HTML attribute does not set the state, beside a spread, which may hold the
+ * same name and would then say it in this one's place, where the name is written twice, or where a comment
+ * sits before the attribute and would go with it.
  */
-function without(opening: ts.JsxOpeningLikeElement, aria: string): TextEdit | undefined {
+function without(opening: ts.JsxOpeningLikeElement, tag: string, html: string, aria: string, type?: string) {
+  if (html !== "hidden" && !SETS_IT.get(html)?.includes(tag)) return undefined;
+  if (html === "checked" && type !== "checkbox" && type !== "radio") return undefined;
+
   const { properties } = opening.attributes;
   if (properties.some(ts.isJsxSpreadAttribute)) return undefined;
-  const written = properties.find((one) => ts.isJsxAttribute(one) && one.name.getText() === aria);
-  if (written === undefined) return undefined;
+  const [written, again] = properties.filter((one) => ts.isJsxAttribute(one) && one.name.getText() === aria);
+  if (written === undefined || again !== undefined) return undefined;
 
+  const source = opening.getSourceFile().text;
   const from = written.getFullStart();
-  if (opening.getSourceFile().text.slice(from, written.getStart()).trim() !== "") return undefined;
-  return { from, to: written.getEnd(), text: "", says: `\`${written.getText()}\` → removed` };
+  const to = written.getEnd();
+  if (source.slice(from, written.getStart()).trim() !== "") return undefined;
+  // A quoted value may touch the next name, `aria-required="false"name="a"`: the space between stays.
+  const text = /[\s/>]/.test(source[to] ?? "") ? "" : " ";
+  return { from, to, text, says: `\`${written.getText()}\` → removed` } satisfies TextEdit;
 }
 
 export const ariaThatContradictsTheTag = {
@@ -115,7 +137,7 @@ export const ariaThatContradictsTheTag = {
    */
   evenWhenSpreading: true,
 
-  read(element, { tag, has, truth, overwritable, at }: ElementContext) {
+  read(element, { tag, has, attr, truth, overwritable, at }: ElementContext) {
     if (tag === undefined) return [];
 
     const found: AriaThatContradictsTheTagIssue[] = [];
@@ -126,7 +148,7 @@ export const ariaThatContradictsTheTag = {
       if (truth(html) !== true || truth(aria) !== false) continue;
       if (overwritable(html) || overwritable(aria)) continue;
 
-      const edit = without(openingOf(element), aria);
+      const edit = without(openingOf(element), tag, html, aria, attr("type"));
       found.push({ tag, html, aria, ...(edit ? { edit } : {}), ...positionOf(at) });
     }
     return found;

@@ -12,13 +12,14 @@ afterEach(() => {
   for (const one of made.splice(0)) rmSync(one, { recursive: true, force: true });
 });
 
-/** A project of one file. */
-function project(source: string): { file: string; config: string } {
+/** A project of one file, and of a second one where a test names it. */
+function project(source: string, wide?: string): { file: string; config: string } {
   const folder = mkdtempSync(join(tmpdir(), "ramonda-one-answer-"));
   made.push(folder);
   const file = join(folder, "App.tsx");
   const config = join(folder, "tsconfig.json");
   writeFileSync(file, source);
+  if (wide !== undefined) writeFileSync(join(folder, "Wide.tsx"), wide);
   writeFileSync(
     config,
     JSON.stringify({
@@ -31,8 +32,8 @@ function project(source: string): { file: string; config: string } {
 }
 
 /** What `--fix` writes for this source, and how many reports there are before and after. */
-function fixed(rule: keyof Findings, source: string): { text: string; before: number; after: number } {
-  const { file, config } = project(source);
+function fixed(rule: keyof Findings, source: string, wide?: string): { text: string; before: number; after: number } {
+  const { file, config } = project(source, wide);
   const only = () => ({ [rule]: analyzeProject(config).findings[rule] }) as Findings;
   const first = only();
   applyFixes(first, true);
@@ -161,6 +162,37 @@ describe("a function that reads `this`, written in a field", () => {
     expect(before).toBe(1);
   });
 
+  test.each([
+    [
+      "every path throws",
+      "fail = () => { if (this.n) { throw new Error(); } else { throw new TypeError(); } };",
+      "",
+      "",
+    ],
+    [
+      "the merged interface is in a namespace with it",
+      "onPick = () => this.n;",
+      "namespace ui { export interface Panel { onPick: () => number }\n",
+      "}\n",
+    ],
+  ])("is left to the reader when %s", (_name, body, before, after) => {
+    const [first, ...rest] = panel(`\n  ${body}`).split("\n");
+    const source = `${first}\n${before}${rest.join("\n")}${after}`;
+    expect(fixed("arrow-fields", source).text).toBe(source);
+  });
+
+  test("is left to the reader when a class in another file extends this one and writes over it", () => {
+    const wide = (body: string) => `import { Panel } from "./App";\nexport class Wide extends Panel { ${body} }\n`;
+    const source = panel("\n  onPick = () => this.n;");
+    expect(fixed("arrow-fields", source, wide("swap() { this.onPick = () => 2; }")).text).toBe(source);
+    expect(fixed("arrow-fields", source, wide("swap() { this.onPick(); }")).text).not.toBe(source);
+  });
+
+  test("a `throw` on one path only does not stop it", () => {
+    const { text } = fixed("arrow-fields", panel("\n  a = () => { if (!this.n) throw new Error(); this.n = 2; };"));
+    expect(text).toBe(panel("\n  a() { if (!this.n) throw new Error(); this.n = 2; }"));
+  });
+
   /** A method over an inherited field is TS2425. */
   test("is left to the reader in a class with a base of the app's own", () => {
     const source = panel("\n  onPick = (id: string) => void (this.n + id);", "Held");
@@ -255,6 +287,18 @@ describe("an `aria-*` that says the opposite of the element", () => {
     expect([before, after]).toEqual([1, 0]);
   });
 
+  test.each([
+    [
+      "the next attribute touches it",
+      '<input required aria-required="false"name="a" />',
+      '<input required name="a" />',
+    ],
+    ["a box", '<input type="checkbox" checked aria-checked="false" />', '<input type="checkbox" checked />'],
+    ["a details", '<details open aria-expanded="false">x</details>', "<details open>x</details>"],
+  ])("and when %s", (_name, jsx, expected) => {
+    expect(fixed("aria-that-contradicts-the-tag", markup(jsx)).text).toBe(markup(expected));
+  });
+
   test("two on one element both go", () => {
     const jsx = '<input required aria-required="false" disabled aria-disabled="false" />';
     const { text, before, after } = fixed("aria-that-contradicts-the-tag", markup(jsx));
@@ -263,6 +307,13 @@ describe("an `aria-*` that says the opposite of the element", () => {
   });
 
   test.each([
+    [
+      "`checked` does nothing on the tag, and `aria-checked` is its state",
+      '<div role="checkbox" tabIndex={0} checked aria-checked="false" />',
+    ],
+    ["the input may be no box", '<input type="text" checked aria-checked="false" />'],
+    ["`open` does nothing on the tag", '<button type="button" open aria-expanded="false">x</button>'],
+    ["it is written twice", '<input required aria-required="true" aria-required="false" />'],
     ["a spread before it may hold the same name", '<input {...rest} required aria-required="false" />'],
     ["a comment sits before it", '<input required /* why */ aria-required="false" />'],
   ])("is left to the reader when %s", (_name, jsx) => {
