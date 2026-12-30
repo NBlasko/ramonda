@@ -211,16 +211,12 @@ export function markupReader(resolve: Resolver): {
      */
     const mayBeShownUnseen = (render: ts.Node): boolean => {
       const run = new Set([render]);
-      /** What a field was made of, when the render reads one that is no method here: `link = linkFor(this)`. */
-      const madeOf = new Set<ts.Node>();
       const isUnseen = (node: ts.Node): boolean => {
         if (node.kind === ts.SyntaxKind.SuperKeyword) return true;
         if (isHandedOver(node)) return true;
         if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
           const read = memberRead(node);
           if (read !== undefined) run.add(read);
-          const field = read === undefined ? memberCalled(node.name.text, ts.isPropertyDeclaration) : undefined;
-          if (field?.initializer !== undefined) madeOf.add(field.initializer);
           return (
             node.name.text !== "props" &&
             !chain.some((one) => one.members.some((member) => memberName(member) === node.name.text))
@@ -229,9 +225,11 @@ export function markupReader(resolve: Resolver): {
         return ts.forEachChild(node, (child) => isUnseen(child) || undefined) === true;
       };
       for (const one of run) if (isUnseen(one)) return true;
+      // `sheet = openSheet(this)`, `this.use(Portal, () => ({ children: sheetOf(this) }))`.
       const handsOver = (node: ts.Node): boolean =>
         isHandedOver(node) || ts.forEachChild(node, (child) => handsOver(child) || undefined) === true;
-      return [...madeOf].some(handsOver);
+      const fields = chain.flatMap((one) => one.members.filter(ts.isPropertyDeclaration));
+      return fields.some((one) => one.initializer !== undefined && !isStatic(one) && handsOver(one.initializer));
     };
 
     /**
@@ -591,7 +589,7 @@ export interface Around {
  * is not, and where the element is handed back to somebody else.
  */
 export function* tagsAround(element: JsxElementLike, resolve: Resolver): Generator<Around> {
-  for (let at = enclosingElement(element, true); at !== undefined; at = enclosingElement(at, true)) {
+  for (let at = enclosingElement(element, resolve); at !== undefined; at = enclosingElement(at, resolve)) {
     const tag = tagOf(at);
     if (tag !== undefined) {
       yield { tag };

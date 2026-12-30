@@ -1,6 +1,5 @@
 import ts from "typescript";
-import { unwrap } from "./follow-value";
-import type { JsxElementLike } from "./rule";
+import type { JsxElementLike, Resolver } from "./rule";
 
 /**
  * What the HTML content model says about which tag goes inside which.
@@ -69,15 +68,15 @@ export const NOT_INSIDE_ITSELF: ReadonlySet<string> = new Set(["a", "button", "f
  *
  * ## Where it gives up
  *
- * With `isSure`, also at an element handed to a function, `this.frame(<Row />)`: what the function puts around it
- * is written there. Only for a rule that reports what an element stands IN. One that reports that nothing is
- * around it has to be told of the `<label>` outside the call.
+ * With `sure`, also at a call that is not a list: `this.frame(<Row />)`, `this.table((row) => <Row />)`. What the
+ * function puts around it is written there. Only for a rule that reports what an element stands IN. One that
+ * reports that nothing is around it has to be told of the `<label>` outside the call.
  *
  * A function DECLARATION, a class, or the top of the file. At that point the element is a return
  * value and where it lands is decided by whoever calls it — which this cannot see, so it says
  * nothing rather than guess.
  */
-export function enclosingElement(element: JsxElementLike, isSure = false): JsxElementLike | undefined {
+export function enclosingElement(element: JsxElementLike, sure?: Resolver): JsxElementLike | undefined {
   let at: ts.Node | undefined = element.parent;
   let from: ts.Node = element;
 
@@ -95,13 +94,16 @@ export function enclosingElement(element: JsxElementLike, isSure = false): JsxEl
       ts.isArrayLiteralExpression(at);
 
     if (!transparent) return undefined;
-    // `this.frame(<tr />)`: the function puts it wherever it does.
-    if (isSure && ts.isCallExpression(at) && at.arguments.some((one) => one === from)) {
-      const isACallback = ts.isArrowFunction(unwrap(from as ts.Expression));
-      if (!isACallback) return undefined;
-    }
+    if (sure !== undefined && ts.isCallExpression(at) && at.expression !== from && !answersItsRows(at, sure)) return;
     from = at;
     at = at.parent;
   }
   return undefined;
+}
+
+/** `rows.map(…)`, `rows.flatMap(…)` or core's `list(rows, …)`, which gives what its callback does. */
+function answersItsRows(call: ts.CallExpression, resolve: Resolver): boolean {
+  const callee = call.expression;
+  const isMapped = ts.isPropertyAccessExpression(callee) && /^(map|flatMap)$/.test(callee.name.text);
+  return isMapped || resolve.coreName(callee) === "list";
 }

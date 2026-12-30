@@ -356,6 +356,21 @@ describe("where children stand is said only when every way they are handed on is
       "if (this.props.on) return <a>{this.kids}</a>;",
       "kids: any; constructor(props: any) { super(props); this.kids = props.children; }",
     ],
+    [
+      "a hook whose props are made of the component",
+      "if (this.props.on) return null;",
+      "sheet = this.use(Modal, () => ({ children: field(this) }));",
+    ],
+    [
+      "a hook given the component itself",
+      "if (this.props.on) return null;",
+      "sheet = this.use(Modal, { owner: this });",
+    ],
+    [
+      "a field the render does not read, made of the component",
+      "if (this.props.on) return null;",
+      "sheet = field(this);",
+    ],
     ["a cast constant of the props", "const rest = this.props as any; if (rest.href) return <a {...rest} />;"],
     ["a second name for the props", "const one = this.props; const two = one; if (two.href) return <a {...two} />;"],
     ["the component handed to a function", "if (this.props.href) return field(this);"],
@@ -561,4 +576,26 @@ test("a field handed to a function between the tags of a label is in the label",
       bootstrap(<App />, null);`,
   });
   expect(run.findings["control-with-no-label"]).toEqual([]);
+});
+
+test("a row built in a callback stands where the callback's answer does, when that is known", () => {
+  const run = project({
+    "app.tsx": `import { Component, bootstrap, list } from "@ramonda/core";
+      class Row extends Component { render() { return <tr />; } }
+      class App extends Component {
+        rows = [{ id: "a" }]; isShort = false;
+        table(row: any) { return <table><tbody>{this.rows.map(row)}</tbody></table>; }
+        render() {
+          return (
+            <div>
+              {this.table((row: any) => <Row key={row.id} />)}
+              <p>{list(this.rows, this.isShort ? (row) => <tr key={row.id} /> : (row) => <Row key={row.id} />)}</p>
+              <h1>{this.rows.flatMap((row) => [<Row key={row.id} />])}</h1>
+            </div>
+          );
+        }
+      }
+      bootstrap(<App />, null);`,
+  });
+  expect(run.findings["tag-needs-its-parent"].map((one) => one.found)).toEqual(["p", "p", "h1"]);
 });
