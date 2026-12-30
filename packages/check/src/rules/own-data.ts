@@ -25,6 +25,8 @@ export type OwnData = (value: ts.Expression) => boolean;
 interface Mentions {
   /** A prop, the component itself handed out, a base with no source: the app may have a say through it. */
   isApps: boolean;
+  /** The component itself goes somewhere, which may write any of its fields: `Object.assign(this, …)`, `this[key]`. */
+  isHandedOut: boolean;
   /** Members read through `this`. */
   members: ReadonlySet<string>;
 }
@@ -38,12 +40,21 @@ export function ownDataOf(
   if (cls === undefined) return () => false;
   const members = [cls, ...heritage(cls, resolve)].flatMap((one) => [...one.members]);
 
+  /** `await this.set(this.props.on)` and `Promise.resolve(this.props.on)` ask nobody. */
+  const comesBack = (callee: ts.Expression): boolean => {
+    if (!ts.isPropertyAccessExpression(callee)) return false;
+    if (ts.isIdentifier(callee.expression)) return callee.expression.text === "Promise";
+    if (callee.expression.kind !== ts.SyntaxKind.ThisKeyword) return false;
+    const own = members.filter((one) => memberName(one) === callee.name.text);
+    return own.length === 0 || own.some((one) => !ts.isMethodDeclaration(one) || writesAField(one));
+  };
+
   const known = new Map<ts.Node, Mentions>();
   /** `self` is the name a hook's props callback has for the component. */
   const mentionsOf = (root: ts.Node, self?: string): Mentions => {
     const before = known.get(root);
     if (before !== undefined) return before;
-    const found = { isApps: false, members: new Set<string>() };
+    const found = { isApps: false, isHandedOut: false, members: new Set<string>() };
     known.set(root, found);
     const look = (node: ts.Node): void => {
       if (ts.isTypeNode(node) || (ts.isExpressionStatement(node) && isTold(node.expression))) return;
@@ -58,10 +69,11 @@ export function ownDataOf(
       }
       if (node.kind === ts.SyntaxKind.ThisKeyword) {
         const taken = takenApart(node);
+        if (taken === undefined) found.isHandedOut = true;
         if (taken === undefined || taken.includes("props")) found.isApps = true;
         for (const name of taken ?? []) found.members.add(name);
       }
-      if (ts.isCallExpression(node) && isAsked(node)) {
+      if (ts.isCallExpression(node) && isAsked(node) && !comesBack(node.expression)) {
         look(node.expression);
         for (const one of node.arguments) if (!isPlain(one)) look(one);
         return;
@@ -106,10 +118,24 @@ export function ownDataOf(
       // It is there to change, whoever writes it: a form's model is written through a lens.
       if (hasDecorator(field, "state", resolve) || hasDecorator(field, "persist", resolve)) isData ||= isAskedOf;
       for (const one of members) {
-        if (one === field || !mentionsOf(one).members.has(name)) continue;
-        if (isAskedOf && writes(one, name)) isData = true;
-        if (!isView(one)) lookAtWriter(one);
-        else for (const handler of handlersIn(one)) if (mentionsOf(handler).members.has(name)) lookAtUse(handler, true);
+        if (one === field) continue;
+        const { members: named, isHandedOut } = mentionsOf(one);
+        if (!isView(one)) {
+          if (isHandedOut) isApps = true;
+          if (!named.has(name)) continue;
+          if (isAskedOf && writes(one, name)) isData = true;
+          lookAtWriter(one);
+          continue;
+        }
+        for (const written of functionsIn(one)) {
+          const says = mentionsOf(written.fn);
+          if (says.isHandedOut) isApps = true;
+          if (!says.members.has(name) || !writes(written.fn, name)) continue;
+          if (isAskedOf) isData = true;
+          // One under a name may be given to anything the render shows.
+          if (written.isInAnAttribute) lookAtUse(written.fn, true);
+          else take(mentionsOf(one), false);
+        }
       }
     };
 
@@ -135,6 +161,17 @@ export function ownDataOf(
       let at = use;
       while (at.parent !== undefined && !ts.isClassLike(at.parent)) {
         const { parent } = at;
+        // `<Kid onpick={this.pick} canPick={this.props.canPick} />`, and `<Panel open={this.props.open}>` around it.
+        const opening = ts.isJsxAttributes(parent)
+          ? parent.parent
+          : ts.isJsxElement(parent)
+            ? parent.openingElement
+            : undefined;
+        for (const one of opening?.attributes.properties ?? []) {
+          const isAsked =
+            ts.isJsxSpreadAttribute(one) || !isATag(opening?.tagName) || one.name.getText() === "disabled";
+          if (one !== at && isAsked) lookAtValue(one, false);
+        }
         if (ts.isBlock(parent) || ts.isCaseOrDefaultClause(parent)) {
           for (const before of parent.statements) {
             if (before === at) break;
@@ -232,8 +269,34 @@ export function ownDataOf(
   }
 }
 
+/** `<button>`, and not `<Button>`. */
+function isATag(name: ts.JsxTagNameExpression | undefined): boolean {
+  return name !== undefined && ts.isIdentifier(name) && /^[a-z]/.test(name.text);
+}
+
+/** Whether a method writes any field, or hands the component to what may. */
+function writesAField(member: ts.ClassElement): boolean {
+  let isWritten = false;
+  writesUnder(member, false, (target) => {
+    if (unwrap(target).kind !== ts.SyntaxKind.Identifier) isWritten = true;
+  });
+  const look = (node: ts.Node): boolean =>
+    (node.kind === ts.SyntaxKind.ThisKeyword && !isATarget(node)) ||
+    (ts.isCallExpression(node) && thisMember(node.expression) !== undefined) ||
+    ts.forEachChild(node, (child) => look(child) || undefined) === true;
+  return isWritten || look(member);
+}
+
+/** `this` where a member of it is read. */
+const isATarget = (node: ts.Node): boolean => ts.isPropertyAccessExpression(node.parent);
+
+function thisMember(node: ts.Expression): string | undefined {
+  const isOwn = ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword;
+  return isOwn ? node.name.text : undefined;
+}
+
 /** Whether a member writes this field, or calls something on it: `this.rows.push(row)`. */
-function writes(member: ts.ClassElement, name: string): boolean {
+function writes(member: ts.Node, name: string): boolean {
   let isWritten = false;
   writesUnder(member, false, (target) => {
     if (rootOf(target) === name) isWritten = true;
@@ -256,13 +319,13 @@ function rootOf(target: ts.Expression): string | undefined {
   return undefined;
 }
 
-/** The functions written in an attribute, `onclick={() => { this.isOpen = true; }}`. */
-function handlersIn(member: ts.ClassElement): ts.Node[] {
-  const found: ts.Node[] = [];
+/** The functions written in a member, and whether each stands in an attribute, `onclick={() => { … }}`. */
+function functionsIn(member: ts.ClassElement): { fn: ts.Node; isInAnAttribute: boolean }[] {
+  const found: { fn: ts.Node; isInAnAttribute: boolean }[] = [];
   const look = (node: ts.Node, isInAnAttribute: boolean): void => {
-    const isFunction = ts.isArrowFunction(node) || ts.isFunctionExpression(node);
-    if (isInAnAttribute && isFunction) found.push(node);
-    else ts.forEachChild(node, (child) => look(child, isInAnAttribute || ts.isJsxAttribute(node)));
+    const isFunction = ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node);
+    if (isFunction) found.push({ fn: node, isInAnAttribute });
+    ts.forEachChild(node, (child) => look(child, ts.isJsxAttribute(node) || (isInAnAttribute && !isFunction)));
   };
   look(member, false);
   return found;

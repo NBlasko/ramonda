@@ -19,6 +19,16 @@ import type { Resolver } from "./rule";
  *   context, which is how a component asks what it stands in. Nothing is claimed.
  * - `"never"` — the tests rule each other out.
  */
+/**
+ * A test of data of the component's own is held under a name no prop has, so that `this.on` and `!this.on` rule each
+ * other out while a class is read. Outside it says nothing, and {@link ofProps} takes it away.
+ */
+const OWN = "= ";
+
+const isOfOwnData = (test: PropTest): boolean => test.prop.startsWith(OWN);
+
+export const ofProps = (when: readonly PropTest[]): PropTest[] => when.filter((test) => !isOfOwnData(test));
+
 export type When = readonly PropTest[] | "app" | "never";
 
 export const ALWAYS: When = [];
@@ -36,15 +46,30 @@ export function join(one: When, other: When): When {
   return all;
 }
 
-/** Either of them. Where neither says the other, it takes both to say, and that is not written down. */
+/** Either of them: what both say. Where each asks more of the props, it takes both to say, and that is not written. */
 export function or(one: When, other: When): When {
   if (one === "never") return other;
   if (other === "never") return one;
   if (one === "app" || other === "app") return "app";
-  const says = (all: readonly PropTest[], few: readonly PropTest[]): boolean =>
-    few.every((test) => all.some((known) => isSame(known, test)));
-  if (says(one, other)) return other;
-  return says(other, one) ? one : "app";
+  const without = (all: readonly PropTest[], these: readonly PropTest[]): PropTest[] =>
+    all.filter((test) => !these.some((known) => isSame(known, test)));
+  const isFree = [without(one, other), without(other, one)].some((more) => ofProps(more).length === 0);
+  return isFree ? without(one, without(one, other)) : "app";
+}
+
+/**
+ * Whether what two tags rest on may hold at once: `<Wrap link={!this.url}><Action href={this.url} /></Wrap>` never
+ * does. Two different questions about one value are not weighed against each other, and nothing is claimed.
+ */
+export function mayMeet(one: readonly PropTest[], other: readonly PropTest[]): boolean {
+  if (join(one, other) === "never") return false;
+  const names = (test: PropTest): string[] =>
+    isOfOwnData(test)
+      ? (test.prop.slice(OWN.length).match(/(?<![\w$.])(?:this\.)?[A-Za-z_$][\w$]*/g) ?? [])
+      : [`this.props.${test.prop}`];
+  return !one.some((test) =>
+    other.some((against) => !isSame(test, against) && names(test).some((name) => names(against).includes(name))),
+  );
 }
 
 const isSame = (one: PropTest, other: PropTest): boolean => JSON.stringify(one) === JSON.stringify(other);
@@ -81,7 +106,8 @@ export function conditionsIn(
   rows: ReadonlyMap<ts.Node, ts.Expression> = new Map(),
 ): Conditions {
   const isOwnData = ownDataOf(cls, resolve, rows);
-  const whenData = (value: ts.Expression): When => (isOwnData(value) ? ALWAYS : "app");
+  const whenData = (value: ts.Expression, test: Omit<PropTest, "prop">): When =>
+    isOwnData(value) ? [{ prop: `${OWN}${value.getText()}`, ...test }] : "app";
 
   /** The constants being followed: two may name each other. */
   const followed = new Set<ts.Node>();
@@ -101,13 +127,17 @@ export function conditionsIn(
       if (isAnd || operatorToken.kind === ts.SyntaxKind.BarBarToken) {
         const [one, other] = [holds(left, wanted), holds(right, wanted)];
         if (isAnd === wanted) return join(one, other);
-        return isAlways(one) || isAlways(other) ? ALWAYS : or(one, other);
+        return or(one, other);
       }
       // `==` takes `"1"` for `1`, and is left alone.
       const isEqual = operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken;
       if (isEqual || operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) {
         const same = isLiteral(left, right) ?? isLiteral(right, left);
         if (same !== undefined) return [isEqual === wanted ? same : { ...same, not: true }];
+        const literal = literalOf(unwrap(right));
+        if (literal !== undefined) {
+          return whenData(unwrap(left), { is: literal.value, ...(isEqual === wanted ? {} : { not: true }) });
+        }
       }
     }
     const held = constantOf(expression);
@@ -117,20 +147,37 @@ export function conditionsIn(
       followed.delete(held);
       return when;
     }
-    return whenData(expression);
+    return whenData(expression, { set: wanted });
   };
 
   const isGiven = (written: ts.Expression, wanted: boolean): When => {
     const expression = unwrap(written);
     const prop = propRead(expression, resolve);
-    if (prop !== undefined) return [{ prop, is: null, ...(wanted ? { not: true } : {}) }];
-    return whenData(expression);
+    const test = { is: null, ...(wanted ? { not: true } : {}) };
+    return prop === undefined ? whenData(expression, test) : [{ prop, ...test }];
   };
 
   /** One the app hands over is taken to have something in it, or it would not. */
-  const isFilled = (list: ts.Expression): When => {
-    const prop = propRead(unwrap(list), resolve);
-    return prop === undefined ? whenData(list) : [{ prop, set: true }];
+  const isFilled = (written: ts.Expression): When => {
+    const list = unwrap(written);
+    const prop = propRead(list, resolve);
+    if (prop !== undefined) return [{ prop, set: true }];
+    if (ts.isArrayLiteralExpression(list))
+      return list.elements.some((one) => !ts.isSpreadElement(one)) ? ALWAYS : "app";
+    if (ts.isBinaryExpression(list)) return isFilled(list.left);
+    const isPart =
+      ts.isCallExpression(list) &&
+      ts.isPropertyAccessExpression(list.expression) &&
+      PARTS.has(list.expression.name.text);
+    if (isPart) return isFilled((list.expression as ts.PropertyAccessExpression).expression);
+    const held = constantOf(list);
+    if (held !== undefined && !followed.has(held)) {
+      followed.add(held);
+      const when = isFilled(held);
+      followed.delete(held);
+      return when;
+    }
+    return whenData(list, { set: true });
   };
 
   /** `this.props.kind === "link"`, and `=== undefined`, which is `null` here. */
@@ -156,7 +203,10 @@ export function conditionsIn(
       if (isDefault) return tests.reduce<When>((all, one) => join(all, [{ ...one, not: true }]), ALWAYS);
       if (tests.length === 1) return tests;
     }
-    return whenData(subject);
+    const [only] = among;
+    const literal = among.length === 1 && only !== undefined ? literalOf(unwrap(only)) : undefined;
+    const isOne = literal !== undefined && !isDefault;
+    return whenData(unwrap(subject), isOne ? { is: literal.value } : { set: undefined });
   };
 
   const atTag = (when: readonly PropTest[], opening: ts.JsxOpeningLikeElement): When =>
@@ -170,6 +220,10 @@ export function conditionsIn(
     if (literal?.isNull === true && test.is === null) return "app";
     if (literal !== undefined) return passes(test, literal.value) ? ALWAYS : "never";
     if (expression === undefined) return "app";
+    // It is truthy, and a list with nothing in it shows no row.
+    if (ts.isArrayLiteralExpression(expression) && expression.elements.length === 0) {
+      return test.set === false ? "never" : "app";
+    }
     if (isAlwaysTruthy(expression)) {
       if (test.set !== undefined) return test.set ? ALWAYS : "never";
       return isPresence(test) ? ALWAYS : test.is === null ? "never" : "app";
@@ -179,14 +233,36 @@ export function conditionsIn(
     if (!isPresence(test)) return "app";
     const isThere = test.set === true ? holds(expression, true) : isGiven(expression, true);
     // `href={urlOf(one)}`: nothing says what it is made of, and its type says it is there.
-    return isThere === "app" && resolve.isSurelyThere(expression) ? ALWAYS : isThere;
+    const isSure = isThere === "app" && !mayBeEmpty(expression) && resolve.isSurelyThere(expression);
+    return isSure ? ALWAYS : isThere;
+  };
+
+  /** `isIn ? "" : url` is of the type `string`, and says that there may be none. */
+  const mayBeEmpty = (written: ts.Expression): boolean => {
+    const expression = unwrap(written);
+    const literal = literalOf(expression);
+    if (literal !== undefined) return Boolean(literal.value) === false;
+    if (ts.isConditionalExpression(expression)) {
+      return mayBeEmpty(expression.whenTrue) || mayBeEmpty(expression.whenFalse);
+    }
+    if (ts.isBinaryExpression(expression)) return mayBeEmpty(expression.left) || mayBeEmpty(expression.right);
+    const held = constantOf(expression);
+    if (held === undefined || followed.has(held)) return false;
+    followed.add(held);
+    const isEmpty = mayBeEmpty(held);
+    followed.delete(held);
+    return isEmpty;
   };
 
   return { holds, isGiven, isFilled, isCase, atTag };
 }
 
+/** What gives a part of a list. */
+const PARTS: ReadonlySet<string> = new Set(["filter", "slice", "toSorted", "toReversed", "sort", "reverse", "concat"]);
+
 /**
- * Whether what stands under these tests may show where this tag is written. What rests on a prop of the class the tag
+ * What has to hold for what stands under these tests to show where this tag is written, or `undefined` where it may
+ * not. What rests on a prop of the class the tag
  * is written in is taken to come, `href={this.props.url}`, and to say it is missing is the app's.
  *
  * `shown` is the element asked about: the tag, or one between its tags. It may stand under a condition that asks what
@@ -197,26 +273,26 @@ export function mayShow(
   opening: ts.JsxOpeningLikeElement,
   resolve: Resolver,
   shown: ts.Node = opening,
-): boolean {
-  if (when === undefined || when.length === 0) return true;
+): readonly PropTest[] | undefined {
+  if (when === undefined || when.length === 0) return [];
   let at: ts.Node | undefined = opening;
   while (at !== undefined && !ts.isClassLike(at)) at = at.parent;
   const conditions = conditionsIn(at, resolve);
   const left = conditions.atTag(when, opening);
-  if (typeof left === "string" || !left.every(isPresence)) return false;
+  if (typeof left === "string" || !ofProps(left).every(isPresence)) return undefined;
 
   const asked = when.flatMap((test) => {
     const given = attributeOf(opening, test.prop);
     return given === "unread" || given.expression === undefined ? [] : [...namesIn(given.expression, resolve)];
   });
   for (const { condition, wanted } of conditionsAround(shown)) {
-    if (join(left, conditions.holds(condition, wanted)) === "never") return false;
+    if (join(left, conditions.holds(condition, wanted)) === "never") return undefined;
     // `this.user && <Box href={this.user.url} />` asks for the same thing the tag needs.
     const isForIt = wanted && isAName(unwrap(condition));
     const names = namesIn(condition, resolve);
-    if (!isForIt && asked.some((name) => names.has(name))) return false;
+    if (!isForIt && asked.some((name) => names.has(name))) return undefined;
   }
-  return true;
+  return left;
 }
 
 function isAName(node: ts.Expression): boolean {
@@ -282,10 +358,6 @@ function namesIn(root: ts.Node, resolve: Resolver, seen = new Set<ts.Node>()): S
 /** It asks for the prop to be there, and no more. */
 function isPresence(test: PropTest): boolean {
   return test.set === true || (test.is === null && test.not === true);
-}
-
-function isAlways(when: When): boolean {
-  return typeof when !== "string" && when.length === 0;
 }
 
 function passes(test: PropTest, value: Literal): boolean {

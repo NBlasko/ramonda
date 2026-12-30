@@ -11,7 +11,7 @@ import { unwrap } from "./follow-value";
 import { propsCallbackOf } from "./props-callback";
 import { heritage } from "./render-reach";
 import type { JsxElementLike, Resolver } from "./rule";
-import { ALWAYS, type When, conditionsIn, join, mayShow, or } from "./when";
+import { ALWAYS, type When, conditionsIn, join, mayShow, ofProps, or } from "./when";
 
 /**
  * What a component's markup is to the markup around it: the tags it surely gives, and the ones its children stand
@@ -24,9 +24,12 @@ import { ALWAYS, type When, conditionsIn, join, mayShow, or } from "./when";
  * `<tr>`, and `href ? <a /> : <button />` gives neither, as the app may never ask for the link.
  *
  * A render that gives a `<tr>` or nothing gives a `<tr>`: wherever a row may not stand it is wrong each time it
- * shows. That holds for the whole of what is given and not for a part of it: beside other markup, or deeper in it,
- * the app may use the component without that part. A list gives its row or nothing, and what is in the row counts
- * as in it, for nobody writes a list to stay empty.
+ * shows. That holds for the whole of what is given and not for a part of it.
+ *
+ * ## What is given sometimes
+ *
+ * `href ? <a /> : <button />`, a part beside other markup, a row of a list: each is written down with what has to hold
+ * of the props for it to show, and the tag that names the component says whether it does. See `when.ts`.
  *
  * Where the children stand is another question, and a branch does not matter to it: shown, they are there. It is
  * answered when every mention of them in the class was met on the way, and of each method, getter and constant that
@@ -360,7 +363,8 @@ export function markupReader(resolve: Resolver): {
         const isInside = isDeeper || way.tags.length > 0;
         const all = join(way.when, when);
         if (typeof all === "string" || (isInside && !NOT_INSIDE_ITSELF.has(tag))) continue;
-        sometimes.push({ tag, ...(isInside ? { inside: true } : {}), ...(all.length > 0 ? { when: [...all] } : {}) });
+        const asked = ofProps(all);
+        sometimes.push({ tag, ...(isInside ? { inside: true } : {}), ...(asked.length > 0 ? { when: asked } : {}) });
       }
     };
 
@@ -446,8 +450,9 @@ export function markupReader(resolve: Resolver): {
         places.push(above.tags);
         for (const way of above.ways) {
           const all = join(way.when, when);
-          if (typeof all !== "string")
-            shows.push({ tags: [...way.tags], ...(all.length > 0 ? { when: [...all] } : {}) });
+          if (typeof all === "string") continue;
+          const asked = ofProps(all);
+          shows.push({ tags: [...way.tags], ...(asked.length > 0 ? { when: asked } : {}) });
         }
         for (const one of open) carriers.add(one);
         return UNKNOWN;
@@ -775,6 +780,8 @@ function functionOf(member: ts.ClassElement | undefined): ts.Node | undefined {
 export interface Around {
   tag: string;
   by?: string;
+  /** What it rests on that it is there. */
+  when: readonly PropTest[];
 }
 
 /** A tag a component gives where it is written, for the rules on what may stand in what. */
@@ -783,6 +790,8 @@ export interface GivenHere {
   inside: boolean;
   /** Not each time it shows. */
   isSometimes: boolean;
+  /** What that rests on, as {@link mayMeet} asks. */
+  when: readonly PropTest[];
 }
 
 /** What the component this tag names gives, or may give with what is written on the tag. */
@@ -790,27 +799,37 @@ export function givenHere(opening: ts.JsxOpeningLikeElement, resolve: Resolver):
   const markup = resolve.markupOf(opening.tagName);
   if (markup === undefined) return [];
   const sure = [
-    ...(markup.outermost ?? []).map((tag) => ({ tag, inside: false, isSometimes: false })),
-    ...(markup.inside ?? []).map((tag) => ({ tag, inside: true, isSometimes: false })),
+    ...(markup.outermost ?? []).map((tag) => ({ tag, inside: false, isSometimes: false, when: [] })),
+    ...(markup.inside ?? []).map((tag) => ({ tag, inside: true, isSometimes: false, when: [] })),
   ];
-  const found = new Map(sure.map((one) => [`${one.tag} ${one.inside}`, one]));
+  const isSure = new Set(sure.map((one) => `${one.tag} ${one.inside}`));
+  const found: GivenHere[] = [...sure];
   for (const { tag, inside = false, when } of markup.sometimes ?? []) {
-    if (found.has(`${tag} ${inside}`) || !mayShow(when, opening, resolve)) continue;
-    found.set(`${tag} ${inside}`, { tag, inside, isSometimes: true });
+    if (isSure.has(`${tag} ${inside}`)) continue;
+    const isThere = mayShow(when, opening, resolve);
+    if (isThere !== undefined) found.push({ tag, inside, isSometimes: true, when: isThere });
   }
-  return [...found.values()];
+  return found;
 }
 
-/** The tags a component puts around its children, once for each place they may stand in with what is on the tag. */
+/** A place a component shows its children in, and what that rests on. */
+export interface Place {
+  tags: readonly string[];
+  when: readonly PropTest[];
+}
+
+/** Each place a component may show its children in, with what is on the tag. `child` is the one asked about. */
 export function placesOfChildren(
   opening: ts.JsxOpeningLikeElement,
   resolve: Resolver,
   child?: ts.Node,
-): readonly (readonly string[])[] {
+): readonly Place[] {
   const markup = resolve.markupOf(opening.tagName);
-  if (markup?.around !== undefined) return [markup.around];
-  const shown = (markup?.shows ?? []).filter((one) => mayShow(one.when, opening, resolve, child));
-  return [...new Map(shown.map((one) => [one.tags.join(" "), one.tags])).values()];
+  if (markup?.around !== undefined) return [{ tags: markup.around, when: [] }];
+  return (markup?.shows ?? []).flatMap(({ tags, when }) => {
+    const isThere = mayShow(when, opening, resolve, child);
+    return isThere === undefined ? [] : [{ tags, when: isThere }];
+  });
 }
 
 /** What an element stands in, through every component whose markup is known. */
@@ -833,15 +852,15 @@ export function surroundingsOf(element: JsxElementLike, resolve: Resolver): Surr
     const tag = tagOf(at);
     const opening = openingOf(at);
     const by = tag === undefined ? { by: opening.tagName.getText() } : {};
-    const places = tag === undefined ? placesOfChildren(opening, resolve, element) : [[tag]];
+    const places = tag === undefined ? placesOfChildren(opening, resolve, element) : [{ tags: [tag], when: [] }];
     if (places.length === 0) break;
-    for (const tags of places) {
-      const inOrder = [...tags].reverse().map((one) => ({ tag: one, ...by }));
+    for (const { tags, when } of places) {
+      const inOrder = [...tags].reverse().map((one) => ({ tag: one, ...by, when }));
       all.push(...inOrder);
       const [first] = inOrder;
       if (isBare && first !== undefined) nearest.set(JSON.stringify(first), first);
     }
-    isBare &&= places.some((tags) => tags.length === 0);
+    isBare &&= places.some(({ tags }) => tags.length === 0);
   }
   return { nearest: [...nearest.values()], isSure: nearest.size === 1 && !isBare, all };
 }

@@ -3,6 +3,7 @@ import { openingOf } from "./element";
 import { NEEDS_PARENT } from "./html";
 import { givenHere, surroundingsOf } from "./markup";
 import type { ElementRule } from "./rule";
+import { mayMeet } from "./when";
 
 /**
  * A tag that only means anything inside a particular parent, written somewhere else.
@@ -86,7 +87,9 @@ export const tagNeedsItsParent = {
     const opening = openingOf(element);
     const givenBy = tag === undefined ? opening.tagName.getText() : undefined;
     const given =
-      tag === undefined ? givenHere(opening, resolve).filter((one) => !one.inside) : [{ tag, isSometimes: false }];
+      tag === undefined
+        ? givenHere(opening, resolve).filter((one) => !one.inside)
+        : [{ tag, isSometimes: false, when: [] }];
     const needy = given.filter((one) => NEEDS_PARENT[one.tag] !== undefined);
     if (needy.length === 0) return [];
     const mayBeNothing = tag === undefined && resolve.markupOf(opening.tagName)?.mayBeNothing === true;
@@ -98,7 +101,7 @@ export const tagNeedsItsParent = {
      */
     const around = surroundingsOf(element, resolve);
 
-    return needy.flatMap(({ tag: one, isSometimes }) => {
+    return needy.flatMap(({ tag: one, isSometimes, when }) => {
       const wants = NEEDS_PARENT[one] ?? [];
       /**
        * `<table><tr>` is legal HTML, and a browser's `appendChild` keeps it as written. The PARSER puts a
@@ -108,7 +111,10 @@ export const tagNeedsItsParent = {
       const isSure = !isSometimes && !mayBeNothing && around.isSure;
       const isMovedByTheParser = (found: string): boolean =>
         one === "tr" && found === "table" && isSure && resolve.firstRender().sends(element);
-      const wrong = around.nearest.find(({ tag: found }) => !wants.includes(found) || isMovedByTheParser(found));
+      const wrong = around.nearest.find(
+        ({ tag: found, when: isThere }) =>
+          (!wants.includes(found) || isMovedByTheParser(found)) && mayMeet(when, isThere),
+      );
       if (wrong === undefined) return [];
       return [
         {

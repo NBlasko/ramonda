@@ -2,6 +2,8 @@ import ts from "typescript";
 import { positionOf } from "../syntax";
 import { openingOf, tagOf } from "./element";
 import { givenHere, placesOfChildren } from "./markup";
+import type { PropTest } from "../graph";
+import { mayMeet } from "./when";
 import type { ElementContext, ElementRule, Resolver } from "./rule";
 
 /**
@@ -147,14 +149,15 @@ export const parentWithAForeignChild = {
     const opening = openingOf(element);
     // What a component puts straight around its children is the container of what is written there. One that puts
     // nothing around them is not one, and they are read with the container it stands in.
-    const parents = tag === undefined ? placesOfChildren(opening, resolve).map((tags) => tags.at(-1)) : [tag];
+    const places = tag === undefined ? placesOfChildren(opening, resolve) : [{ tags: [tag], when: [] }];
     const parentBy = tag === undefined ? { parentBy: opening.tagName.getText() } : {};
     /** Its children may stand in several places, and one that is wrong in two of them is one mistake. */
     const found = new Map<ts.Node, ParentWithAForeignChildIssue>();
-    for (const parent of new Set(parents)) {
+    for (const { tags, when } of places) {
+      const parent = tags.at(-1);
       const allowed = parent === undefined ? undefined : TAKES_ONLY.get(parent);
       if (parent === undefined || allowed === undefined) continue;
-      judge(children, allowed, resolve, (child, at, givenBy) => {
+      judge(children, allowed, when, resolve, (child, at, givenBy) => {
         if (found.has(at)) return;
         const given = givenBy === undefined ? {} : { givenBy };
         found.set(at, { parent, ...parentBy, child, ...given, takes: takesWhat(parent), ...positionOf(at) });
@@ -168,6 +171,7 @@ export const parentWithAForeignChild = {
 function judge(
   all: readonly ts.JsxChild[],
   allowed: ReadonlySet<string>,
+  when: readonly PropTest[],
   resolve: Resolver,
   report: (child: string, at: ts.Node, givenBy?: string) => void,
 ): void {
@@ -189,9 +193,11 @@ function judge(
 
     const inner = openingOf(child);
     for (const one of givenHere(inner, resolve)) {
-      if (!one.inside && !allowed.has(one.tag)) report(one.tag, inner, inner.tagName.getText());
+      const isWrong = !one.inside && !allowed.has(one.tag) && mayMeet(one.when, when);
+      if (isWrong) report(one.tag, inner, inner.tagName.getText());
     }
-    const isBare = placesOfChildren(inner, resolve).some((tags) => tags.length === 0);
-    if (isBare && ts.isJsxElement(child)) judge(child.children, allowed, resolve, report);
+    if (!ts.isJsxElement(child)) continue;
+    const bare = placesOfChildren(inner, resolve).find((one) => one.tags.length === 0 && mayMeet(one.when, when));
+    if (bare !== undefined) judge(child.children, allowed, [...when, ...bare.when], resolve, report);
   }
 }
