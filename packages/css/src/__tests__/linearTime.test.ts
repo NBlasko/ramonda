@@ -71,4 +71,11 @@ describe("read in linear time", () => {
   ])("%s", (_what, input, read) => {
     expect(quickly(input, read)).toBeLessThan(2_500);
   });
+
+  /** Each report told a selector that denies every later state, and read it against all of them: 19 s. */
+  test("a hundred states of one weight that set one property", () => {
+    const states = (round: number) =>
+      Array.from({ length: 100 }, (_, at) => `&.c${round}-${at} { color: rgb(${at}, 0, 0); }`).join(" ");
+    expect(quickly(states, rules)).toBeLessThan(2_500);
+  });
 });

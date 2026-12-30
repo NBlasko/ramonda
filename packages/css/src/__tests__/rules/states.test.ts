@@ -518,6 +518,15 @@ describe("override-out-of-order between two states of one weight", () => {
     ],
     [".dark & { color: white; } &:hover { color: blue; }", "`.dark &:not(:hover)`"],
     ["&:hover { color: white; } .dark & { color: blue; }", "Set `color` under `.dark &:hover` too"],
+    [
+      "&:hover, &:focus { color: red; } &:focus { color: blue; }",
+      "Write `&:focus` as a rule of its own, out of `&:hover, &:focus`.",
+    ],
+    ["& a, & b { color: red; } & b { color: blue; }", "Write `& b` as a rule of its own, out of `& a, & b`."],
+    [
+      "&:hover, &:focus { color: red; } &:focus, &:hover { color: blue; }",
+      "Write `&:hover` and `&:focus` as rules of their own, out of `&:hover, &:focus` and `&:focus, &:hover`.",
+    ],
     // `:focus-visible:not(:focus)` is nothing: the ring would be gone for good, and nobody told.
     ["&:focus-visible { color: red; } &:focus { color: blue; }", "Set `color` under `&:focus-visible:focus` too"],
     [
@@ -566,6 +575,10 @@ describe("override-out-of-order between two states of one weight", () => {
     const print = "@media print { &:hover { padding: 4px; } } ";
     expect(findings(`${print}&:focus { padding-top: 1px; padding-left: 2px; }`)).toHaveLength(2);
     expect(findings(`${print}&:focus { padding-top: 1px; padding: 2px; }`)).toHaveLength(1);
+  });
+
+  test("and the rule told for a list that names it too is taken", () => {
+    expect(rules("& a { color: red; } & b { color: red; } & b { color: blue; }")).toEqual([]);
   });
 
   /** Each branch has a line of its own, and each of those may lose. */

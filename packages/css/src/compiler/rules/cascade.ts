@@ -278,7 +278,8 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
         return;
       }
 
-      if (place === above) continue;
+      // Two values of one feature are let be, unless even one file alone puts them the other way round.
+      if (place === above && placeInOne(later) >= placeInOne(earlier)) continue;
 
       /**
        * A LOGICAL property meeting a PHYSICAL one, which no order can settle.

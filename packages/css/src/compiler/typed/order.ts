@@ -188,7 +188,7 @@ export function orderAcrossBlocks(
         if (written.startsWith("@")) {
           const inner = property.initializer;
           if (ts.isArrayLiteralExpression(inner)) {
-            read(inner.elements, [...conditions, written], each, path, selector, under);
+            read(inner.elements, [...conditions, collapse(written)], each, path, selector, under);
           }
           continue;
         }
@@ -246,7 +246,9 @@ export function orderAcrossBlocks(
       if (neverTogether(earlier.conditions, later.conditions)) return false;
       if (saysTheSame(earlier, later)) return false;
       const [above, below] = [placeWithin(earlier), placeWithin(asStrong(later))];
-      return above > below || (above === below && !exclusive(earlier.conditions, later.conditions));
+      if (above !== below) return above > below;
+      // Two values of one feature are let be, unless even one file alone puts them the other way round.
+      return !exclusive(earlier.conditions, later.conditions) || placeInOne(earlier) > placeInOne(asStrong(later));
     }
     // In one place the merge has settled it, but for a prefixed shorthand, whose longhands it does not know.
     return standardFormOf(later.property) !== undefined && placeInOne(earlier) > placeInOne(later);

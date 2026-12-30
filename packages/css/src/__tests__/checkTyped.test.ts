@@ -1557,6 +1557,12 @@ describe("an override from another block that the sheet will not honour", () => 
       0,
     ],
     [
+      "one query on two lines, which clears",
+      "@media (hover: hover) and\n  (pointer: fine) { color: red; }",
+      "@media (hover: hover) and (pointer: fine) { color: blue; }",
+      0,
+    ],
+    [
       "two conditions as strong",
       "@supports (display: grid) { color: red; }",
       "@supports (display: flex) { color: blue; }",

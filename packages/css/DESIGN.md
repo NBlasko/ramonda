@@ -5794,11 +5794,12 @@ Measured 2026-10-07 — each of these still compiles, or is still undecided:
   `supports-a-media-feature` (`@supports (min-width: 40rem)` always true, `(orientation: landscape)`
   never). See `build-number-properties.mjs` and `build-media-values.mjs`.
 
-- **Two conditions the mode table does not name.** `@media (min-height: …)` against `@media (hover:
-  hover)` share its last slot, so the file's own order decides and another file can reverse it;
-  `override-out-of-order` sees equal rank and says nothing, and so does the dev warning across a
-  spread. Either the table grows to name them, or a slot is derived from the condition's own text
-  with a report when the author's order disagrees.
+- **Two values of one feature the mode table does not name.** `@media (min-height: 20rem)` against
+  `(min-height: 40rem)`, or `(min-width: 640px)` against `(min-width: 40rem)`, share a slot and both hold
+  on a tall screen, so another file can reverse them. `exclusive` takes two values of one feature as
+  excluding each other, so nothing is said, in a block and across a spread. Reporting them needs a way out
+  for the author first: `neverTogether` reads bounds of a WIDTH only, so `(height < 40rem)` beside the
+  second would not end the report. Two DIFFERENT features in one slot are refused in both places.
 
 - **CLOSED 2026-12-29: two selectors of one weight setting one property.** `&:hover { color: red; }
   &:focus { color: blue; }` turned round when an earlier block, or a file loaded later, used one of the two

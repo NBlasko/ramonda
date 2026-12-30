@@ -386,6 +386,14 @@ describe("an override the sheet's order will not honour", () => {
     ).toEqual([]);
   });
 
+  test.each([
+    ["a wider whole shorthand", "border-top: var(--a);", "border: var(--b);"],
+    ["a prefixed name", "user-select: none;", "-webkit-user-select: text;"],
+  ])("%s under a second height, which one file alone puts first", (_what, first, second) => {
+    const found = checkNamedFree(`@media (min-height: 20rem) { ${first} }\n@media (min-height: 40rem) { ${second} }`);
+    expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
+  });
+
   /** A `not` denies what stands beside it, and these two can both hold. */
   test.each([
     ["a query that is itself a `not`", "@media not (hover: hover)", "@media not screen and (hover: hover)"],

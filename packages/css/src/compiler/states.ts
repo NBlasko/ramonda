@@ -813,6 +813,8 @@ function canBeWritten(steps: readonly Step[]): boolean {
 function without(selector: string, others: readonly string[]): string | undefined {
   const path = pathOf(selector);
   if (path === undefined || armsOf(selector).length !== 1) return undefined;
+  // Each one denied weighs something, so past what the sheet has a layer for there is nothing to write.
+  if (others.length > HEAVIEST_CLASSES + HEAVIEST_TYPES) return undefined;
   const steps = [...path.above, ...path.from].map(({ simples, reached }) => ({ reached, simples: [...simples] }));
   for (const other of others) {
     const against = pathOf(other);
@@ -871,6 +873,8 @@ export function losesBecause<T extends Written>(
 
   const first = earlier.from ?? earlier.property;
   const second = later.from ?? later.property;
+  const shared = sharedArms(earlier.selector, later.selector);
+  if (shared !== undefined) return `${why} ${shared}`;
   const rivals = all
     .slice(all.indexOf(earlier) + 1)
     .filter((one) => couldFight(earlier, one) && !branches.apart(earlier.at, one.at))
@@ -881,10 +885,7 @@ export function losesBecause<T extends Written>(
     branches.around(earlier.at).includes(innermost(branches, one.at));
   const alone =
     own && rivals.every(always)
-      ? without(
-          earlier.selector,
-          rivals.map((one) => one.selector),
-        )
+      ? without(earlier.selector, [...new Set(rivals.map((one) => one.selector))])
       : undefined;
   if (alone !== undefined && losesNothing(earlier, alone, all, branches, () => false))
     return `${why} Set the first \`${first}\` under \`${alone}\` instead.`;
@@ -899,6 +900,20 @@ export function losesBecause<T extends Written>(
     }
   }
   return `${why} Use \`:not()\` so that only one of the two holds.`;
+}
+
+/**
+ * What to do where the two name the SAME thing, one of them in a list: `&:hover, &:focus` and then `&:focus`.
+ * No `:not()` parts a selector from itself. As a rule of its own, the merge has the later one replace it.
+ */
+function sharedArms(earlier: string, later: string): string | undefined {
+  const [a, b] = [armsOf(earlier), armsOf(later)].map((arms) => arms.map((one) => one.text));
+  const shared = a.filter((one) => b.includes(one));
+  if (shared.length === 0) return undefined;
+  const quoted = (all: readonly string[]) => all.map((one) => `\`${one}\``).join(" and ");
+  const lists = [a.length > 1 ? earlier : [], b.length > 1 ? later : []].flat();
+  const own = shared.length === 1 ? "a rule of its own" : "rules of their own";
+  return `Write ${quoted(shared)} as ${own}, out of ${quoted(lists)}.`;
 }
 
 /** What the stylesheet puts after what. */
