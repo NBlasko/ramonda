@@ -364,10 +364,12 @@ export function markupReader(resolve: Resolver): {
      * whole file, which another file may fill, only where it holds no array.
      */
     const isFilledLater = (declared: ts.VariableDeclaration): boolean => {
-      if (isTopLevelVariable(declared) && holdsAnArray(declared.initializer)) return true;
+      if (isTopLevelVariable(declared)) return holdsAnArray(declared.initializer);
+      const name = declared.name.getText();
       const isFilled = (node: ts.Node): boolean => {
-        const isShort = ts.isShorthandPropertyAssignment(node) && node.name.text === declared.name.getText();
-        const isUse = ts.isIdentifier(node) && node !== declared.name && resolve(node)?.declarations?.[0] === declared;
+        const isShort = ts.isShorthandPropertyAssignment(node) && node.name.text === name;
+        const isNamed = ts.isIdentifier(node) && node.text === name && node !== declared.name;
+        const isUse = isNamed && resolve(node)?.declarations?.[0] === declared;
         if (isUse) return !leavesAsItIs(node);
         return isShort || ts.forEachChild(node, (child) => isFilled(child) || undefined) === true;
       };
@@ -589,7 +591,7 @@ export interface Around {
  * is not, and where the element is handed back to somebody else.
  */
 export function* tagsAround(element: JsxElementLike, resolve: Resolver): Generator<Around> {
-  for (let at = enclosingElement(element); at !== undefined; at = enclosingElement(at)) {
+  for (let at = enclosingElement(element, true); at !== undefined; at = enclosingElement(at, true)) {
     const tag = tagOf(at);
     if (tag !== undefined) {
       yield { tag };

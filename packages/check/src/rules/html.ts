@@ -69,13 +69,15 @@ export const NOT_INSIDE_ITSELF: ReadonlySet<string> = new Set(["a", "button", "f
  *
  * ## Where it gives up
  *
- * An element handed to a function, `this.frame(<Row />)`: what the function puts around it is written there.
+ * With `isSure`, also at an element handed to a function, `this.frame(<Row />)`: what the function puts around it
+ * is written there. Only for a rule that reports what an element stands IN. One that reports that nothing is
+ * around it has to be told of the `<label>` outside the call.
  *
  * A function DECLARATION, a class, or the top of the file. At that point the element is a return
  * value and where it lands is decided by whoever calls it — which this cannot see, so it says
  * nothing rather than guess.
  */
-export function enclosingElement(element: JsxElementLike): JsxElementLike | undefined {
+export function enclosingElement(element: JsxElementLike, isSure = false): JsxElementLike | undefined {
   let at: ts.Node | undefined = element.parent;
   let from: ts.Node = element;
 
@@ -94,7 +96,7 @@ export function enclosingElement(element: JsxElementLike): JsxElementLike | unde
 
     if (!transparent) return undefined;
     // `this.frame(<tr />)`: the function puts it wherever it does.
-    if (ts.isCallExpression(at) && at.arguments.some((one) => one === from)) {
+    if (isSure && ts.isCallExpression(at) && at.arguments.some((one) => one === from)) {
       const isACallback = ts.isArrowFunction(unwrap(from as ts.Expression));
       if (!isACallback) return undefined;
     }

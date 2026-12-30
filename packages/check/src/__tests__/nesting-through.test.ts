@@ -549,3 +549,16 @@ test("an element handed to a function stands where the function puts it", () => 
   });
   expect(run.findings["tag-needs-its-parent"].map((one) => one.givenBy)).toEqual(["Row"]);
 });
+
+/** What asks whether anything is around an element at all still looks through the call it is handed to. */
+test("a field handed to a function between the tags of a label is in the label", () => {
+  const run = project({
+    "app.tsx": `import { Component, bootstrap } from "@ramonda/core";
+      class App extends Component {
+        hint(field: any) { return <span>{field}</span>; }
+        render() { return <label>Name {this.hint(<input name="n" />)}</label>; }
+      }
+      bootstrap(<App />, null);`,
+  });
+  expect(run.findings["control-with-no-label"]).toEqual([]);
+});
