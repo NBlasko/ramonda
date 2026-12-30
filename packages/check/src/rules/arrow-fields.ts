@@ -41,6 +41,10 @@ const CORE_NAMES = new Set(["constructor", "render", "props", "options", "use"])
  * - an arrow that always throws is typed `never`, and a method `void`, which its callers would see;
  * - a field that is written over, decorated or optional is more than the function in it;
  * - a comment in the text that goes would go with it.
+ *
+ * Two shapes still change a type, and the type check says so at once: an arrow that is `never` with no
+ * `throw` of its own, as one that calls `die(): never`, and `{ ...instance }`, whose type leaves methods
+ * out. Both run as they did.
  */
 function asMethod(
   cls: ts.ClassLikeDeclaration,
@@ -61,7 +65,8 @@ function asMethod(
   if (extended !== "Component" && extended !== "Hook") return undefined;
   const files = new Set([cls, ...resolve.subclassesOf(cls)].map((one) => one.getSourceFile()));
   if ([...files].some((file) => isWrittenOver(file, name.text))) return undefined;
-  if (cls.name !== undefined && hasAnInterface(member.getSourceFile(), cls.name.text)) return undefined;
+  const declared = cls.name === undefined ? undefined : resolve(cls.name)?.declarations;
+  if (declared?.some(ts.isInterfaceDeclaration)) return undefined;
   if (ts.isBlock(arrow.body) && arrow.type === undefined && mayOnlyThrow(arrow.body)) return undefined;
 
   const text = member.getSourceFile().text;
@@ -98,13 +103,6 @@ const KEPT = new Set([
   ts.SyntaxKind.PrivateKeyword,
   ts.SyntaxKind.OverrideKeyword,
 ]);
-
-/** Whether the file declares an interface of this name, at any depth. */
-function hasAnInterface(file: ts.SourceFile, name: string): boolean {
-  const look = (node: ts.Node): boolean =>
-    (ts.isInterfaceDeclaration(node) && node.name.text === name) || (ts.forEachChild(node, look) ?? false);
-  return look(file);
-}
 
 /**
  * Whether the body may end in a `throw` on every path: it has one, no `return`, and its last statement is

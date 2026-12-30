@@ -188,6 +188,12 @@ describe("a function that reads `this`, written in a field", () => {
     expect(fixed("arrow-fields", source, wide("swap() { this.onPick(); }")).text).not.toBe(source);
   });
 
+  test("is left to the reader when another file adds the member to the class's type", () => {
+    const source = panel("\n  onPick = () => this.n;");
+    const adds = `export {};\ndeclare module "./App" { interface Panel { onPick: () => number } }\n`;
+    expect(fixed("arrow-fields", source, adds).text).toBe(source);
+  });
+
   test("a `throw` on one path only does not stop it", () => {
     const { text } = fixed("arrow-fields", panel("\n  a = () => { if (!this.n) throw new Error(); this.n = 2; };"));
     expect(text).toBe(panel("\n  a() { if (!this.n) throw new Error(); this.n = 2; }"));
