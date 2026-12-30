@@ -166,6 +166,14 @@ describe("override-out-of-order between two states of one weight", () => {
     ],
     ["two lists with an arm in common", "&:hover, &.on { color: red; } &:hover, &.off { color: blue; }"],
     ["one and not the two at once", "&:not(:hover:focus) { opacity: 0; } &:hover:active { opacity: 1; }"],
+    [
+      "two strings that differ past an escape",
+      String.raw`&:hover { content: "a\"b, c"; } &:focus { content: "a\"b,c"; }`,
+    ],
+    [
+      "a rule for any descendant that is not for both",
+      ".dark &:hover { color: red; } .dark > &:focus { color: blue; } .dark &:hover:active { color: pink; }",
+    ],
     ["two addresses in two cases", "&:hover { mask: url(#AB1); } &:focus { mask: url(#ab1); }"],
     [
       "an important rule for one of them",
@@ -276,6 +284,10 @@ describe("override-out-of-order between two states of one weight", () => {
     [
       "prefixed ones, and a prefixed rule for both",
       "&:hover { -webkit-user-select: none; } &:focus { -webkit-user-select: text; } &:hover:focus { -webkit-user-select: text; }",
+    ],
+    [
+      "a rule for a child, where one is about any descendant",
+      ".dark &:hover { color: red; } .dark > &:focus { color: blue; } .dark > &:hover:focus { color: pink; }",
     ],
     ["an empty value and a prefix", `&[href^="http"] { color: red; } &[href=""] { color: blue; }`],
     ["two languages by `|=`", `&[lang|="en"] { color: red; } &[lang|="fr"] { color: blue; }`],
@@ -473,6 +485,7 @@ describe("override-out-of-order between two states of one weight", () => {
     ],
     [".dark & { color: white; } &:hover { color: blue; }", "`.dark &:not(:hover)`"],
     ["&:hover { color: white; } .dark & { color: blue; }", "Set `color` under `.dark &:hover` too"],
+    [".dark & { color: red; } .dark > & { color: blue; }", "Set `color` under `.dark > &` too"],
     [
       "&:hover { color: red; } &:-moz-focusring { color: blue; }",
       "Set `color` under `&:hover:-moz-focusring` too, for when both hold.",
@@ -507,6 +520,13 @@ describe("override-out-of-order between two states of one weight", () => {
   ])("nor is a spelling told that would win over %s", (_what, css) => {
     for (const { message } of findings(css)) expect(message).not.toMatch(/ under `[^`]+` (?:instead|too)/);
     expect(findings(css)).not.toEqual([]);
+  });
+
+  /** `ramonda-css-ignore` covers one line, and must not take the word about another with it. */
+  test("two longhands that share nothing are two faults, and one and its shorthand are one", () => {
+    const print = "@media print { &:hover { padding: 4px; } } ";
+    expect(findings(`${print}&:focus { padding-top: 1px; padding-left: 2px; }`)).toHaveLength(2);
+    expect(findings(`${print}&:focus { padding-top: 1px; padding: 2px; }`)).toHaveLength(1);
   });
 
   test("where `:not()` would win over its own longhand, a rule for both is told", () => {

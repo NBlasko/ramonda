@@ -8,11 +8,12 @@ import { type Helpers, calls } from "./shared";
 import { readersFor } from "./cascade";
 import { IMPORTANT, splitOf } from "../split";
 import { type TypedFinding } from "./index";
-import { exclusive, inOrder, nested, selectorOf, sheetRank, standardFormOf } from "../flatten";
+import { exclusive, inOrder, nested, selectorOf, standardFormOf } from "../flatten";
 import {
   branchesOf,
   answeredBelow,
   saysTheSame,
+  Told,
   clearedBeside,
   losesBecause,
   losesUnderAState,
@@ -231,23 +232,20 @@ export function orderAcrossBlocks(
 
   const nameOf = (one: Setting): string => one.from ?? one.property;
 
-  /** Where the sheet puts a declaration, as the rule for one block asks it: of what the author wrote. */
-  const rankOf = (one: Setting): number => sheetRank({ property: nameOf(one), conditions: one.conditions });
+  /** A shorthand whose value nobody can read is taken as one that splits, the stronger of the two it can be. */
+  const asStrong = (one: Setting): Setting =>
+    one.unread && SHORTHANDS[one.property] !== undefined ? { ...one, from: one.property } : one;
 
   const loses = (earlier: Setting, later: Setting): boolean => {
     if (earlier.selector !== later.selector) {
-      // A shorthand whose value nobody can read is taken as one that splits, the stronger of the two it can be.
-      return losesUnderAState(
-        earlier,
-        later.unread && SHORTHANDS[later.property] !== undefined ? { ...later, from: later.property } : later,
-      );
+      return losesUnderAState(earlier, asStrong(later));
     }
     if (earlier.important !== later.important || !overlap(earlier.property, later.property)) return false;
     if (!sameConditions(earlier, later)) {
       if (neverTogether(earlier.conditions, later.conditions)) return false;
       if (saysTheSame(earlier, later)) return false;
-      const over = rankOf(earlier) - rankOf(later);
-      return over > 0 || (over === 0 && !exclusive(earlier.conditions, later.conditions));
+      const [above, below] = [placeWithin(earlier), placeWithin(asStrong(later))];
+      return above > below || (above === below && !exclusive(earlier.conditions, later.conditions));
     }
     // In one place the merge has settled it, but for a prefixed shorthand, whose longhands it does not know.
     return standardFormOf(later.property) !== undefined && placeWithin(earlier) > placeWithin(later);
@@ -268,8 +266,7 @@ export function orderAcrossBlocks(
     );
     const left = standing(all, branches);
     const said = new Set<number>();
-    const pair = (one: Filed, other: Filed) => `${one.at}|${other.selector}`;
-    const pairs = new Set<string>();
+    const pairs = new Told();
     for (const [index, later] of left.entries()) {
       if (said.has(later.at)) continue;
       const earlier = left
@@ -278,7 +275,7 @@ export function orderAcrossBlocks(
           (one) =>
             one.group !== later.group &&
             !branches.apart(one.at, later.at) &&
-            !(one.selector !== later.selector && pairs.has(pair(one, later))) &&
+            !(one.selector !== later.selector && pairs.has(one, later)) &&
             loses(one, later) &&
             !clearedBeside(one, later, left, branches) &&
             !answeredBelow(one, later, left.slice(index + 1), branches) &&
@@ -286,7 +283,7 @@ export function orderAcrossBlocks(
         );
       if (earlier === undefined) continue;
       said.add(later.at);
-      pairs.add(pair(earlier, later));
+      pairs.add(earlier, later);
       told(later, earlier, left, branches);
     }
     for (const [earlier, later] of wholeClashes(left, branches)) {
@@ -328,7 +325,7 @@ export function orderAcrossBlocks(
       });
       return;
     }
-    if (rankOf(earlier) === rankOf(later)) {
+    if (placeWithin(earlier) === placeWithin(asStrong(later))) {
       report(node, {
         rule: "override-out-of-order",
         message:

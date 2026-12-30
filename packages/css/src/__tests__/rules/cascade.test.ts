@@ -386,8 +386,27 @@ describe("an override the sheet's order will not honour", () => {
     ).toEqual([]);
   });
 
+  /** Measured in Chromium in both load orders: pieces stand above every shorthand that stays whole. */
+  test.each([
+    ["two that split, the later one narrower", "border: 1px solid red;", "border-top: 2px solid blue;"],
+    ["one that splits, then a whole one inside it", "border: 1px solid red;", "border-top: var(--b);"],
+    ["one that splits, then a whole one across it", "border-color: red;", "border-top: var(--b);"],
+  ])("two conditions as strong, %s", (_what, first, second) => {
+    const found = checkNamedFree(`@supports (display: grid) { ${first} }\n@supports (display: flex) { ${second} }`);
+    expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
+    expect(found[0].message).not.toMatch(/`border-top-(?:color|style|width)`/);
+  });
+
   describe("what it must not report, because the sheet and the author agree", () => {
     test.each([
+      [
+        "one in a state that an important one decides",
+        "@media print { &:hover { padding-left: 1px; padding-left: 2px !important; } }\n&:hover { padding: 0; }",
+      ],
+      [
+        "a whole one, then one that splits, under conditions as strong",
+        "@supports (display: grid) { border: var(--x); }\n@supports (display: flex) { border: 1px solid red; }",
+      ],
       [
         "the ordinary shape — a condition BELOW what it overrides",
         "padding: 8px;\n@media (min-width: 40rem) { padding: 40px; }",

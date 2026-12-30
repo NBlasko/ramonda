@@ -5,19 +5,20 @@ import {
   conflict,
   covers,
   exclusive,
-  flatten,
   onlyTheModeDecides,
   rivalsOf,
   segments,
-  sheetRank,
   standardFormOf,
   widthSlot,
 } from "../flatten";
+import { SHORTHANDS } from "../keywords.generated";
 import { neverTogether } from "../../runtime/conditions";
 import {
   type Branches,
   answeredBelow,
+  placeWithin,
   saysTheSame,
+  Told,
   clearedBeside,
   losesBecause,
   losesUnderAState,
@@ -126,9 +127,7 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
     else list.push(one);
   };
   const told = new Set<number | undefined>();
-  /** One word per declaration and rival state: a shorthand and its longhand need the same change. */
-  const pair = (one: (typeof flat)[number], other: (typeof flat)[number]) => `${one.at}|${other.selector}`;
-  const pairs = new Set<string>();
+  const pairs = new Told();
 
   for (const [index, later] of flat.entries()) {
     if (later.selector === "") continue;
@@ -139,7 +138,7 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
           .find(
             (one) =>
               one.at !== later.at &&
-              !pairs.has(pair(one, later)) &&
+              !pairs.has(one, later) &&
               losesUnderAState(one, later) &&
               !branches.apart(one.at, later.at) &&
               !clearedBeside(one, later, flat, branches) &&
@@ -150,7 +149,7 @@ export function statesOutOfOrder(block: Block, branches: Branches, findings: Fin
     if (earlier === undefined) continue;
 
     told.add(later.at);
-    pairs.add(pair(earlier, later));
+    pairs.add(earlier, later);
     const written = later.from ?? later.property;
     findings.push({
       rule: "override-out-of-order",
@@ -175,15 +174,19 @@ function rivalNames(property: string): string[] {
 }
 
 export function overrideOutOfOrder(block: Block, branches: Branches, findings: Finding[]): void {
-  const flat = standing(flatten(block), branches);
+  // SPLIT, as the sheet receives them: the pieces of a shorthand stand above one that stays whole.
+  const flat = standing(
+    segments(block, { split: true }).flatMap((one) => (one.kind === "declarations" ? one.items : [])),
+    branches,
+  );
   // Each asked once per declaration rather than once per pair — a rank parses the conditions — and
   // only of the few that get that far.
   type Declaration = (typeof flat)[number];
-  const ranks = new Map<Declaration, number>();
+  const ranks = new Map<Declaration, string>();
   const contexts = new Map<Declaration, string>();
-  const rank = (one: Declaration): number => {
+  const rank = (one: Declaration): string => {
     let found = ranks.get(one);
-    if (found === undefined) ranks.set(one, (found = sheetRank(one)));
+    if (found === undefined) ranks.set(one, (found = placeWithin(one)));
     return found;
   };
   const context = (one: Declaration): string => {
@@ -212,7 +215,7 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
 
     for (const earlier of [...new Set(candidates)].sort((a, b) => a - b).map((one) => flat[one] as Declaration)) {
       // The same key is the same thing set twice, and the merge already keeps the later one.
-      if (earlier.key === later.key) continue;
+      if (earlier.key === later.key || earlier.at === later.at) continue;
       // Importance is asked before anything the sheet orders, so one of each never fight.
       if ((earlier.important === true) !== (later.important === true)) continue;
       // Two that only overlap fight too, but in one place that is `narrower-after-a-whole-shorthand`'s.
@@ -221,6 +224,7 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
       }
       if (branches.apart(earlier.at, later.at) || neverTogether(earlier.conditions, later.conditions)) continue;
       if (rank(later) < rank(earlier) && answeredBelow(earlier, later, flat.slice(index + 1), branches)) continue;
+      if (rank(later) <= rank(earlier) && settledTogether(earlier, later, flat, branches)) continue;
 
       /**
        * The merge settles it, so the sheet never gets to. A later shorthand CLEARS its own
@@ -253,6 +257,9 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
        * each other still tie and still say nothing, because no element is ever matched by both —
        * which is a colour scheme, an orientation and a medium, and most of what anybody writes.
        */
+      /** What the author wrote, of which the two may be pieces. */
+      const above = earlier.from ?? earlier.property;
+      const name = later.from ?? later.property;
       if (
         rank(later) === rank(earlier) &&
         context(later) !== context(earlier) &&
@@ -261,12 +268,12 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
         findings.push({
           rule: "override-out-of-order",
           at: later.at ?? 0,
-          length: later.property.length,
+          length: name.length,
           message:
-            `\`${earlier.conditions.join(" ") || earlier.property}\` and \`${later.conditions.join(" ") || later.property}\` ` +
+            `\`${earlier.conditions.join(" ") || above}\` and \`${later.conditions.join(" ") || name}\` ` +
             `can both hold at once, and the stylesheet cannot be ordered for both — it has one ` +
             `position for each rule, and\n        whichever the build reads first would win. Put ` +
-            `\`${later.property}\` under one condition, or combine them with \`and\`.`,
+            `\`${name}\` under one condition, or combine them with \`and\`.`,
         });
         return;
       }
@@ -288,24 +295,24 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
         findings.push({
           rule: "override-out-of-order",
           at: later.at ?? 0,
-          length: later.property.length,
+          length: name.length,
           message:
-            `\`${later.property}\` is written to override \`${earlier.property}\` above it, and whether ` +
+            `\`${name}\` is written to override \`${above}\` above it, and whether ` +
             `it does depends on \`writing-mode\` — a logical property names a side the layout picks, so ` +
-            `a stylesheet cannot be ordered for both. Write the two in one system: \`${earlier.property}\` ` +
-            `has a logical spelling, and \`${later.property}\` a physical one.`,
+            `a stylesheet cannot be ordered for both. Write the two in one system: \`${above}\` ` +
+            `has a logical spelling, and \`${name}\` a physical one.`,
         });
         return;
       }
 
-      const where = earlier.conditions.length > 0 ? earlier.conditions.join(" ") : `\`${earlier.property}\``;
+      const where = earlier.conditions.length > 0 ? earlier.conditions.join(" ") : `\`${above}\``;
       findings.push({
         rule: "override-out-of-order",
         at: later.at ?? 0,
-        length: later.property.length,
+        length: name.length,
         message:
-          `\`${later.property}\` is written to override ${where} above it, and it will not — the ` +
-          `stylesheet emits ${becauseOf(earlier, later)}, so the earlier one wins wherever both ` +
+          `\`${name}\` is written to override ${where} above it, and it will not — the ` +
+          `stylesheet emits ${becauseOf({ ...earlier, property: above }, { ...later, property: name })}, so the earlier one wins wherever both ` +
           `apply. Write it above, or put it under the same condition.`,
       });
       return;
@@ -321,8 +328,8 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
  * after a wider one whatever order they were written in — see `widthSlot`.
  */
 function becauseOf(
-  earlier: { property: string; conditions: readonly string[] },
-  later: { property: string; conditions: readonly string[] },
+  earlier: { property: string; conditions: readonly string[]; from?: string },
+  later: { property: string; conditions: readonly string[]; from?: string },
 ): string {
   /**
    * An alias pair first, because the shorthand sentence below is true of most of these and not of
@@ -334,6 +341,9 @@ function becauseOf(
   }
   if (earlier.conditions.length === 0) return "a shorthand before its own longhands";
   if (widthSlot(later.conditions) === widthSlot(earlier.conditions)) {
+    if (earlier.from !== undefined && later.from === undefined && SHORTHANDS[later.property] !== undefined) {
+      return "a shorthand it keeps whole before the parts of one it splits";
+    }
     return "the broadest property first";
   }
   if (later.conditions.length === 0) return "conditional rules after unconditional ones";

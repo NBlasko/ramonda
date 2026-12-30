@@ -1553,6 +1553,18 @@ describe("an override from another block that the sheet will not honour", () => 
       0,
     ],
     [
+      "two conditions as strong, a whole shorthand and one that splits",
+      "@supports (display: grid) { border: var(--x, red); }",
+      "@supports (display: flex) { border: 1px solid red; }",
+      0,
+    ],
+    [
+      "two conditions as strong, one that splits and a whole one",
+      "@supports (display: grid) { border: 1px solid red; }",
+      "@supports (display: flex) { border-top: var(--x, red); }",
+      1,
+    ],
+    [
       "two conditions never both there",
       "@media (prefers-color-scheme: dark) { color: red; }",
       "@media (prefers-color-scheme: light) { color: blue; }",

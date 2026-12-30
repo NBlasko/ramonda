@@ -347,6 +347,14 @@ function written(steps: readonly Step[]): string {
     .join("");
 }
 
+/** The way to reach an element reached both ways: a child is a descendant too, and the next one a later one. */
+function stricter(one: string, other: string): string | undefined {
+  if (one === other) return one;
+  const both = [one, other];
+  if (both.includes(">") && both.includes(" ")) return ">";
+  return both.includes("+") && both.includes("~") ? "+" : undefined;
+}
+
 /** Whether two rows of steps name the same elements, and in states that can hold together. */
 function sameSteps(a: readonly Step[], b: readonly Step[], own: boolean): boolean {
   if (a.length !== b.length) return false;
@@ -495,6 +503,25 @@ export interface UnderSelector {
   /** The declaration as the sheet has it, when it is known: two that say the same never disagree. */
   readonly canonical?: string;
   readonly holes?: readonly unknown[];
+}
+
+/**
+ * One word per declaration and rival state: `padding` and `padding-left` in one state need one change. Two
+ * that set nothing in common are two faults, or an ignore on the first would hide the second.
+ */
+export class Told {
+  private readonly under = new Map<string, string[]>();
+  private readonly list = (earlier: Written, later: Written) => `${earlier.at}|${later.selector}`;
+
+  has(earlier: Written, later: Written): boolean {
+    const names = this.under.get(this.list(earlier, later));
+    return names !== undefined && names.some((one) => overlap(one, later.from ?? later.property));
+  }
+
+  add(earlier: Written, later: Written): void {
+    const names = this.under.get(this.list(earlier, later)) ?? [];
+    this.under.set(this.list(earlier, later), [...names, later.from ?? later.property]);
+  }
 }
 
 /** Whether two declarations set the same property to the same value, so either may win. */
@@ -662,7 +689,8 @@ function holdsIn(selector: string, path: Path): boolean {
   const within = (steps: readonly Step[], said: readonly Step[], first: boolean) =>
     steps.length === said.length &&
     steps.every(({ simples, reached }, index) => {
-      if ((index > 0 || !first) && reached !== said[index].reached) return false;
+      // Asked for a descendant, a child will do.
+      if ((index > 0 || !first) && stricter(reached, said[index].reached) !== said[index].reached) return false;
       const all = withImplied(said[index].simples);
       // An arm of several elements is read as saying nothing, which here would be asking for nothing.
       const open = !simples.some((one) => eitherOf(one)?.includes(undefined));
@@ -686,8 +714,10 @@ function together(one: string, other: string): Path | undefined {
       simples: [...simples, ...y[index].simples.filter((each) => !simples.includes(each))],
     }));
   const above = a.above.length === 0 ? b.above : b.above.length === 0 ? a.above : union(a.above, b.above);
-  // How the element is reached from what stands above it, by the one that names something there.
-  const [{ reached }] = a.above.length === 0 ? b.from : a.from;
+  // How the element is reached from what stands above it, by the one that names something there, or by both.
+  const [x, y] = [a.from[0].reached, b.from[0].reached];
+  const reached = a.above.length === 0 ? y : b.above.length === 0 ? x : stricter(x, y);
+  if (reached === undefined) return undefined;
   const from = union(a.from, b.from).map((step, index) => (index === 0 ? { ...step, reached } : step));
   return { above, from };
 }

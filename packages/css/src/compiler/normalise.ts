@@ -368,8 +368,9 @@ export const canonicalValue: (property: string, value: string) => string = remem
   foldKeywords(property, value, false),
 );
 
-/** A string, a `url()` with none, a hex colour, a number with nothing before its dot, or a comma's spaces — one at most, once collapsed. */
-const SPELLINGS = /"[^"]*"|'[^']*'|url\([^"'()]*\)|#[0-9a-f]+(?![\w-])|(?<![\w.-])([+-]?)\.(?=\d)| ?, ?/gi;
+/** A string, a `url()` with none, a hex colour, a number with nothing before its dot, or a comma's spaces — one at most, once collapsed. A string nobody closed ends with the text, or each quote reads it all again. */
+const SPELLINGS =
+  /"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|url\([^"'()]*\)|#[0-9a-f]+(?![\w-])|(?<![\w.-])([+-]?)\.(?=\d)| ?, ?/gi;
 
 /**
  * A declaration in one spelling, to ask whether two SAY the same: `#FFF` is `#ffffff`, `.5` is `0.5`, and
@@ -386,7 +387,7 @@ export function sameSpelling(declaration: string): string {
       return `#${digits.length < 5 ? digits.replace(/./g, "$&$&") : digits}`;
     }
     // A string with an escape or the other quote in it is left as it is.
-    if (found[0] === "'") return /["\\]/.test(found) ? found : `"${found.slice(1, -1)}"`;
+    if (found[0] === "'") return /["\\]|^'$|[^']$/.test(found) ? found : `"${found.slice(1, -1)}"`;
     return found.trim().startsWith(",") ? "," : found;
   });
 }

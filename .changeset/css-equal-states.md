@@ -9,3 +9,5 @@
 Across a spread, `ramonda-css check` now reads what stands below a `when`, and knows that only one branch of a `when … else` is there. Before, it stopped at the first `when`.
 
 Across a spread it also refuses two conditions as strong as each other, as it does in one block: `@supports (display: grid) { color: red; }` in the block spread, and `@supports (display: flex) { color: blue; }` below it.
+
+And two conditions as strong as each other are compared by where the sheet puts each declaration, not by its name: `border-top: var(--b)` under one after `border: 1px solid red` under the other is refused, since the pieces win, and the same two the other way round are not.
