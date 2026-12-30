@@ -1,6 +1,7 @@
 import ts from "typescript";
 import type { NodeMarkup } from "../graph";
-import { isStatic, memberName, thisMemberWritten, writesUnder } from "../syntax";
+import { isTopLevelVariable } from "../installed";
+import { isStatic, isThisUse, memberName, thisMemberWritten, writesUnder } from "../syntax";
 import { coreElementTag } from "./coreElements";
 import { isNothing, openingOf, tagOf } from "./element";
 import { classNamed, isChildren, isOwnProps } from "./first-render";
@@ -50,8 +51,8 @@ const UNKNOWN: Given = { outermost: new Set(), inside: new Set(), mayBeNothing: 
 /** `null`, `false`, and a render that returns nothing. */
 const NOTHING: Given = { ...UNKNOWN, mayBeNothing: true };
 
-/** What changes the array it is called on. */
-const FILLS: ReadonlySet<string> = new Set(["push", "unshift", "splice", "fill", "copyWithin", "pop", "shift"]);
+/** What may be read off an array and does not change it. */
+const ONLY_READS: ReadonlySet<string> = new Set(["length", "map", "at", "some", "every", "includes"]);
 
 /** Everything given side by side. */
 function both(all: readonly Given[]): Given {
@@ -152,16 +153,18 @@ export function markupReader(resolve: Resolver): {
     const isWritten = (name: string): boolean => {
       if (written === undefined) {
         const names = new Set<string | undefined>();
-        for (const one of chain) writesUnder(one, false, (target) => names.add(thisMemberWritten(target)));
+        for (const one of chain) {
+          writesUnder(one, false, (target) => {
+            const isPrivate = ts.isPropertyAccessExpression(target) && ts.isPrivateIdentifier(target.name);
+            names.add(isPrivate ? target.name.text : thisMemberWritten(target));
+          });
+        }
         written = names;
       }
       return written.has(name);
     };
     const methodCalled = (name: string): ts.Node | undefined => {
-      const member = memberCalled(name, isCallable);
-      return member !== undefined && ts.isPropertyDeclaration(member) && isWritten(name)
-        ? undefined
-        : functionOf(member);
+      return isWritten(name) ? undefined : functionOf(memberCalled(name, isCallable));
     };
 
     /** What `this.name` reads, when it is a method or a getter that is seen. */
@@ -197,7 +200,7 @@ export function markupReader(resolve: Resolver): {
       if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
       const parent = node.parent;
       const isForwarded = ts.isCallExpression(parent) && resolve.coreName(parent.expression) === "forwarded";
-      return !ts.isPropertyAccessExpression(parent) && !ts.isElementAccessExpression(parent) && !isForwarded;
+      return !ts.isPropertyAccessExpression(parent) && !isForwarded;
     };
 
     /**
@@ -227,6 +230,40 @@ export function markupReader(resolve: Resolver): {
       const handsOver = (node: ts.Node): boolean =>
         isHandedOver(node) || ts.forEachChild(node, (child) => handsOver(child) || undefined) === true;
       return [...madeOf].some(handsOver);
+    };
+
+    /**
+     * Whether a hook is handed the children by the component its props callback is given:
+     * `this.use(Portal, (self) => ({ children: self.props.children, target }))`. Every use of that parameter has to be
+     * one that reads something else.
+     */
+    const isGivenToAHook = (): boolean => {
+      const readsElse = (node: ts.Identifier): boolean => {
+        const read = node.parent;
+        if (!ts.isPropertyAccessExpression(read) || read.expression !== node) return false;
+        if (read.name.text !== "props") {
+          const { text } = read.name;
+          const member = methodCalled(text) ?? memberCalled(text, ts.isGetAccessorDeclaration);
+          return member === undefined || !carriers.has(member);
+        }
+        return ts.isPropertyAccessExpression(read.parent) && read.parent.name.text !== "children";
+      };
+      const look = (node: ts.Node): boolean => {
+        if (ts.isCallExpression(node) && isThisUse(node)) {
+          for (const given of node.arguments) {
+            if (!ts.isArrowFunction(given) && !ts.isFunctionExpression(given)) continue;
+            const [self] = given.parameters;
+            if (self === undefined) continue;
+            const hands = (at: ts.Node): boolean =>
+              ts.isIdentifier(at) && resolve(at)?.declarations?.[0] === self
+                ? !readsElse(at)
+                : ts.forEachChild(at, (child) => hands(child) || undefined) === true;
+            if (!ts.isIdentifier(self.name) || hands(given.body)) return true;
+          }
+        }
+        return ts.forEachChild(node, (child) => look(child) || undefined) === true;
+      };
+      return chain.some(look);
     };
 
     const met = new Set<ts.Node>();
@@ -315,15 +352,18 @@ export function markupReader(resolve: Resolver): {
       return UNKNOWN;
     };
 
-    /** An array may be filled after it is made: `const rows = []; … rows.push(<tr />)`, or in a function given it. */
+    /**
+     * An array may be filled after it is made, `const rows = []; … rows.push(<tr />)`, and in a function it is given
+     * to. So a constant is what it was made with only where every use of it is one that fills nothing, and one of a
+     * whole file, which another file may fill, only where it holds no array.
+     */
     const isFilledLater = (declared: ts.VariableDeclaration): boolean => {
+      if (isTopLevelVariable(declared) && holdsAnArray(declared.initializer)) return true;
       const isFilled = (node: ts.Node): boolean => {
-        const parent = node.parent;
-        const isUse = ts.isIdentifier(node) && parent !== declared && resolve(node)?.declarations?.[0] === declared;
-        if (!isUse) return ts.forEachChild(node, (child) => isFilled(child) || undefined) === true;
-        if (ts.isCallExpression(parent)) return true;
-        if (ts.isElementAccessExpression(parent)) return parent.expression === node;
-        return ts.isPropertyAccessExpression(parent) && FILLS.has(parent.name.text);
+        const isShort = ts.isShorthandPropertyAssignment(node) && node.name.text === declared.name.getText();
+        const isUse = ts.isIdentifier(node) && node !== declared.name && resolve(node)?.declarations?.[0] === declared;
+        if (isUse) return !leavesAsItIs(node);
+        return isShort || ts.forEachChild(node, (child) => isFilled(child) || undefined) === true;
       };
       return isFilled(declared.parent.parent.parent);
     };
@@ -379,7 +419,8 @@ export function markupReader(resolve: Resolver): {
       [...cut].every((fn) => !carriers.has(fn)) &&
       mentionsOfChildren(chain).every((node) => met.has(node)) &&
       readsOf(carriers).every((node) => followed.has(node)) &&
-      !mayBeShownUnseen(render);
+      !mayBeShownUnseen(render) &&
+      !isGivenToAHook();
     const around = isOnePlace && isAllFollowed() ? first : undefined;
     if (outermost.size === 0 && inside.size === 0 && around === undefined) return undefined;
     return {
@@ -419,6 +460,8 @@ export function markupReader(resolve: Resolver): {
     if (!ts.isVariableDeclaration(parent)) return isBesideChildren(parent);
     if (ts.isIdentifier(parent.name)) return (ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const) !== 0;
     const elements = ts.isObjectBindingPattern(parent.name) ? parent.name.elements : [];
+    // `const { "children": kids } = this.props`, and any key that is not a plain name.
+    if (elements.some((one) => one.propertyName !== undefined && !ts.isIdentifier(one.propertyName))) return false;
     const children = elements.find((one) => (one.propertyName ?? one.name).getText() === "children");
     // `const { children: [first] } = this.props` shows them by names of their parts.
     if (children !== undefined) return ts.isIdentifier(children.name);
@@ -451,6 +494,29 @@ export function markupReader(resolve: Resolver): {
   }
 
   return { ofTag, ofClass };
+}
+
+/** Whether this use of a constant only shows it, asks about it, or reads off it. */
+function leavesAsItIs(node: ts.Node): boolean {
+  let at = node;
+  while (isOnlyWrapped(at.parent)) at = at.parent;
+  const { parent } = at;
+  if (ts.isPropertyAccessExpression(parent)) return ONLY_READS.has(parent.name.text);
+  if (ts.isJsxExpression(parent)) return !ts.isJsxAttribute(parent.parent);
+  if (ts.isBinaryExpression(parent)) return parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken;
+  return (
+    ts.isReturnStatement(parent) ||
+    ts.isConditionalExpression(parent) ||
+    ts.isArrayLiteralExpression(parent) ||
+    ts.isSpreadElement(parent) ||
+    ts.isPrefixUnaryExpression(parent) ||
+    ts.isIfStatement(parent)
+  );
+}
+
+function holdsAnArray(node: ts.Node | undefined): boolean {
+  if (node === undefined) return false;
+  return ts.isArrayLiteralExpression(node) || ts.forEachChild(node, (one) => holdsAnArray(one) || undefined) === true;
 }
 
 /** Parentheses and the wrappers that are only types. */

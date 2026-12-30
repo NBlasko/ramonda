@@ -297,6 +297,22 @@ describe("where children stand is said only when every way they are handed on is
       "const { children: [first] } = this.props; if (this.props.on) return <a>{first}</a>;",
     ],
     ["a field made of the component itself", "if (this.props.href) return this.link();", "link = field(this);"],
+    [
+      "a hook given them by its props callback",
+      "if (this.props.on) return null;",
+      "sheet = this.use(Modal, (self: any) => ({ children: self.props.children }));",
+    ],
+    [
+      "a hook given a method that shows them",
+      "if (this.props.on) return null; if (this.props.href) return this.body();",
+      "body() { return <button>{this.props.children}</button>; } sheet = this.use(Modal, (self: any) => ({ children: self.body() }));",
+    ],
+    [
+      "a member read by a key",
+      'if (this.props.href) return <a>{this["body"]()}</a>; if (this.props.on) return this.body();',
+      "body() { return <button>{this.props.children}</button>; }",
+    ],
+    ["a quoted key", 'const { "children": kids } = this.props; if (this.props.href) return <a>{kids}</a>;'],
     ["a cast constant of the props", "const rest = this.props as any; if (rest.href) return <a {...rest} />;"],
     ["a second name for the props", "const one = this.props; const two = one; if (two.href) return <a {...two} />;"],
     ["the component handed to a function", "if (this.props.href) return field(this);"],
@@ -326,6 +342,13 @@ describe("where children stand is said only when every way they are handed on is
       onClick() { console.log(this.props.href); }
       render() { const inner = <ul>{this.body()}</ul>; return <nav onclick={this.onClick}>{inner}</nav>; } }`);
     expect(found.Box?.around).toEqual(["nav", "ul"]);
+  });
+
+  test("a hook whose props callback reads other props leaves them where they are", () => {
+    const found = markupOf(`declare const Modal: any; export class Box extends Component<Props> {
+      sheet = this.use(Modal, (self: any) => ({ title: self.props.href, on: self.sheet, onclose: self.close })); close() {}
+      render() { return <ul>{this.props.children}</ul>; } }`);
+    expect(found.Box?.around).toEqual(["ul"]);
   });
 
   test("and children written out beside a spread are the ones shown", () => {
@@ -373,7 +396,7 @@ describe("a render whose end is not reached", () => {
 });
 
 test("what is filled or written again after it is made is not what was written first", () => {
-  const found = markupOf(`declare const fill: any;
+  const found = markupOf(`declare const fill: any; export const items: any[] = [];
     export class Filled extends Component<Props> {
       render() {
         const out: any[] = [];
@@ -389,6 +412,15 @@ test("what is filled or written again after it is made is not what was written f
       render() { const out = this.props.rows.map((row) => <li key={row.id} />); return out; } }
     export class Parts extends Component<Props> {
       render() { const out = [<td />, <th />]; return out; } }
+    export class Cast extends Component<Props> {
+      render() { const out: any = []; (out as any[]).push(<tr />); if (this.props.on) return out; return <li />; } }
+    export class Short extends Component<Props> {
+      render() { const out: any = []; fill({ out }); if (this.props.on) return out; return <li />; } }
+    export class Shared extends Component<Props> { render() { return this.props.on ? items : <li />; } }
+    export class Replaced extends Component<Props> {
+      row(): any { return <tr />; } plain() { this.row = () => <li />; } render() { return this.row(); } }
+    export class Hidden extends Component<Props> {
+      #row: any = () => <tr />; plain() { this.#row = () => <li />; } render() { return this.#row(); } }
     export class Written extends Component<Props> {
       view: any = () => <tr />;
       open() { this.view = () => <div />; }
@@ -401,6 +433,11 @@ test("what is filled or written again after it is made is not what was written f
     Mapped: { outermost: ["li"], mayBeNothing: true },
     Parts: { outermost: ["td", "th"] },
     Written: undefined,
+    Cast: undefined,
+    Short: undefined,
+    Shared: undefined,
+    Replaced: undefined,
+    Hidden: undefined,
     Kept: { outermost: ["tr"] },
   });
 });
