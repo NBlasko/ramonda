@@ -23,6 +23,7 @@ export type {
   BrowserUrlIssue,
   ClassInsteadOfClassNameIssue,
   ClickWithNoKeyboardPathIssue,
+  BrowserReadInTheFirstRenderIssue,
   ClientOnlyRequestReadIssue,
   ClockReadWhileRenderingIssue,
   RefBuiltWhereItCannotBeKeptIssue,
