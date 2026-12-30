@@ -213,7 +213,7 @@ async function serve(source: string, config?: string, alongside?: string, before
     return /--space-gutter:\s*([^;]+)/.exec(readFileSync(sheet, "utf8"))?.[1] ?? "(not in it)";
   };
 
-  return { save, saveConfig, variable, firstLoad, fetchBoth, hold, server, second };
+  return { sent, save, saveConfig, variable, firstLoad, fetchBoth, hold, server, second };
 }
 
 const withDisplay = (display: string) =>
@@ -478,6 +478,36 @@ describe.each(VITES)("on %s", (_name, create) => {
     await save(`${withDisplay("flex")}// saved\n`);
     await server.transformRequest("/src/main.ts", { ssr: true });
     expect(await firstLoad()).toEqual({ css: ["r-disp-grid"], js: ["r-disp-grid"] });
+  });
+
+  /**
+   * The browser is about to get the old JavaScript, and Vite tells it nothing: it sends no update for a module it
+   * has not read yet. A lazy page nobody opened has not been read either, and its save must not reload the page.
+   */
+  test("a file saved during its first request reloads the page, and one nobody asked for does not", async () => {
+    const page = (display: string) => `const p = @@( display: ${display}; );\nexport default p;\n`;
+    const { hold, save, sent, server, second } = await serve(
+      `import("./second");\n${withDisplay("flex")}`,
+      undefined,
+      page("flex"),
+    );
+    const reloads = () => sent.filter((one) => one.type === "full-reload").length;
+    await server.transformRequest("/src/main.ts");
+    const saveSecond = async (display: string) => {
+      writeFileSync(second, page(display));
+      server.watcher.emit("change", second);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    };
+    await saveSecond("grid");
+    expect(reloads()).toBe(0);
+
+    const finish = await hold("/src/second.ts");
+    await saveSecond("block");
+    await finish();
+    expect(reloads()).toBe(1);
+
+    await save(withDisplay("inline"));
+    expect(reloads()).toBe(1);
   });
 
   test("a save that puts an earlier text back serves that text's rules", async () => {

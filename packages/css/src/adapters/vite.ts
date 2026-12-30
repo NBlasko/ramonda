@@ -101,7 +101,8 @@ export interface HotUpdate {
 /** What a hook's `this.environment` offers, from Vite 6 on. */
 interface EnvironmentLike {
   name?: string;
-  moduleGraph?: { getModuleById(id: string): { url: string } | undefined };
+  moduleGraph?: { getModuleById(id: string): { url: string; isSelfAccepting?: boolean } | undefined };
+  hot?: { send(payload: { type: string; triggeredBy?: string }): void };
   transformRequest?(url: string): Promise<unknown>;
 }
 
@@ -272,8 +273,15 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
    * drops its answer, but the sheet is ours and took the old rules back.
    *
    * One set per environment, because a plugin may rewrite a file for the browser and not for the server.
+   *
+   * What this cannot tell: a plugin that starts rewriting a text it used to leave alone, because something other
+   * than the file changed. And the sheet is one for all environments, so a file rewritten in only one of them may
+   * be served the other's rules when both are asked for in turn. A new text in the file puts the first right.
    */
   const handed = new Map<string, Set<string>>();
+
+  /** Files a request was begun for, by environment. A module Vite knows only from an `import` is not here. */
+  const requested = new Set<string>();
 
   const inEnvironment = (hook: unknown, file: string) =>
     `${(hook as { environment?: EnvironmentLike } | undefined)?.environment?.name ?? ""}\0${file}`;
@@ -454,6 +462,16 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
      */
     for (const each of [...(context.modules ?? []), sheetModule]) {
       if (each !== undefined && each !== null) graph?.invalidateModule(each as never);
+    }
+    /**
+     * Saved during its first request: the browser is about to get the old JavaScript, and nothing would tell it.
+     * Vite sends no update for a module it has not finished reading, and a stylesheet made from the new text
+     * would not define the old classes.
+     */
+    const environment = (this as { environment?: EnvironmentLike } | undefined)?.environment;
+    const own = environment?.moduleGraph?.getModuleById(file);
+    if (environment?.name === "client" && own !== undefined && own.isSelfAccepting === undefined) {
+      if (requested.has(inEnvironment(this, file))) environment.hot?.send({ type: "full-reload", triggeredBy: file });
     }
     if (sheetModule === undefined || sheetModule === null || context.modules === undefined) return undefined;
     return [...context.modules, sheetModule] as never[];
@@ -656,7 +674,10 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
      * asking the server for a path it may not serve. A build writes one sheet and needs neither.
      */
     load(id) {
-      if (!id.endsWith(SUFFIX)) return null;
+      if (!id.endsWith(SUFFIX)) {
+        requested.add(inEnvironment(this, id));
+        return null;
+      }
       const file = id.slice(0, -SUFFIX.length);
       if (production || building) return sheet.cssFor(file);
       const content = onDisk(file);
