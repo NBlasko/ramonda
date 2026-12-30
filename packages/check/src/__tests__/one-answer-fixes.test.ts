@@ -226,6 +226,53 @@ describe("a component held in a `const`", () => {
   });
 });
 
+const markup = (jsx: string) =>
+  `import { Component } from "@ramonda/core";\ndeclare const rest: object;\n` +
+  `export class Panel extends Component { render() { return ${jsx}; } }\n`;
+
+describe("an `aria-*` that says the opposite of the element", () => {
+  test.each([
+    ["last", '<input required aria-required="false" />', "<input required />"],
+    ["last, with nothing after it", '<input required aria-required="false"/>', "<input required/>"],
+    [
+      "first",
+      '<button aria-disabled={false} disabled type="button">x</button>',
+      '<button disabled type="button">x</button>',
+    ],
+    [
+      "on a line of its own",
+      '<input\n  required\n  aria-required="false"\n  name="a"\n/>',
+      '<input\n  required\n  name="a"\n/>',
+    ],
+    [
+      "with a style block beside it",
+      '<p hidden aria-hidden="false" className={@@( color: red; )} />',
+      "<p hidden className={@@( color: red; )} />",
+    ],
+  ])("%s", (_name, jsx, expected) => {
+    const { text, before, after } = fixed("aria-that-contradicts-the-tag", markup(jsx));
+    expect(text).toBe(markup(expected));
+    expect([before, after]).toEqual([1, 0]);
+  });
+
+  test("two on one element both go", () => {
+    const jsx = '<input required aria-required="false" disabled aria-disabled="false" />';
+    const { text, before, after } = fixed("aria-that-contradicts-the-tag", markup(jsx));
+    expect(text).toBe(markup("<input required disabled />"));
+    expect([before, after]).toEqual([2, 0]);
+  });
+
+  test.each([
+    ["a spread before it may hold the same name", '<input {...rest} required aria-required="false" />'],
+    ["it is written in a spread", '<input required {...{ "aria-required": "false" }} />'],
+    ["a comment sits before it", '<input required /* why */ aria-required="false" />'],
+  ])("is left to the reader when %s", (_name, jsx) => {
+    const { text, before } = fixed("aria-that-contradicts-the-tag", markup(jsx));
+    expect(text).toBe(markup(jsx));
+    expect(before).toBe(1);
+  });
+});
+
 /**
  * A file with a style block is checked as a rewritten copy, so an edit's place in it is not its place in
  * the file on disk: kilobytes of declarations go in front, and every block becomes a call.

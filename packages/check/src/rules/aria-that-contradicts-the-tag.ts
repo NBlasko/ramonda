@@ -1,5 +1,7 @@
+import ts from "typescript";
 import { positionOf } from "../syntax";
-import type { ElementContext, ElementRule } from "./rule";
+import { openingOf } from "./element";
+import type { ElementContext, ElementRule, TextEdit } from "./rule";
 
 /**
  * An `aria-*` written `"false"` beside the HTML attribute that says the opposite.
@@ -40,6 +42,8 @@ export interface AriaThatContradictsTheTagIssue {
   html: string;
   /** The ARIA attribute that contradicts it. */
   aria: string;
+  /** Takes the `aria-*` away: the HTML attribute already sets it. */
+  edit?: TextEdit;
   file: string;
   line: number;
   column: number;
@@ -59,6 +63,23 @@ const SAYS_THE_SAME: ReadonlyMap<string, string> = new Map([
   ["hidden", "aria-hidden"],
   ["open", "aria-expanded"],
 ]);
+
+/**
+ * The attribute taken away, with the space before it.
+ *
+ * Nothing is offered beside a spread, which may hold the same name and would then say it in this one's
+ * place, or where a comment sits before the attribute and would go with it.
+ */
+function without(opening: ts.JsxOpeningLikeElement, aria: string): TextEdit | undefined {
+  const { properties } = opening.attributes;
+  if (properties.some(ts.isJsxSpreadAttribute)) return undefined;
+  const written = properties.find((one) => ts.isJsxAttribute(one) && one.name.getText() === aria);
+  if (written === undefined) return undefined;
+
+  const from = written.getFullStart();
+  if (opening.getSourceFile().text.slice(from, written.getStart()).trim() !== "") return undefined;
+  return { from, to: written.getEnd(), text: "", says: `\`${written.getText()}\` → removed` };
+}
 
 export const ariaThatContradictsTheTag = {
   id: "aria-that-contradicts-the-tag",
@@ -94,7 +115,7 @@ export const ariaThatContradictsTheTag = {
    */
   evenWhenSpreading: true,
 
-  read(_element, { tag, has, truth, overwritable, at }: ElementContext) {
+  read(element, { tag, has, truth, overwritable, at }: ElementContext) {
     if (tag === undefined) return [];
 
     const found: AriaThatContradictsTheTagIssue[] = [];
@@ -105,7 +126,8 @@ export const ariaThatContradictsTheTag = {
       if (truth(html) !== true || truth(aria) !== false) continue;
       if (overwritable(html) || overwritable(aria)) continue;
 
-      found.push({ tag, html, aria, ...positionOf(at) });
+      const edit = without(openingOf(element), aria);
+      found.push({ tag, html, aria, ...(edit ? { edit } : {}), ...positionOf(at) });
     }
     return found;
   },
