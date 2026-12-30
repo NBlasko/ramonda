@@ -90,7 +90,7 @@ describe("a package's graph", () => {
       Keep: { around: [] },
       Twice: {
         outermost: ["div"],
-        shows: [{ tags: ["div", "menu", "li"] }, { tags: ["div", "ol"] }, { tags: ["div", "ul"] }],
+        shows: [{ tags: ["li"] }, { tags: ["ol"] }, { tags: ["ul"] }],
       },
       Parts: { outermost: ["caption", "tbody", "thead"] },
       Maybe: { outermost: ["tr"], mayBeNothing: true, sometimes: [{ tag: "tr", when: asked }] },

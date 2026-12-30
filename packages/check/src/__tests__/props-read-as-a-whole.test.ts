@@ -86,6 +86,13 @@ test("in a hook it says to read each by its name, as `forwarded` takes a compone
   ]);
 });
 
+/** There `self` is the hook. */
+test("and so does a props callback written in a hook", () => {
+  expect(
+    found("class Trap extends Hook<Props> { one = this.use(Sheet, (self: any) => ({ ...self.props })); }"),
+  ).toEqual([["spread", "self.props", undefined]]);
+});
+
 test("the component given to a hook's props callback is asked the same way", () => {
   expect(box("return <p />;", "sheet = this.use(Sheet, (self: any) => ({ ...self.props, on: true }));")).toEqual([
     ["spread", "self.props", "...forwarded(self, [])"],

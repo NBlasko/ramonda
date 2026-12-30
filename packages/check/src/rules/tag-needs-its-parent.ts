@@ -1,7 +1,7 @@
 import { positionOf } from "../syntax";
 import { openingOf } from "./element";
 import { NEEDS_PARENT } from "./html";
-import { givenHere, waysAround } from "./markup";
+import { givenHere, surroundingsOf } from "./markup";
 import type { ElementRule } from "./rule";
 
 /**
@@ -96,7 +96,7 @@ export const tagNeedsItsParent = {
      * stands in a component whose markup is not known. Either way the parent is decided elsewhere, so nothing is
      * claimed about it.
      */
-    const parents = waysAround(element, resolve).flatMap((way) => way.slice(0, 1));
+    const around = surroundingsOf(element, resolve);
 
     return needy.flatMap(({ tag: one, isSometimes }) => {
       const wants = NEEDS_PARENT[one] ?? [];
@@ -105,10 +105,10 @@ export const tagNeedsItsParent = {
        * `<tbody>` around the row, so the page a server sends has an element the client's tree does not:
        * planted in an app with a test for every page, only hydrating the page said so, as `RMD007`.
        */
-      const isSure = !isSometimes && !mayBeNothing && parents.length === 1;
+      const isSure = !isSometimes && !mayBeNothing && around.isSure;
       const isMovedByTheParser = (found: string): boolean =>
         one === "tr" && found === "table" && isSure && resolve.firstRender().sends(element);
-      const wrong = parents.find(({ tag: found }) => !wants.includes(found) || isMovedByTheParser(found));
+      const wrong = around.nearest.find(({ tag: found }) => !wants.includes(found) || isMovedByTheParser(found));
       if (wrong === undefined) return [];
       return [
         {

@@ -3,6 +3,7 @@ import type { PropTest } from "../graph";
 import { contains, hookNamed, isThisUse, memberName, thisMemberWritten, writesUnder } from "../syntax";
 import { unwrap } from "./follow-value";
 import { classNamed, isOwnProps } from "./first-render";
+import { leaves } from "./guard-walk";
 import { hasDecorator, heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
@@ -35,6 +36,17 @@ export function join(one: When, other: When): When {
   return all;
 }
 
+/** Either of them. Where neither says the other, it takes both to say, and that is not written down. */
+export function or(one: When, other: When): When {
+  if (one === "never") return other;
+  if (other === "never") return one;
+  if (one === "app" || other === "app") return "app";
+  const says = (all: readonly PropTest[], few: readonly PropTest[]): boolean =>
+    few.every((test) => all.some((known) => isSame(known, test)));
+  if (says(one, other)) return other;
+  return says(other, one) ? one : "app";
+}
+
 const isSame = (one: PropTest, other: PropTest): boolean => JSON.stringify(one) === JSON.stringify(other);
 
 function rulesOut(one: PropTest, other: PropTest): boolean {
@@ -48,6 +60,8 @@ function rulesOut(one: PropTest, other: PropTest): boolean {
 export interface Conditions {
   /** When this expression is truthy, or falsy where `wanted` is `false`. */
   holds(expression: ts.Expression, wanted: boolean): When;
+  /** When this expression is neither `null` nor `undefined`, or is, where `wanted` is `false`: `a ?? b`. */
+  isGiven(expression: ts.Expression, wanted: boolean): When;
   /** When this expression is one of a `switch`'s cases, or none of them for `default`. */
   isCase(subject: ts.Expression, among: readonly ts.Expression[], isDefault: boolean): When;
   /** What tests of a component's props come to where this tag shows it, as tests of the props of the class around. */
@@ -66,12 +80,13 @@ export function conditionsIn(
 ): Conditions {
   const chain = cls === undefined ? [] : [cls, ...heritage(cls, resolve)];
 
-  const holds = (written: ts.Expression, wanted: boolean): When => {
+  /** `isWrite`: where a field is written, and a parameter is an event or an answer. */
+  const holds = (written: ts.Expression, wanted: boolean, isWrite = false): When => {
     const expression = unwrap(written);
     const literal = literalOf(expression);
     if (literal !== undefined) return Boolean(literal.value) === wanted ? ALWAYS : "never";
     if (ts.isPrefixUnaryExpression(expression) && expression.operator === ts.SyntaxKind.ExclamationToken) {
-      return holds(expression.operand, !wanted);
+      return holds(expression.operand, !wanted, isWrite);
     }
     const prop = propRead(expression, resolve);
     if (prop !== undefined) return [{ prop, set: wanted }];
@@ -79,12 +94,9 @@ export function conditionsIn(
       const { left, right, operatorToken } = expression;
       const isAnd = operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
       if (isAnd || operatorToken.kind === ts.SyntaxKind.BarBarToken) {
-        const [one, other] = [holds(left, wanted), holds(right, wanted)];
+        const [one, other] = [holds(left, wanted, isWrite), holds(right, wanted, isWrite)];
         if (isAnd === wanted) return join(one, other);
-        // Either is enough, and only one that may always be needs no words of its own.
-        if (one === "never") return other;
-        if (other === "never") return one;
-        return isAlways(one) || isAlways(other) ? ALWAYS : "app";
+        return isAlways(one) || isAlways(other) ? ALWAYS : or(one, other);
       }
       const isEqual = EQUAL.has(operatorToken.kind);
       if (isEqual || UNEQUAL.has(operatorToken.kind)) {
@@ -93,8 +105,15 @@ export function conditionsIn(
       }
     }
     const held = constantOf(expression);
-    if (held !== undefined) return holds(held, wanted);
-    return comesFromData(expression) ? ALWAYS : "app";
+    if (held !== undefined) return holds(held, wanted, isWrite);
+    return whenData(expression, isWrite);
+  };
+
+  const isGiven = (written: ts.Expression, wanted: boolean): When => {
+    const expression = unwrap(written);
+    const prop = propRead(expression, resolve);
+    if (prop !== undefined) return [{ prop, is: null, ...(wanted ? { not: true } : {}) }];
+    return whenData(expression);
   };
 
   /** `this.props.kind === "link"`, and `=== undefined`, which is `null` here. */
@@ -120,16 +139,30 @@ export function conditionsIn(
       if (isDefault) return tests.reduce<When>((all, one) => join(all, [{ ...one, not: true }]), ALWAYS);
       if (tests.length === 1) return tests;
     }
-    return comesFromData(subject) ? ALWAYS : "app";
+    return whenData(subject);
   };
 
+  /** The conditions being read, as a field may be written under one that asks about itself. */
+  const asked = new Set<ts.Node>();
+
   /**
-   * Whether what this comes to is decided by data of the component's own: a field it writes, what it awaits, a query.
-   * One word of the app's in it, and it is not.
+   * When data of the component's own may bring this about: a field it writes, what it awaits, a query. One word of the
+   * app's in it, and that is not known. A field written only while a prop holds waits for that prop.
    */
-  const comesFromData = (root: ts.Expression): boolean => {
+  const whenData = (root: ts.Expression, isInAWrite = false): When => {
+    if (asked.has(root)) return ALWAYS;
+    asked.add(root);
+    const when = readData(root, isInAWrite);
+    asked.delete(root);
+    return when;
+  };
+
+  const readData = (root: ts.Expression, isInAWrite: boolean): When => {
     let isData = false;
     let isApps = false;
+    let when: When = ALWAYS;
+    /** What was looked into, whose own callbacks are given what the call around them was. */
+    const read: ts.Node[] = [root];
     const seen = new Set<ts.Node>();
 
     /** `isWrite`: in the value a field is given, where a parameter is an event or an answer. */
@@ -161,18 +194,42 @@ export function conditionsIn(
       ts.forEachChild(node, (child) => look(child, isWrite));
     };
 
+    const lookAtParameter = (parameter: ts.ParameterDeclaration, isWrite: boolean): void => {
+      const list = rows.get(parameter);
+      if (list !== undefined) {
+        look(list, false);
+        return;
+      }
+      if (read.some((one) => contains(one, parameter))) return;
+      if (!isWrite || ts.isConstructorDeclaration(parameter.parent)) {
+        isApps = true;
+        return;
+      }
+      const call = callHanded(parameter.parent);
+      if (call !== undefined) {
+        isData = true;
+        // An answer, whatever was asked with. Any other callback is given what it was called on: `items.forEach(…)`.
+        if (!isAnswered(call)) look(call.expression, false);
+        return;
+      }
+      const member = memberOf(parameter.parent);
+      if (member !== undefined && hasDecorator(member, "watchProp", resolve)) {
+        isApps = true;
+        return;
+      }
+      const at = parameter.parent.parameters.indexOf(parameter);
+      const uses = member === undefined ? [] : usesOf(member);
+      for (const use of uses) {
+        const given = callOf(use)?.arguments[at];
+        if (given !== undefined) look(given, true);
+      }
+      // A handler: what it is given is an event.
+      if (uses.length === 0 || uses.some((use) => callOf(use) === undefined)) isData = true;
+    };
+
     const lookAtName = (name: ts.Identifier, isWrite: boolean): void => {
       const declared = resolve(name)?.declarations?.[0];
       if (declared === undefined) return;
-      if (ts.isParameter(declared)) {
-        const list = rows.get(declared);
-        if (list !== undefined) look(list, false);
-        else if (ts.isConstructorDeclaration(declared.parent)) isApps = true;
-        else if (isWrite) isData = true;
-        // One of a callback in the expression itself holds what the call around it was given.
-        else if (!contains(root, declared)) isApps = true;
-        return;
-      }
       let at: ts.Node = declared;
       const keys: string[] = [];
       while (ts.isBindingElement(at)) {
@@ -180,10 +237,7 @@ export function conditionsIn(
         at = at.parent.parent;
       }
       if (ts.isParameter(at)) {
-        const list = rows.get(at);
-        if (list !== undefined) look(list, false);
-        else if (isWrite) isData = true;
-        else isApps = true;
+        lookAtParameter(at, isWrite);
         return;
       }
       if (!ts.isVariableDeclaration(at)) return;
@@ -213,7 +267,10 @@ export function conditionsIn(
       if (!ts.isPropertyDeclaration(member)) {
         const { body } = member as ts.MethodDeclaration | ts.GetAccessorDeclaration;
         if (body === undefined) isApps = true;
-        else look(body, false);
+        else {
+          read.push(body);
+          look(body, false);
+        }
         return;
       }
       const made = member.initializer && unwrap(member.initializer);
@@ -225,17 +282,20 @@ export function conditionsIn(
       // It is there to change, whoever writes it: a form's model is written through a lens.
       if (hasDecorator(member, "state", resolve) || hasDecorator(member, "persist", resolve)) isData = true;
       const isPrivate = ts.isPrivateIdentifier(member.name);
+      let whenWritten: When = "never";
       for (const one of chain) {
         writesUnder(one, false, (target) => {
           const written =
             isPrivate && ts.isPropertyAccessExpression(target) ? target.name.text : thisMemberWritten(target);
           if (written !== name) return;
           isData = true;
+          whenWritten = or(whenWritten, guardsOf(target));
           let to: ts.Node = target;
           while (!ts.isBinaryExpression(to) && !ts.isStatement(to)) to = to.parent;
           if (ts.isBinaryExpression(to)) look(to.right, true);
         });
       }
+      if (whenWritten !== "never") when = join(when, whenWritten);
     };
 
     /** A query answers with the server's data. Any other hook is read only where its source is there. */
@@ -255,8 +315,76 @@ export function conditionsIn(
       for (const one of use.arguments.slice(1)) look(one, false);
     };
 
-    look(root, false);
-    return isData && !isApps;
+    look(root, isInAWrite);
+    return isData && !isApps ? when : "app";
+  };
+
+  /** The method, or the field holding a function, that this function is. */
+  const memberOf = (fn: ts.Node): ts.ClassElement | undefined => {
+    if (ts.isMethodDeclaration(fn) && ts.isClassLike(fn.parent)) return fn;
+    let at = fn;
+    while (ts.isParenthesizedExpression(at.parent)) at = at.parent;
+    return ts.isPropertyDeclaration(at.parent) && at.parent.initializer === at ? at.parent : undefined;
+  };
+
+  /** Every place these classes read a member through `this`. */
+  const usesOf = (member: ts.ClassElement): ts.PropertyAccessExpression[] => {
+    const name = memberName(member);
+    const found: ts.PropertyAccessExpression[] = [];
+    const look = (node: ts.Node): void => {
+      const isIt = ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword;
+      if (isIt && node.name.text === name) found.push(node);
+      ts.forEachChild(node, look);
+    };
+    if (name !== undefined) for (const one of chain) look(one);
+    return found;
+  };
+
+  /** The methods whose callers are being read, as one may call itself. */
+  const climbed = new Set<ts.Node>();
+
+  /** When the code reaches this place, by the conditions around it and around each call of the method it is in. */
+  const guardsOf = (place: ts.Node): When => {
+    let when: When = ALWAYS;
+    let at = place;
+    while (at.parent !== undefined && !ts.isClassLike(at.parent)) {
+      const { parent } = at;
+      if (ts.isIfStatement(parent) || ts.isConditionalExpression(parent)) {
+        const [condition, yes] = ts.isIfStatement(parent)
+          ? [parent.expression, parent.thenStatement]
+          : [parent.condition, parent.whenTrue];
+        if (at !== condition) when = join(when, holds(condition, at === yes, true));
+      } else if (ts.isBinaryExpression(parent) && at === parent.right) {
+        const { kind } = parent.operatorToken;
+        if (kind === ts.SyntaxKind.AmpersandAmpersandToken) when = join(when, holds(parent.left, true, true));
+        if (kind === ts.SyntaxKind.BarBarToken) when = join(when, holds(parent.left, false, true));
+      } else if (ts.isCaseClause(parent) && at !== parent.expression) {
+        when = join(when, whenData(parent.parent.parent.expression, true));
+      } else if (ts.isBlock(parent)) {
+        for (const before of parent.statements) {
+          if (before === at) break;
+          const isPast = ts.isIfStatement(before) && leaves(before.thenStatement);
+          if (isPast) when = join(when, holds(before.expression, false, true));
+        }
+      } else if (ts.isCallExpression(parent) && at !== parent.expression && !isAnswered(parent)) {
+        // `this.props.items.forEach((one) => { this.on = true; })` runs only for an item.
+        const isCallback = ts.isArrowFunction(at) || ts.isFunctionExpression(at);
+        const on =
+          isCallback && ts.isPropertyAccessExpression(parent.expression) ? parent.expression.expression : undefined;
+        if (on !== undefined && isOwnPropsRead(on, resolve)) when = "app";
+      } else if (ts.isForOfStatement(parent) && isOwnPropsRead(parent.expression, resolve)) when = "app";
+      at = parent;
+    }
+    const method = at;
+    if (!ts.isMethodDeclaration(method) || climbed.has(method)) return when;
+    if (hasDecorator(method, "watchProp", resolve)) return "app";
+    const uses = usesOf(method);
+    const isOnlyCalled = uses.length > 0 && uses.every((use) => callOf(use) !== undefined);
+    if (!isOnlyCalled || (ts.getDecorators(method) ?? []).length > 0) return when;
+    climbed.add(method);
+    const called = uses.reduce<When>((all, use) => or(all, guardsOf(use)), "never");
+    climbed.delete(method);
+    return join(when, called);
   };
 
   const atTag = (when: readonly PropTest[], opening: ts.JsxOpeningLikeElement): When =>
@@ -268,16 +396,19 @@ export function conditionsIn(
     const { literal, expression } = given;
     if (literal !== undefined) return passes(test, literal.value) ? ALWAYS : "never";
     if (expression === undefined) return "app";
-    if (isAlwaysTruthy(expression)) return test.set === undefined ? "app" : test.set ? ALWAYS : "never";
+    if (isAlwaysTruthy(expression)) {
+      if (test.set !== undefined) return test.set ? ALWAYS : "never";
+      return isPresence(test) ? ALWAYS : test.is === null ? "never" : "app";
+    }
     const prop = propRead(expression, resolve);
     if (prop !== undefined) return [{ ...test, prop }];
-    if (test.set !== true) return "app";
-    // `href={this.url}`: whoever hands one over means it to be there.
-    const isTruthy = holds(expression, true);
-    return isTruthy === "app" ? ALWAYS : isTruthy;
+    if (!isPresence(test)) return "app";
+    const isThere = test.set === true ? holds(expression, true) : isGiven(expression, true);
+    // `href={urlOf(one)}`: nothing says what it is made of, and its type says it is there.
+    return isThere === "app" && resolve.isSurelyThere(expression) ? ALWAYS : isThere;
   };
 
-  return { holds, isCase, atTag };
+  return { holds, isGiven, isCase, atTag };
 }
 
 /**
@@ -289,7 +420,37 @@ export function mayShow(when: readonly PropTest[] | undefined, opening: ts.JsxOp
   let at: ts.Node | undefined = opening;
   while (at !== undefined && !ts.isClassLike(at)) at = at.parent;
   const left = conditionsIn(at, resolve).atTag(when, opening);
-  return typeof left !== "string" && left.every((test) => test.set === true);
+  return typeof left !== "string" && left.every(isPresence);
+}
+
+/** It asks for the prop to be there, and no more. */
+function isPresence(test: PropTest): boolean {
+  return test.set === true || (test.is === null && test.not === true);
+}
+
+/** The call a function is written in as an argument: `load().then((user) => …)`. */
+function callHanded(fn: ts.Node): ts.CallExpression | undefined {
+  let at = fn;
+  while (ts.isParenthesizedExpression(at.parent) || ts.isAsExpression(at.parent)) at = at.parent;
+  const call = at.parent;
+  return ts.isCallExpression(call) && call.arguments.some((one) => one === at) ? call : undefined;
+}
+
+/** The call of this very member: `this.set(on)`. */
+function callOf(use: ts.Expression): ts.CallExpression | undefined {
+  return ts.isCallExpression(use.parent) && use.parent.expression === use ? use.parent : undefined;
+}
+
+const ANSWERS: ReadonlySet<string> = new Set(["then", "catch", "finally"]);
+
+function isAnswered(call: ts.CallExpression): boolean {
+  return ts.isPropertyAccessExpression(call.expression) && ANSWERS.has(call.expression.name.text);
+}
+
+/** Whether a prop is read somewhere in this. */
+function isOwnPropsRead(node: ts.Node, resolve: Resolver): boolean {
+  if (ts.isExpression(node) && isOwnProps(node, resolve)) return true;
+  return ts.forEachChild(node, (child) => isOwnPropsRead(child, resolve) || undefined) === true;
 }
 
 const EQUAL: ReadonlySet<ts.SyntaxKind> = new Set([
@@ -348,7 +509,9 @@ function propRead(node: ts.Expression, resolve: Resolver): string | undefined {
   if (!isPlain || !ts.isIdentifier(key) || !ts.isVariableDeclaration(from) || from.initializer === undefined) {
     return undefined;
   }
-  return isOwnProps(from.initializer, resolve) ? key.text : undefined;
+  // A `let` may hold another by then.
+  const isConst = (ts.getCombinedNodeFlags(from) & ts.NodeFlags.Const) !== 0;
+  return isConst && isOwnProps(from.initializer, resolve) ? key.text : undefined;
 }
 
 type Written = { literal?: { value: Literal }; expression?: ts.Expression };
@@ -381,15 +544,21 @@ function attributeOf(opening: ts.JsxOpeningLikeElement, prop: string): Written |
   return isRead ? found : "unread";
 }
 
-function usesAContext(hook: ts.ClassLikeDeclaration, resolve: Resolver): boolean {
+/** Whether a hook, one it uses, or a class any of them extends asks a context, or uses what has no source to read. */
+function usesAContext(hook: ts.ClassLikeDeclaration, resolve: Resolver, seen = new Set<ts.Node>()): boolean {
+  if (seen.has(hook)) return false;
+  seen.add(hook);
   const look = (node: ts.Node): boolean => {
     if (ts.isCallExpression(node) && isThisUse(node) && node.arguments[0] !== undefined) {
       const used = hookNamed(node.arguments[0]);
-      if (!resolve.fromPackage(used, "@ramonda/query") && classNamed(used, resolve) === undefined) return true;
+      if (!resolve.fromPackage(used, "@ramonda/query")) {
+        const source = classNamed(used, resolve);
+        if (source === undefined || usesAContext(source, resolve, seen)) return true;
+      }
     }
     return ts.forEachChild(node, (child) => look(child) || undefined) === true;
   };
-  return look(hook);
+  return [hook, ...heritage(hook, resolve)].some(look);
 }
 
 function hasNoBody(member: ts.ClassElement): boolean {

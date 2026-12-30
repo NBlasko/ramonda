@@ -806,6 +806,14 @@ export function analyzeProgram(
         ts.TypeFlags.Void;
       return (type.isUnion() ? type.types : [type]).every((member) => (member.flags & TEXT) !== 0);
     },
+    isSurelyThere: (expression: ts.Expression) => {
+      // Without it a type does not say that a value may be missing.
+      const { strict, strictNullChecks = strict } = program.getCompilerOptions();
+      if (strictNullChecks !== true) return false;
+      const type = checker.getTypeAtLocation(expression);
+      const THERE = ts.TypeFlags.StringLike | ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive;
+      return (type.isUnion() ? type.types : [type]).every((member) => (member.flags & THERE) !== 0);
+    },
     propertyNames: (expression: ts.Expression) => propertyNames(checker.getTypeAtLocation(expression), checker),
     hookOptions: (hook: ts.Expression) => hookOptions(checker.getTypeAtLocation(hook), checker),
     rendersOnServer: () => serverRendering.found,

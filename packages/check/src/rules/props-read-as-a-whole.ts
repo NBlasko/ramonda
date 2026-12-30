@@ -87,20 +87,12 @@ export const propsReadAsAWhole = {
       one.heritageClauses?.some((clause) => clause.types.some((base) => resolve.coreName(base.expression) === "Hook")),
     );
 
-    const report = (
-      kind: PropsReadAsAWholeIssue["kind"],
-      at: ts.Node,
-      props: ts.Expression,
-      instead?: string,
-    ): void => {
-      // `(self) => ({ ...self.props })`, where the component is `self`, in a hook as well.
-      const owner = ownerOf(props);
-      const isKnown = !(isHook && owner === "this") && instead !== undefined;
+    const report = (kind: PropsReadAsAWholeIssue["kind"], at: ts.Node, props: ts.Expression, instead: string): void => {
       found.push({
         component: self.name,
         kind,
         of: unwrap(props).getText(),
-        ...(isKnown ? { instead: instead.replaceAll("OWNER", owner) } : {}),
+        ...(isHook ? {} : { instead: instead.replaceAll("OWNER", ownerOf(props)) }),
         ...positionOf(at),
       });
     };

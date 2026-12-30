@@ -5,18 +5,21 @@ import { project } from "./projectInAFolder";
  * Markup that shows under a condition. One the app cannot settle, a user that comes from the server, may show at any
  * moment, so what is wrong then is wrong. One that rests on a prop is settled by what the tag writes.
  */
-const HEAD = `import { Component, Hook, bootstrap, list, state, createContext, compute } from "@ramonda/core";
+const HEAD = `import { Component, Hook, bootstrap, list, state, createContext, compute, watchProp, created } from "@ramonda/core";
   type Props = { children?: any; href?: string; kind?: string; on?: boolean; items?: any[]; [key: string]: any };
   declare const load: () => Promise<any>; declare const other: any;`;
 
 /** The findings about a component `Box` with these members, where it is written in `<a>`. */
 function inALink(members: string, tag = "<Box />", more = ""): string[] {
-  const run = project({
-    "app.tsx": `${HEAD} ${more}
+  const run = project(
+    {
+      "app.tsx": `${HEAD} ${more}
       class Box extends Component<Props> { ${members} }
       class App extends Component<Props> { @state url = ""; @state on = false; render() { return <a href="/">${tag}</a>; } }
       bootstrap(<App />, null);`,
-  });
+    },
+    { strict: true },
+  );
   return run.findings["interactive-inside-interactive"].map((one) => `${one.tag} of ${one.givenBy}`);
 }
 
@@ -63,6 +66,27 @@ describe("a link that shows when data of the component's own says so", () => {
       "a row taken apart",
       "@state rows: any[] = []; row({ href }: any) { return href ? <a /> : <p />; } render() { return list(this.rows, this.row); }",
     ],
+    [
+      "an answer to a question about a prop",
+      "@state user: any; go() { load(this.props.id).then((user) => { this.user = user; }); } render() { return this.user ? <a /> : <p />; }",
+    ],
+    [
+      "a method that is given data",
+      "@state user: any; go() { load().then((one) => this.set(one)); } set(one: any) { this.user = one; } render() { return this.user ? <a /> : <p />; }",
+    ],
+    [
+      "a field that is written while another is",
+      "@state user: any; go() { if (!this.user) this.user = 1; } render() { return this.user ? <a /> : <p />; }",
+    ],
+    [
+      "what comes after a return that may not come",
+      "@state user: any; render() { if (this.user) { if (this.props.on) return <span />; } return <a />; }",
+    ],
+    [
+      "what comes after a statement that leaves nowhere",
+      "render() { if (this.props.on) { console.log(1); } return this.k ? <a /> : <p />; } @state k = 1;",
+    ],
+    ["a fallback for nothing at all", "@state user: any; render() { return this.user ?? <a />; }"],
     ["a private field", "#user: any; go() { this.#user = 1; } render() { return this.#user ? <a /> : <p />; }"],
   ])("%s", (_, members) => {
     expect(inALink(members)).toEqual(LINK);
@@ -108,6 +132,46 @@ describe("nothing is claimed where the app has a say that is not read", () => {
     ["what an installed base has", "render() { return (this as any).inherited ? <a /> : <p />; }"],
     ["a row of a prop", "render() { return (this.props.items ?? []).map((one) => (one.href ? <a /> : <p />)); }"],
     ["a loop", "render() { for (const one of this.props.items ?? []) { if (one.on) return <a />; } return <p />; }"],
+    [
+      "what comes after a loop over a prop",
+      "render() { for (const one of this.props.items ?? []) { if (one.on) return <p />; } return this.on ? <a /> : <p />; } @state on = 1;",
+    ],
+    [
+      "a break out of a case",
+      "render() { switch (this.props.kind) { case undefined: { if ((this.props.items ?? []).length) break; return <a />; } } return <p />; }",
+    ],
+    [
+      "a field that follows a prop",
+      "@state on = false; @watchProp((props: any) => props.on) sync(next: any) { this.on = next; } render() { return this.on ? <a /> : <p />; }",
+    ],
+    [
+      "one written when a prop changes",
+      "@state on = false; @watchProp((props: any) => props.on) sync() { this.on = true; } render() { return this.on ? <a /> : <p />; }",
+    ],
+    [
+      "a method that is given a prop",
+      "@state on = false; @created go() { this.set(this.props.on); } set(on: any) { this.on = on; } render() { return this.on ? <a /> : <p />; }",
+    ],
+    [
+      "one that takes it apart",
+      "@state on = false; @created go() { this.set(this.props); } set({ on }: any) { this.on = on; } render() { return this.on ? <a /> : <p />; }",
+    ],
+    [
+      "a constructor that takes them apart",
+      "on: any; constructor({ on }: any) { super({} as any); this.on = on; } render() { return this.on ? <a /> : <p />; }",
+    ],
+    [
+      "each item of a prop",
+      "@state on = false; go() { this.props.items!.forEach((one) => { this.on = one.on; }); } render() { return this.on ? <a /> : <p />; }",
+    ],
+    [
+      "one written for each item of a prop",
+      "@state on = false; go() { this.props.items!.forEach(() => { this.on = true; }); } render() { return this.on ? <a /> : <p />; }",
+    ],
+    [
+      "one written while a sum over a prop holds",
+      "@state on = false; go() { if ((this.props.items ?? []).length > 2) this.on = true; } render() { return this.on ? <a /> : <p />; }",
+    ],
     ["a constant that says no", "render() { return false ? <a /> : <p />; }"],
     [
       "a field set in the constructor",
@@ -125,6 +189,29 @@ describe("nothing is claimed where the app has a say that is not read", () => {
     const hook = `${context} class Where extends Hook { inside: any = this.use(InsideConsumer); get on() { return this.inside.on; } }`;
     const through = "where = this.use(Where); render() { return this.where.on ? <span /> : <a />; }";
     expect(inALink(through, "<Box />", hook)).toEqual([]);
+  });
+
+  test("a context two hooks away, and one a base class of a hook asks", () => {
+    const context = `const [Inside, InsideConsumer] = createContext<any>();
+      class Where extends Hook { inside: any = this.use(InsideConsumer); get on() { return this.inside.on; } }
+      class Outer extends Hook { where = this.use(Where); get on() { return this.where.on; } }
+      class Same extends Where {}`;
+    for (const hook of ["Outer", "Same"]) {
+      const box = `where = this.use(${hook}); render() { return this.where.on ? <span /> : <a />; }`;
+      expect(inALink(box, "<Box />", context)).toEqual([]);
+    }
+  });
+
+  test("a condition that is not read, handed to another component", () => {
+    const more = `const [Inside, InsideConsumer] = createContext<any>();
+      class Inner extends Component<Props> { render() { return this.props.on ? <a /> : <p />; } }`;
+    const box = "render() { return <Inner on={(this.props.items ?? []).length > 3} />; }";
+    expect(inALink(box, "<Box />", more)).toEqual([]);
+    const asks =
+      'inside: any = this.use(InsideConsumer); render() { return <Inner on={this.inside.on ? undefined : "/x"} />; }';
+    expect(inALink(asks, "<Box />", more)).toEqual([]);
+    const isThere = "url(): string { return other(this.props); } render() { return <Inner on={this.url()} />; }";
+    expect(inALink(isThere, "<Box />", more)).toEqual(LINK);
   });
 
   test("a hook given a prop", () => {
@@ -185,6 +272,36 @@ describe("a link that shows when a prop says so", () => {
     expect(inALink(box)).toEqual([]);
   });
 
+  test("a field written while a prop holds waits for that prop", () => {
+    const boxes = [
+      "@state on = false; go() { if (this.props.href) this.on = true; } render() { return this.on ? <a /> : <p />; }",
+      "@state on = false; go() { if (!this.props.href) return; this.on = true; } render() { return this.on ? <a /> : <p />; }",
+      "@state on = false; @created go() { if (this.props.href) this.open(); } open() { this.on = true; } render() { return this.on ? <a /> : <p />; }",
+    ];
+    for (const box of boxes) {
+      expect(inALink(box, '<Box href="/x" />')).toEqual(LINK);
+      expect(inALink(box)).toEqual([]);
+    }
+  });
+
+  test("a return that only some of it reaches", () => {
+    const box = "render() { if (this.props.href) { if (this.props.on) return <span />; } return <a />; }";
+    expect(inALink(box, '<Box href="/x" on />')).toEqual([]);
+  });
+
+  test("a `let`, which may hold something else by then", () => {
+    const box =
+      "render() { let { href } = this.props; if (this.props.on) href = undefined; return href ? <a /> : <p />; }";
+    expect(inALink(box, '<Box href="/x" on />')).toEqual([]);
+  });
+
+  test("`??` asks whether it is given, and not what it is", () => {
+    const box = "render() { return this.props.label ?? <a />; }";
+    expect(inALink(box)).toEqual(LINK);
+    expect(inALink(box, '<Box label="" />')).toEqual([]);
+    expect(inALink(box, "<Box label={0} />")).toEqual([]);
+  });
+
   test("a way that nothing leads to", () => {
     const box = "render() { if (this.props.href) return <p />; return this.props.href ? <a /> : <b />; }";
     expect(inALink(box, '<Box href="/x" />')).toEqual([]);
@@ -238,5 +355,48 @@ describe("where children stand under a condition", () => {
     const said = (tag: string) => app(box, tag)["tag-needs-its-parent"].map((one) => [one.tag, one.foundBy]);
     expect(said("<Box><tr /></Box>")).toEqual([["tr", "Box"]]);
     expect(said("<table><Box on><tr /></Box></table>")).toEqual([]);
+  });
+});
+
+describe("components that show their children in more than one place", () => {
+  /** The row is in the one table, however many times the layout shows it. */
+  test("a row in a table is in it once", () => {
+    const run = project({
+      "app.tsx": `import { Component, renderPage } from "@ramonda/core";
+        class Layout extends Component<{ children?: any }> {
+          render() { return <div><nav>{this.props.children}</nav><main>{this.props.children}</main></div>; } }
+        class App extends Component { render() { return <Layout><table><tr><td>x</td></tr></table></Layout>; } }
+        export const answer = renderPage(<App />);`,
+    });
+    expect(run.findings["tag-needs-its-parent"].map((one) => one.found)).toEqual(["table"]);
+  });
+
+  const graphOf = (source: string) =>
+    Object.fromEntries(
+      project({
+        "package.json": '{ "name": "@acme/kit", "types": "index.d.ts" }',
+        "a.tsx": `import { Component, state } from "@ramonda/core"; type Props = { children?: any }; ${source}`,
+      }).graph.nodes.map((node) => [node.name, node.markup]),
+    );
+
+  test("two that show each other say the same whichever comes first", () => {
+    const a = `export class A extends Component<Props> { @state k = 0; render() {
+      return this.k ? <div>{this.props.children}</div> : <B>{this.props.children}</B>; } }`;
+    const b = `export class B extends Component<Props> { @state k = 0; render() {
+      return this.k ? <p>{this.props.children}</p> : <section><A>{this.props.children}</A></section>; } }`;
+    const [one, other] = [graphOf(`${a}\n${b}`), graphOf(`${b}\n${a}`)];
+    expect(one).toEqual(other);
+    expect(one.A?.shows).toEqual([{ tags: ["div"] }, { tags: ["p"] }]);
+  });
+
+  test("and one nested in itself many times is read in no time", () => {
+    const nested = `${"<W>".repeat(40)}<span />${"</W>".repeat(40)}`;
+    const start = performance.now();
+    const { Page } = graphOf(`export class W extends Component<Props> { @state k = 0; render() {
+        if (this.k === 1) return <a>{this.props.children}</a>; if (this.k === 2) return <p>{this.props.children}</p>;
+        if (this.k === 3) return <ul>{this.props.children}</ul>; return <label>{this.props.children}</label>; } }
+      export class Page extends Component<Props> { render() { return ${nested}; } }`);
+    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(Page?.sometimes).toContainEqual({ tag: "a", inside: true });
   });
 });

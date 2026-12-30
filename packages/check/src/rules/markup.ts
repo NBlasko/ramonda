@@ -11,7 +11,7 @@ import { unwrap } from "./follow-value";
 import { propsCallbackOf } from "./props-callback";
 import { heritage } from "./render-reach";
 import type { JsxElementLike, Resolver } from "./rule";
-import { ALWAYS, type When, conditionsIn, join, mayShow } from "./when";
+import { ALWAYS, type When, conditionsIn, join, mayShow, or } from "./when";
 
 /**
  * What a component's markup is to the markup around it: the tags it surely gives, and the ones its children stand
@@ -83,8 +83,30 @@ function either(all: readonly Given[]): Given {
 /** Far more than a ring needs, so that a mistake here is a miss and not a run that never ends. */
 const MOST_READINGS = 20;
 
-/** How much is written down of one component, which two that show each other might add to for ever. */
+/** How much is written down of one component: far more than one gives, and an end to what a mistake may add. */
 const MOST_NOTES = 64;
+
+/** One way a piece of markup may come to stand, and when. */
+interface Way {
+  tags: readonly string[];
+  when: readonly PropTest[];
+}
+
+/**
+ * What the rules ask of a place: the tag straight around, and those further out that may not hold one of their own
+ * kind. Two components that show each other put their children ever deeper, and this is where that ends.
+ */
+function asAPlace(tags: readonly string[]): readonly string[] {
+  const further = new Set(tags.slice(0, -1).filter((tag) => NOT_INSIDE_ITSELF.has(tag)));
+  return [...[...further].sort(), ...tags.slice(-1)];
+}
+
+/** Whether a statement may end the run it stands in, somewhere in it: a return, a throw, a break. */
+function leavesSomewhere(node: ts.Node): boolean {
+  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+  if (ts.isReturnStatement(node) || ts.isThrowStatement(node) || ts.isBreakOrContinueStatement(node)) return true;
+  return ts.forEachChild(node, (child) => leavesSomewhere(child) || undefined) === true;
+}
 
 /** Each once, sorted, and nothing under a condition that is there without one. */
 function distinct<One extends { when?: PropTest[] }>(all: readonly One[]): One[] {
@@ -317,24 +339,25 @@ export function markupReader(resolve: Resolver): {
     /** Those that were met again while they were read, and may show more of the same deeper. */
     const cut = new Set<ts.Node>();
 
-    type Above = readonly string[] | undefined;
+    /** Where a piece of markup stands in the render: the tags surely around it, and each way it may come to stand. */
+    interface Above {
+      tags: readonly string[] | undefined;
+      ways: readonly Way[];
+    }
 
     /** The list each row callback's parameter comes from. */
     const rows = new Map<ts.Node, ts.Expression>();
     const conditions = conditionsIn(cls, resolve, rows);
     const sometimes: SometimesGiven[] = [];
     const shows: SometimesShown[] = [];
-    /** Reading once more what a component shows its children in, for the conditions alone. */
-    let isAgain = false;
 
-    const note = (tag: string, above: Above, when: When): void => {
-      if (above === undefined || typeof when === "string") return;
-      if (above.length > 0 && !NOT_INSIDE_ITSELF.has(tag)) return;
-      sometimes.push({
-        tag,
-        ...(above.length > 0 ? { inside: true } : {}),
-        ...(when.length > 0 ? { when: [...when] } : {}),
-      });
+    const note = (tag: string, above: Above, when: When, isDeeper: boolean): void => {
+      for (const way of above.ways) {
+        const isInside = isDeeper || way.tags.length > 0;
+        const all = join(way.when, when);
+        if (typeof all === "string" || (isInside && !NOT_INSIDE_ITSELF.has(tag))) continue;
+        sometimes.push({ tag, ...(isInside ? { inside: true } : {}), ...(all.length > 0 ? { when: [...all] } : {}) });
+      }
     };
 
     /** What a function answers, unless it is being read already. */
@@ -360,20 +383,20 @@ export function markupReader(resolve: Resolver): {
           ways.push(at.expression ? place(at.expression, above, when) : NOTHING);
           return "never";
         }
+        if (!leavesSomewhere(at)) return when;
+        if (ts.isThrowStatement(at) || ts.isBreakOrContinueStatement(at)) return "never";
         if (ts.isBlock(at)) return all(at.statements, when);
         if (ts.isIfStatement(at)) {
           const yes = read(at.thenStatement, join(when, conditions.holds(at.expression, true)));
           const isNot = join(when, conditions.holds(at.expression, false));
-          const no = at.elseStatement === undefined ? isNot : read(at.elseStatement, isNot);
-          if (leaves(at.thenStatement)) return no;
-          return at.elseStatement !== undefined && leaves(at.elseStatement) ? yes : when;
+          return or(yes, at.elseStatement === undefined ? isNot : read(at.elseStatement, isNot));
         }
         if (ts.isSwitchStatement(at)) return cases(at, when);
         if (ts.isTryStatement(at)) {
-          all(at.tryBlock.statements, when);
-          if (at.catchClause !== undefined) all(at.catchClause.block.statements, when);
-          if (at.finallyBlock !== undefined) all(at.finallyBlock.statements, when);
-          return leaves(at) ? "never" : when;
+          const tried = all(at.tryBlock.statements, when);
+          const caught = at.catchClause === undefined ? "never" : all(at.catchClause.block.statements, when);
+          const isPast = at.finallyBlock === undefined || all(at.finallyBlock.statements, when) !== "never";
+          return isPast ? or(tried, caught) : "never";
         }
         // A loop, a label: what is returned from in there depends on more than is read here.
         (function look(node: ts.Node): void {
@@ -381,7 +404,7 @@ export function markupReader(resolve: Resolver): {
           if (ts.isReturnStatement(node)) read(node, "app");
           else ts.forEachChild(node, look);
         })(at);
-        return leaves(at) ? "never" : when;
+        return leaves(at) ? "never" : join(when, "app");
       };
       const all = (statements: readonly ts.Statement[], when: When): When =>
         statements.reduce((reached, one) => read(one, reached), when);
@@ -399,9 +422,9 @@ export function markupReader(resolve: Resolver): {
               ? "app"
               : isNone
             : join(when, conditions.isCase(at.expression, shared, false));
-          all(clause.statements, runsOn ? "app" : isOwn);
+          const reached = all(clause.statements, runsOn ? "app" : isOwn);
           if (clause.statements.length === 0) continue;
-          runsOn = !clause.statements.some(leaves) && !clause.statements.some(ts.isBreakStatement);
+          runsOn = reached !== "never";
           shared = [];
         }
         if (leaves(at)) return "never";
@@ -415,9 +438,11 @@ export function markupReader(resolve: Resolver): {
     const place = (node: ts.Node, above: Above, when: When): Given => {
       if (isChildren(node, resolve)) {
         met.add(node);
-        if (!isAgain) places.push(above);
-        if (above !== undefined && typeof when !== "string") {
-          shows.push({ tags: [...above], ...(when.length > 0 ? { when: [...when] } : {}) });
+        places.push(above.tags);
+        for (const way of above.ways) {
+          const all = join(way.when, when);
+          if (typeof all !== "string")
+            shows.push({ tags: [...way.tags], ...(all.length > 0 ? { when: [...all] } : {}) });
         }
         for (const one of open) carriers.add(one);
         return UNKNOWN;
@@ -444,8 +469,12 @@ export function markupReader(resolve: Resolver): {
         if (operator === ts.SyntaxKind.AmpersandAmpersandToken) {
           return either([place(node.right, above, then(true)), NOTHING]);
         }
-        if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken) {
+        if (operator === ts.SyntaxKind.BarBarToken) {
           return either([place(node.left, above, then(true)), place(node.right, above, then(false))]);
+        }
+        if (operator === ts.SyntaxKind.QuestionQuestionToken) {
+          const given = (is: boolean): When => join(when, conditions.isGiven(node.left, is));
+          return either([place(node.left, above, given(true)), place(node.right, above, given(false))]);
         }
         return UNKNOWN;
       }
@@ -513,39 +542,44 @@ export function markupReader(resolve: Resolver): {
       return given === NOTHING ? NOTHING : { ...given, mayBeNothing: true };
     };
 
+    /** One step deeper: in the tags that are surely there, and in each place that may be. */
+    const standingIn = (
+      above: Above,
+      tags: readonly string[] | undefined,
+      places: readonly SometimesShown[],
+      opening?: ts.JsxOpeningLikeElement,
+    ): Above => {
+      const ways = new Map<string, Way>();
+      for (const place of places) {
+        const when = opening === undefined ? ALWAYS : conditions.atTag(place.when ?? [], opening);
+        for (const way of above.ways) {
+          const all = join(way.when, when);
+          if (typeof all === "string" || ways.size >= MOST_NOTES) continue;
+          const one = { tags: asAPlace([...way.tags, ...place.tags]), when: all };
+          ways.set(JSON.stringify(one), one);
+        }
+      }
+      return { tags: above.tags && tags && [...above.tags, ...tags], ways: [...ways.values()] };
+    };
+
     const element = (node: JsxElementLike, above: Above, when: When): Given => {
       const children = ts.isJsxElement(node) ? node.children : [];
       const tag = tagOf(node);
       if (tag !== undefined) {
-        note(tag, above, when);
-        const inner = both(children.map((child) => place(child, above && [...above, tag], when)));
+        note(tag, above, when, false);
+        const inner = both(children.map((child) => place(child, standingIn(above, [tag], [{ tags: [tag] }]), when)));
         const own = NOT_INSIDE_ITSELF.has(tag) ? [tag] : [];
         return { outermost: new Set([tag]), inside: new Set([...own, ...inner.inside]), mayBeNothing: false };
       }
       const opening = openingOf(node);
       const markup = ofTag(opening.tagName);
       const around = markup?.around;
-      if (typeof when !== "string") {
-        for (const one of givenBy(markup)) {
-          const outer = one.inside === true ? above && [...above, ""] : above;
-          note(one.tag, outer, join(when, conditions.atTag(one.when ?? [], opening)));
-        }
+      for (const one of givenBy(markup)) {
+        note(one.tag, above, join(when, conditions.atTag(one.when ?? [], opening)), one.inside === true);
       }
-      // Where it shows them under a condition, the tests come from there, and each place is read for them again.
-      const isPlain = markup?.shows === undefined;
-      const inner = both(
-        children.map((child) => place(child, above && around && [...above, ...around], isPlain ? when : "app")),
-      );
-      if (above !== undefined && typeof when !== "string" && sometimes.length + shows.length < MOST_NOTES) {
-        const wasAgain = isAgain;
-        isAgain = true;
-        for (const one of markup?.shows ?? []) {
-          const isThere = join(when, conditions.atTag(one.when ?? [], opening));
-          if (typeof isThere === "string") continue;
-          for (const child of children) place(child, [...above, ...one.tags], isThere);
-        }
-        isAgain = wasAgain;
-      }
+      const shown = around === undefined ? (markup?.shows ?? []) : [{ tags: around }];
+      const inside = standingIn(above, around, shown, opening);
+      const inner = both(children.map((child) => place(child, inside, when)));
       const isShown = children.length > 0 && !resolve.firstRender().keepsToItself(children[0]!);
       const own: Given = {
         outermost: new Set(markup?.outermost),
@@ -561,7 +595,7 @@ export function markupReader(resolve: Resolver): {
 
     const render = methodCalled("render");
     if (render === undefined) return undefined;
-    const { outermost, inside, mayBeNothing } = answered(render, [], ALWAYS);
+    const { outermost, inside, mayBeNothing } = answered(render, { tags: [], ways: [{ tags: [], when: [] }] }, ALWAYS);
     const [first, ...others] = places;
     const isOnePlace =
       first !== undefined && others.every((one) => one !== undefined && one.join(" ") === first.join(" "));
@@ -769,25 +803,35 @@ export function placesOfChildren(opening: ts.JsxOpeningLikeElement, resolve: Res
   return [...new Map(shown.map((one) => [one.tags.join(" "), one.tags])).values()];
 }
 
-/** Enough for any page, where each component in the way may show its children in several places. */
-const MOST_WAYS = 16;
+/** What an element stands in, through every component whose markup is known. */
+export interface Surroundings {
+  /** The tag straight around it, once for each the components around may show it in. */
+  nearest: readonly Around[];
+  /** Whether that one is surely the tag straight around. */
+  isSure: boolean;
+  /** All of them, nearest first. */
+  all: readonly Around[];
+}
 
-/**
- * The tags this element stands in, nearest first, through every component whose markup is known: once for each way
- * the components around may show it. Each ends at one whose markup is not known, and where the element is handed back
- * to somebody else.
- */
-export function waysAround(element: JsxElementLike, resolve: Resolver): Around[][] {
-  const at = enclosingElement(element, resolve);
-  if (at === undefined) return [[]];
-  const tag = tagOf(at);
-  if (tag !== undefined) return waysAround(at, resolve).map((way) => [{ tag }, ...way]);
-  const opening = openingOf(at);
-  const places = placesOfChildren(opening, resolve);
-  if (places.length === 0) return [[]];
-  const by = opening.tagName.getText();
-  const outer = waysAround(at, resolve);
-  return places
-    .flatMap((tags) => outer.map((way) => [...[...tags].reverse().map((one) => ({ tag: one, by })), ...way]))
-    .slice(0, MOST_WAYS);
+/** Ends at a component whose markup is not known, and where the element is handed back to somebody else. */
+export function surroundingsOf(element: JsxElementLike, resolve: Resolver): Surroundings {
+  const nearest = new Map<string, Around>();
+  const all: Around[] = [];
+  // A component may put nothing around its children, and then the next one out is straight around.
+  let isBare = true;
+  for (let at = enclosingElement(element, resolve); at !== undefined; at = enclosingElement(at, resolve)) {
+    const tag = tagOf(at);
+    const opening = openingOf(at);
+    const by = tag === undefined ? { by: opening.tagName.getText() } : {};
+    const places = tag === undefined ? placesOfChildren(opening, resolve) : [[tag]];
+    if (places.length === 0) break;
+    for (const tags of places) {
+      const inOrder = [...tags].reverse().map((one) => ({ tag: one, ...by }));
+      all.push(...inOrder);
+      const [first] = inOrder;
+      if (isBare && first !== undefined) nearest.set(JSON.stringify(first), first);
+    }
+    isBare &&= places.some((tags) => tags.length === 0);
+  }
+  return { nearest: [...nearest.values()], isSure: nearest.size === 1 && !isBare, all };
 }

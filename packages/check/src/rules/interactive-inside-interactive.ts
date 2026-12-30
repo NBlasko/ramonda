@@ -1,7 +1,7 @@
 import { positionOf } from "../syntax";
 import { openingOf } from "./element";
 import { NOT_INSIDE_ITSELF } from "./html";
-import { givenHere, waysAround } from "./markup";
+import { givenHere, surroundingsOf } from "./markup";
 import type { ElementRule } from "./rule";
 
 /**
@@ -67,7 +67,7 @@ export const interactiveInsideInteractive = {
     const nested = [...new Set(given)].filter((one) => NOT_INSIDE_ITSELF.has(one));
     if (nested.length === 0) return [];
 
-    const around = waysAround(element, resolve).flat();
+    const around = surroundingsOf(element, resolve).all;
     return nested.flatMap((one) => {
       const outer = around.find((at) => at.tag === one);
       if (outer === undefined) return [];
