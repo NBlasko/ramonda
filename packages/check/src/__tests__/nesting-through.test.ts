@@ -287,6 +287,15 @@ describe("where children stand is said only when every way they are handed on is
       "markup that holds them, given by its name alone",
       "const inner = <>{this.props.children}</>; if (this.props.href) return field({ inner }); return <button>{inner}</button>;",
     ],
+    [
+      "a second name for the children",
+      "const { children } = this.props; const body = children; if (this.props.on) return <Modal content={body} />;",
+    ],
+    ["a getter an installed base has", "if (this.props.on) return this.link;"],
+    [
+      "children taken apart with the props",
+      "const { children: [first] } = this.props; if (this.props.on) return <a>{first}</a>;",
+    ],
     ["a cast constant of the props", "const rest = this.props as any; if (rest.href) return <a {...rest} />;"],
     ["a second name for the props", "const one = this.props; const two = one; if (two.href) return <a {...two} />;"],
     ["the component handed to a function", "if (this.props.href) return field(this);"],
@@ -360,6 +369,29 @@ describe("a render whose end is not reached", () => {
       mayBeNothing: true,
     });
   });
+});
+
+test("what is filled or written again after it is made is not what was written first", () => {
+  const found = markupOf(`
+    export class Filled extends Component<Props> {
+      render() {
+        const out: any[] = [];
+        for (const row of this.props.rows) out.push(<tr key={row.id} />);
+        if (this.props.on) return out;
+        return <li>none</li>;
+      } }
+    export class Written extends Component<Props> {
+      view: any = () => <tr />;
+      open() { this.view = () => <div />; }
+      render() { return this.view(); } }
+    export class Kept extends Component<Props> { view = () => <tr />; render() { return this.view(); } }`);
+  expect(found).toEqual({ Filled: undefined, Written: undefined, Kept: { outermost: ["tr"] } });
+});
+
+test("a second name for the children is followed", () => {
+  const found = markupOf(`export class Box extends Component<Props> {
+    render() { const { children } = this.props; const body = children; return <ul>{body}</ul>; } }`);
+  expect(found.Box?.around).toEqual(["ul"]);
 });
 
 test("two components that show each other are read the same whichever comes first", () => {

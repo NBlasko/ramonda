@@ -1,6 +1,7 @@
 import ts from "typescript";
 import type { NodeMarkup } from "../graph";
-import { isStatic, memberName } from "../syntax";
+import { isStatic, memberName, thisMemberWritten, writesUnder } from "../syntax";
+import { unwrap } from "./follow-value";
 import { coreElementTag } from "./coreElements";
 import { isNothing, openingOf, tagOf } from "./element";
 import { classNamed, isChildren, isOwnProps } from "./first-render";
@@ -144,7 +145,22 @@ export function markupReader(resolve: Resolver): {
       }
       return undefined;
     };
-    const methodCalled = (name: string): ts.Node | undefined => functionOf(memberCalled(name, isCallable));
+    /** The members the class writes itself, among them a function put in a field after the one it was made with. */
+    let written: Set<string | undefined> | undefined;
+    const isWritten = (name: string): boolean => {
+      if (written === undefined) {
+        const names = new Set<string | undefined>();
+        for (const one of chain) writesUnder(one, false, (target) => names.add(thisMemberWritten(target)));
+        written = names;
+      }
+      return written.has(name);
+    };
+    const methodCalled = (name: string): ts.Node | undefined => {
+      const member = memberCalled(name, isCallable);
+      return member !== undefined && ts.isPropertyDeclaration(member) && isWritten(name)
+        ? undefined
+        : functionOf(member);
+    };
 
     /** What `this.name` reads, when it is a method or a getter that is seen. */
     const memberRead = (node: ts.PropertyAccessExpression): ts.Node | undefined =>
@@ -176,7 +192,7 @@ export function markupReader(resolve: Resolver): {
 
     /**
      * Whether what a render runs may show the children where nothing here can look: it hands the component itself to
-     * a function, or calls what a class it extends has and no source is there to read.
+     * a function, or reads what a class it extends has and no source is there to read.
      */
     const mayBeShownUnseen = (render: ts.Node): boolean => {
       const run = new Set([render]);
@@ -190,8 +206,10 @@ export function markupReader(resolve: Resolver): {
         if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
           const read = memberRead(node);
           if (read !== undefined) run.add(read);
-          const isCalled = ts.isCallExpression(node.parent) && node.parent.expression === node;
-          return isCalled && !chain.some((one) => one.members.some((member) => memberName(member) === node.name.text));
+          return (
+            node.name.text !== "props" &&
+            !chain.some((one) => one.members.some((member) => memberName(member) === node.name.text))
+          );
         }
         return ts.forEachChild(node, (child) => isUnseen(child) || undefined) === true;
       };
@@ -280,7 +298,8 @@ export function markupReader(resolve: Resolver): {
         open.add(declared);
         const given = place(declared.initializer, above);
         open.delete(declared);
-        return given;
+        // An array is filled after it is made: `const rows = []; … rows.push(<tr />)`.
+        return ts.isArrayLiteralExpression(unwrap(declared.initializer)) ? UNKNOWN : given;
       }
       return UNKNOWN;
     };
@@ -376,8 +395,10 @@ export function markupReader(resolve: Resolver): {
     if (!ts.isVariableDeclaration(parent)) return isBesideChildren(parent);
     if (ts.isIdentifier(parent.name)) return (ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const) !== 0;
     const elements = ts.isObjectBindingPattern(parent.name) ? parent.name.elements : [];
-    const takesChildren = elements.some((one) => (one.propertyName ?? one.name).getText() === "children");
-    return takesChildren || elements.every((one) => one.dotDotDotToken === undefined);
+    const children = elements.find((one) => (one.propertyName ?? one.name).getText() === "children");
+    // `const { children: [first] } = this.props` shows them by names of their parts.
+    if (children !== undefined) return ts.isIdentifier(children.name);
+    return elements.every((one) => one.dotDotDotToken === undefined);
   }
 
   /** Every place a class names its children or hands them on, but where it only gives them another name. */
@@ -390,7 +411,8 @@ export function markupReader(resolve: Resolver): {
       }
       if (isChildren(node, resolve)) {
         const parent = node.parent;
-        if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name)) found.push(node);
+        const isNamed = ts.isVariableDeclaration(parent) && isChildren(parent.name, resolve);
+        if (!isNamed) found.push(node);
         return;
       }
       const isAName = ts.isVariableDeclaration(node.parent) && node.parent.name === node;
