@@ -1,7 +1,6 @@
 import ts from "typescript";
 import type { NodeMarkup } from "../graph";
 import { isStatic, memberName, thisMemberWritten, writesUnder } from "../syntax";
-import { unwrap } from "./follow-value";
 import { coreElementTag } from "./coreElements";
 import { isNothing, openingOf, tagOf } from "./element";
 import { classNamed, isChildren, isOwnProps } from "./first-render";
@@ -50,6 +49,9 @@ interface Given {
 const UNKNOWN: Given = { outermost: new Set(), inside: new Set(), mayBeNothing: false };
 /** `null`, `false`, and a render that returns nothing. */
 const NOTHING: Given = { ...UNKNOWN, mayBeNothing: true };
+
+/** What changes the array it is called on. */
+const FILLS: ReadonlySet<string> = new Set(["push", "unshift", "splice", "fill", "copyWithin", "pop", "shift"]);
 
 /** Everything given side by side. */
 function both(all: readonly Given[]): Given {
@@ -190,22 +192,30 @@ export function markupReader(resolve: Resolver): {
       return found;
     };
 
+    /** `this` itself, but where a member of it is read and where core's `forwarded` takes it. */
+    const isHandedOver = (node: ts.Node): boolean => {
+      if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
+      const parent = node.parent;
+      const isForwarded = ts.isCallExpression(parent) && resolve.coreName(parent.expression) === "forwarded";
+      return !ts.isPropertyAccessExpression(parent) && !ts.isElementAccessExpression(parent) && !isForwarded;
+    };
+
     /**
      * Whether what a render runs may show the children where nothing here can look: it hands the component itself to
      * a function, or reads what a class it extends has and no source is there to read.
      */
     const mayBeShownUnseen = (render: ts.Node): boolean => {
       const run = new Set([render]);
+      /** What a field was made of, when the render reads one that is no method here: `link = linkFor(this)`. */
+      const madeOf = new Set<ts.Node>();
       const isUnseen = (node: ts.Node): boolean => {
         if (node.kind === ts.SyntaxKind.SuperKeyword) return true;
-        if (node.kind === ts.SyntaxKind.ThisKeyword) {
-          const parent = node.parent;
-          const isForwarded = ts.isCallExpression(parent) && resolve.coreName(parent.expression) === "forwarded";
-          return !ts.isPropertyAccessExpression(parent) && !ts.isElementAccessExpression(parent) && !isForwarded;
-        }
+        if (isHandedOver(node)) return true;
         if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
           const read = memberRead(node);
           if (read !== undefined) run.add(read);
+          const field = read === undefined ? memberCalled(node.name.text, ts.isPropertyDeclaration) : undefined;
+          if (field?.initializer !== undefined) madeOf.add(field.initializer);
           return (
             node.name.text !== "props" &&
             !chain.some((one) => one.members.some((member) => memberName(member) === node.name.text))
@@ -214,7 +224,9 @@ export function markupReader(resolve: Resolver): {
         return ts.forEachChild(node, (child) => isUnseen(child) || undefined) === true;
       };
       for (const one of run) if (isUnseen(one)) return true;
-      return false;
+      const handsOver = (node: ts.Node): boolean =>
+        isHandedOver(node) || ts.forEachChild(node, (child) => handsOver(child) || undefined) === true;
+      return [...madeOf].some(handsOver);
     };
 
     const met = new Set<ts.Node>();
@@ -298,10 +310,22 @@ export function markupReader(resolve: Resolver): {
         open.add(declared);
         const given = place(declared.initializer, above);
         open.delete(declared);
-        // An array is filled after it is made: `const rows = []; … rows.push(<tr />)`.
-        return ts.isArrayLiteralExpression(unwrap(declared.initializer)) ? UNKNOWN : given;
+        return isFilledLater(declared) ? UNKNOWN : given;
       }
       return UNKNOWN;
+    };
+
+    /** An array may be filled after it is made: `const rows = []; … rows.push(<tr />)`, or in a function given it. */
+    const isFilledLater = (declared: ts.VariableDeclaration): boolean => {
+      const isFilled = (node: ts.Node): boolean => {
+        const parent = node.parent;
+        const isUse = ts.isIdentifier(node) && parent !== declared && resolve(node)?.declarations?.[0] === declared;
+        if (!isUse) return ts.forEachChild(node, (child) => isFilled(child) || undefined) === true;
+        if (ts.isCallExpression(parent)) return true;
+        if (ts.isElementAccessExpression(parent)) return parent.expression === node;
+        return ts.isPropertyAccessExpression(parent) && FILLS.has(parent.name.text);
+      };
+      return isFilled(declared.parent.parent.parent);
     };
 
     /** `this.head()`, `rows.map(row)` or `list(rows, row)`. */

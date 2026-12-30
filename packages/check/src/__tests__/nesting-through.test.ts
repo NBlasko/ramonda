@@ -296,6 +296,7 @@ describe("where children stand is said only when every way they are handed on is
       "children taken apart with the props",
       "const { children: [first] } = this.props; if (this.props.on) return <a>{first}</a>;",
     ],
+    ["a field made of the component itself", "if (this.props.href) return this.link();", "link = field(this);"],
     ["a cast constant of the props", "const rest = this.props as any; if (rest.href) return <a {...rest} />;"],
     ["a second name for the props", "const one = this.props; const two = one; if (two.href) return <a {...two} />;"],
     ["the component handed to a function", "if (this.props.href) return field(this);"],
@@ -372,7 +373,7 @@ describe("a render whose end is not reached", () => {
 });
 
 test("what is filled or written again after it is made is not what was written first", () => {
-  const found = markupOf(`
+  const found = markupOf(`declare const fill: any;
     export class Filled extends Component<Props> {
       render() {
         const out: any[] = [];
@@ -380,12 +381,28 @@ test("what is filled or written again after it is made is not what was written f
         if (this.props.on) return out;
         return <li>none</li>;
       } }
+    export class Chosen extends Component<Props> {
+      render() { const out: any[] = this.props.on ? [<li />] : []; out.push(<tr />); return out; } }
+    export class Given extends Component<Props> {
+      render() { const out = [<li />]; fill(out); return out; } }
+    export class Mapped extends Component<Props> {
+      render() { const out = this.props.rows.map((row) => <li key={row.id} />); return out; } }
+    export class Parts extends Component<Props> {
+      render() { const out = [<td />, <th />]; return out; } }
     export class Written extends Component<Props> {
       view: any = () => <tr />;
       open() { this.view = () => <div />; }
       render() { return this.view(); } }
     export class Kept extends Component<Props> { view = () => <tr />; render() { return this.view(); } }`);
-  expect(found).toEqual({ Filled: undefined, Written: undefined, Kept: { outermost: ["tr"] } });
+  expect(found).toEqual({
+    Filled: undefined,
+    Chosen: undefined,
+    Given: undefined,
+    Mapped: { outermost: ["li"], mayBeNothing: true },
+    Parts: { outermost: ["td", "th"] },
+    Written: undefined,
+    Kept: { outermost: ["tr"] },
+  });
 });
 
 test("a second name for the children is followed", () => {
