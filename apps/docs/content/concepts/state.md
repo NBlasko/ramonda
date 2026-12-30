@@ -62,7 +62,7 @@ this.user = { ...this.user, name };  // ✓ a new object
 ```
 
 In development both are caught and reported — an array as `RMD005`, an object as
-`RMD034`, and a nested change is named by its path (`user.address.city`). In the
+`RMD048`, and a nested change is named by its path (`user.address.city`). In the
 finished app the check is gone and the change is silent, which is exactly why it
 exists.
 
