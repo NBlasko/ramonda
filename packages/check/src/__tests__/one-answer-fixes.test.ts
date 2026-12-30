@@ -1,3 +1,5 @@
+import { AUTOFILL_FIELDS } from "../rules/autofill";
+import { ONE_FIELD } from "../rules/autocomplete-that-fills-nothing";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -329,6 +331,44 @@ describe("an `aria-*` that says the opposite of the element", () => {
     const { text, before } = fixed("aria-that-contradicts-the-tag", markup(jsx));
     expect(text).toBe(markup(jsx));
     expect(before).toBe(1);
+  });
+});
+
+describe("an `autocomplete` that names no field", () => {
+  test.each([
+    ["a postal code", '<input autocomplete="zip" />', '<input autocomplete="postal-code" />'],
+    ["in braces, in the author's quotes", "<input autocomplete={'phone'} />", "<input autocomplete={'tel'} />"],
+    ["in capitals", '<input autocomplete="FullName" />', '<input autocomplete="name" />'],
+    [
+      "of one address of two",
+      '<input autocomplete="shipping city" />',
+      '<input autocomplete="shipping address-level2" />',
+    ],
+    [
+      "after a spread, which it wins over",
+      '<input {...rest} autocomplete="zip" />',
+      '<input {...rest} autocomplete="postal-code" />',
+    ],
+  ])("%s", (_name, jsx, expected) => {
+    const { text, before, after } = fixed("autocomplete-that-fills-nothing", markup(jsx));
+    expect(text).toBe(markup(expected));
+    expect([before, after]).toEqual([1, 0]);
+  });
+
+  test.each([
+    ["two fields may be meant", '<input autocomplete="password" />'],
+    ["only a group is named", '<input autocomplete="billing" />'],
+    ["the word before it does not go with the field", '<input autocomplete="home zip" />'],
+    ["it is not written there", "<input autocomplete={ZIP} />", 'const ZIP = "zip";\n'],
+    ["it is written twice", '<input autocomplete="off" autocomplete="zip" />'],
+  ])("is left to the reader when %s", (_name, jsx, beside = "") => {
+    const source = markup(jsx) + beside;
+    expect(fixed("autocomplete-that-fills-nothing", source).text).toBe(source);
+  });
+
+  test("every name it writes is one a browser knows", () => {
+    for (const field of ONE_FIELD.values()) expect(AUTOFILL_FIELDS.has(field)).toBe(true);
+    for (const written of ONE_FIELD.keys()) expect(AUTOFILL_FIELDS.has(written)).toBe(false);
   });
 });
 

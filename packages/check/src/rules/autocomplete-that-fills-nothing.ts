@@ -1,6 +1,8 @@
 import { positionOf } from "../syntax";
 import { AUTOFILL_MODIFIERS, AUTOFILL_SWITCHES, autofillFieldOf } from "./autofill";
-import type { ElementContext, ElementRule } from "./rule";
+import { attributeRewritten } from "./attribute-edit";
+import { openingOf } from "./element";
+import type { ElementContext, ElementRule, TextEdit } from "./rule";
 
 /**
  * An `autocomplete` value nothing recognises, so autofill does nothing.
@@ -41,6 +43,8 @@ export interface AutocompleteThatFillsNothingIssue {
   token: string;
   /** A group word written where the field name should be, which is the commonest near miss. */
   onlyAModifier: boolean;
+  /** Writes the field's own name, where the word written can only mean one. */
+  edit?: TextEdit;
   file: string;
   line: number;
   column: number;
@@ -48,6 +52,43 @@ export interface AutocompleteThatFillsNothingIssue {
 
 /** The elements a browser fills. `autocomplete` anywhere else is a different rule's business. */
 const FILLABLE: ReadonlySet<string> = new Set(["input", "select", "textarea"]);
+
+/**
+ * The words people write that name exactly one field. `password` is not here: it may be the current one or
+ * a new one.
+ */
+export const ONE_FIELD: ReadonlyMap<string, string> = new Map([
+  ["fullname", "name"],
+  ["full-name", "name"],
+  ["firstname", "given-name"],
+  ["first-name", "given-name"],
+  ["lastname", "family-name"],
+  ["last-name", "family-name"],
+  ["surname", "family-name"],
+  ["user-name", "username"],
+  ["e-mail", "email"],
+  ["phone", "tel"],
+  ["telephone", "tel"],
+  ["phone-number", "tel"],
+  ["zip", "postal-code"],
+  ["zipcode", "postal-code"],
+  ["zip-code", "postal-code"],
+  ["postcode", "postal-code"],
+  ["postalcode", "postal-code"],
+  ["city", "address-level2"],
+  ["card-number", "cc-number"],
+  ["cardnumber", "cc-number"],
+]);
+
+/** The value with its field named, alone or after the one group word every field takes. */
+function named(written: string): string | undefined {
+  const words = written.trim().toLowerCase().split(/\s+/);
+  const field = ONE_FIELD.get(words.at(-1) ?? "");
+  if (field === undefined) return undefined;
+  if (words.length === 1) return field;
+  const [group] = words;
+  return words.length === 2 && (group === "shipping" || group === "billing") ? `${group} ${field}` : undefined;
+}
 
 export const autocompleteThatFillsNothing = {
   id: "autocomplete-that-fills-nothing",
@@ -85,7 +126,7 @@ export const autocompleteThatFillsNothing = {
    */
   evenWhenSpreading: true,
 
-  read(_element, { tag, attr, overwritable, at }: ElementContext) {
+  read(element, { tag, attr, overwritable, at }: ElementContext) {
     if (tag === undefined || !FILLABLE.has(tag)) return [];
 
     const written = attr("autocomplete");
@@ -95,10 +136,13 @@ export const autocompleteThatFillsNothing = {
     const read = autofillFieldOf(written);
     if (read === undefined || read.field !== undefined) return [];
 
+    const value = named(written);
+    const edit = value === undefined ? undefined : attributeRewritten(openingOf(element), "autocomplete", value);
     return [
       {
         tag,
         written,
+        ...(edit ? { edit } : {}),
         token: read.token,
         // `autocomplete="billing"` is the commonest near miss and deserves its own sentence: the
         // author named a group and no field, which reads as complete and is not.
