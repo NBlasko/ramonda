@@ -143,16 +143,25 @@ const said = (issue: DuplicateDecoratorIssue): string => {
 };
 
 /**
- * The edit for a `redundant` pair, only when the one before this is the same decorator.
+ * The edit for a `redundant` repeat, only when the one before it is the same decorator.
  *
  * With another between them the two are not the same place: that one wraps what the inner gives and is
  * wrapped by the outer, so which of the pair goes can change what it sees.
+ *
+ * A third copy joins the edit that takes the second, unless a comment sits between them.
  */
-function withoutTheSecond(second: ts.Decorator, name: string, resolve: RuleContext["resolve"]): TextEdit | undefined {
-  const all = ts.getDecorators(second.parent as ts.HasDecorators) ?? [];
-  const before = all[all.indexOf(second) - 1];
-  if (before === undefined || coreDecoratorName(before, resolve) !== name) return undefined;
-  return withoutDecorator(second, `the second \`@${name}\` → removed`);
+function withoutTheNext(
+  sofar: TextEdit | undefined,
+  next: ts.Decorator,
+  name: string,
+  resolve: RuleContext["resolve"],
+): TextEdit | undefined {
+  const all = ts.getDecorators(next.parent as ts.HasDecorators) ?? [];
+  const before = all[all.indexOf(next) - 1];
+  if (before === undefined || coreDecoratorName(before, resolve) !== name) return sofar;
+  const edit = withoutDecorator(next, `the repeated \`@${name}\` → removed`);
+  if (sofar === undefined) return edit;
+  return sofar.to === edit.from ? { ...sofar, to: edit.to } : sofar;
 }
 
 export const duplicateDecorators = {
@@ -238,7 +247,7 @@ export const duplicateDecorators = {
           const previous = perMember.get(key);
           if (previous) {
             previous.count += 1;
-            previous.edit ??= withoutTheSecond(decorator, name, resolve);
+            previous.edit = withoutTheNext(previous.edit, decorator, name, resolve);
           } else perMember.set(key, { count: 1, at: decorator, member, name });
         }
       }

@@ -3,6 +3,7 @@ import { moduleWeight, type ModuleWeight } from "./moduleWeight";
 import { createHash } from "node:crypto";
 import { dirname, relative, resolve, sep } from "node:path";
 import { fileMayHoldABlock, mayHoldABlock, virtualFile } from "@ramonda/css/compiler";
+import { toAuthorEdits } from "./authorEdits";
 import ts from "typescript";
 import { declarationEntryOf, fingerprint, loadFragment, packageRootOf } from "./fragment";
 import type { ComponentGraph, GraphEdge, GraphNode, Where } from "./graph";
@@ -711,6 +712,8 @@ export interface AnalyzeOptions {
 export function analyzeProject(tsconfigPath: string, options: AnalyzeOptions = {}): AnalyzeResult {
   const { program, notes } = createProgram(tsconfigPath, options.files);
   const result = analyzeProgram(program, notes);
+  const given = new Map(Object.entries(options.files ?? {}).map(([path, text]) => [samePath(path), text]));
+  toAuthorEdits(result.findings, program, (file) => given.get(samePath(file)) ?? ts.sys.readFile(file));
   if (options.weigh !== true) return result;
   // Weighed on a program of its own, built as the project's type check builds it — the rules' program
   // is narrowed, and a share of it is a share of a different check.

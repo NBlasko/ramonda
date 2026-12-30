@@ -77,6 +77,7 @@ describe("the same decorator twice on one member", () => {
   test.each([
     ["a field", " @state @state n = 0; ", " @state n = 0; "],
     ["a line each", "\n  @compute\n  @compute\n  get n() { return 1; }\n", "\n  @compute\n  get n() { return 1; }\n"],
+    ["three times", " @state @state @state n = 0; ", " @state n = 0; "],
     ["a member whose name has a space", ' @state @state "a b" = 0; ', ' @state "a b" = 0; '],
   ])("%s", (_name, body, expected) => {
     const { text, before, after } = fixed("duplicate-decorators", members(body));
@@ -97,6 +98,44 @@ describe("the same decorator twice on one member", () => {
       `import { Component, catchError } from "@ramonda/core";\n` +
       `export class Panel extends Component { @catchError a() {} @catchError b() {} }\n`;
     expect(fixed("duplicate-decorators", source).text).toBe(source);
+  });
+});
+
+/**
+ * A file with a style block is checked as a rewritten copy, so an edit's place in it is not its place in
+ * the file on disk: kilobytes of declarations go in front, and every block becomes a call.
+ */
+describe("in a file with a style block", () => {
+  const styled = (field: string, render: string) =>
+    `import { Component, persist, state } from "@ramonda/core";\n` +
+    `declare const __DEV__: boolean;\ndeclare const show: (what: unknown) => void;\n` +
+    `export class Panel extends Component {\n  ${field}\n  render() {\n    ${render}\n` +
+    `    return <div className={@@( color: red; )} />;\n  }\n}\n`;
+
+  test("the edit lands where the author wrote the fault", () => {
+    const { text, after } = fixed("decorator-that-adds-nothing", styled("@state @persist n = 0;", ""));
+    expect(text).toBe(styled("@state n = 0;", ""));
+    expect(after).toBe(0);
+  });
+
+  test("below a block too", () => {
+    const below = (field: string) => `${styled("m = 1;", "")}export class B extends Component { ${field} }\n`;
+    expect(fixed("decorator-that-adds-nothing", below("@state @persist n = 0;")).text).toBe(below("@state n = 0;"));
+  });
+
+  test("one of the older fixes as well", () => {
+    const source = styled("n = 0;", 'if (this.n) return <p class="a">x</p>;');
+    expect(fixed("class-instead-of-classname", source).text).toBe(source.replace("<p class=", "<p className="));
+  });
+
+  test("a guard is rewritten beside a block, and left alone around one", () => {
+    const beside = styled("n = 0;", "__DEV__ && show(1);");
+    expect(fixed("dev-guard-as-an-expression", beside).text).toBe(styled("n = 0;", "if (__DEV__) show(1);"));
+
+    const around = styled("n = 0;", "__DEV__ && show(<p className={@@( color: red; )} />);");
+    const { text, before } = fixed("dev-guard-as-an-expression", around);
+    expect(text).toBe(around);
+    expect(before).toBe(1);
   });
 });
 
