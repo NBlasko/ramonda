@@ -2,30 +2,33 @@ import ts from "typescript";
 import { memberName, thisMemberWritten, writesUnder } from "../syntax";
 import { browserRead, unwrapped } from "./browser-read-in-the-first-render";
 import { onTheServer } from "./first-render";
-import { clientOnlyBecause } from "./lifecycle-env";
+import { clientOnlyBecause, isServerOnly } from "./lifecycle-env";
 import { hasDecorator, heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
 /**
- * Whether a field crosses to the browser as the server has it, so both sides show one answer. `@state` and
- * `@persist` are carried in the page, but for a primitive the field's own initializer gave: the browser runs
- * that again. So this is `false` only for a value known to be a primitive, in a class with no server
- * lifecycle that writes the field or calls something that may.
+ * Whether both sides show one value for this field, whatever its initializer read.
+ *
+ * `@state` and `@persist` are carried in the page, but for a primitive the field's own initializer gave: the
+ * browser runs that again. So there it takes a lifecycle that runs on the server and writes the field. Any
+ * other field is not carried, and the lifecycle has to run on both sides.
  */
 export function crossesToTheBrowser(
   cls: ts.ClassDeclaration,
   field: ts.PropertyDeclaration,
   resolve: Resolver,
 ): boolean {
-  if (!hasDecorator(field, "state", resolve) && !hasDecorator(field, "persist", resolve)) return false;
+  const isCarried = hasDecorator(field, "state", resolve) || hasDecorator(field, "persist", resolve);
   const typed = ts.isIdentifier(field.name) && resolve.holdsOnlyText(field.name);
-  if (!typed && !(field.type === undefined && isAPrimitive(field.initializer, resolve))) return true;
+  if (isCarried && !typed && !(field.type === undefined && isAPrimitive(field.initializer, resolve))) return true;
 
   const name = memberName(field);
   return [cls, ...heritage(cls, resolve)].some((one) =>
     one.members.some((member) => {
-      if (!hasDecorator(member, "created", resolve) && !hasDecorator(member, "mounted", resolve)) return false;
+      const isBefore = hasDecorator(member, "created", resolve);
+      if (!isBefore && !(isCarried && hasDecorator(member, "mounted", resolve))) return false;
       if (clientOnlyBecause(member, { resolve }) !== undefined) return false;
+      if (!isCarried && isServerOnly(member, { resolve })) return false;
       let written = false;
       writesUnder(member, true, (target) => (written ||= thisMemberWritten(target) === name));
       return written || callsOut(member);
@@ -69,5 +72,15 @@ function isAPrimitive(value: ts.Expression | undefined, resolve: Resolver): bool
     // On a server the read answers nothing, so the default is the value.
     return isAPrimitive(at.right, resolve);
   }
-  return browserRead(at, resolve) !== undefined;
+  return browserRead(at, resolve) !== undefined || endsAtAnAbsentRead(at, resolve);
+}
+
+/** `window.localStorage?.getItem("theme")`: with nothing to ask, the whole chain answers `undefined`. */
+function endsAtAnAbsentRead(chain: ts.Expression, resolve: Resolver): boolean {
+  let at = chain;
+  while (ts.isOptionalChain(at)) {
+    at = at.expression;
+    if (browserRead(at, resolve)?.absent === true) return true;
+  }
+  return false;
 }

@@ -116,7 +116,7 @@ export function clientOnlyBecause(member: ts.ClassElement, context: Pick<RuleCon
  * `@destroyed` default to `shared`. So "not marked" means "the browser gets here too", and a member has
  * to say `{ env: "server" }` to be excused.
  */
-export function isServerOnly(member: ts.ClassElement, context: RuleContext): boolean {
+export function isServerOnly(member: ts.ClassElement, context: Pick<RuleContext, "resolve">): boolean {
   for (const { decorator, name } of coreDecorators(member, context)) {
     if (LIFECYCLE_DECORATORS.has(name) && envOf(decorator) === "server") return true;
   }

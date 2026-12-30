@@ -322,6 +322,82 @@ class Followed extends Component {
   }
 }
 
+/** The same again, by the name, the object, the call or the condition the value goes through. */
+class Passing extends Component {
+  @state isClient = false;
+  @state plain = window.localStorage?.getItem("plain"); // REPORT the server has `undefined`, which stays behind
+  layout = { width: window.innerWidth, height: window.innerHeight /* REPORT */, columns: 3 };
+  filled = window.localStorage?.getItem("filled") ?? "light"; // quiet: both sides write another
+
+  @created() fill() {
+    this.filled = "dark";
+  }
+  static saved() {
+    return localStorage.getItem("static"); // quiet: caught where it is called
+  }
+  static wide() {
+    return window.outerWidth; // REPORT shown
+  }
+  arrow = () => window.outerHeight; // REPORT shown
+  track() {
+    if (window.innerWidth < 600) return; // quiet: nothing it decides is shown
+    console.log("wide");
+  }
+  render() {
+    this.track();
+    try {
+      Passing.saved();
+    } catch {}
+    const { columns } = this.layout;
+    const { width } = window.screen; // REPORT it throws, whoever has `width`
+    let label = "narrow";
+    if (window.innerWidth > 900) label = "wide"; // REPORT it chooses the label
+    const chart = <Showing width={window.innerWidth} />; // quiet: shown on a branch
+    return (
+      <div>
+        <ClientOnly>
+          <Showing width={window.innerWidth} />
+        </ClientOnly>
+        <Showing width={1} online={navigator.onLine /* REPORT a prop, not an event */} />
+        <button onclick={() => this.open(width)}>{label}</button>
+        {window.innerWidth > 900 && this.isClient ? "client" : null}
+        {this.isClient ? chart : null}
+        {columns}
+        {this.layout.height}
+        {this.plain}
+        {this.filled}
+        {Passing.wide()}
+        {this.arrow()}
+      </div>
+    );
+  }
+  open(_width: number) {}
+}
+
+/** Hands its own prop on to itself. */
+class Showing extends Component {
+  render() {
+    const child = <Showing width={this.props.width} />;
+    return (
+      <p title={this.props.online ? "on" : "off"}>
+        {this.props.width}
+        {this.props.deep ? child : null}
+        <Tree width={window.scrollX /* quiet: it only goes round */} />
+      </p>
+    );
+  }
+}
+
+class Tree extends Component {
+  render() {
+    return (
+      <div>
+        <Tree width={this.props.width} />
+      </div>
+    );
+  }
+}
+
 class Chosen extends Component {
   render() {
     if (window.scrollX > 0) return <p>scrolled</p>; // REPORT it chooses what is shown
@@ -388,6 +464,7 @@ const more = createRoutes({
   "/themed": <Themed />,
   "/followed": <Followed />,
   "/chosen": <Chosen />,
+  "/handed": <Passing />,
   "/not-shown": <NotShown />,
   "/asking": <Asking />,
   "/helper": <CarriedByAHelper />,

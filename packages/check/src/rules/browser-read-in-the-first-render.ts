@@ -167,6 +167,8 @@ function throwsThere({ absent }: Read, node: ts.Node): boolean {
     at = at.parent;
   }
   const parent = at.parent;
+  // `const { width } = window.screen`
+  if (ts.isVariableDeclaration(parent)) return !ts.isIdentifier(parent.name);
   return (
     (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent) || ts.isCallExpression(parent)) &&
     parent.expression === at &&
