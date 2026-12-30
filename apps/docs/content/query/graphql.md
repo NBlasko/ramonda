@@ -85,7 +85,8 @@ the query: `({ ...tasksOf({ project }), staleTime: 60_000 })`.
 
 With a server render the query runs there first, without the reader's cookies. One whose answer
 depends on who is signed in takes [`clientOnly: true`](/query/server#data-only-the-browser-has) the
-same way.
+same way. In the browser, an API on another origin gets the cookies only when `send` passes
+`credentials: "include"` to `fetch`, and the API has to allow it.
 
 ## Writing
 

@@ -70,6 +70,26 @@ describe("a key can be copied", () => {
     expect(structuredClone(got)).toEqual([["posts", { tags: ["a"], by: { name: "ada" } }, [{ name: "ada" }]]]);
   });
 
+  test("a fetcher that changes its key is told, and the component's state stays as it was", async () => {
+    class Posts extends Component {
+      @state filter = { tags: ["b", "a"] };
+      posts = this.use(Query, (self: Posts) => ({
+        key: ["posts", self.filter],
+        fetch: async ({ key }: { key: QueryKey }) => (key[1] as { tags: string[] }).tags.sort().length,
+        retry: false,
+      }));
+      render(): RamondaNode {
+        return (
+          <p>
+            {this.posts.error?.name} {this.filter.tags.join()}
+          </p>
+        );
+      }
+    }
+    await shown(Posts);
+    expect(app?.container.textContent).toBe("TypeError b,a");
+  });
+
   test("an infinite query's too", async () => {
     class Feed extends Component {
       feed = this.use(InfiniteQuery<number>, () => ({
