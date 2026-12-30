@@ -114,6 +114,11 @@ class NamedRow extends Component {
   @state other = 0;
   rows = [1, 2];
 
+  /** Quiet: its `filter` keeps the handler and calls nothing. */
+  menu = { filter: (_: () => void) => "menu" };
+  toggle() {
+    this.other = 1;
+  }
   built(row: number) {
     this.other = row;
     return <li>{row}</li>;
@@ -128,6 +133,7 @@ class NamedRow extends Component {
       <ul>
         {this.rows.map(row)}
         {this.rows.map(this.built)}
+        {this.menu.filter(this.toggle)}
       </ul>
     );
   }

@@ -261,6 +261,85 @@ class Guarding extends Measuring {
   }
 }
 
+function twice(size: number) {
+  return size * 2;
+}
+
+class ByTheCall extends Component {
+  @state isClient = false;
+  @state user?: string;
+  last = 0;
+  @created({ env: "server" }) load() {
+    this.user = "Ana";
+  }
+  render() {
+    const mine = twice(window.innerWidth); // quiet: only the other call is shown
+    const shown = twice(window.innerHeight); // REPORT this call is
+    const before = this.last;
+    this.last = window.innerWidth; // quiet: the page has what was there before
+    const { isClient } = this;
+    const wide = window.innerWidth > 900; // quiet: `isClient` starts at `false`
+    const greets = window.innerHeight > 900; // REPORT a server has the user already
+    let theme: string;
+    try {
+      theme = localStorage.getItem("theme") ?? "light"; // REPORT the `catch` is the server's answer
+    } catch {
+      theme = "light";
+    }
+    return (
+      <p className={theme} onclick={() => mine}>
+        {twice(3) + shown + before}
+        {wide && isClient ? "a" : "b"}
+        {greets && this.user ? "c" : "d"}
+        <Local width={window.innerWidth /* REPORT shown, through a local of its props */} />
+      </p>
+    );
+  }
+}
+
+class Local extends Component {
+  render() {
+    const props = this.props;
+    const { width } = props;
+    return <b>{width}</b>;
+  }
+}
+
+/** A lifecycle with no `env` runs on the server, and is awaited there. */
+class Starting extends Component {
+  @state theme = "light";
+  @state saved = "";
+  @created() load() {
+    this.theme = localStorage.getItem("theme") ?? "light"; // REPORT it throws
+  }
+  @mounted() async measure() {
+    window.matchMedia("print"); // REPORT it throws
+  }
+  @mounted({ env: "client" }) look() {
+    this.saved = localStorage.getItem("saved") ?? ""; // quiet: the browser's own
+  }
+  @created() ask(env: string) {
+    if (env === "client") this.saved = localStorage.getItem("saved") ?? ""; // quiet: the same
+  }
+  @created() careful() {
+    try {
+      this.read();
+    } catch {}
+  }
+  read() {
+    return sessionStorage.getItem("a"); // quiet: caught where it is called
+  }
+  render() {
+    for (const language of navigator.languages) console.log(language); // REPORT it throws
+    const {
+      screen: { width }, // REPORT it throws
+    } = window;
+    const query = window.matchMedia?.("print"); // REPORT read in the next line
+    const matches = query.matches;
+    return <button onclick={() => width + matches}>{this.theme + this.saved}</button>;
+  }
+}
+
 export class Ways extends Component {
   render() {
     return (
@@ -272,6 +351,8 @@ export class Ways extends Component {
         <Given />
         <Doubling />
         <Annotated />
+        <ByTheCall />
+        <Starting />
         <Guarding />
       </div>
     );

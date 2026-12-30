@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
-import { type FirstRender, onTheServer, walkFirstRender } from "./first-render";
+import { type FirstRender, isOwnProps, onTheServer, walkFirstRender } from "./first-render";
 import { heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
@@ -90,7 +90,7 @@ export function shownValuesOf(
     const taken = takenFrom(node);
     if (taken === undefined) return;
     if (isThis(taken.owner)) add(members, taken.name, node);
-    else if (isOwnProps(taken.owner)) add(props, taken.name, node);
+    else if (isOwnProps(taken.owner, resolve)) add(props, taken.name, node);
     else if (ts.isIdentifier(taken.owner) && isOwnClass(taken.owner)) add(statics, taken.name, node);
   };
   const isOwnClass = (name: ts.Identifier): boolean => {
@@ -102,6 +102,7 @@ export function shownValuesOf(
     if (field !== undefined) fields.set(memberName(field) ?? "", field);
     collect(node);
   });
+  walkFirstRender(cls, "lifecycle", resolve, collect);
 
   const memberNamed = (name: string, among = chain): ts.ClassElement | undefined => {
     for (const one of among) {
@@ -144,38 +145,60 @@ export function shownValuesOf(
     return [];
   };
 
+  /** The call a value went into a function by, while it is followed in there: it comes out of that one alone. */
+  const entered = new Map<ts.Node, ts.CallExpression>();
+  const placeOf = (path: Path): string =>
+    [path.join("."), ...[...entered.values()].map((call) => `${call.getSourceFile().fileName}:${call.pos}`)].join("|");
+
   /** Whether what is put under this name is shown. `from`: where it is put there, for one written more than once. */
-  const showsLocal = (name: ts.BindingName, path: Path, from: number): boolean => {
+  const showsLocal = (name: ts.BindingName, path: Path, from: number, isWrite = false): boolean => {
     if (!ts.isIdentifier(name)) {
       return name.elements.some((element, index) => {
         if (!ts.isBindingElement(element)) return false;
         const left = afterTaking(element, index, path);
-        return left !== undefined && showsLocal(element.name, left, from);
+        return left !== undefined && showsLocal(element.name, left, from, isWrite);
       });
     }
     const declared = name.parent as ts.VariableDeclaration | ts.BindingElement | ts.ParameterDeclaration;
     if (isWrittenAfter(name, from, resolve)) return false;
-    return once(declared, path.join("."), () => usesOf(declared).some((use) => shows(use, path)));
+    const place = isWrite ? `${placeOf(path)}@${from}` : placeOf(path);
+    return once(declared, place, () =>
+      usesOf(declared).some((use) => !(isWrite && isBefore(use, from, declared)) && shows(use, path)),
+    );
   };
 
-  const showsMember = (name: string, path: Path): boolean => {
+  const showsMember = (name: string, path: Path, write?: ts.Node): boolean => {
     const field = fields.get(name);
     if (field === undefined || crosses(field)) return false;
-    return once(field, path.join("."), () => (members.get(name) ?? []).some((use) => shows(use, path)));
+    const place = write === undefined ? placeOf(path) : `${placeOf(path)}@${write.end}`;
+    return once(field, place, () =>
+      (members.get(name) ?? []).some(
+        (use) => !(write !== undefined && isBefore(use, write.end, write)) && shows(use, path),
+      ),
+    );
   };
 
   /** `x = value`: whoever reads `x` next has it. */
   const showsTarget = (target: ts.Expression, path: Path, from: number): boolean => {
     if (ts.isIdentifier(target)) {
       const declared = resolve(target)?.declarations?.[0];
-      return declared !== undefined && ts.isVariableDeclaration(declared) && showsLocal(declared.name, path, from);
+      return (
+        declared !== undefined && ts.isVariableDeclaration(declared) && showsLocal(declared.name, path, from, true)
+      );
     }
     const taken = takenFrom(target);
-    return taken !== undefined && isThis(taken.owner) && showsMember(taken.name, path);
+    return taken !== undefined && isThis(taken.owner) && showsMember(taken.name, path, target);
   };
 
   const showsAnswerOf = (fn: ts.Node, path: Path): boolean =>
-    once(fn, path.join("."), () => {
+    once(fn, placeOf(path), () => {
+      const call = entered.get(fn);
+      if (call !== undefined) {
+        entered.delete(fn);
+        const said = shows(call, path);
+        entered.set(fn, call);
+        return said;
+      }
       const calls = callsOf(fn);
       return calls === undefined || calls.some((call) => shows(call, path));
     });
@@ -264,7 +287,11 @@ export function shownValuesOf(
         const position = parent.arguments.findIndex((argument) => argument === at);
         if (fn !== undefined && position !== -1 && !parent.arguments.some(ts.isSpreadElement)) {
           const parameter = fn.parameters[position];
-          return parameter !== undefined && showsLocal(parameter.name, path, parameter.end);
+          if (parameter === undefined || entered.has(fn)) return false;
+          entered.set(fn, parent);
+          const said = showsLocal(parameter.name, path, parameter.end);
+          entered.delete(fn);
+          return said;
         }
       }
 
@@ -293,9 +320,22 @@ export function shownValuesOf(
   const startsFalse = (node: ts.Expression): boolean => {
     if (ts.isParenthesizedExpression(node)) return startsFalse(node.expression);
     if (isAnd(node)) return startsFalse(node.left) || startsFalse(node.right);
+    // `const { isClient } = this`, `const ready = this.isClient`
+    if (ts.isIdentifier(node)) {
+      const declared = resolve(node)?.declarations?.[0];
+      if (declared === undefined || (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0) return false;
+      if (ts.isVariableDeclaration(declared)) {
+        return declared.initializer !== undefined && startsFalse(declared.initializer);
+      }
+      const bound = takenFrom(declared);
+      return bound !== undefined && isThis(bound.owner) && fieldStartsFalse(bound.name);
+    }
     const taken = takenFrom(node);
-    const field = taken !== undefined && isThis(taken.owner) ? memberNamed(taken.name) : undefined;
-    if (field === undefined || !ts.isPropertyDeclaration(field)) return false;
+    return taken !== undefined && isThis(taken.owner) && fieldStartsFalse(taken.name);
+  };
+  const fieldStartsFalse = (name: string): boolean => {
+    const field = memberNamed(name);
+    if (field === undefined || !ts.isPropertyDeclaration(field) || isReplaced(field)) return false;
     const start = field.initializer;
     return (
       start === undefined ||
@@ -337,6 +377,8 @@ export function shownValuesOf(
     ) {
       at = at.parent;
     }
+    // `window.matchMedia?.("print")` answers `undefined` as well.
+    while (ts.isOptionalChain(at.parent) && at.parent.expression === at) at = at.parent;
     const holder = ts.isBindingElement(node) ? node : at.parent;
     // `const { matchMedia = fake } = window` has something to call.
     if (ts.isBindingElement(holder) && holder.initializer !== undefined) return false;
@@ -438,6 +480,10 @@ function isWrittenAfter(name: ts.Identifier, from: number, resolve: Resolver): b
 function isTheOtherHalf(write: ts.Node, from: number): boolean {
   for (let at = write; at.parent !== undefined && !ts.isFunctionLike(at); at = at.parent) {
     const parent = at.parent;
+    // `catch { theme = "light" }` is for when the read threw.
+    if (ts.isCatchClause(at) && ts.isTryStatement(parent)) {
+      if (from > parent.tryBlock.pos && from <= parent.tryBlock.end) return true;
+    }
     if (!ts.isIfStatement(parent) || at === parent.expression) continue;
     const then = parent.thenStatement;
     if (at === parent.elseStatement && from > then.pos && from <= then.end) return true;
@@ -460,8 +506,11 @@ function isThis(node: ts.Node): boolean {
   return node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword;
 }
 
-function isOwnProps(node: ts.Node): boolean {
-  return ts.isPropertyAccessExpression(node) && isThis(node.expression) && node.name.text === "props";
+/** Whether this use runs before the write that ends at `end`, in the same function. */
+function isBefore(use: ts.Node, end: number, write: ts.Node): boolean {
+  return (
+    use.pos < end && functionAround(use) === functionAround(write) && use.getSourceFile() === write.getSourceFile()
+  );
 }
 
 function isHook(field: ts.PropertyDeclaration): boolean {

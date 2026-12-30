@@ -274,7 +274,10 @@ const CALLS_NOW: ReadonlySet<string> = new Set([
 /** Whether this call runs a function it is handed before it answers: core's `list`, `rows.map`. */
 function callsItNow(call: ts.CallExpression, resolve: Resolver): boolean {
   const callee = call.expression;
-  if (ts.isPropertyAccessExpression(callee) && CALLS_NOW.has(callee.name.text)) return true;
+  if (ts.isPropertyAccessExpression(callee) && CALLS_NOW.has(callee.name.text)) {
+    // An object's own `filter(handler)` may only keep what it is handed.
+    return resolve.isArray(callee.expression) !== false;
+  }
   return resolve.coreName(callee) === "list";
 }
 

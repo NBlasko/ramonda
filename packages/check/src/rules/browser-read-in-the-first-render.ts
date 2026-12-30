@@ -39,7 +39,7 @@ export interface BrowserReadInTheFirstRenderIssue {
   read: string;
   /** Whether a server has no such thing, rather than an answer of its own. */
   absent: boolean;
-  /** Whether a field's initializer reads it, or the render. */
+  /** Whether a field's initializer reads it, the render, or a lifecycle the server runs too. */
   half: Half;
   /** How the first render got there: the field or `render`, then each helper. */
   through: readonly string[];
@@ -164,6 +164,10 @@ function throwsThere({ absent }: Read, node: ts.Node, values: ShownValues): bool
   if (!absent) return false;
   // Bare, the name itself is what is missing: a `ReferenceError`, whatever is done with it.
   if (ts.isIdentifier(node) || (!ts.isBindingElement(node) && needsAValue(node))) return !values.isCaught(node);
+  // `const { screen: { width } } = window`
+  if (ts.isBindingElement(node) && !ts.isIdentifier(node.name)) {
+    return node.initializer === undefined && !values.isCaught(node);
+  }
   return values.failsLater(node, needsAValue);
 }
 
@@ -176,6 +180,7 @@ function needsAValue(node: ts.Node): boolean {
   const parent = at.parent;
   if (ts.isVariableDeclaration(parent)) return parent.initializer === at && !ts.isIdentifier(parent.name);
   if (ts.isSpreadElement(parent)) return true;
+  if (ts.isForOfStatement(parent)) return parent.expression === at;
   return (
     (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent) || ts.isCallExpression(parent)) &&
     parent.expression === at &&
@@ -190,7 +195,7 @@ export const browserReadInTheFirstRender = {
   report: {
     severity: "error",
     reportedWhen:
-      "`localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` or another thing only a browser knows is read by code the first render surely runs, on no branch, in a project that renders on a server, where the read throws there or the first render shows what it answers",
+      "`localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` or another thing only a browser knows is read by code the first render surely runs, on no branch, in a project that renders on a server, where the read throws there — in a field, a render, or a `@created` or `@mounted` with no `env` — or the first render shows what it answers",
     alsoReportedAs: "RMD007",
     heading: (found) => `${found.length} read(s) of the browser in the first render, which a server runs too:`,
     lines: (issue) => [
@@ -223,7 +228,8 @@ export const browserReadInTheFirstRender = {
         if (onlyAskedOrWritten(node) || first.reported.has(node)) return "skip";
         const values = first.shownIn(cls);
         // A helper two fields call is reported for the one that is shown.
-        const isShown = values.shows(node) && (half === "render" || values.showsField(through[0] ?? ""));
+        const isShown =
+          half !== "lifecycle" && values.shows(node) && (half === "render" || values.showsField(through[0] ?? ""));
         if (isShown || throwsThere(read, node, values)) {
           first.reported.add(node);
           found.push({ component: self.name, ...read, half, through: [...through], ...positionOf(node) });
@@ -232,6 +238,7 @@ export const browserReadInTheFirstRender = {
       });
     readIn("render");
     readIn("field");
+    readIn("lifecycle");
     return found;
   },
 } as const satisfies Rule<BrowserReadInTheFirstRenderIssue>;

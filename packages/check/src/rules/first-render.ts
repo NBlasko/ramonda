@@ -1,7 +1,8 @@
 import ts from "typescript";
 import { hookNamed, invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
 import { propsCallbackOf } from "./props-callback";
-import { heritage, walkRenders } from "./render-reach";
+import { clientOnlyBecause } from "./lifecycle-env";
+import { hasDecorator, heritage, walkRenders } from "./render-reach";
 import type { Resolver } from "./rule";
 import { crossesToTheBrowser, isReplacedAtTheStart } from "./crosses-to-the-browser";
 import { askedOnce, type ShownValues, shownValuesOf } from "./shown-value";
@@ -165,8 +166,8 @@ function renderOf(cls: ts.ClassLikeDeclaration): ts.Node | undefined {
   return undefined;
 }
 
-/** Which half of a class the walk is in: a field's initializer, or the render. */
-export type Half = "field" | "render";
+/** Which part of a class the walk is in: a field's initializer, the render, or a lifecycle both sides run. */
+export type Half = "field" | "render" | "lifecycle";
 
 /**
  * Calls `visit` for every node the first render of this class surely runs, its bases' included. A member is
@@ -183,7 +184,13 @@ export function walkFirstRender(
   visit: (node: ts.Node, through: readonly string[], start: Start) => "skip" | void,
 ): void {
   const chain = [cls, ...heritage(cls, resolve)];
-  for (const start of half === "render" ? renderIn(chain) : fieldsIn(cls, chain, resolve)) {
+  const starts =
+    half === "render"
+      ? renderIn(chain)
+      : half === "field"
+        ? fieldsIn(cls, chain, resolve)
+        : lifecyclesIn(chain, resolve);
+  for (const start of starts) {
     walkRenders(cls, {
       resolve,
       from: [start],
@@ -214,6 +221,21 @@ function renderIn(chain: readonly ts.ClassLikeDeclaration[]): Start[] {
     if (body !== undefined) return [{ body, name: "render" }];
   }
   return [];
+}
+
+/** `@created` and `@mounted` that do not say they are the browser's: a server render runs and awaits them. */
+function lifecyclesIn(chain: readonly ts.ClassLikeDeclaration[], resolve: Resolver): Start[] {
+  const found = new Map<string, Start>();
+  for (const one of chain) {
+    for (const member of one.members) {
+      const name = memberName(member);
+      if (!ts.isMethodDeclaration(member) || member.body === undefined || name === undefined || found.has(name))
+        continue;
+      if (!hasDecorator(member, "created", resolve) && !hasDecorator(member, "mounted", resolve)) continue;
+      if (clientOnlyBecause(member, { resolve }) === undefined) found.set(name, { body: member.body, name });
+    }
+  }
+  return [...found.values()];
 }
 
 /** Every initializer, the bases' too, and a hook's props callback, which runs when the hook is made. */
@@ -301,7 +323,7 @@ function isChildren(node: ts.Node, resolve: Resolver): boolean {
 }
 
 /** `this.props`, or a `const` holding it. */
-function isOwnProps(node: ts.Expression, resolve: Resolver): boolean {
+export function isOwnProps(node: ts.Expression, resolve: Resolver): boolean {
   const held = heldIn(node, resolve);
   return isOwnMember(held) && ts.isPropertyAccessExpression(held) && held.name.text === "props";
 }

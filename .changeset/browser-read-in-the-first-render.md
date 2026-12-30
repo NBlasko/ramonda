@@ -2,7 +2,7 @@
 "@ramonda/check": minor
 ---
 
-New rule: `browser-read-in-the-first-render`. In a project that renders on a server, it reports `localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` and the like where the first render surely reads them: in a `render()` or what it calls, and in a field where the read throws on the server or the render shows the field.
+New rule: `browser-read-in-the-first-render`. In a project that renders on a server, it reports `localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` and the like where the server surely reads them and either throws there, or shows what the browser will not. That is a `render()`, a field, a `@created` or `@mounted` with no `env`, and what each of them calls.
 
 Planted in an app with a test for every page, `window.innerWidth` in a render passed the build, the types and every test, because in a test the server half has a browser's `window` too. On a real server it is `undefined`. `typeof window !== "undefined"` does not guard against it: a server render has a `window`, with none of this on it.
 
