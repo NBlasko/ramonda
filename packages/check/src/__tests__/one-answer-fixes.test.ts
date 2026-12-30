@@ -101,6 +101,55 @@ describe("the same decorator twice on one member", () => {
   });
 });
 
+/** `Panel` with these members, and what it needs around it. */
+const panel = (body: string, base = "Component") =>
+  `import { Component, state } from "@ramonda/core";\n` +
+  `declare class Held extends Component { onPick: (id: string) => void; render(): null }\n` +
+  `export class Panel extends ${base} {${body}\n  n = 0;\n  render() { return null; }\n}\n`;
+
+describe("a function that reads `this`, written in a field", () => {
+  test.each([
+    ["one expression", "onPick = (id: string) => this.n + id;", "onPick(id: string) { return this.n + id; }"],
+    ["a body", "onPick = () => {\n    this.n = 1;\n  };", "onPick() {\n    this.n = 1;\n  }"],
+    ["an object", "onPick = () => ({ n: this.n });", "onPick() { return ({ n: this.n }); }"],
+    ["async", "private readonly save = async () => { await this.n; };", "private async save() { await this.n; }"],
+    ["a return type", "get2 = (): number => this.n;", "get2(): number { return this.n; }"],
+    ["a type parameter", "of = <T,>(x: T) => [x, this.n];", "of<T,>(x: T) { return [x, this.n]; }"],
+    ["no semicolon", "onPick = () => this.n", "onPick() { return this.n; }"],
+    [
+      "a comment above it and in the body",
+      "/** Kept. */\n  a = () => { /* kept */ this.n; };",
+      "/** Kept. */\n  a() { /* kept */ this.n; }",
+    ],
+  ])("%s", (_name, body, expected) => {
+    const { text, before, after } = fixed("arrow-fields", panel(`\n  ${body}`));
+    expect(text).toBe(panel(`\n  ${expected}`));
+    expect([before, after]).toEqual([1, 0]);
+  });
+
+  test.each([
+    ["it does not read `this`, so it leaves the class", "format = (x: number) => x + 1;"],
+    ["core binds no `#private` method", "#pick = () => this.n;"],
+    ["its parameters take their types from the field's", "onPick: (id: string) => void = (id) => { this.n; id; };"],
+    ["a decorator is on it", "@state onPick = () => this.n;"],
+    ["it is written over", "onPick = () => this.n; swap() { this.onPick = () => 2; }"],
+    ["a comment would be lost", "onPick = /* why */ () => this.n;"],
+    ["it is a `function`, whose `this` is the caller's", "onPick = function (this: { n: number }) { return this.n; };"],
+    ["it may be missing", "onPick? = () => this.n;"],
+  ])("is left to the reader when %s", (_name, body) => {
+    const source = panel(`\n  ${body}`);
+    const { text, before } = fixed("arrow-fields", source);
+    expect(text).toBe(source);
+    expect(before).toBeGreaterThan(0);
+  });
+
+  /** A method over an inherited field is TS2425. */
+  test("is left to the reader in a class with a base of the app's own", () => {
+    const source = panel("\n  onPick = (id: string) => void (this.n + id);", "Held");
+    expect(fixed("arrow-fields", source).text).toBe(source);
+  });
+});
+
 /**
  * A file with a style block is checked as a rewritten copy, so an edit's place in it is not its place in
  * the file on disk: kilobytes of declarations go in front, and every block becomes a call.
