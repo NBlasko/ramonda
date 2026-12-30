@@ -726,6 +726,8 @@ function without(selector: string, others: readonly string[]): string | undefine
     );
     const at = more.findIndex((one) => one.length > 0);
     if (at === -1 || more.some((one, index) => index !== at && one.length > 0)) return undefined;
+    // One engine's own name: the others drop the whole rule that has it, and with it the first state.
+    if (more[at].some((one) => /(?<!:):-[a-z]/i.test(one))) return undefined;
     const denied = denying(more[at]);
     if (!steps[at + offset].simples.includes(denied)) steps[at + offset].simples.push(denied);
   }

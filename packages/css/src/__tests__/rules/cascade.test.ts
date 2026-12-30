@@ -3,7 +3,7 @@ import { checkBlock } from "../../compiler/rules";
 import { describe, expect, test } from "vitest";
 import { findBlocks } from "../../compiler/scan";
 import { readBlock } from "../../compiler/read";
-import { checkNamedFree } from "./helpers";
+import { checkNamed, checkNamedFree } from "./helpers";
 
 /**
  * The shorthand table, which composition needs and nothing before it did.
@@ -426,6 +426,14 @@ describe("a narrower shorthand after a var() shorthand", () => {
     const read = readBlock(source, site.open, "Card.tsx", { tolerant: true });
     return checkBlock(read.block, {}).map((one) => one.rule);
   };
+
+  /** A frame is written out in order and in no layer, so the later one wins there. */
+  test.each([
+    "from { border-color: var(--a); border-top: var(--b); }",
+    "from { border: var(--a); border-top: var(--b); }",
+  ])("is not a fault in a keyframe: %s", (css) => {
+    expect(checkNamed("keyframes", css)).toEqual([]);
+  });
 
   test.each([
     ["two var() shorthands", "border: var(--x); border-top: var(--y);"],

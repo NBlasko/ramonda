@@ -473,6 +473,10 @@ describe("override-out-of-order between two states of one weight", () => {
     ],
     [".dark & { color: white; } &:hover { color: blue; }", "`.dark &:not(:hover)`"],
     ["&:hover { color: white; } .dark & { color: blue; }", "Set `color` under `.dark &:hover` too"],
+    [
+      "&:hover { color: red; } &:-moz-focusring { color: blue; }",
+      "Set `color` under `&:hover:-moz-focusring` too, for when both hold.",
+    ],
     ["&:hover, &.on { color: red; } &:focus { color: blue; }", "Use `:not()`"],
     ["&.a.b.c.d:hover { color: red; } &.a.b.c.d:focus { color: blue; }", "Use `:not()`"],
   ])("`%s` is told what to write", (css, advice) => {
