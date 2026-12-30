@@ -29,22 +29,15 @@ describe("a live region whose urgency was undone", () => {
     expect(said()).toContain("18:status->assertive");
   });
 
-  test("and the two rarer live roles behave the same way", () => {
-    // `log` and `timer` are live regions and both are `polite`. Far rarer, and here for
-    // completeness rather than because anybody has been caught by them.
+  test("and a `log`, which is polite, and not a `timer`, which is silent until it is told to speak", () => {
+    // WAI-ARIA 1.2: `log` has an implicit `aria-live` of `polite`, and `timer` one of `off`.
     expect(said()).toContain("23:log->assertive");
-    expect(said()).toContain("26:timer->assertive");
+    expect(said().filter((one) => one.includes("timer"))).toEqual([]);
   });
 
   test("the whole list, so a regression cannot go quiet", () => {
     // 66 has the spread BEFORE both halves, so nothing can reach over either.
-    expect(said()).toEqual([
-      "13:alert->polite",
-      "18:status->assertive",
-      "23:log->assertive",
-      "26:timer->assertive",
-      "66:alert->polite",
-    ]);
+    expect(said()).toEqual(["13:alert->polite", "18:status->assertive", "23:log->assertive", "66:alert->polite"]);
   });
 
   /**

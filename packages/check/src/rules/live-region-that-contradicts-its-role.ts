@@ -48,14 +48,13 @@ export interface LiveRegionThatContradictsItsRoleIssue {
   column: number;
 }
 
-/** The two roles that ARE live regions, and the politeness each one carries. */
+/** The roles that ARE live regions, and the politeness each one carries. */
 const BRINGS: ReadonlyMap<string, string> = new Map([
   ["alert", "assertive"],
   ["status", "polite"],
-  // `log` and `timer` are live regions too, and both are `polite`. They are far rarer and behave the
-  // same way, so they are here for completeness rather than because anybody has been caught by them.
+  // Far rarer, and it behaves the same way. `timer` and `marquee` are not here: the specification gives
+  // both an implicit `off`, so an `aria-live` on one is what makes it speak, and undoes nothing.
   ["log", "polite"],
-  ["timer", "polite"],
 ]);
 
 export const liveRegionThatContradictsItsRole = {
@@ -97,7 +96,7 @@ export const liveRegionThatContradictsItsRole = {
    */
   evenWhenSpreading: true,
 
-  read(element, { attr, overwritable, at }: ElementContext) {
+  read(element, { tag, attr, overwritable, at }: ElementContext) {
     const role = attr("role")?.trim().toLowerCase();
     if (role === undefined) return [];
     // A chain is a list of alternatives, and which one the browser takes is not asked here.
@@ -114,7 +113,8 @@ export const liveRegionThatContradictsItsRole = {
     if (written !== "polite" && written !== "assertive") return [];
     if (overwritable("role") || overwritable("aria-live")) return [];
 
-    const edit = attributeRemoved(openingOf(element), "aria-live");
+    // On a component it is a prop, and what the component does with it is not read here.
+    const edit = tag === undefined ? undefined : attributeRemoved(openingOf(element), "aria-live");
     return [{ role, brings, written, ...(edit ? { edit } : {}), ...positionOf(at) }];
   },
 } as const satisfies ElementRule<LiveRegionThatContradictsItsRoleIssue>;

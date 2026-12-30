@@ -266,6 +266,7 @@ describe("a component held in a `const`", () => {
 
 const markup = (jsx: string) =>
   `import { Component } from "@ramonda/core";\ndeclare const rest: object;\n` +
+  `class Banner extends Component<{ role?: string; "aria-live"?: string }> { render() { return <p>{this.props.role}</p>; } }\n` +
   `export class Panel extends Component { render() { return ${jsx}; } }\n`;
 
 describe("an `aria-*` that says the opposite of the element", () => {
@@ -330,6 +331,13 @@ describe("an `aria-*` that says the opposite of the element", () => {
 });
 
 describe("an `aria-live` that undoes its role", () => {
+  /** WAI-ARIA gives `timer` an implicit `aria-live` of `off`, so writing one is how it speaks at all. */
+  test("a timer brings none to undo", () => {
+    expect(
+      fixed("live-region-that-contradicts-its-role", markup('<p role="timer" aria-live="assertive">x</p>')).before,
+    ).toBe(0);
+  });
+
   test.each([
     ["an alert made polite", '<p role="alert" aria-live="polite">x</p>', '<p role="alert">x</p>'],
     [
@@ -348,6 +356,8 @@ describe("an `aria-live` that undoes its role", () => {
     ["a spread may hold the same name", '<p {...rest} role="alert" aria-live="polite">x</p>'],
     ["it is written twice", '<p role="alert" aria-live="off" aria-live="polite">x</p>'],
     ["a comment sits before it", '<p role="alert" /* why */ aria-live="polite">x</p>'],
+    ["a comment sits inside it", '<p role="alert" aria-live={/* why */ "polite"}>x</p>'],
+    ["it is a component's own prop", '<Banner role="alert" aria-live="polite" />'],
   ])("is left to the reader when %s", (_name, jsx) => {
     const { text, before } = fixed("live-region-that-contradicts-its-role", markup(jsx));
     expect(text).toBe(markup(jsx));

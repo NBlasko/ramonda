@@ -19,7 +19,7 @@ class App extends Component {
           {count} results
         </div>
 
-        {/* ✗ The two rarer live roles behave the same way. */}
+        {/* ✗ A log is polite too. ✓ A timer brings no politeness, so `aria-live` is what makes it speak. */}
         <div role="log" aria-live="assertive">
           x
         </div>

@@ -5,8 +5,8 @@ import type { TextEdit } from "./rule";
  * The attribute taken away, with the space before it.
  *
  * Nothing is offered beside a spread, which may hold the same name and would then say it in this one's
- * place, where the name is written twice, or where a comment sits before the attribute and would go with
- * it.
+ * place, where the name is written twice, or where a comment sits before the attribute or inside it and
+ * would go with it.
  */
 export function attributeRemoved(opening: ts.JsxOpeningLikeElement, name: string): TextEdit | undefined {
   const { properties } = opening.attributes;
@@ -17,7 +17,7 @@ export function attributeRemoved(opening: ts.JsxOpeningLikeElement, name: string
   const source = opening.getSourceFile().text;
   const from = written.getFullStart();
   const to = written.getEnd();
-  if (source.slice(from, written.getStart()).trim() !== "") return undefined;
+  if (/\/[/*]/.test(source.slice(from, to))) return undefined;
   // A quoted value may touch the next name, `aria-required="false"name="a"`: the space between stays.
   const text = /[\s/>]/.test(source[to] ?? "") ? "" : " ";
   return { from, to, text, says: `\`${written.getText()}\` → removed` };
