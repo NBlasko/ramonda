@@ -37,6 +37,8 @@ const CORE_NAMES = new Set(["constructor", "render", "props", "options", "use"])
  * - core binds no `#private` method, and none under a name of its own;
  * - a type on the field gives the arrow's parameters theirs, and a method has nowhere to put it;
  * - a method over a field some other base declares is TS2425, so only a class directly on core's;
+ * - an interface merged with the class may hold the member too, and a method there is a duplicate;
+ * - an arrow that ends in a `throw` is typed `never`, and a method `void`, which its callers would see;
  * - a field that is written over, decorated or optional is more than the function in it;
  * - a comment in the text that goes would go with it.
  */
@@ -58,6 +60,15 @@ function asMethod(
   const extended = base === undefined ? undefined : resolve.coreName(base);
   if (extended !== "Component" && extended !== "Hook") return undefined;
   if (isWrittenOver(member.getSourceFile(), name.text)) return undefined;
+  if (
+    member.getSourceFile().statements.some((one) => ts.isInterfaceDeclaration(one) && one.name.text === cls.name?.text)
+  ) {
+    return undefined;
+  }
+  if (ts.isBlock(arrow.body) && arrow.type === undefined) {
+    const last = arrow.body.statements.at(-1);
+    if (last !== undefined && ts.isThrowStatement(last)) return undefined;
+  }
 
   const text = member.getSourceFile().text;
   const { body, parameters, typeParameters, type } = arrow;

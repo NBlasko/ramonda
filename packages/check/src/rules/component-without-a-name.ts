@@ -72,6 +72,9 @@ function declared(written: ts.ClassExpression): TextEdit | undefined {
  *
  * A `const` is no type and a class is, so the class would meet the declaration, or answer in place of a
  * type from an outer scope or the browser: `(e: Event) => …` beside a component called `Event`.
+ *
+ * This file only. One that imports the component and has a type of its name fails its type check after the
+ * edit, which is where its author reads it.
  */
 function isATypeToo(file: ts.SourceFile, name: string): boolean {
   const named = (node: ts.Node | undefined) => node !== undefined && ts.isIdentifier(node) && node.text === name;
@@ -82,6 +85,7 @@ function isATypeToo(file: ts.SourceFile, name: string): boolean {
       ts.isTypeAliasDeclaration(node) ||
       ts.isModuleDeclaration(node) ||
       ts.isTypeParameterDeclaration(node) ||
+      ts.isImportEqualsDeclaration(node) ||
       ts.isImportSpecifier(node) ||
       ts.isImportClause(node) ||
       ts.isNamespaceImport(node) ||
