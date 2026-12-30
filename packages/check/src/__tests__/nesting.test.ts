@@ -20,6 +20,8 @@ describe("a tag outside the parent it needs", () => {
       "tr in div",
       "tr in div",
       "option in div",
+      "tbody in div",
+      "tbody in button",
       "rt in p",
     ]);
   });
@@ -55,14 +57,13 @@ describe("a tag outside the parent it needs", () => {
   });
 
   /**
-   * A component in the way makes the real parent unknowable: what `<Body />` renders is decided
-   * inside `Body`, and it may well be the `<tbody>` this row needs.
+   * `Body` gives a `<tbody>` and never shows its children, so it is reported and the row between its tags is not.
+   * What is seen through a component has its own test: `nesting-through.test.ts`.
    */
-  test("a component in the way makes it say nothing", () => {
+  test("a row between the tags of a component that does not show it is left alone", () => {
     const found = run().findings["tag-needs-its-parent"];
     expect(found.every((issue) => issue.found !== undefined)).toBe(true);
-    // The fixture puts a `<tr>` inside `<Body>`; four reports means it was not one of them.
-    expect(found).toHaveLength(4);
+    expect(found.filter((issue) => issue.tag === "tr")).toHaveLength(2);
   });
 
   test("it names the parents the tag may have", () => {
@@ -83,7 +84,7 @@ describe("an element nested inside another of the same kind", () => {
 
   /**
    * Two buttons side by side are correct markup and the commonest thing in any toolbar. And a
-   * component inside a button is unprovable, for the same reason as above.
+   * component inside a button is no button when it gives none.
    */
   test("siblings and a component in the way are left alone", () => {
     expect(run().findings["interactive-inside-interactive"]).toHaveLength(2);

@@ -40,8 +40,13 @@ export function installedPackages(notes: string[]): InstalledPackages {
       const file = symbol.declarations?.[0]?.getSourceFile();
       if (file === undefined || !(file.isDeclarationFile || file.fileName.includes("node_modules"))) return undefined;
       const root = packageRootOf(file.fileName);
-      // A constant may be anything made of a class, and share its name: `const Chart = clientOnly(ChartImpl)`.
-      if (root === undefined || !symbol.declarations?.some(ts.isClassDeclaration)) return undefined;
+      if (root === undefined) return undefined;
+      // A constant may be anything made of a class, and share its name: `const Chart = clientOnly(ChartImpl)`. The
+      // graph names the ones that are the class itself.
+      if (!symbol.declarations?.some(ts.isClassDeclaration)) {
+        const [node, another] = at(root)?.graph.nodes.filter((one) => one.givenAs?.includes(symbol.name)) ?? [];
+        return node === undefined || another !== undefined ? undefined : { node, root };
+      }
       const fragment = at(root);
       // With no graph, one installed as source can be read, and one the app only declares is the app's own.
       const isReadElsewhere = !file.isDeclarationFile || !file.fileName.includes("/node_modules/");

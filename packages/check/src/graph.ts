@@ -89,6 +89,25 @@ export interface GraphNode {
    * told the component is safe.
    */
   firstRender?: NodeFirstRender;
+  /**
+   * What its markup is to the markup around it, for the rules on what may stand in what. In a library's fragment
+   * only, and absent where nothing is known.
+   */
+  markup?: NodeMarkup;
+  /** The constants of its package that are this class under another type: `const Link = LinkImpl as …`. */
+  givenAs?: string[];
+}
+
+/** See `rules/markup.ts`, which reads it from source. */
+export interface NodeMarkup {
+  /** The outermost tags it surely gives. */
+  outermost?: string[];
+  /** It gives those or nothing at all. */
+  mayBeNothing?: boolean;
+  /** The tags anywhere in it that may not stand in one of their own kind: a link, a button, a form, a label. */
+  inside?: string[];
+  /** The tags its children stand in, outermost first, and `[]` where it puts nothing around them. */
+  around?: string[];
 }
 
 /**

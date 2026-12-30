@@ -21,7 +21,8 @@ import { coreExportName, importedFromPackage } from "./rules/core-import";
 import type { FormType, FormValue, Resolver, Silencer } from "./rules/rule";
 import { domStub } from "./domStub";
 import { readsInTheFirstRender } from "./rules/browser-read-in-the-first-render";
-import { type FirstRender, SERVER_ENTRIES, firstRenderOf } from "./rules/first-render";
+import { markupReader } from "./rules/markup";
+import { type FirstRender, classNamed, givenOut, SERVER_ENTRIES, firstRenderOf } from "./rules/first-render";
 import { DOM_STUB_FILE, isTheDomLib } from "./rules/platform";
 import { unwrap } from "./rules/follow-value";
 import { stablePropsOf } from "./rules/fresh-object-in-props";
@@ -817,6 +818,7 @@ export function analyzeProgram(
       return symbol === undefined ? undefined : packages.named(symbol);
     },
     readsOfInstalled,
+    markupOf: (tag: ts.JsxTagNameExpression) => markup.ofTag(tag),
     installedStableProps: (name: ts.Node) => {
       const symbol = resolve(name);
       if (symbol === undefined) return undefined;
@@ -868,6 +870,9 @@ export function analyzeProgram(
     formReset: (node: ts.PropertyAccessExpression | ts.ElementAccessExpression | ts.BindingElement) =>
       formReset(node, theForm(), checker),
   });
+
+  /** What each component's markup is to the markup around it. */
+  const markup = markupReader(resolver);
 
   /** Symbol id → the context it belongs to, and which half of the pair it is. */
   const providerSymbols = new Map<ts.Symbol, ContextFact>();
@@ -2798,6 +2803,14 @@ export function analyzeProgram(
       }
     }
 
+    // A name of the package's own wins over one that gives a class out a second time.
+    for (const node of fragment.graph.nodes) {
+      const made = byId.get(node.id);
+      for (const name of node.givenAs ?? []) {
+        if (made !== undefined && !here.components.has(name) && !ambiguous.has(name)) here.components.set(name, made);
+      }
+    }
+
     for (const each of fragment.graph.edges) {
       const from = byId.get(each.from);
       if (!from) continue;
@@ -4371,6 +4384,21 @@ export function analyzeProgram(
     return facts;
   }
 
+  /** The constants that are a class under another type: see `GraphNode.givenAs`. */
+  function namesGivenOut(): Map<ts.ClassDeclaration, string[]> {
+    const found = new Map<ts.ClassDeclaration, string[]>();
+    for (const statement of sources.flatMap((file) => [...file.statements])) {
+      if (!ts.isVariableStatement(statement)) continue;
+      for (const declared of statement.declarationList.declarations) {
+        const name = givenOut(declared);
+        const cls = name === undefined ? undefined : classNamed(name, resolver);
+        if (cls === undefined) continue;
+        found.set(cls, [...(found.get(cls) ?? []), declared.name.getText()].sort());
+      }
+    }
+    return found;
+  }
+
   function buildGraph(): ComponentGraph {
     const nodes: GraphNode[] = [];
     /**
@@ -4479,6 +4507,16 @@ export function analyzeProgram(
       for (const node of nodes) {
         const firstRender = facts.get(node.id);
         if (firstRender !== undefined) node.firstRender = firstRender;
+      }
+      const given = namesGivenOut();
+      const byId = new Map(nodes.map((one) => [one.id, one]));
+      for (const [cls, { id }] of nodeOfClass) {
+        const node = byId.get(id);
+        if (node === undefined || !owned(id)) continue;
+        const said = markup.ofClass(cls);
+        if (said !== undefined) node.markup = said;
+        const names = given.get(cls);
+        if (names !== undefined) node.givenAs = names;
       }
     }
 

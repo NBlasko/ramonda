@@ -1,6 +1,7 @@
 import { positionOf } from "../syntax";
 import { openingOf } from "./element";
-import { NEEDS_PARENT, enclosingElement, enclosingTag } from "./html";
+import { NEEDS_PARENT } from "./html";
+import { tagsAround } from "./markup";
 import type { ElementRule } from "./rule";
 
 /**
@@ -25,8 +26,12 @@ import type { ElementRule } from "./rule";
 export interface TagNeedsItsParentIssue {
   /** The tag that was misplaced. */
   tag: string;
+  /** The component that gives the tag, when it is not written here. */
+  givenBy?: string;
   /** What it was found inside, or `undefined` when it was found at the top of a render. */
   found?: string;
+  /** The component that puts that around it, when it is not written here. */
+  foundBy?: string;
   /** The parents it may have, for advice that does not make the reader look them up. */
   wants: readonly string[];
   file: string;
@@ -49,7 +54,9 @@ export const tagNeedsItsParent = {
     heading: (found) => `${found.length} tag(s) written outside the parent they need:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
-      `    <${issue.tag}> is ${issue.found ? `inside <${issue.found}>` : "not inside any element here"}, ` +
+      `    <${issue.tag}>${issue.givenBy ? `, which <${issue.givenBy}> gives,` : ""} is ` +
+        (issue.found ? `inside <${issue.found}>` : "not inside any element here") +
+        `${issue.foundBy ? `, which <${issue.foundBy}> puts around it` : ""}, ` +
         `and belongs in ${issue.wants.map((tag) => `<${tag}>`).join(" or ")}.`,
     ],
     advice:
@@ -61,8 +68,8 @@ export const tagNeedsItsParent = {
       "the client's tree stops matching the server's, and it is reported as a hydration mismatch\n" +
       "whose advice is about clocks and random numbers. A `<tr>` straight in a `<table>` is that case and\n" +
       "no other: legal, and the parser puts a `<tbody>` around it. Write the `<tbody>` yourself.\n\n" +
-      "An element reached through a component is NOT reported here — what a component renders is\n" +
-      "decided inside it, and it may well be the parent this tag needs.\n\n",
+      "A component adds nothing of its own to the page, so what it gives and what it puts around its\n" +
+      "children count as if they were written here. One this cannot follow is left alone.\n\n",
   },
 
   /**
@@ -76,36 +83,40 @@ export const tagNeedsItsParent = {
   evenWhenSpreading: true,
 
   read(element, { tag, resolve }) {
-    if (tag === undefined) return [];
-
-    const wants = NEEDS_PARENT[tag];
-    if (wants === undefined) return [];
+    const { tagName } = openingOf(element);
+    const givenBy = tag === undefined ? tagName.getText() : undefined;
+    const given = tag === undefined ? (resolve.markupOf(tagName)?.outermost ?? []) : [tag];
+    const needy = given.filter((one) => NEEDS_PARENT[one] !== undefined);
+    if (needy.length === 0) return [];
 
     /**
-     * No enclosing element at all means this is the root of a render, or was returned from
-     * somewhere this cannot follow. Either way the parent is decided elsewhere, so nothing is
+     * Nothing around it means this is the root of a render, was returned from somewhere this cannot follow, or
+     * stands in a component whose markup is not known. Either way the parent is decided elsewhere, so nothing is
      * claimed about it.
      */
-    if (enclosingElement(element) === undefined) return [];
+    const [around] = tagsAround(element, resolve);
+    if (around === undefined) return [];
+    const { tag: found, by: foundBy } = around;
 
-    /**
-     * A COMPONENT in between makes the real parent unknowable: what `<Layout>` renders is decided
-     * inside `Layout`, and it may well be the `<table>` this row needs. Going quiet here is the
-     * same silence contract every other rule keeps.
-     */
-    const found = enclosingTag(element);
-    if (found === undefined) return [];
-
-    /**
-     * `<table><tr>` is legal HTML, and a browser's `appendChild` keeps it as written. The PARSER puts a
-     * `<tbody>` around the row, so the page a server sends has an element the client's tree does not:
-     * planted in an app with a test for every page, only hydrating the page said so, as `RMD007`.
-     */
-    if (tag === "tr" && found === "table" && resolve.firstRender().sends(element)) {
-      return [{ tag, found, wants: ROW_PARENTS_ON_A_SERVER, ...positionOf(openingOf(element)) }];
-    }
-    if (wants.includes(found)) return [];
-
-    return [{ tag, found, wants, ...positionOf(openingOf(element)) }];
+    return needy.flatMap((one) => {
+      const wants = NEEDS_PARENT[one] ?? [];
+      /**
+       * `<table><tr>` is legal HTML, and a browser's `appendChild` keeps it as written. The PARSER puts a
+       * `<tbody>` around the row, so the page a server sends has an element the client's tree does not:
+       * planted in an app with a test for every page, only hydrating the page said so, as `RMD007`.
+       */
+      const isMovedByTheParser = one === "tr" && found === "table" && resolve.firstRender().sends(element);
+      if (wants.includes(found) && !isMovedByTheParser) return [];
+      return [
+        {
+          tag: one,
+          ...(givenBy === undefined ? {} : { givenBy }),
+          found,
+          ...(foundBy === undefined ? {} : { foundBy }),
+          wants: isMovedByTheParser ? ROW_PARENTS_ON_A_SERVER : wants,
+          ...positionOf(openingOf(element)),
+        },
+      ];
+    });
   },
 } as const satisfies ElementRule<TagNeedsItsParentIssue>;

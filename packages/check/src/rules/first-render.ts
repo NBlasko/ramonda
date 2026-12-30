@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { unwrap } from "./follow-value";
 import { hookNamed, invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
 import { propsCallbackOf } from "./props-callback";
 import { runOnTheServer } from "./lifecycle-env";
@@ -295,10 +296,25 @@ function installedBase(cls: ts.ClassDeclaration, resolve: Resolver): ts.Expressi
 }
 
 /** The class a tag or a `this.use` names, when there is source to read it from. */
-function classNamed(name: ts.Node, resolve: Resolver): ts.ClassDeclaration | undefined {
-  return resolve(name)?.declarations?.find(
-    (one): one is ts.ClassDeclaration => ts.isClassDeclaration(one) && !one.getSourceFile().isDeclarationFile,
-  );
+export function classNamed(name: ts.Node, resolve: Resolver): ts.ClassDeclaration | undefined {
+  const seen = new Set<ts.Node>();
+  for (let at: ts.Node | undefined = name; at !== undefined && !seen.has(at); ) {
+    seen.add(at);
+    const declared: readonly ts.Declaration[] = resolve(at)?.declarations ?? [];
+    const cls = declared.find(
+      (one): one is ts.ClassDeclaration => ts.isClassDeclaration(one) && !one.getSourceFile().isDeclarationFile,
+    );
+    if (cls !== undefined) return cls;
+    at = declared.map(givenOut).find((one) => one !== undefined);
+  }
+  return undefined;
+}
+
+/** The class a constant only gives another type or name: `const Link = LinkImpl as unknown as Typed`. */
+export function givenOut(declared: ts.Node): ts.Identifier | undefined {
+  if (!ts.isVariableDeclaration(declared) || (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0) return;
+  const held = declared.initializer && unwrap(declared.initializer);
+  return held !== undefined && ts.isIdentifier(held) ? held : undefined;
 }
 
 /**
@@ -337,7 +353,7 @@ function isOwnMember(node: ts.Node): boolean {
 }
 
 /** `this.props.children`, or a local holding it. */
-function isChildren(node: ts.Node, resolve: Resolver): boolean {
+export function isChildren(node: ts.Node, resolve: Resolver): boolean {
   if (ts.isPropertyAccessExpression(node)) return node.name.text === "children" && isOwnProps(node.expression, resolve);
   if (!ts.isIdentifier(node)) return false;
   const declared = resolve(node)?.declarations?.[0];

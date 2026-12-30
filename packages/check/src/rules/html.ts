@@ -1,6 +1,5 @@
 import ts from "typescript";
 import type { JsxElementLike } from "./rule";
-import { tagOf } from "./element";
 
 /**
  * What the HTML content model says about which tag goes inside which.
@@ -93,10 +92,4 @@ export function enclosingElement(element: JsxElementLike): JsxElementLike | unde
     at = at.parent;
   }
   return undefined;
-}
-
-/** The nearest enclosing HOST tag, `undefined` when there is none or a component is in the way. */
-export function enclosingTag(element: JsxElementLike): string | undefined {
-  const enclosing = enclosingElement(element);
-  return enclosing === undefined ? undefined : tagOf(enclosing);
 }

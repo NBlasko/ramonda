@@ -54,6 +54,9 @@ With the graph, the app's own run reports these at the line the app wrote:
 - A prop you declared with [`@StableProps`](/reference/decorators/StableProps) is left alone, and an object
   built anew for any other is reported.
 - A component that reads the browser in its first render, on a page a server renders. More on that below.
+- Markup that may not stand where it lands: `<a><NavLink /></a>` when your `NavLink` gives an `<a>`, or a
+  `<div>` between the tags of your `Bullets` when it puts a `<ul>` around them. The graph says which tags a
+  component gives and which it puts around its children.
 
 Without a graph the app still runs, and its check does not pass: every component of yours it shows is
 reported as one that cannot be followed, until the package ships a graph.

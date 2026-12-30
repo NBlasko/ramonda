@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { positionOf } from "../syntax";
-import { openingOf } from "./element";
+import { openingOf, tagOf } from "./element";
 import type { ElementContext, ElementRule } from "./rule";
 
 /**
@@ -33,9 +33,9 @@ import type { ElementContext, ElementRule } from "./rule";
  *
  * ## What it will not claim
  *
- * **Anything it cannot see.** A component child, or an expression, may render exactly the right tag
- * — `{rows.map(row => <li …/>)}` is how every real list is built. Only a tag written OUT and known
- * to be wrong is reported.
+ * **Anything it cannot see.** An expression may render exactly the right tag —
+ * `{rows.map(row => <li …/>)}` is how every real list is built — and so may a component it cannot follow.
+ * Only a tag written OUT, or one a component surely gives, is reported.
  *
  * **A tag that is allowed to be there beside the main one.** A `<table>` takes `<caption>` and
  * `<colgroup>`; a `<select>` takes `<optgroup>`; a `<dl>` takes both `<dt>` and `<dd>`. Those are in
@@ -58,8 +58,12 @@ import type { ElementContext, ElementRule } from "./rule";
 export interface ParentWithAForeignChildIssue {
   /** The container. */
   parent: string;
+  /** The component that puts the container there, when it is not written here. */
+  parentBy?: string;
   /** The child that does not belong in it. */
   child: string;
+  /** The component that gives the child, when it is not written here. */
+  givenBy?: string;
   /** What the container does take, for the sentence the report needs. */
   takes: string;
   file: string;
@@ -111,9 +115,9 @@ export const parentWithAForeignChild = {
     heading: (found) => `${found.length} container(s) holding a tag that does not belong in them:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
-      issue.child === "text"
-        ? `    text written straight inside <${issue.parent}>, which takes ${issue.takes}.`
-        : `    <${issue.child}> inside <${issue.parent}>, which takes ${issue.takes}.`,
+      `    ${issue.child === "text" ? "text written straight" : `<${issue.child}>`}` +
+        `${issue.givenBy ? `, which <${issue.givenBy}> gives,` : ""} inside <${issue.parent}>` +
+        `${issue.parentBy ? ` of <${issue.parentBy}>` : ""}, which takes ${issue.takes}.`,
     ],
     advice:
       'A list is not styling, it is a COUNT. Assistive technology announces "list, 5 items" and\n' +
@@ -135,34 +139,47 @@ export const parentWithAForeignChild = {
       "put around one, and nothing on screen changes — the CSS was on the row all along.\n\n",
   },
 
-  read(_element, { tag, children }: ElementContext) {
-    if (tag === undefined) return [];
-    const allowed = TAKES_ONLY.get(tag);
-    if (allowed === undefined) return [];
+  read(element, { tag, children, resolve }: ElementContext) {
+    const { tagName } = openingOf(element);
+    // What a component puts straight around its children is the container of what is written there. One that puts
+    // nothing around them is not one, and they are read with the container it stands in.
+    const parent = tag ?? resolve.markupOf(tagName)?.around?.at(-1);
+    const allowed = parent === undefined ? undefined : TAKES_ONLY.get(parent);
+    if (parent === undefined || allowed === undefined) return [];
 
     const found: ParentWithAForeignChildIssue[] = [];
-    for (const child of children) {
-      // Words written straight inside. The indentation between elements is a text node too, on
-      // every well-formed list there is, so only what survives a trim is content.
-      if (ts.isJsxText(child)) {
-        if (child.text.trim().length > 0) {
-          found.push({ parent: tag, child: "text", takes: takesWhat(tag), ...positionOf(child) });
+    const parentBy = tag === undefined ? { parentBy: tagName.getText() } : {};
+    const report = (child: string, at: ts.Node, givenBy?: string): void => {
+      const given = givenBy === undefined ? {} : { givenBy };
+      found.push({ parent, ...parentBy, child, ...given, takes: takesWhat(parent), ...positionOf(at) });
+    };
+
+    const judge = (all: readonly ts.JsxChild[]): void => {
+      for (const child of all) {
+        // Words written straight inside. The indentation between elements is a text node too, on
+        // every well-formed list there is, so only what survives a trim is content.
+        if (ts.isJsxText(child)) {
+          if (child.text.trim().length > 0) report("text", child);
+          continue;
         }
-        continue;
+
+        // An expression may give exactly the right tag, and `{rows.map(…)}` is how every real list is built.
+        if (!ts.isJsxElement(child) && !ts.isJsxSelfClosingElement(child)) continue;
+        const written = tagOf(child);
+        if (written !== undefined) {
+          if (!allowed.has(written)) report(written, openingOf(child));
+          continue;
+        }
+
+        const inner = openingOf(child).tagName;
+        const markup = resolve.markupOf(inner);
+        for (const one of markup?.outermost ?? []) {
+          if (!allowed.has(one)) report(one, openingOf(child), inner.getText());
+        }
+        if (markup?.around?.length === 0 && ts.isJsxElement(child)) judge(child.children);
       }
-
-      // An expression or a component may render exactly the right tag, and `{rows.map(…)}` is how
-      // every real list is built. Only a tag written OUT and known to be wrong is reported.
-      if (!ts.isJsxElement(child) && !ts.isJsxSelfClosingElement(child)) continue;
-      const opening = ts.isJsxElement(child) ? child.openingElement : child;
-      const name = opening.tagName.getText();
-      if (/^[A-Z]/.test(name) || name.includes(".")) continue;
-
-      const lowered = name.toLowerCase();
-      if (allowed.has(lowered)) continue;
-
-      found.push({ parent: tag, child: lowered, takes: takesWhat(tag), ...positionOf(openingOf(child)) });
-    }
+    };
+    judge(children);
     return found;
   },
 } as const satisfies ElementRule<ParentWithAForeignChildIssue>;
