@@ -116,6 +116,13 @@ export function browserRead(node: ts.Node, resolve: Resolver): Read | undefined 
     return absent === undefined ? undefined : { read: node.getText(), absent };
   }
 
+  // `"matchMedia" in window`
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
+    if (!ts.isStringLiteralLike(node.left) || judged(ownerOf(node.right, resolve), node.left.text) !== true)
+      return undefined;
+    return { read: node.getText(), absent: true };
+  }
+
   // `const { innerWidth } = window`
   if (ts.isBindingElement(node) && node.dotDotDotToken === undefined) {
     const declared = node.parent.parent;
@@ -150,12 +157,11 @@ function isBareRead(node: ts.Identifier): boolean {
     : ts.isShorthandPropertyAssignment(parent);
 }
 
-/** `typeof localStorage` asks and reads nothing; `document.cookie = …` writes. */
-function onlyAskedOrWritten(node: ts.Node): boolean {
+/** `document.cookie = …` */
+function isWritten(node: ts.Node): boolean {
   const parent = node.parent;
   return (
-    ts.isTypeOfExpression(parent) ||
-    (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+    ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
   );
 }
 
@@ -225,12 +231,17 @@ export const browserReadInTheFirstRender = {
       walkFirstRender(cls, half, resolve, (node, through) => {
         const read = browserRead(node, resolve);
         if (read === undefined) return;
-        if (onlyAskedOrWritten(node) || first.reported.has(node)) return "skip";
+        if (isWritten(node) || first.reported.has(node)) return "skip";
         const values = first.shownIn(cls);
+        // `typeof localStorage` never throws, and each side has its own answer to it.
+        const isAsked = ts.isTypeOfExpression(node.parent);
+        if (isAsked && !read.absent) return "skip";
         // A helper two fields call is reported for the one that is shown.
         const isShown =
-          half !== "lifecycle" && values.shows(node) && (half === "render" || values.showsField(through[0] ?? ""));
-        if (isShown || throwsThere(read, node, values)) {
+          half !== "lifecycle" &&
+          values.shows(isAsked ? node.parent : node) &&
+          (half === "render" || values.showsField(through[0] ?? ""));
+        if (isShown || (!isAsked && throwsThere(read, node, values))) {
           first.reported.add(node);
           found.push({ component: self.name, ...read, half, through: [...through], ...positionOf(node) });
         }

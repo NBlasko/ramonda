@@ -3,7 +3,7 @@ import { memberName, writesUnder } from "../syntax";
 import { browserRead, unwrapped } from "./browser-read-in-the-first-render";
 import { onTheServer } from "./first-render";
 import { guardedBy } from "./guard-walk";
-import { clientOnlyBecause, isServerOnly } from "./lifecycle-env";
+import { runOnTheServer } from "./lifecycle-env";
 import { hasDecorator, heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
@@ -11,8 +11,8 @@ import type { Resolver } from "./rule";
  * Whether both sides show one value for this field, whatever its initializer read.
  *
  * `@state` and `@persist` are carried in the page, but for a primitive the field's own initializer gave: the
- * browser runs that again. So there it takes a lifecycle that runs on the server and writes the field. Any
- * other field is not carried, and the lifecycle has to run on both sides.
+ * browser runs that again. So there it takes a lifecycle that writes the field on the server. Any other field
+ * is not carried, and a `@created` that filled it is not run again when the browser takes the page over.
  */
 export function crossesToTheBrowser(
   cls: ts.ClassDeclaration,
@@ -26,31 +26,24 @@ export function crossesToTheBrowser(
     // Whatever the field is declared as, the server has `undefined`, and that is not in the page.
     (begins !== undefined && isAbsent(unwrapped(begins), resolve)) ||
     (field.type === undefined && isAPrimitive(begins, resolve));
-  return (isCarried(field, resolve) && !isPrimitive) || isReplacedAtTheStart(cls, field, resolve);
+  return isCarried(field, resolve) && (!isPrimitive || isReplacedAtTheStart(cls, field, resolve));
 }
 
 function isCarried(field: ts.PropertyDeclaration, resolve: Resolver): boolean {
   return hasDecorator(field, "state", resolve) || hasDecorator(field, "persist", resolve);
 }
 
-/** Whether a lifecycle writes the field before anybody sees it, on the server and, as far as it shows, for both. */
+/** Whether a lifecycle a server render runs gives the field another value. */
 export function isReplacedAtTheStart(
   cls: ts.ClassDeclaration,
   field: ts.PropertyDeclaration,
   resolve: Resolver,
 ): boolean {
   const name = memberName(field) ?? "";
-  const carried = isCarried(field, resolve);
   const chain = [cls, ...heritage(cls, resolve)];
-  return chain.some((one) =>
-    one.members.some((member) => {
-      const isBefore = hasDecorator(member, "created", resolve);
-      if (!isBefore && !(carried && hasDecorator(member, "mounted", resolve))) return false;
-      if (clientOnlyBecause(member, { resolve }) !== undefined) return false;
-      if (!carried && isServerOnly(member, { resolve })) return false;
-      return mayWrite(member, name, chain, new Set());
-    }),
-  );
+  // A field that is not carried is shown by the render, which `@mounted` comes after.
+  const lifecycles = isCarried(field, resolve) ? ["created", "mounted"] : ["created"];
+  return runOnTheServer(chain, lifecycles, { resolve }).some((method) => mayWrite(method, name, chain, new Set()));
 }
 
 /** Whether this member writes the field, or calls one that does, or hands the component to code not read here. */
@@ -64,7 +57,7 @@ function mayWrite(
   seen.add(member);
   let written = false;
   writesUnder(member, true, (target) => {
-    written ||= fieldWritten(target) === field && !isForTheBrowser(target, member);
+    written ||= fieldWritten(target) === field && !isForTheBrowser(target, member) && !isWhetherClient(target, member);
   });
   if (written) return true;
 
@@ -84,11 +77,31 @@ function mayWrite(
 }
 
 /** What calls a function handed to it later, and never during a server render. */
-const CALLS_LATER: ReadonlySet<string> = new Set(["addEventListener", "setInterval", "setTimeout"]);
+const CALLS_LATER: ReadonlySet<string> = new Set([
+  "addEventListener",
+  "addListener",
+  "on",
+  "requestAnimationFrame",
+  "requestIdleCallback",
+  "setInterval",
+  "setTimeout",
+  "subscribe",
+]);
+
+function envOf(member: ts.ClassElement): string | undefined {
+  return ts.isMethodDeclaration(member) ? member.parameters[0]?.name.getText() : undefined;
+}
+
+/** `this.isClient = env === "client"`: on the server it stays the `false` it began with. */
+function isWhetherClient(target: ts.Expression, member: ts.ClassElement): boolean {
+  const env = envOf(member);
+  const write = target.parent;
+  return env !== undefined && ts.isBinaryExpression(write) && sideAsked(write.right, env) === "client";
+}
 
 /** Whether a lifecycle runs this in the browser only: past a question to its `env`, or in a listener. */
 function isForTheBrowser(node: ts.Node, member: ts.ClassElement): boolean {
-  const env = ts.isMethodDeclaration(member) ? member.parameters[0]?.name.getText() : undefined;
+  const env = envOf(member);
   if (env !== undefined) {
     const holds = (condition: ts.Expression) => sideAsked(condition, env) === "client";
     const denies = (condition: ts.Expression) => sideAsked(condition, env) === "server";
@@ -97,6 +110,8 @@ function isForTheBrowser(node: ts.Node, member: ts.ClassElement): boolean {
   for (let at = node; at !== member && at.parent !== undefined; at = at.parent) {
     if (!ts.isArrowFunction(at) && !ts.isFunctionExpression(at)) continue;
     const call = at.parent;
+    // `query.onchange = () => …`
+    if (ts.isBinaryExpression(call) && call.right === at) return true;
     if (ts.isNewExpression(call) && call.expression.getText().endsWith("Observer")) return true;
     if (!ts.isCallExpression(call)) continue;
     const callee = call.expression;

@@ -1,8 +1,8 @@
 import ts from "typescript";
 import { hookNamed, invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
 import { propsCallbackOf } from "./props-callback";
-import { clientOnlyBecause } from "./lifecycle-env";
-import { hasDecorator, heritage, walkRenders } from "./render-reach";
+import { runOnTheServer } from "./lifecycle-env";
+import { heritage, walkRenders } from "./render-reach";
 import type { Resolver } from "./rule";
 import { crossesToTheBrowser, isReplacedAtTheStart } from "./crosses-to-the-browser";
 import { askedOnce, type ShownValues, shownValuesOf } from "./shown-value";
@@ -30,8 +30,9 @@ import { askedOnce, type ShownValues, shownValuesOf } from "./shown-value";
  * ## What it does not follow, and says nothing about
  *
  * A component behind `lazy()`, markup held in a variable or handed over in a prop, a route table handed
- * over in one, and a member read off another hook (`this.viewport.width`). Each is a miss and not a wrong
- * report.
+ * over in one, and a member read off another hook (`this.viewport.width`). Nor whether a missing object fails
+ * once it is handed back by a getter or given to a helper: `get store() { return window.localStorage; }`. Each
+ * is a miss and not a wrong report.
  */
 export interface FirstRender {
   /** Whether a server render surely builds this class itself, and not only one that extends it. */
@@ -225,17 +226,9 @@ function renderIn(chain: readonly ts.ClassLikeDeclaration[]): Start[] {
 
 /** `@created` and `@mounted` that do not say they are the browser's: a server render runs and awaits them. */
 function lifecyclesIn(chain: readonly ts.ClassLikeDeclaration[], resolve: Resolver): Start[] {
-  const found = new Map<string, Start>();
-  for (const one of chain) {
-    for (const member of one.members) {
-      const name = memberName(member);
-      if (!ts.isMethodDeclaration(member) || member.body === undefined || name === undefined || found.has(name))
-        continue;
-      if (!hasDecorator(member, "created", resolve) && !hasDecorator(member, "mounted", resolve)) continue;
-      if (clientOnlyBecause(member, { resolve }) === undefined) found.set(name, { body: member.body, name });
-    }
-  }
-  return [...found.values()];
+  return runOnTheServer(chain, ["created", "mounted"], { resolve }).flatMap((method) =>
+    method.body === undefined ? [] : [{ body: method.body, name: memberName(method) ?? "" }],
+  );
 }
 
 /** Every initializer, the bases' too, and a hook's props callback, which runs when the hook is made. */

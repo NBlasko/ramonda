@@ -328,7 +328,7 @@ class Passing extends Component {
   @state isClient = false;
   @state plain = window.localStorage?.getItem("plain"); // REPORT the server has `undefined`, which stays behind
   layout = { width: window.innerWidth, height: window.innerHeight /* REPORT */, columns: 3 };
-  filled = window.localStorage?.getItem("filled") ?? "light"; // quiet: both sides write another
+  filled = window.localStorage?.getItem("filled") ?? "light"; // REPORT the browser does not run `fill` again
 
   @created() fill() {
     this.filled = "dark";

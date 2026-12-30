@@ -1,4 +1,4 @@
-import { Component, created, mounted, state } from "@ramonda/core";
+import { Component, compute, created, mounted, state } from "@ramonda/core";
 
 /** Every way a value goes on from where it is read: which part of an object, which argument, which write. */
 
@@ -56,8 +56,8 @@ class Missing extends Component {
 class Rewritten extends Component {
   @state isClient = false;
   @state chart?: string;
-  #own = window.outerWidth; // quiet: both sides write it
-  size = { width: window.outerHeight }; // quiet: and this
+  #own = window.outerWidth; // REPORT the browser does not run `fill` again
+  size = { width: window.outerHeight }; // REPORT nor this
   @created() fill() {
     this.#own = 800;
     this.size.width = 800;
@@ -340,6 +340,77 @@ class Starting extends Component {
   }
 }
 
+/** What the base writes and this class writes over: `this[name]` is the nearest. */
+class Loading extends Component {
+  saved = "";
+  @created() load() {
+    this.saved = localStorage.getItem("a") ?? ""; // quiet: Loaded has its own
+  }
+  other() {}
+  @mounted() later() {}
+  render() {
+    return <p>{this.saved}</p>;
+  }
+}
+
+class Loaded extends Loading {
+  load() {
+    this.saved = "x";
+  }
+  later() {
+    localStorage.getItem("b"); // REPORT it throws
+  }
+}
+
+class Settled extends Component {
+  @state isClient = false;
+  @state width = window.innerWidth; // REPORT the store calls back later
+  @state theme = typeof localStorage !== "undefined" ? (localStorage.getItem("theme") ?? "light") : "light"; // REPORT
+  sizes = { width: window.innerWidth, columns: 2 }; // quiet: the page has the columns
+  @compute get ready() {
+    return this.isClient;
+  }
+  @mounted() watch(env: string) {
+    this.isClient = env === "client";
+    store.subscribe(() => {
+      this.width = 3;
+    });
+  }
+  @created() start() {
+    this.fetched().catch(() => {});
+    try {
+      this.unawaited();
+    } catch {}
+  }
+  async fetched() {
+    localStorage.getItem("a"); // quiet: its promise is caught
+  }
+  async unawaited() {
+    localStorage.getItem("b"); // REPORT the `try` is over by then
+  }
+  render() {
+    const wide = window.innerWidth > 900; // quiet: `ready` starts at `false`
+    let height = window.innerHeight; // REPORT the server alone has 800
+    if (height === undefined) height = 800;
+    const canPrint = "matchMedia" in window; // REPORT shown
+    const later = () => {
+      height = 1;
+    };
+    return (
+      <p className={this.theme} onclick={later}>
+        {this.width}
+        {(this.sizes ?? fallback).columns}
+        {wide && this.ready ? "a" : "b"}
+        {wide && this.isClient ? "a" : "b"}
+        {height}
+        {canPrint ? "print" : null}
+      </p>
+    );
+  }
+}
+declare const store: { subscribe(run: () => void): () => void };
+declare const fallback: { width: number; columns: number };
+
 export class Ways extends Component {
   render() {
     return (
@@ -353,6 +424,8 @@ export class Ways extends Component {
         <Annotated />
         <ByTheCall />
         <Starting />
+        <Loaded />
+        <Settled />
         <Guarding />
       </div>
     );

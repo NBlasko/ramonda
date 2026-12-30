@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
 import { type FirstRender, isOwnProps, onTheServer, walkFirstRender } from "./first-render";
+import { runOnTheServer } from "./lifecycle-env";
 import { heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
@@ -81,6 +82,8 @@ export function shownValuesOf(
   const chain: readonly ts.ClassLikeDeclaration[] = [cls, ...heritage(cls, resolve)];
   /** The declaration that gives each field its value: the nearest one, as the walk goes base-last. */
   const fields = new Map<string, ts.PropertyDeclaration>();
+
+  const lifecycles: readonly ts.Node[] = runOnTheServer(chain, ["created", "mounted"], { resolve });
 
   const collect = (node: ts.Node): void => {
     if (ts.isIdentifier(node)) {
@@ -335,6 +338,12 @@ export function shownValuesOf(
   };
   const fieldStartsFalse = (name: string): boolean => {
     const field = memberNamed(name);
+    // `@compute get ready() { return this.isClient; }`
+    if (field !== undefined && ts.isGetAccessorDeclaration(field)) {
+      const only = field.body?.statements.length === 1 ? field.body.statements[0] : undefined;
+      const answer = only !== undefined && ts.isReturnStatement(only) ? only.expression : undefined;
+      return answer !== undefined && once(field, "startsFalse", () => startsFalse(answer));
+    }
     if (field === undefined || !ts.isPropertyDeclaration(field) || isReplaced(field)) return false;
     const start = field.initializer;
     return (
@@ -361,11 +370,27 @@ export function shownValuesOf(
       if (!ts.isFunctionLike(at) || isCalledHere(at)) continue;
       const fn = at;
       return once(fn, "caught", () => {
+        // Core calls a lifecycle itself, whoever else does.
+        if (lifecycles.includes(fn)) return false;
         const calls = callsOf(fn);
-        return calls !== undefined && calls.length > 0 && calls.every(isCaught);
+        return calls !== undefined && calls.length > 0 && calls.every((call) => isCallCaught(call, fn));
       });
     }
     return false;
+  };
+
+  /** An `async` function fails in its promise: past a `try` nobody awaits in, and into a `.catch`. */
+  const isCallCaught = (call: ts.Node, fn: ts.Node): boolean => {
+    const isAsync =
+      ts.isFunctionLike(fn) && (ts.getCombinedModifierFlags(fn as ts.Declaration) & ts.ModifierFlags.Async) !== 0;
+    if (!isAsync) return isCaught(call);
+    let at = call;
+    while (ts.isPropertyAccessExpression(at.parent) && ts.isCallExpression(at.parent.parent)) {
+      const { name, parent } = at.parent;
+      if (name.text === "catch" || (name.text === "then" && at.parent.parent.arguments.length > 1)) return true;
+      at = parent;
+    }
+    return !ts.isExpressionStatement(at.parent) && !ts.isVoidExpression(at.parent) && isCaught(at);
   };
 
   const failsLater = (node: ts.Node, fails: (use: ts.Node) => boolean): boolean => {
@@ -384,7 +409,7 @@ export function shownValuesOf(
     if (ts.isBindingElement(holder) && holder.initializer !== undefined) return false;
     const uses =
       ts.isBindingElement(holder) || (ts.isVariableDeclaration(holder) && holder.initializer === at)
-        ? ts.isIdentifier(holder.name) && !isWrittenAfter(holder.name, holder.end, resolve)
+        ? ts.isIdentifier(holder.name) && !isWrittenAfter(holder.name, holder.end, resolve, true)
           ? usesOf(holder)
           : []
         : ts.isPropertyDeclaration(holder) && fields.get(memberName(holder) ?? "") === holder && !isReplaced(holder)
@@ -452,28 +477,53 @@ function afterTaking(element: ts.BindingElement, index: number, path: Path): Pat
   return isTaken ? undefined : path;
 }
 
-/** Whether a `let` is given another value further down, on a branch or not. */
-function isWrittenAfter(name: ts.Identifier, from: number, resolve: Resolver): boolean {
+/**
+ * Whether a `let` is given another value further down, on a branch or not. `ifMissing`: counting a write for a
+ * value that is not there, `if (!store) store = memory`, which gives only the server another.
+ */
+function isWrittenAfter(name: ts.Identifier, from: number, resolve: Resolver, ifMissing = false): boolean {
   const declared = name.parent;
   if (ts.isVariableDeclaration(declared) && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0)
     return false;
   const scope = functionAround(declared) ?? declared.getSourceFile();
   return (
     ts.forEachChild(scope, function look(node): true | undefined {
+      if (ts.isFunctionLike(node) && !isCalledHere(node)) return undefined;
       if (
         node.pos >= from &&
         ts.isBinaryExpression(node) &&
-        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        (node.operatorToken.kind === ts.SyntaxKind.EqualsToken || (ifMissing && isIfMissing(node))) &&
         ts.isIdentifier(node.left) &&
         node.left.text === name.text &&
         resolve(node.left)?.declarations?.[0] === declared &&
-        !isTheOtherHalf(node, from)
+        !isTheOtherHalf(node, from) &&
+        (ifMissing || !isAskedFirst(node, name.text))
       ) {
         return true;
       }
       return ts.forEachChild(node, look);
     }) ?? false
   );
+}
+
+/** `store ??= memory`, `store ||= memory` */
+function isIfMissing(write: ts.BinaryExpression): boolean {
+  const operator = write.operatorToken.kind;
+  return operator === ts.SyntaxKind.QuestionQuestionEqualsToken || operator === ts.SyntaxKind.BarBarEqualsToken;
+}
+
+/** `if (width === undefined) width = 800`: written on the side that has none. */
+function isAskedFirst(write: ts.Node, name: string): boolean {
+  for (let at = write; at.parent !== undefined && !ts.isFunctionLike(at); at = at.parent) {
+    const parent = at.parent;
+    if (ts.isIfStatement(parent) && at !== parent.expression && names(parent.expression, name)) return true;
+  }
+  return false;
+}
+
+function names(node: ts.Node, name: string): boolean {
+  if (ts.isIdentifier(node)) return node.text === name;
+  return ts.forEachChild(node, (child) => names(child, name) || undefined) ?? false;
 }
 
 /** Whether a write stands in an `else` to where the value was put, or where no side goes. */
@@ -535,6 +585,14 @@ function functionAround(node: ts.Node): ts.Node | undefined {
 /** An object with the value in it, handed on as it is. */
 function holdsWhole(node: ts.Node, held: ts.Node): boolean {
   if (ts.isConditionalExpression(node)) return held !== node.condition;
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    return (
+      operator === ts.SyntaxKind.QuestionQuestionToken ||
+      operator === ts.SyntaxKind.BarBarToken ||
+      (operator === ts.SyntaxKind.AmpersandAmpersandToken && held === node.right)
+    );
+  }
   if (ts.isCallExpression(node)) return isCalledHere(withoutParentheses(node.expression));
   return (
     ts.isObjectLiteralExpression(node) ||

@@ -109,6 +109,26 @@ export function clientOnlyBecause(member: ts.ClassElement, context: Pick<RuleCon
 }
 
 /**
+ * The methods a server render runs as one of these lifecycles, for a class and its bases, nearest first. The
+ * decorator may be on a base and the body on the class that extends it: core calls `this[name]`.
+ */
+export function runOnTheServer(
+  chain: readonly ts.ClassLikeDeclaration[],
+  lifecycles: readonly string[],
+  context: Pick<RuleContext, "resolve">,
+): ts.MethodDeclaration[] {
+  const methods = chain.flatMap((one) => one.members.filter(ts.isMethodDeclaration));
+  const found = new Set<ts.MethodDeclaration>();
+  for (const method of methods) {
+    if (!coreDecorators(method, context).some(({ name }) => lifecycles.includes(name))) continue;
+    if (clientOnlyBecause(method, context) !== undefined) continue;
+    const nearest = methods.find((one) => one.name.getText() === method.name.getText());
+    if (nearest !== undefined) found.add(nearest);
+  }
+  return [...found];
+}
+
+/**
  * Whether this member is explicitly SERVER-only, which is the only way a member cannot reach a browser.
  *
  * Nothing else counts, and that is the whole asymmetry between this and {@link clientOnlyBecause}:
