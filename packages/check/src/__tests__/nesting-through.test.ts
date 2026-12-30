@@ -371,6 +371,16 @@ describe("where children stand is said only when every way they are handed on is
       "if (this.props.on) return null;",
       "sheet = field(this);",
     ],
+    [
+      "a hook given what an installed base has",
+      "if (this.props.on) return null;",
+      "sheet = this.use(Modal, (self: any) => ({ children: self.link() }));",
+    ],
+    [
+      "the same through this",
+      "if (this.props.on) return null;",
+      "sheet = this.use(Modal, () => ({ children: this.link() }));",
+    ],
     ["a cast constant of the props", "const rest = this.props as any; if (rest.href) return <a {...rest} />;"],
     ["a second name for the props", "const one = this.props; const two = one; if (two.href) return <a {...two} />;"],
     ["the component handed to a function", "if (this.props.href) return field(this);"],
@@ -585,10 +595,12 @@ test("a row built in a callback stands where the callback's answer does, when th
       class App extends Component {
         rows = [{ id: "a" }]; isShort = false;
         table(row: any) { return <table><tbody>{this.rows.map(row)}</tbody></table>; }
+        map(row: any) { return this.table(row); }
         render() {
           return (
             <div>
               {this.table((row: any) => <Row key={row.id} />)}
+              {this.map((row: any) => <Row key={row.id} />)}
               <p>{list(this.rows, this.isShort ? (row) => <tr key={row.id} /> : (row) => <Row key={row.id} />)}</p>
               <h1>{this.rows.flatMap((row) => [<Row key={row.id} />])}</h1>
             </div>

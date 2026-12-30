@@ -104,6 +104,10 @@ export function enclosingElement(element: JsxElementLike, sure?: Resolver): JsxE
 /** `rows.map(…)`, `rows.flatMap(…)` or core's `list(rows, …)`, which gives what its callback does. */
 function answersItsRows(call: ts.CallExpression, resolve: Resolver): boolean {
   const callee = call.expression;
-  const isMapped = ts.isPropertyAccessExpression(callee) && /^(map|flatMap)$/.test(callee.name.text);
+  const isMapped =
+    ts.isPropertyAccessExpression(callee) &&
+    /^(map|flatMap)$/.test(callee.name.text) &&
+    // A method of the component's own that has the name.
+    callee.expression.kind !== ts.SyntaxKind.ThisKeyword;
   return isMapped || resolve.coreName(callee) === "list";
 }

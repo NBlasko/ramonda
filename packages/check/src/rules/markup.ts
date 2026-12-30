@@ -33,8 +33,8 @@ import type { JsxElementLike, Resolver } from "./rule";
  *
  * ## What it does not follow
  *
- * Markup handed over in a prop, what a function outside the class answers, a `let`, and children passed on in a
- * spread. Each is a miss and not a wrong report. What a package's component gives of another package is written
+ * Markup handed over in a prop, what a function outside the class answers, a `let`, an array filled after it is made,
+ * and children passed on in a spread, to a hook, or with the component itself. Each is a miss and not a wrong report. What a package's component gives of another package is written
  * into its graph as it was when it was built.
  */
 export type ReadMarkup = (tag: ts.JsxTagNameExpression) => NodeMarkup | undefined;
@@ -205,6 +205,10 @@ export function markupReader(resolve: Resolver): {
       return !ts.isPropertyAccessExpression(parent) && !isForwarded;
     };
 
+    /** A member no class here has: one of an installed base, which may show the children. */
+    const isWithoutSource = (name: string): boolean =>
+      name !== "props" && !chain.some((one) => one.members.some((member) => memberName(member) === name));
+
     /**
      * Whether what a render runs may show the children where nothing here can look: it hands the component itself to
      * a function, or reads what a class it extends has and no source is there to read.
@@ -217,10 +221,7 @@ export function markupReader(resolve: Resolver): {
         if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
           const read = memberRead(node);
           if (read !== undefined) run.add(read);
-          return (
-            node.name.text !== "props" &&
-            !chain.some((one) => one.members.some((member) => memberName(member) === node.name.text))
-          );
+          return isWithoutSource(node.name.text);
         }
         return ts.forEachChild(node, (child) => isUnseen(child) || undefined) === true;
       };
@@ -244,13 +245,18 @@ export function markupReader(resolve: Resolver): {
         if (read.name.text !== "props") {
           const { text } = read.name;
           const member = methodCalled(text) ?? memberCalled(text, ts.isGetAccessorDeclaration);
-          return member === undefined || !carriers.has(member);
+          return !isWithoutSource(text) && (member === undefined || !carriers.has(member));
         }
         return ts.isPropertyAccessExpression(read.parent) && read.parent.name.text !== "children";
       };
       const look = (node: ts.Node): boolean => {
         if (ts.isCallExpression(node) && isThisUse(node)) {
           const written = node.arguments[1];
+          const readsUnseen = (at: ts.Node): boolean =>
+            ts.isPropertyAccessExpression(at) && at.expression.kind === ts.SyntaxKind.ThisKeyword
+              ? isWithoutSource(at.name.text)
+              : ts.forEachChild(at, (child) => readsUnseen(child) || undefined) === true;
+          if (written !== undefined && readsUnseen(written)) return true;
           const callback = propsCallbackOf(written, cls, resolve);
           // One this cannot read may hand on anything. An object written here hands on what it says.
           if (callback === undefined && written !== undefined && !ts.isObjectLiteralExpression(unwrap(written))) {
