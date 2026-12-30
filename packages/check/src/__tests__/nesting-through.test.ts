@@ -148,6 +148,18 @@ describe("the names a class is given out under", () => {
     ).toEqual({ One: ["Chart"] });
   });
 
+  test("a dependency compiled from source has names of its own", () => {
+    expect(
+      givenAs({
+        "two.tsx": TWO,
+        "a.tsx": `import { One } from "./two"; import { Row as Theirs } from "./vendor/row";
+          export const Row = One as any; export const kept = Theirs;`,
+        "vendor/package.json": '{ "name": "@acme/vendor" }',
+        "vendor/row.tsx": `import { Component } from "@ramonda/core"; export class Row extends Component { render() { return <td />; } }`,
+      }).One,
+    ).toEqual(["Row"]);
+  });
+
   test("two constants that name each other do not run the stack out", () => {
     expect(givenAs({ "a.tsx": "export const Here: any = There; export const There: any = Here;" })).toEqual({});
   });
@@ -203,6 +215,7 @@ describe("a constant of an installed package", () => {
       "export declare const Row: ComponentClassKind<{}>;\nexport declare const kit: { Row: ComponentClassKind<{}> };";
     const run = app(types, [node("One", "tr", ["Row"])], page("Row, kit", "<div><kit.Row /><p><Row /></p></div>"));
     expect(said(run)).toEqual(["tr of Row in p"]);
+    expect(run.graph.edges.filter((edge) => edge.to?.startsWith("@acme/kit"))).toHaveLength(1);
   });
 
   test("two classes of one name are neither of them", () => {
@@ -238,4 +251,98 @@ test("a class that sets its props keeps what is known of its children", () => {
       export class Box extends Base { render() { return <ul>{this.props.children}</ul>; } }`,
   });
   expect(graph.nodes.find((node) => node.name === "Box")?.markup).toEqual({ outermost: ["ul"], around: ["ul"] });
+});
+
+/** What a run says of the components of one file, as a package. */
+const markupOf = (source: string) =>
+  Object.fromEntries(
+    project({
+      "package.json": '{ "name": "@acme/kit", "types": "index.d.ts" }',
+      "a.tsx": `import { Component, list, forwarded } from "@ramonda/core";
+        type Props = { children?: any; href?: string; on?: boolean; rows: { id: string }[] };
+        ${source}`,
+    }).graph.nodes.map((node) => [node.name, node.markup]),
+  );
+
+describe("where children stand is said only when every way they are handed on is known", () => {
+  test.each([
+    ["a spread inside another element", "if (this.props.href) return <p><a {...this.props} /></p>;"],
+    ["core's forwarded", 'if (this.props.href) return <a {...forwarded(this, ["on"])} />;'],
+    ["a fallback for the props", "const { href, ...rest } = this.props ?? {}; if (href) return <a {...rest} />;"],
+    ["parts of the children", "const [first] = this.props.children; if (this.props.on) return <p>{first}</p>;"],
+    ["only a comment between the tags", "if (this.props.href) return <a {...this.props}>{/* theirs */}</a>;"],
+    ["a cast", "if (this.props.href) return <a {...(this.props as any)} />;"],
+    ["a call that takes the props", "if (this.props.href) return field(this.props);"],
+  ])("%s", (_, way) => {
+    const found = markupOf(`declare const field: any;
+      export class Box extends Component<Props> {
+        render() { ${way} return <button type="button">{this.props.children}</button>; }
+      }`);
+    expect(found.Box?.around).toBeUndefined();
+  });
+
+  test("and children written out beside a spread are the ones shown", () => {
+    const found = markupOf(`
+      export class One extends Component<Props> {
+        render() { return <a {...forwarded(this, ["on"])}>{this.props.children}</a>; }
+      }
+      export class Two extends Component<Props> {
+        render() { const { children, ...rest } = this.props; return <a {...rest}>{children}</a>; }
+      }`);
+    expect([found.One?.around, found.Two?.around]).toEqual([["a"], ["a"]]);
+  });
+});
+
+test("a row handed to a component that shows more than its children is not all it gives", () => {
+  const found = markupOf(`
+    export class Words extends Component<Props> { render() { return <>words{this.props.children}</>; } }
+    export class Box extends Component<Props> { render() { return <Words rows={[]}>{this.props.on && <tr />}</Words>; } }`);
+  expect(found.Box).toBeUndefined();
+});
+
+describe("a render whose end is not reached", () => {
+  test.each([
+    ["if (this.props.on) { return <tr />; } else { return <tr className='x' />; }"],
+    ["switch (this.props.href) { case 'a': return <tr />; default: return <tr />; }"],
+    ["try { return <tr />; } catch { return <tr />; }"],
+    ["{ return <tr />; }"],
+  ])("%s surely gives a row", (body) => {
+    expect(markupOf(`export class Box extends Component<Props> { render() { ${body} } }`).Box).toEqual({
+      outermost: ["tr"],
+    });
+  });
+
+  test.each([
+    ["if (this.props.on) { return <tr />; }"],
+    ["switch (this.props.href) { case 'a': return <tr />; }"],
+    ["switch (this.props.href) { case 'a': break; default: return <tr />; }"],
+    ["try { return <tr />; } catch {}"],
+  ])("%s may give nothing", (body) => {
+    expect(markupOf(`export class Box extends Component<Props> { render() { ${body} } }`).Box).toEqual({
+      outermost: ["tr"],
+      mayBeNothing: true,
+    });
+  });
+});
+
+test("two components that show each other are read the same whichever comes first", () => {
+  const item =
+    "export class Item extends Component<Props> { render() { return <li><a>x</a><Menu rows={[]} /></li>; } }";
+  const menu = `export class Menu extends Component<Props> {
+    render() { return <ul>{list(this.props.rows, (row) => <Item key={row.id} rows={[]} />)}</ul>; } }`;
+  const [one, other] = [markupOf(`${item}\n${menu}`), markupOf(`${menu}\n${item}`)];
+  expect(one).toEqual(other);
+  expect(one).toEqual({ Item: { outermost: ["li"], inside: ["a"] }, Menu: { outermost: ["ul"], inside: ["a"] } });
+});
+
+test("of two members of one name the one a render reads is read", () => {
+  const found = markupOf(`
+    export class Static extends Component<Props> {
+      static row() { return <li />; } row() { return <tr />; } render() { return this.row(); } }
+    export class Setter extends Component<Props> {
+      set body(value: any) {} get body() { return <tr />; } render() { return this.body; } }
+    export class Overload extends Component<Props> {
+      row(a: string): any; row(a: number): any; row() { return <tr />; } render() { return this.row(1); } }`);
+  const row = { outermost: ["tr"] };
+  expect(found).toEqual({ Static: row, Setter: row, Overload: row });
 });

@@ -1,9 +1,10 @@
 import ts from "typescript";
 import type { NodeMarkup } from "../graph";
-import { memberName } from "../syntax";
+import { isStatic, memberName } from "../syntax";
 import { coreElementTag } from "./coreElements";
 import { isNothing, openingOf, tagOf } from "./element";
 import { classNamed, isChildren, isOwnProps } from "./first-render";
+import { leaves } from "./guard-walk";
 import { NOT_INSIDE_ITSELF, enclosingElement } from "./html";
 import { heritage } from "./render-reach";
 import type { JsxElementLike, Resolver } from "./rule";
@@ -71,12 +72,21 @@ function either(all: readonly Given[]): Given {
   return { outermost: inAll("outermost"), inside: all.includes(NOTHING) ? new Set() : inAll("inside"), mayBeNothing };
 }
 
-/** Reads each class once a run. */
+/** Far more than a ring needs, so that a mistake here is a miss and not a run that never ends. */
+const MOST_READINGS = 20;
+
+/** Reads each class once a run, and one in a ring a few times. */
 export function markupReader(resolve: Resolver): {
   ofTag: ReadMarkup;
   ofClass(cls: ts.ClassDeclaration): NodeMarkup | undefined;
 } {
   const known = new Map<ts.ClassDeclaration, NodeMarkup | undefined>();
+  /** What the last reading said of each class met since the outermost one was asked for. */
+  let said = new Map<ts.ClassDeclaration, NodeMarkup | undefined>();
+  /** Those met in this reading. */
+  let met = new Set<ts.ClassDeclaration>();
+  let isAsked = false;
+  let isInARing = false;
 
   const ofTag: ReadMarkup = (tag) => {
     const element = coreElementTag(tag, resolve);
@@ -87,24 +97,53 @@ export function markupReader(resolve: Resolver): {
     return cls === undefined ? undefined : ofClass(cls);
   };
 
+  /**
+   * Components may show each other, a menu its items and an item its menu, and then neither can be read first. The
+   * ring is read again with what the last reading said, until it says the same: each reading only adds tags, so it
+   * ends, and in the same place whichever class was asked for.
+   */
   const ofClass = (cls: ts.ClassDeclaration): NodeMarkup | undefined => {
     if (known.has(cls)) return known.get(cls);
-    // Answered before it is read, for a component that renders itself.
-    known.set(cls, undefined);
-    const said = read(cls);
-    known.set(cls, said);
-    return said;
+    if (isAsked) return readOnce(cls);
+    isAsked = true;
+    said = new Map();
+    for (let reading = 0; reading < MOST_READINGS; reading++) {
+      const before = JSON.stringify([...said.values()]);
+      met = new Set();
+      isInARing = false;
+      readOnce(cls);
+      if (!isInARing || JSON.stringify([...said.values()]) === before) break;
+    }
+    for (const one of met) known.set(one, said.get(one));
+    isAsked = false;
+    return known.get(cls);
+  };
+
+  const readOnce = (cls: ts.ClassDeclaration): NodeMarkup | undefined => {
+    if (met.has(cls)) {
+      isInARing = true;
+      return said.get(cls);
+    }
+    met.add(cls);
+    const markup = read(cls);
+    said.set(cls, markup);
+    return markup;
   };
 
   function read(cls: ts.ClassDeclaration): NodeMarkup | undefined {
     const chain = [cls, ...heritage(cls, resolve)];
-    const memberCalled = (name: string): ts.ClassElement | undefined => {
+    /** The member of this name that `is` fits, on the class or the nearest it extends. */
+    const memberCalled = <Kind extends ts.ClassElement>(
+      name: string,
+      is: (member: ts.ClassElement) => member is Kind,
+    ): Kind | undefined => {
       for (const one of chain) {
-        const found = one.members.find((member) => memberName(member) === name);
-        if (found !== undefined) return found;
+        const named = one.members.filter((member) => memberName(member) === name && !isStatic(member));
+        if (named.length > 0) return named.find(is);
       }
       return undefined;
     };
+    const methodCalled = (name: string): ts.Node | undefined => functionOf(memberCalled(name, isCallable));
 
     const met = new Set<ts.Node>();
     /** Each place the children were met in: the tags around them, or `undefined` for one inside what is not known. */
@@ -131,9 +170,7 @@ export function markupReader(resolve: Resolver): {
         if (ts.isReturnStatement(node)) ways.push(node.expression ? place(node.expression, above) : NOTHING);
         else ts.forEachChild(node, look);
       })(body);
-      const last = body.statements.at(-1);
-      const mayRunOut = last === undefined || !(ts.isReturnStatement(last) || ts.isThrowStatement(last));
-      return either(mayRunOut ? [...ways, NOTHING] : ways);
+      return either(leaves(body) ? ways : [...ways, NOTHING]);
     };
 
     /** What is given where this stands, and on the way every place the children are shown in. */
@@ -165,8 +202,7 @@ export function markupReader(resolve: Resolver): {
       }
       if (ts.isCallExpression(node)) return called(node, above);
       if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
-        const member = memberCalled(node.name.text);
-        return member !== undefined && ts.isGetAccessorDeclaration(member) ? answered(member, above) : UNKNOWN;
+        return answered(memberCalled(node.name.text, ts.isGetAccessorDeclaration), above);
       }
       if (ts.isIdentifier(node)) {
         const declared = resolve(node)?.declarations?.[0];
@@ -187,14 +223,14 @@ export function markupReader(resolve: Resolver): {
     const called = (call: ts.CallExpression, above: Above): Given => {
       const callee = call.expression;
       if (ts.isPropertyAccessExpression(callee) && callee.expression.kind === ts.SyntaxKind.ThisKeyword) {
-        return answered(functionOf(memberCalled(callee.name.text)), above);
+        return answered(methodCalled(callee.name.text), above);
       }
       const isMap = ts.isPropertyAccessExpression(callee) && callee.name.text === "map";
       const row = isMap ? call.arguments[0] : resolve.coreName(callee) === "list" ? call.arguments[1] : undefined;
       if (row === undefined) return UNKNOWN;
       const isOwn = ts.isPropertyAccessExpression(row) && row.expression.kind === ts.SyntaxKind.ThisKeyword;
       const isWritten = ts.isArrowFunction(row) || ts.isFunctionExpression(row);
-      const given = answered(isOwn ? functionOf(memberCalled(row.name.text)) : isWritten ? row : undefined, above);
+      const given = answered(isOwn ? methodCalled(row.name.text) : isWritten ? row : undefined, above);
       return given === NOTHING ? NOTHING : { ...given, mayBeNothing: true };
     };
 
@@ -217,13 +253,14 @@ export function markupReader(resolve: Resolver): {
       };
       if (!isShown || around === undefined) return own;
       const isAllThereIs = around.length === 0 && own.outermost.size === 0;
-      const { outermost, mayBeNothing } = isAllThereIs ? inner : own;
+      // It may show words beside them, and then a part that may be nothing is the app's to ask for.
+      const { outermost, mayBeNothing } = isAllThereIs && !inner.mayBeNothing ? inner : own;
       return { outermost, inside: new Set([...own.inside, ...inner.inside]), mayBeNothing };
     };
 
-    const render = memberCalled("render");
+    const render = methodCalled("render");
     if (render === undefined) return undefined;
-    const { outermost, inside, mayBeNothing } = answered(functionOf(render), []);
+    const { outermost, inside, mayBeNothing } = answered(render, []);
     const [first, ...others] = places;
     const isOnePlace =
       first !== undefined && others.every((one) => one !== undefined && one.join(" ") === first.join(" "));
@@ -237,40 +274,57 @@ export function markupReader(resolve: Resolver): {
     };
   }
 
-  /**
-   * Whether this hands the children on with the rest of the props: `<a {...this.props} />`, `field(this.props)` or
-   * `const { href, ...rest } = this.props`. Not beside children written out, which replace the ones in a spread.
-   */
-  function handsAllOn(props: ts.Expression): boolean {
-    const parent = props.parent;
-    if (ts.isPropertyAccessExpression(parent)) return false;
-    if (ts.isElementAccessExpression(parent) && ts.isStringLiteralLike(parent.argumentExpression)) {
-      return parent.argumentExpression.text === "children";
-    }
-    if (ts.isVariableDeclaration(parent)) {
-      if (!ts.isObjectBindingPattern(parent.name)) return false;
-      const { elements } = parent.name;
-      const takesChildren = elements.some((one) => (one.propertyName ?? one.name).getText() === "children");
-      return !takesChildren && elements.some((one) => one.dotDotDotToken !== undefined);
-    }
-    // A constructor that sets them: `this.props = props`.
-    if (ts.isBinaryExpression(parent) && parent.left === props) return false;
-    if (!ts.isJsxSpreadAttribute(parent)) return true;
-    const element = parent.parent.parent.parent;
-    return !ts.isJsxElement(element) || element.children.every((one) => ts.isJsxText(one) && one.text.trim() === "");
+  /** Whether children are written between the tags this spread stands in, which replace the ones it carries. */
+  function isBesideChildren(spread: ts.Node): boolean {
+    if (!ts.isJsxSpreadAttribute(spread)) return false;
+    const opening = spread.parent.parent;
+    if (!ts.isJsxOpeningElement(opening)) return false;
+    return opening.parent.children.some((one) =>
+      ts.isJsxText(one) ? one.text.trim() !== "" : !ts.isJsxExpression(one) || one.expression !== undefined,
+    );
   }
 
-  /** Every place a class names its children, but where it only gives them another name. */
+  /**
+   * Whether this use of the whole props surely leaves the children where they are. The uses that do are the ones
+   * listed, and any other may hand them on: `<a {...this.props} />`, `field(this.props)`, `this.props ?? {}`.
+   */
+  function keepsChildren(props: ts.Expression): boolean {
+    let at: ts.Expression = props;
+    while (isOnlyWrapped(at.parent)) at = at.parent;
+    const parent = at.parent;
+    if (ts.isPropertyAccessExpression(parent)) return true;
+    if (ts.isElementAccessExpression(parent)) {
+      return ts.isStringLiteralLike(parent.argumentExpression) && parent.argumentExpression.text !== "children";
+    }
+    // A constructor that sets them: `this.props = props`.
+    if (ts.isBinaryExpression(parent)) {
+      return parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.left === at;
+    }
+    if (!ts.isVariableDeclaration(parent)) return isBesideChildren(parent);
+    if (ts.isIdentifier(parent.name)) return (ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const) !== 0;
+    const elements = ts.isObjectBindingPattern(parent.name) ? parent.name.elements : [];
+    const takesChildren = elements.some((one) => (one.propertyName ?? one.name).getText() === "children");
+    return takesChildren || elements.every((one) => one.dotDotDotToken === undefined);
+  }
+
+  /** Every place a class names its children or hands them on, but where it only gives them another name. */
   function mentionsOfChildren(chain: readonly ts.ClassLikeDeclaration[]): ts.Node[] {
     const found: ts.Node[] = [];
     const look = (node: ts.Node): void => {
-      if (ts.isBindingElement(node)) return;
-      if (isChildren(node, resolve)) {
-        const parent = node.parent;
-        if (!ts.isVariableDeclaration(parent)) found.push(node);
+      if (ts.isBindingElement(node)) {
+        if (node.initializer !== undefined) look(node.initializer);
         return;
       }
-      if (ts.isExpression(node) && isOwnProps(node, resolve) && handsAllOn(node)) found.push(node);
+      if (isChildren(node, resolve)) {
+        const parent = node.parent;
+        if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name)) found.push(node);
+        return;
+      }
+      const isAName = ts.isVariableDeclaration(node.parent) && node.parent.name === node;
+      const isProps = !isAName && ts.isExpression(node) && isOwnProps(node, resolve);
+      if (isProps && !keepsChildren(node)) found.push(node);
+      const isForwarded = ts.isCallExpression(node) && resolve.coreName(node.expression) === "forwarded";
+      if (isForwarded && !isBesideChildren(node.parent)) found.push(node);
       ts.forEachChild(node, look);
     };
     for (const one of chain) look(one);
@@ -278,6 +332,21 @@ export function markupReader(resolve: Resolver): {
   }
 
   return { ofTag, ofClass };
+}
+
+/** Parentheses and the wrappers that are only types. */
+function isOnlyWrapped(node: ts.Node): node is ts.Expression {
+  return (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node)
+  );
+}
+
+/** One with a body to read: an overload is written before it and has none. */
+function isCallable(member: ts.ClassElement): member is ts.MethodDeclaration | ts.PropertyDeclaration {
+  return ts.isPropertyDeclaration(member) || (ts.isMethodDeclaration(member) && member.body !== undefined);
 }
 
 /** A method, or the function a field holds. */

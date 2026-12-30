@@ -5,7 +5,7 @@
     "name": "@acme/markup",
     "version": "1.0.0"
   },
-  "hash": "sha256:20df29aae32a1b533aaee411a0fbdbb7b7b97867fc2ac68909a71621f16b4e42",
+  "hash": "sha256:2de5216db54da8585cea62c3b1c5691be212342ebd207c2963bae4f69d1c83ec",
   "describes": {
     "file": "published/index.d.ts",
     "hash": "sha256:126f3ff55885903ef3bfad20d47d419e4b2ae2c77b696b560cd5370cce086627"

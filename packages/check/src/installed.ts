@@ -70,7 +70,8 @@ export function installedPackages(notes: string[]): InstalledPackages {
   };
 }
 
-function isTopLevelVariable(declared: ts.Declaration): boolean {
+/** A constant of the file itself, and not a member of something in it. */
+export function isTopLevelVariable(declared: ts.Declaration): boolean {
   return ts.isVariableDeclaration(declared) && ts.isSourceFile(declared.parent.parent.parent);
 }
 

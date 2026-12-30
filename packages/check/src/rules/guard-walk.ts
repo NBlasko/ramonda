@@ -75,9 +75,29 @@ function leavesEarlyBefore(block: ts.Block, statement: ts.Statement, means: Mean
 }
 
 /** Whether this statement cannot fall through to the line below it. */
-function leaves(statement: ts.Statement): boolean {
+export function leaves(statement: ts.Statement): boolean {
   if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) return true;
   // `{ return null; }` — the braced form, which is what a formatter writes.
-  if (!ts.isBlock(statement)) return false;
-  return statement.statements.some(leaves);
+  if (ts.isBlock(statement)) return statement.statements.some(leaves);
+  if (ts.isIfStatement(statement)) {
+    return statement.elseStatement !== undefined && leaves(statement.thenStatement) && leaves(statement.elseStatement);
+  }
+  if (ts.isTryStatement(statement)) {
+    const { tryBlock, catchClause, finallyBlock } = statement;
+    if (finallyBlock !== undefined && leaves(finallyBlock)) return true;
+    return leaves(tryBlock) && (catchClause === undefined || leaves(catchClause.block));
+  }
+  if (!ts.isSwitchStatement(statement)) return false;
+  const { clauses } = statement.caseBlock;
+  const isEveryCase = clauses.some(ts.isDefaultClause) && !clauses.some(breaksOut);
+  // A clause that does not leave runs into the next one, so the last decides.
+  return isEveryCase && clauses.at(-1)!.statements.some(leaves);
+}
+
+/** Whether a `break` in this clause may end the switch it stands in. One with a label is taken to. */
+function breaksOut(node: ts.Node): boolean {
+  if (ts.isBreakStatement(node)) return true;
+  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+  const isItsOwn = ts.isSwitchStatement(node) || ts.isIterationStatement(node, false);
+  return !isItsOwn && ts.forEachChild(node, (child) => breaksOut(child) || undefined) === true;
 }
