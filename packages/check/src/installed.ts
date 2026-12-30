@@ -44,7 +44,10 @@ export function installedPackages(notes: string[]): InstalledPackages {
       // A constant may be anything made of a class, and share its name: `const Chart = clientOnly(ChartImpl)`. The
       // graph names the ones that are the class itself.
       if (!symbol.declarations?.some(ts.isClassDeclaration)) {
-        const [node, another] = at(root)?.graph.nodes.filter((one) => one.givenAs?.includes(symbol.name)) ?? [];
+        // A member of an object it gives out may have the name of one, and be anything.
+        if (!symbol.declarations?.some(isTopLevelVariable)) return undefined;
+        const name = declaredName(symbol);
+        const [node, another] = at(root)?.graph.nodes.filter((one) => one.givenAs?.includes(name)) ?? [];
         return node === undefined || another !== undefined ? undefined : { node, root };
       }
       const fragment = at(root);
@@ -65,6 +68,10 @@ export function installedPackages(notes: string[]): InstalledPackages {
       return node === undefined ? undefined : { node, root };
     },
   };
+}
+
+function isTopLevelVariable(declared: ts.Declaration): boolean {
+  return ts.isVariableDeclaration(declared) && ts.isSourceFile(declared.parent.parent.parent);
 }
 
 /**

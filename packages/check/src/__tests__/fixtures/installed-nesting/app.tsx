@@ -1,5 +1,21 @@
 import { Component, Select, bootstrap } from "@ramonda/core";
-import { Action, Beside, Bullets, Guarded, Keep, Maybe, NavLink, Parts, Row, Rows, Teaser, Twice } from "@acme/markup";
+import {
+  Action,
+  Beside,
+  Bullets,
+  Guarded,
+  Handed,
+  Keep,
+  Maybe,
+  NavLink,
+  Parts,
+  Rest,
+  Row,
+  Rows,
+  Styled,
+  Teaser,
+  Twice,
+} from "@acme/markup";
 
 declare const rows: { id: string }[];
 
@@ -39,6 +55,15 @@ class Links extends Component {
         <button type="button">
           <NavLink href="/j">in</NavLink>
         </button>
+        <Handed href="/n">
+          <button type="button">in a link</button>
+        </Handed>
+        <Rest href="/o">
+          <button type="button">in a link</button>
+        </Rest>
+        <Styled>
+          <label>in</label> {/* SAME */}
+        </Styled>
         <Keep>
           <a href="/k">
             <Keep>

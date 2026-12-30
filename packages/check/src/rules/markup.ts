@@ -3,7 +3,7 @@ import type { NodeMarkup } from "../graph";
 import { memberName } from "../syntax";
 import { coreElementTag } from "./coreElements";
 import { isNothing, openingOf, tagOf } from "./element";
-import { classNamed, isChildren } from "./first-render";
+import { classNamed, isChildren, isOwnProps } from "./first-render";
 import { NOT_INSIDE_ITSELF, enclosingElement } from "./html";
 import { heritage } from "./render-reach";
 import type { JsxElementLike, Resolver } from "./rule";
@@ -20,8 +20,8 @@ import type { JsxElementLike, Resolver } from "./rule";
  *
  * A render that gives a `<tr>` or nothing gives a `<tr>`: wherever a row may not stand it is wrong each time it
  * shows. That holds for the whole of what is given and not for a part of it: beside other markup, or deeper in it,
- * the app may use the component without that part. A list's row counts, though a list may be empty: nobody writes
- * one to stay so.
+ * the app may use the component without that part. A list gives its row or nothing, and what is in the row counts
+ * as in it, for nobody writes a list to stay empty.
  *
  * Where the children stand is another question, and a branch does not matter to it: shown, they are there. It is
  * answered when every mention of them in the class was met on the way, and all of them stand in the same tags.
@@ -192,10 +192,10 @@ export function markupReader(resolve: Resolver): {
       const isMap = ts.isPropertyAccessExpression(callee) && callee.name.text === "map";
       const row = isMap ? call.arguments[0] : resolve.coreName(callee) === "list" ? call.arguments[1] : undefined;
       if (row === undefined) return UNKNOWN;
-      if (ts.isArrowFunction(row) || ts.isFunctionExpression(row)) return answered(row, above);
-      return ts.isPropertyAccessExpression(row) && row.expression.kind === ts.SyntaxKind.ThisKeyword
-        ? answered(functionOf(memberCalled(row.name.text)), above)
-        : UNKNOWN;
+      const isOwn = ts.isPropertyAccessExpression(row) && row.expression.kind === ts.SyntaxKind.ThisKeyword;
+      const isWritten = ts.isArrowFunction(row) || ts.isFunctionExpression(row);
+      const given = answered(isOwn ? functionOf(memberCalled(row.name.text)) : isWritten ? row : undefined, above);
+      return given === NOTHING ? NOTHING : { ...given, mayBeNothing: true };
     };
 
     const element = (node: JsxElementLike, above: Above): Given => {
@@ -237,6 +237,29 @@ export function markupReader(resolve: Resolver): {
     };
   }
 
+  /**
+   * Whether this hands the children on with the rest of the props: `<a {...this.props} />`, `field(this.props)` or
+   * `const { href, ...rest } = this.props`. Not beside children written out, which replace the ones in a spread.
+   */
+  function handsAllOn(props: ts.Expression): boolean {
+    const parent = props.parent;
+    if (ts.isPropertyAccessExpression(parent)) return false;
+    if (ts.isElementAccessExpression(parent) && ts.isStringLiteralLike(parent.argumentExpression)) {
+      return parent.argumentExpression.text === "children";
+    }
+    if (ts.isVariableDeclaration(parent)) {
+      if (!ts.isObjectBindingPattern(parent.name)) return false;
+      const { elements } = parent.name;
+      const takesChildren = elements.some((one) => (one.propertyName ?? one.name).getText() === "children");
+      return !takesChildren && elements.some((one) => one.dotDotDotToken !== undefined);
+    }
+    // A constructor that sets them: `this.props = props`.
+    if (ts.isBinaryExpression(parent) && parent.left === props) return false;
+    if (!ts.isJsxSpreadAttribute(parent)) return true;
+    const element = parent.parent.parent.parent;
+    return !ts.isJsxElement(element) || element.children.every((one) => ts.isJsxText(one) && one.text.trim() === "");
+  }
+
   /** Every place a class names its children, but where it only gives them another name. */
   function mentionsOfChildren(chain: readonly ts.ClassLikeDeclaration[]): ts.Node[] {
     const found: ts.Node[] = [];
@@ -247,6 +270,7 @@ export function markupReader(resolve: Resolver): {
         if (!ts.isVariableDeclaration(parent)) found.push(node);
         return;
       }
+      if (ts.isExpression(node) && isOwnProps(node, resolve) && handsAllOn(node)) found.push(node);
       ts.forEachChild(node, look);
     };
     for (const one of chain) look(one);

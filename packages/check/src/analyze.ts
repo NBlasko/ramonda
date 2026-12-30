@@ -2803,12 +2803,14 @@ export function analyzeProgram(
       }
     }
 
-    // A name of the package's own wins over one that gives a class out a second time.
-    for (const node of fragment.graph.nodes) {
-      const made = byId.get(node.id);
-      for (const name of node.givenAs ?? []) {
-        if (made !== undefined && !here.components.has(name) && !ambiguous.has(name)) here.components.set(name, made);
-      }
+    // A name of the package's own wins over one that gives a class out a second time, and one that two classes are
+    // given out under is neither.
+    const given = fragment.graph.nodes.flatMap((node) => (node.givenAs ?? []).map((name) => ({ name, id: node.id })));
+    for (const { name, id } of given) {
+      const made = byId.get(id);
+      const isOnly = given.filter((one) => one.name === name).length === 1;
+      if (made === undefined || !isOnly || here.components.has(name) || ambiguous.has(name)) continue;
+      here.components.set(name, made);
     }
 
     for (const each of fragment.graph.edges) {
@@ -4384,17 +4386,32 @@ export function analyzeProgram(
     return facts;
   }
 
-  /** The constants that are a class under another type: see `GraphNode.givenAs`. */
+  /**
+   * The exported constants that are a class under another type: see `GraphNode.givenAs`. By the name each is written
+   * under, as the declarations keep it. A name that stands for something else in another file is left out, as an
+   * app has only the name to go by.
+   */
   function namesGivenOut(): Map<ts.ClassDeclaration, string[]> {
-    const found = new Map<ts.ClassDeclaration, string[]>();
-    for (const statement of sources.flatMap((file) => [...file.statements])) {
-      if (!ts.isVariableStatement(statement)) continue;
-      for (const declared of statement.declarationList.declarations) {
+    const holders = new Map<string, Set<ts.Node>>();
+    const constants = new Set<string>();
+    for (const file of sources) {
+      const module = checker.getSymbolAtLocation(file);
+      if (module === undefined) continue;
+      for (const one of checker.getExportsOfModule(module)) {
+        const symbol = one.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(one) : one;
+        const declared = symbol.valueDeclaration;
+        if (declared === undefined || declared.getSourceFile().isDeclarationFile) continue;
         const name = givenOut(declared);
-        const cls = name === undefined ? undefined : classNamed(name, resolver);
-        if (cls === undefined) continue;
-        found.set(cls, [...(found.get(cls) ?? []), declared.name.getText()].sort());
+        const holds = (name === undefined ? undefined : classNamed(name, resolver)) ?? declared;
+        if (holds !== declared) constants.add(symbol.name);
+        holders.set(symbol.name, (holders.get(symbol.name) ?? new Set()).add(holds));
       }
+    }
+    const found = new Map<ts.ClassDeclaration, string[]>();
+    for (const [name, [held, another]] of [...holders].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      if (held === undefined || another !== undefined || !ts.isClassDeclaration(held)) continue;
+      if (!constants.has(name)) continue;
+      found.set(held, [...(found.get(held) ?? []), name]);
     }
     return found;
   }

@@ -14,3 +14,6 @@ export declare class Parts extends Component<Props> {}
 export declare class Maybe extends Component<Props> {}
 export declare class Beside extends Component<{ plain?: boolean }> {}
 export declare class Guarded extends Component<{ plain?: boolean }> {}
+export declare class Handed extends Component<Props> {}
+export declare class Rest extends Component<Props> {}
+export declare class Styled extends Component<Props> {}

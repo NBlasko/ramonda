@@ -112,6 +112,30 @@ export class Maybe extends Component<Props> {
   }
 }
 
+/** Hands its children on in a spread where it has an address, so they do not always stand in the button. */
+export class Handed extends Component<Props> {
+  render() {
+    if (this.props.href) return <a {...this.props} />;
+    return <button type="button">{this.props.children}</button>;
+  }
+}
+
+/** The same through what is left of its props. */
+export class Rest extends Component<Props> {
+  render() {
+    const { href, ...rest } = this.props;
+    if (href) return <a {...rest} />;
+    return <button type="button">{this.props.children}</button>;
+  }
+}
+
+/** A spread beside children written out adds none of its own. */
+export class Styled extends Component<Props> {
+  render() {
+    return <label {...this.props}>{this.props.children}</label>;
+  }
+}
+
 /** Words, and a row beside them if it is asked to. */
 export class Beside extends Component<Props> {
   render() {

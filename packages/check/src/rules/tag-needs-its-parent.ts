@@ -85,7 +85,8 @@ export const tagNeedsItsParent = {
   read(element, { tag, resolve }) {
     const { tagName } = openingOf(element);
     const givenBy = tag === undefined ? tagName.getText() : undefined;
-    const given = tag === undefined ? (resolve.markupOf(tagName)?.outermost ?? []) : [tag];
+    const markup = tag === undefined ? resolve.markupOf(tagName) : undefined;
+    const given = tag === undefined ? (markup?.outermost ?? []) : [tag];
     const needy = given.filter((one) => NEEDS_PARENT[one] !== undefined);
     if (needy.length === 0) return [];
 
@@ -105,7 +106,8 @@ export const tagNeedsItsParent = {
        * `<tbody>` around the row, so the page a server sends has an element the client's tree does not:
        * planted in an app with a test for every page, only hydrating the page said so, as `RMD007`.
        */
-      const isMovedByTheParser = one === "tr" && found === "table" && resolve.firstRender().sends(element);
+      const isSent = markup?.mayBeNothing !== true && resolve.firstRender().sends(element);
+      const isMovedByTheParser = one === "tr" && found === "table" && isSent;
       if (wants.includes(found) && !isMovedByTheParser) return [];
       return [
         {
