@@ -108,4 +108,36 @@ bootstrap(<Deferred />, null);
 bootstrap(<Immediate />, null);
 bootstrap(<ArrowRender />, null);
 bootstrap(<ComputedMethod />, null);
+/** A row handed over by name: `this` is the component in an arrow, and in a method of it. */
+class NamedRow extends Component {
+  @state count = 0;
+  @state other = 0;
+  rows = [1, 2];
+
+  /** Quiet: its `filter` keeps the handler and calls nothing. */
+  menu = { filter: (_: () => void) => "menu" };
+  toggle() {
+    this.other = 1;
+  }
+  built(row: number) {
+    this.other = row;
+    return <li>{row}</li>;
+  }
+
+  render() {
+    const row = (one: number) => {
+      this.count = one;
+      return <li>{one}</li>;
+    };
+    return (
+      <ul>
+        {this.rows.map(row)}
+        {this.rows.map(this.built)}
+        {this.menu.filter(this.toggle)}
+      </ul>
+    );
+  }
+}
+
+bootstrap(<NamedRow />, null);
 bootstrap(<InlineInMarkup />, null);

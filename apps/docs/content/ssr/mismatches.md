@@ -50,7 +50,12 @@ This *guarantees* divergence. (There is deliberately no `isServer()` helper — 
 it in `render()` is the bug, not the fix.)
 
 **Browser-only APIs read during a render** — `window.innerWidth`, `localStorage`,
-`matchMedia` — none exist on the server.
+`matchMedia` — none exist on the server. `typeof window` does not guard them: a server render has a
+`window`, with none of these on it. `ramonda-check` reports such a read as
+[`browser-read-in-the-first-render`](/rules/browser-read-in-the-first-render).
+
+**A `<tr>` straight in a `<table>`.** The browser's HTML parser puts a `<tbody>` around it, so the page
+has an element your code did not write. Write the `<tbody>` yourself.
 
 **The URL's hash, and the query of a page baked at build time.** A browser never sends the part
 after `#` with a request, and a baked page was rendered before any request existed, so a render

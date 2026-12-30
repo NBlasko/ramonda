@@ -69,9 +69,19 @@ export interface ReachedSite {
 }
 
 export interface RenderReach {
-  /** Called for every node inside anything the render reaches. */
-  visit(node: ts.Node, through: readonly string[], insideTheClass: boolean): void;
+  /**
+   * Called for every node inside anything the render reaches. Answer `"skip"` and the walk goes no further
+   * into this node: neither what is written under it nor what it calls.
+   */
+  visit(node: ts.Node, through: readonly string[], insideTheClass: boolean): "skip" | void;
   resolve: Resolver;
+  /** Where to start, for a caller asking about less than every render and `@compute`. */
+  from?: readonly { body: ts.Node; name: string }[];
+  /**
+   * Which nested functions surely run where they are written, for a caller that asks it more strictly than
+   * `runsNow`. A function handed by name is not followed then: a list may be empty.
+   */
+  runs?: (fn: ts.ArrowFunction | ts.FunctionExpression) => boolean;
 }
 
 /**
@@ -243,6 +253,34 @@ export function runsNow(fn: ts.ArrowFunction | ts.FunctionExpression): boolean {
   return invokedOnTheSpot(fn);
 }
 
+/** The array methods that call what they are handed on the spot. */
+const CALLS_NOW: ReadonlySet<string> = new Set([
+  "map",
+  "flatMap",
+  "filter",
+  "forEach",
+  "find",
+  "findIndex",
+  "findLast",
+  "findLastIndex",
+  "some",
+  "every",
+  "reduce",
+  "reduceRight",
+  "sort",
+  "toSorted",
+]);
+
+/** Whether this call runs a function it is handed before it answers: core's `list`, `rows.map`. */
+function callsItNow(call: ts.CallExpression, resolve: Resolver): boolean {
+  const callee = call.expression;
+  if (ts.isPropertyAccessExpression(callee) && CALLS_NOW.has(callee.name.text)) {
+    // An object's own `filter(handler)` may only keep what it is handed.
+    return resolve.isArray(callee.expression) !== false;
+  }
+  return resolve.coreName(callee) === "list";
+}
+
 /**
  * What a member's body is, when the member has one that a call runs.
  *
@@ -297,6 +335,19 @@ function bodyOf(declaration: ts.Declaration | undefined): ts.Node | undefined {
   return undefined;
 }
 
+/** Whether this is an arrow in a local of one of these classes' methods, where `this` is still the component. */
+function keepsThis(declared: ts.Node | undefined, own: readonly ts.ClassLikeDeclaration[]): boolean {
+  if (declared === undefined || !ts.isVariableDeclaration(declared)) return false;
+  if (declared.initializer === undefined || !ts.isArrowFunction(declared.initializer)) return false;
+  let at: ts.Node = declared;
+  while (at.parent !== undefined && !(ts.isFunctionLike(at) && !ts.isArrowFunction(at))) at = at.parent;
+  return !isStaticMember(at) && own.some((one) => one === at.parent);
+}
+
+function isStaticMember(node: ts.Node): boolean {
+  return ts.isMethodDeclaration(node) && (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static) !== 0;
+}
+
 /**
  * Walks everything the class's renders reach, calling `visit` for each node along the way.
  *
@@ -306,6 +357,7 @@ function bodyOf(declaration: ts.Declaration | undefined): ts.Node | undefined {
  */
 export function walkRenders(cls: ts.ClassDeclaration, reach: RenderReach): void {
   const seen = new Set<ts.Node>();
+  const runs = reach.runs ?? runsNow;
   /** This class first, then what it extends — a method is looked for in that order. */
   const own: ts.ClassLikeDeclaration[] = [cls, ...heritage(cls, reach.resolve)];
 
@@ -317,9 +369,9 @@ export function walkRenders(cls: ts.ClassDeclaration, reach: RenderReach): void 
       // A nested function is walked only when it is invoked HERE — see `runsNow`. Anything
       // returned, assigned or handed to an attribute runs at some other time, and the body of one
       // is exactly where writing state is correct.
-      if ((ts.isArrowFunction(current) || ts.isFunctionExpression(current)) && !runsNow(current)) return;
+      if ((ts.isArrowFunction(current) || ts.isFunctionExpression(current)) && !runs(current)) return;
 
-      reach.visit(current, through, insideTheClass);
+      if (reach.visit(current, through, insideTheClass) === "skip") return;
 
       /**
        * A GETTER, which is READ rather than called.
@@ -340,6 +392,22 @@ export function walkRenders(cls: ts.ClassDeclaration, reach: RenderReach): void 
         const found = nearest(own, current.name.text);
         if (found !== undefined && ts.isGetAccessorDeclaration(found) && found.body) {
           walk(found.body, [...through, current.name.text], true, depth + 1);
+        }
+      }
+
+      // `const { total } = this` runs the getter as well.
+      if (ts.isBindingElement(current) && current.dotDotDotToken === undefined) {
+        const declared = current.parent.parent;
+        const name = current.propertyName ?? current.name;
+        if (
+          ts.isIdentifier(name) &&
+          ts.isVariableDeclaration(declared) &&
+          declared.initializer?.kind === ts.SyntaxKind.ThisKeyword
+        ) {
+          const found = nearest(own, name.text);
+          if (found !== undefined && ts.isGetAccessorDeclaration(found) && found.body) {
+            walk(found.body, [...through, name.text], true, depth + 1);
+          }
         }
       }
 
@@ -389,11 +457,29 @@ export function walkRenders(cls: ts.ClassDeclaration, reach: RenderReach): void 
           }
         }
 
+        // `list(rows, this.row)`, `rows.map(rowOf)` — run here as the same function written in the call is.
+        // The documented way to write a row, and nothing under it was read.
+        for (const handed of reach.runs === undefined && callsItNow(current, reach.resolve) ? current.arguments : []) {
+          if (
+            ts.isPropertyAccessExpression(handed) &&
+            handed.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            ts.isIdentifier(handed.name)
+          ) {
+            const body = memberBody(nearest(own, handed.name.text));
+            if (body) walk(body, [...through, handed.name.text], true, depth + 1);
+          } else if (ts.isIdentifier(handed)) {
+            const declared = reach.resolve(handed)?.declarations?.[0];
+            const body = bodyOf(declared);
+            if (body) walk(body, [...through, handed.text], insideTheClass && keepsThis(declared, own), depth + 1);
+          }
+        }
+
         // A plain name — a module function, or one imported from anywhere. `resolve` follows the
         // import for us, which is what makes a helper three files away reachable.
         if (ts.isIdentifier(callee)) {
-          const body = bodyOf(reach.resolve(callee)?.declarations?.[0]);
-          if (body) walk(body, [...through, callee.text], false, depth + 1);
+          const declared = reach.resolve(callee)?.declarations?.[0];
+          const body = bodyOf(declared);
+          if (body) walk(body, [...through, callee.text], insideTheClass && keepsThis(declared, own), depth + 1);
         }
       }
 
@@ -402,6 +488,11 @@ export function walkRenders(cls: ts.ClassDeclaration, reach: RenderReach): void 
 
     step(node);
   };
+
+  if (reach.from !== undefined) {
+    for (const { body, name } of reach.from) walk(body, [name], true, 0);
+    return;
+  }
 
   for (const { member, name } of entryPoints(cls, reach.resolve)) {
     const body = ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member) ? member.body : undefined;

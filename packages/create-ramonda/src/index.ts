@@ -831,7 +831,7 @@ export default defineConfig({
 `,
   );
 
-  const dir = mode === "spa" ? join(targetDir, "src") : join(targetDir, "src");
+  const dir = join(targetDir, "src");
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     join(dir, "App.test.tsx"),
@@ -845,7 +845,59 @@ test("renders the heading", () => {
 });
 `,
   );
+  if (mode === "ssr") writeFileSync(join(dir, "every-page.test.tsx"), EVERY_PAGE_TEST);
 }
+
+/**
+ * Every page rendered on the server and hydrated, at the address a reader opens.
+ *
+ * In an app with a test for each page, a query or a hash read into the markup of a baked page passed the
+ * build, the types and all of those tests, and broke hydration in the browser. The build never renders a
+ * route with a `:param` that answers per request, so a page that threw there passed it too. This is the one
+ * step that sees both. It is the app's own file: everything in it is already exported by a package or by
+ * `entry-server.tsx`.
+ */
+const EVERY_PAGE_TEST = `import type { PathOf } from "@ramonda/router";
+import { render } from "@ramonda/testing-library";
+import { expect, test } from "vitest";
+import { App, type routes } from "./App";
+import { plan, render as renderOnServer } from "./entry-server";
+
+/**
+ * An address for every page, as a reader opens it: with the query or the hash the page reads, where it
+ * reads one. A new route fails the type check here until it has an address.
+ */
+const pages: Record<PathOf<typeof routes> | "*", string> = {
+  "/": "/",
+  "/about": "/about",
+  "/hello/:name": "/hello/world",
+  "*": "/no/such/page",
+};
+
+// Rendered on the server, then taken over in the browser. A diagnostic on the way fails the test, and
+// RMD007 is the one to expect: the two sides rendered different output.
+test.each(Object.entries(pages))("%s renders on the server and hydrates", async (route, address) => {
+  const opened = new URL(address, window.location.origin);
+  // A hash is never sent to a server, and a page baked at build was rendered before anyone's query.
+  const asked = new URL(opened.pathname, opened);
+  // Not found is rendered on request too, but for a site with no server at all.
+  const { server, isr } = plan();
+  const hasServer = server.length + isr.length > 0;
+  if (server.includes(route) || (route === "*" && hasServer)) asked.search = opened.search;
+
+  window.history.replaceState(null, "", asked);
+  const { html, portals, redirect, status } = await renderOnServer({ url: asked });
+  expect(redirect, "this address redirects: give the page one that shows it").toBeUndefined();
+  expect(status, "another page answers at this address").toBe(route === "*" ? 404 : 200);
+
+  // A named portal's block stands outside the app, where the server's page puts it.
+  document.body.innerHTML = Object.entries(portals ?? {})
+    .map(([name, block]) => \`<div data-ramonda-portal-target="\${name}">\${block}</div>\`)
+    .join("");
+  const { container } = render(<App />, { url: address, hydrate: html });
+  expect(container.textContent).not.toBe("");
+});
+`;
 
 /**
  * A Biome config, dropped in when the Biome add-on is picked — one tool for both

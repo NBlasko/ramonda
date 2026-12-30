@@ -34,13 +34,17 @@ export interface TagNeedsItsParentIssue {
   column: number;
 }
 
+/** Where a row stays put once its page goes through a parser. */
+const ROW_PARENTS_ON_A_SERVER = ["tbody", "thead", "tfoot"] as const;
+
 export const tagNeedsItsParent = {
   id: "tag-needs-its-parent",
 
   report: {
     severity: "error",
     reportedWhen:
-      "a tag is written outside the parent it requires — `<tr>` with no table above it, " + "`<option>` with no select",
+      "a tag is written outside the parent it requires — `<tr>` with no table above it, " +
+      "`<option>` with no select; `<tr>` straight in a `<table>`, where a server surely sends it",
     alsoReportedAs: "RMD028",
     heading: (found) => `${found.length} tag(s) written outside the parent they need:`,
     lines: (issue) => [
@@ -55,7 +59,8 @@ export const tagNeedsItsParent = {
       "the wrong one.\n\n" +
       "On a server-rendered page the symptom is especially misleading: the parser moves the node,\n" +
       "the client's tree stops matching the server's, and it is reported as a hydration mismatch\n" +
-      "whose advice is about clocks and random numbers.\n\n" +
+      "whose advice is about clocks and random numbers. A `<tr>` straight in a `<table>` is that case and\n" +
+      "no other: legal, and the parser puts a `<tbody>` around it. Write the `<tbody>` yourself.\n\n" +
       "An element reached through a component is NOT reported here — what a component renders is\n" +
       "decided inside it, and it may well be the parent this tag needs.\n\n",
   },
@@ -70,7 +75,7 @@ export const tagNeedsItsParent = {
    */
   evenWhenSpreading: true,
 
-  read(element, { tag }) {
+  read(element, { tag, resolve }) {
     if (tag === undefined) return [];
 
     const wants = NEEDS_PARENT[tag];
@@ -91,6 +96,14 @@ export const tagNeedsItsParent = {
     const found = enclosingTag(element);
     if (found === undefined) return [];
 
+    /**
+     * `<table><tr>` is legal HTML, and a browser's `appendChild` keeps it as written. The PARSER puts a
+     * `<tbody>` around the row, so the page a server sends has an element the client's tree does not:
+     * planted in an app with a test for every page, only hydrating the page said so, as `RMD007`.
+     */
+    if (tag === "tr" && found === "table" && resolve.firstRender().sends(element)) {
+      return [{ tag, found, wants: ROW_PARENTS_ON_A_SERVER, ...positionOf(openingOf(element)) }];
+    }
     if (wants.includes(found)) return [];
 
     return [{ tag, found, wants, ...positionOf(openingOf(element)) }];

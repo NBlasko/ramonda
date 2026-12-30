@@ -39,6 +39,8 @@ describe("what a render really reaches", () => {
       "Deferred",
       "Deferred",
       "Immediate",
+      "NamedRow",
+      "NamedRow",
     ]);
     for (const line of [35, 38, 41, 44]) expect(found.map((issue) => issue.line)).toContain(line);
   });
@@ -54,6 +56,13 @@ describe("what a render really reaches", () => {
     const found = run().findings["state-written-while-rendering"];
 
     expect(found.map((issue) => issue.line)).toContain(61);
+  });
+
+  /** `rows.map(row)`, with `row` an arrow in the render, and `rows.map(this.built)`. */
+  test("a row handed over by name writes the component's state too", () => {
+    const found = run().findings["state-written-while-rendering"].filter((issue) => issue.component === "NamedRow");
+
+    expect(found.map((issue) => issue.through.join(" → "))).toEqual(["render → row", "render → built"]);
   });
 
   /** What already held: the render's own body, and a `@compute` written as a method. */

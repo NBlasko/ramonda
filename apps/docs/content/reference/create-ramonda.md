@@ -172,7 +172,7 @@ what it points at. The build empties `dist/client` first, so anything else put t
 the next build: keep your own files in `public/`.
 
 And per add-on: `ramonda.css.ts` and `css-system/` with `css`; `vitest.config.ts` and
-`src/App.test.tsx` with `testing`; `.mcp.json` with `mcp`, and a line in `AGENTS.md` telling the agent to run `check_code`; `biome.json` with `biome`. With `devtools`, the entry imports the
+`src/App.test.tsx` with `testing`, and `src/every-page.test.tsx` in an SSR project; `.mcp.json` with `mcp`, and a line in `AGENTS.md` telling the agent to run `check_code`; `biome.json` with `biome`. With `devtools`, the entry imports the
 panel inside `if (import.meta.env.DEV)`, so a production build leaves it out.
 
 ## Next

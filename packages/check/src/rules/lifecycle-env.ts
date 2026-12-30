@@ -66,7 +66,7 @@ function envOf(decorator: ts.Decorator): string | undefined {
  */
 export function coreDecorators(
   member: ts.ClassElement,
-  context: RuleContext,
+  context: Pick<RuleContext, "resolve">,
 ): { decorator: ts.Decorator; name: string }[] {
   const decorated = ts.isMethodDeclaration(member) || ts.isPropertyDeclaration(member) ? member : undefined;
   const all = (decorated === undefined ? undefined : ts.getDecorators(decorated)) ?? [];
@@ -96,7 +96,7 @@ export function coreDecorators(
 /**
  * Why this member cannot run on the server, or `undefined` when it can — which includes not knowing.
  */
-export function clientOnlyBecause(member: ts.ClassElement, context: RuleContext): string | undefined {
+export function clientOnlyBecause(member: ts.ClassElement, context: Pick<RuleContext, "resolve">): string | undefined {
   for (const { decorator, name } of coreDecorators(member, context)) {
     const known = CLIENT_ONLY_DECORATORS.get(name);
     if (known !== undefined) return known;
@@ -109,6 +109,29 @@ export function clientOnlyBecause(member: ts.ClassElement, context: RuleContext)
 }
 
 /**
+ * The methods a server render runs as one of these lifecycles, for a class and its bases, nearest first. The
+ * decorator may be on a base and the body on the class that extends it: core calls `this[name]`.
+ */
+export function runOnTheServer(
+  chain: readonly ts.ClassLikeDeclaration[],
+  lifecycles: readonly string[],
+  context: Pick<RuleContext, "resolve">,
+): ts.MethodDeclaration[] {
+  const methods = chain.flatMap((one) => one.members.filter(ts.isMethodDeclaration));
+  const found = new Set<ts.MethodDeclaration>();
+  for (const method of methods) {
+    // Each decorator by itself: `@mounted() @onWindow("resize") measure()` is run by the first on a server.
+    const isRun = coreDecorators(method, context).some(
+      ({ decorator, name }) => lifecycles.includes(name) && envOf(decorator) !== "client",
+    );
+    if (!isRun) continue;
+    const nearest = methods.find((one) => one.name.getText() === method.name.getText());
+    if (nearest !== undefined) found.add(nearest);
+  }
+  return [...found];
+}
+
+/**
  * Whether this member is explicitly SERVER-only, which is the only way a member cannot reach a browser.
  *
  * Nothing else counts, and that is the whole asymmetry between this and {@link clientOnlyBecause}:
@@ -116,7 +139,7 @@ export function clientOnlyBecause(member: ts.ClassElement, context: RuleContext)
  * `@destroyed` default to `shared`. So "not marked" means "the browser gets here too", and a member has
  * to say `{ env: "server" }` to be excused.
  */
-export function isServerOnly(member: ts.ClassElement, context: RuleContext): boolean {
+export function isServerOnly(member: ts.ClassElement, context: Pick<RuleContext, "resolve">): boolean {
   for (const { decorator, name } of coreDecorators(member, context)) {
     if (LIFECYCLE_DECORATORS.has(name) && envOf(decorator) === "server") return true;
   }

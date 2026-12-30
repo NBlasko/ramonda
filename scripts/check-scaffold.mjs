@@ -759,6 +759,68 @@ try {
     writeFileSync(join(app, "dist", "client", "deleted-since.txt"), "a file no longer in public/\n");
   }
 
+  /**
+   * `src/every-page.test.tsx` fails for the two faults nothing else in a new project sees: a query read
+   * into the markup of a page baked without one, and a page with a `:param` that throws, which no build
+   * renders. Planted here, because a test that passes on a clean project says nothing about either.
+   */
+  const everyPageTestSees = () => {
+    const planted = [
+      {
+        where: "src/App.tsx",
+        edits: [
+          [
+            "    return (\n      <div className={page}>",
+            "    return (\n      <div className={page} data-from={window.location.search}>",
+          ],
+        ],
+        at: "/about?from=mail",
+        expect: "RMD007",
+      },
+      {
+        where: "src/modules/greeting/GreetingPage.tsx",
+        edits: [["  render() {", '  render() {\n    JSON.parse("{");']],
+        at: "/about",
+        expect: "SyntaxError",
+      },
+      {
+        // Outside the app's own markup, so only a test that puts the server's block in the page sees it.
+        where: "src/App.tsx",
+        edits: [
+          ["import { Component } from", "import { Component, Portal, portalTarget } from"],
+          [
+            "  router = this.use(Router);",
+            '  router = this.use(Router);\n  banner = this.use(Portal, () => ({ target: portalTarget("banner"), children: <p>{window.location.search}</p> }));',
+          ],
+        ],
+        at: "/about?from=mail",
+        expect: "RMD007",
+      },
+    ];
+    const test = join(app, "src/every-page.test.tsx");
+    const testSource = readFileSync(test, "utf8");
+    for (const { where, edits, at, expect } of planted) {
+      const file = join(app, where);
+      const source = readFileSync(file, "utf8");
+      let faulty = source;
+      for (const [from, to] of edits) {
+        if (!faulty.includes(from)) fail(`could not plant a fault in ${where} for every-page.test.tsx`);
+        faulty = faulty.replace(from, () => to);
+      }
+      writeFileSync(file, faulty);
+      writeFileSync(test, testSource.replace('"/about": "/about"', `"/about": "${at}"`));
+      let said;
+      try {
+        run("npx", ["vitest", "run", "every-page"], { cwd: app });
+      } catch (error) {
+        said = outputOf(error);
+      }
+      writeFileSync(file, source);
+      if (said === undefined) fail(`every-page.test.tsx passed with a fault planted in ${where}`);
+      if (!said.includes(expect)) fail(`every-page.test.tsx failed, and not on the ${expect} planted`, said);
+    }
+    writeFileSync(test, testSource);
+  };
   const buildProject = () => {
     try {
       run("npm", ["run", "build"], { cwd: app });
@@ -779,6 +841,7 @@ try {
     } catch (error) {
       fail("the generated project's own tests failed", outputOf(error));
     }
+    if (mode === "ssr") everyPageTestSees();
     // And its linter and formatter: biome cannot read a block, so `src` goes through the wrapper.
     // The format is CHECKED, both halves of the project's `format` script, so a template that is
     // not formatted the way it tells a project to format fails here rather than in a first commit.
@@ -962,6 +1025,12 @@ try {
     if (withPage === originalApp)
       fail("the SSR template's route table changed — update check-scaffold's all-static edit");
     writeFileSync(appFile, withPage);
+    // The type check asks for its address, as it does for its mode in `entry-server.tsx`.
+    const pagesFile = join(app, "src", "every-page.test.tsx");
+    const originalPages = withAddon ? readFileSync(pagesFile, "utf8") : "";
+    if (withAddon) {
+      writeFileSync(pagesFile, originalPages.replace('"/about": "/about",', '"/about": "/about",\n  "/:page": "/x",'));
+    }
     const entry = join(app, "src", "entry-server.tsx");
     const original = readFileSync(entry, "utf8");
     const edits = [
@@ -993,6 +1062,7 @@ try {
     }
     writeFileSync(entry, original);
     writeFileSync(appFile, originalApp);
+    if (withAddon) writeFileSync(pagesFile, originalPages);
     run("npm", ["run", "build"], { cwd: app });
     checks.push("a static site in one folder, with its 404.html");
   }

@@ -1,4 +1,5 @@
 import type ts from "typescript";
+import type { FirstRender } from "./first-render";
 
 /**
  * A rule that reads ONE class and answers with what it found there.
@@ -574,6 +575,8 @@ export interface Resolver {
    * rule whose fault exists there for SOME of what it reads rather than all.
    */
   rendersOnServer(): boolean;
+  /** What a server render surely runs, read once per program. See `first-render.ts`. */
+  firstRender(): FirstRender;
   /**
    * Whether this assertion puts an `HTMLFormElement` under a type that is not a form and does not
    * hold one — `form as unknown as Canvas` — so its `reset` cannot be followed past it. Asked of the

@@ -63,6 +63,7 @@ const EXPECTED_TYPES = [
   "BrowserUrlIssue",
   "ClassInsteadOfClassNameIssue",
   "ClickWithNoKeyboardPathIssue",
+  "BrowserReadInTheFirstRenderIssue",
   "ClientOnlyRequestReadIssue",
   "ClockReadWhileRenderingIssue",
   "RefBuiltWhereItCannotBeKeptIssue",

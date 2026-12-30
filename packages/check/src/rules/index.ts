@@ -78,6 +78,7 @@ import { liveRegionThatContradictsItsRole } from "./live-region-that-contradicts
 import { arrowFields } from "./arrow-fields";
 import { methodWrittenOver } from "./method-written-over";
 import { hookUsedOutsideAField } from "./hook-used-outside-a-field";
+import { browserReadInTheFirstRender } from "./browser-read-in-the-first-render";
 import { clockReadWhileRendering } from "./clock-read-while-rendering";
 import { refBuiltWhereItCannotBeKept } from "./ref-built-where-it-cannot-be-kept";
 import { stateWrittenWhileRendering } from "./state-written-while-rendering";
@@ -266,6 +267,10 @@ export { hookUsedOutsideAField, type HookUsedOutsideAFieldIssue } from "./hook-u
 export { asyncRender, type AsyncRenderIssue } from "./async-render";
 export { cachedReadOfAPlainField, type CachedReadOfAPlainFieldIssue } from "./cached-read-of-a-plain-field";
 export { watchOfAPropThatIsNotThere, type WatchOfAPropThatIsNotThereIssue } from "./watch-of-a-prop-that-is-not-there";
+export {
+  browserReadInTheFirstRender,
+  type BrowserReadInTheFirstRenderIssue,
+} from "./browser-read-in-the-first-render";
 export { clockReadWhileRendering, type ClockReadWhileRenderingIssue } from "./clock-read-while-rendering";
 export {
   refBuiltWhereItCannotBeKept,
@@ -341,6 +346,7 @@ export const CLASS_RULES = [
   decoratorThatAddsNothing,
   unkeyableMemoizedArgument,
   clockReadWhileRendering,
+  browserReadInTheFirstRender,
   refBuiltWhereItCannotBeKept,
   cachedReadOfAPlainField,
   methodWrittenOver,

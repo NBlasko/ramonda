@@ -222,9 +222,10 @@ entirely, so two different keys hash the same. Keep primitives in the key. See
 
 ### It works in the browser and fails on the server
 
-The server has no `window`, no `document` and no `localStorage`. Code that runs on both sides
-cannot reach for them, and `process.env` is the same fault in the other direction — the browser has
-no `process`. See [server and browser](/ssr/env) and
+The server has no `localStorage`, no window size and no reader's language. Code that runs on both
+sides cannot reach for them, and `process.env` is the same fault in the other direction — the browser has
+no `process`. See [server and browser](/ssr/env),
+[`browser-read-in-the-first-render`](/rules/browser-read-in-the-first-render) and
 [`server-env-in-shared-code`](/rules/server-env-in-shared-code).
 
 ### An environment variable reads `undefined`
