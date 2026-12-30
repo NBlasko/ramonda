@@ -143,6 +143,24 @@ describe("a function that reads `this`, written in a field", () => {
     expect(before).toBeGreaterThan(0);
   });
 
+  test.each([
+    [
+      "its last word is a `throw`, which a method's type does not say",
+      "fail = (m: string) => { this.n = 1; throw new Error(m); };",
+      "",
+    ],
+    [
+      "an interface beside the class has the member",
+      "onPick = () => this.n;",
+      "export interface Panel { onPick: () => number }\n",
+    ],
+  ])("is left to the reader when %s", (_name, body, beside) => {
+    const source = panel(`\n  ${body}`) + beside;
+    const { text, before } = fixed("arrow-fields", source);
+    expect(text).toBe(source);
+    expect(before).toBe(1);
+  });
+
   /** A method over an inherited field is TS2425. */
   test("is left to the reader in a class with a base of the app's own", () => {
     const source = panel("\n  onPick = (id: string) => void (this.n + id);", "Held");
@@ -193,6 +211,7 @@ describe("a component held in a `const`", () => {
     ["the name is read as a type, the browser's", `const Event = class ${body};\nexport const on = (e: Event) => e;`],
     ["the name is read as a type, in part", `const Card = class ${body};\nexport let one: Card.Part;`],
     ["a type parameter has the name", `function f<Card>(of: Card) { const Card = class ${body}; return [of, Card]; }`],
+    ["an alias has the name", `import Card = Types.Card;\nconst Card = class ${body};`],
     ["it can be given another class", `let Card = class ${body};`],
     ["the `const` has a type", `const Card: typeof Component = class ${body};`],
     ["the `const` holds two things", `const one = 1, Card = class ${body};`],
