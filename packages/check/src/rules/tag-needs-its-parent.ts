@@ -44,7 +44,7 @@ export const tagNeedsItsParent = {
     severity: "error",
     reportedWhen:
       "a tag is written outside the parent it requires — `<tr>` with no table above it, " +
-      "`<option>` with no select; in a project that renders on a server, `<tr>` straight in a `<table>`",
+      "`<option>` with no select; `<tr>` straight in a `<table>`, where a server surely sends it",
     alsoReportedAs: "RMD028",
     heading: (found) => `${found.length} tag(s) written outside the parent they need:`,
     lines: (issue) => [
@@ -101,7 +101,7 @@ export const tagNeedsItsParent = {
      * `<tbody>` around the row, so the page a server sends has an element the client's tree does not:
      * planted in an app with a test for every page, only hydrating the page said so, as `RMD007`.
      */
-    if (tag === "tr" && found === "table" && resolve.rendersOnServer()) {
+    if (tag === "tr" && found === "table" && resolve.firstRender().sends(element)) {
       return [{ tag, found, wants: ROW_PARENTS_ON_A_SERVER, ...positionOf(openingOf(element)) }];
     }
     if (wants.includes(found)) return [];

@@ -66,7 +66,7 @@ function envOf(decorator: ts.Decorator): string | undefined {
  */
 export function coreDecorators(
   member: ts.ClassElement,
-  context: RuleContext,
+  context: Pick<RuleContext, "resolve">,
 ): { decorator: ts.Decorator; name: string }[] {
   const decorated = ts.isMethodDeclaration(member) || ts.isPropertyDeclaration(member) ? member : undefined;
   const all = (decorated === undefined ? undefined : ts.getDecorators(decorated)) ?? [];
@@ -96,7 +96,7 @@ export function coreDecorators(
 /**
  * Why this member cannot run on the server, or `undefined` when it can — which includes not knowing.
  */
-export function clientOnlyBecause(member: ts.ClassElement, context: RuleContext): string | undefined {
+export function clientOnlyBecause(member: ts.ClassElement, context: Pick<RuleContext, "resolve">): string | undefined {
   for (const { decorator, name } of coreDecorators(member, context)) {
     const known = CLIENT_ONLY_DECORATORS.get(name);
     if (known !== undefined) return known;

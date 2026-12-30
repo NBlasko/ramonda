@@ -12,9 +12,11 @@ import type { Resolver } from "./rule";
  * runs — a clock, a state write. A browser global is not one of those: the documented way to show
  * something only a browser knows is `this.isClient ? <RealChart /> : <Skeleton />`, and inside
  * `RealChart` reading `window.innerWidth` is correct. So here every condition ends the walk, whatever
- * it is about, and a loop and a row callback are conditions too: the server's list may be empty. A class
- * counts only when a route table or a server entry (`renderPage(<App />)`) holds its tag, or a class that
- * counts writes it on no branch.
+ * it is about, and a loop and a row callback are conditions too: the server's list may be empty.
+ *
+ * A class counts when its tag is ON THE PAGE: written where a render hands it back, or among the children
+ * of something that is, starting from a server entry (`renderPage(<App />)`) and the route tables it
+ * reaches. Markup put in a variable, a field or a prop is shown wherever that is, which may be a branch.
  *
  * ## The one condition that is not one
  *
@@ -24,12 +26,15 @@ import type { Resolver } from "./rule";
  *
  * ## What it does not follow, and says nothing about
  *
- * A component behind `lazy()`, a tag or markup held in a variable, markup handed over in a prop, and a
- * member read off another hook (`this.viewport.width`). Each is a miss and not a wrong report.
+ * A component behind `lazy()`, markup held in a variable or handed over in a prop, a route table handed
+ * over in one, and a member read off another hook (`this.viewport.width`). Each is a miss and not a wrong
+ * report.
  */
 export interface FirstRender {
   /** Whether a server render surely builds this class itself, and not only one that extends it. */
   builds(cls: ts.ClassLikeDeclaration): boolean;
+  /** Whether this element is surely in the HTML a server sends. */
+  sends(element: ts.Node): boolean;
   /** What a rule has reported: two classes over one base run the same line. */
   reported: Set<ts.Node>;
 }
@@ -159,32 +164,40 @@ export type Half = "field" | "render";
  * Calls `visit` for every node the first render of this class surely runs, its bases' included. A member is
  * looked for from this class up, wherever the call is written: a base's `render` calling `this.side()` runs
  * the one this class writes. Answer `"skip"` to go no further into a node.
+ *
+ * `start` is where the walk began: the render, or one field. Each on a walk of its own, as a helper two
+ * fields call may be a fault of one and not of the other.
  */
 export function walkFirstRender(
   cls: ts.ClassDeclaration,
   half: Half,
   resolve: Resolver,
-  visit: (node: ts.Node, through: readonly string[]) => "skip" | void,
+  visit: (node: ts.Node, through: readonly string[], start: Start) => "skip" | void,
 ): void {
   const chain = [cls, ...heritage(cls, resolve)];
-  walkRenders(cls, {
-    resolve,
-    from: half === "render" ? renderIn(chain) : fieldsIn(chain, resolve),
-    runs: invokedOnTheSpot,
-    visit(node, through) {
-      if (ts.isTypeNode(node) || onlyDefined(node) || onABranch(node)) return "skip";
-      return visit(node, through);
-    },
-  });
+  for (const start of half === "render" ? renderIn(chain) : fieldsIn(chain, resolve)) {
+    walkRenders(cls, {
+      resolve,
+      from: [start],
+      runs: invokedOnTheSpot,
+      visit(node, through) {
+        if (ts.isTypeNode(node) || onlyDefined(node) || onABranch(node)) return "skip";
+        return visit(node, through, start);
+      },
+    });
+  }
 }
 
-interface Entry {
+/** Where a walk begins. */
+export interface Start {
   body: ts.Node;
   name: string;
+  /** The field, when it is one and what it holds is what the component has: no subclass writes it again. */
+  field?: ts.PropertyDeclaration;
 }
 
 /** The nearest `render`, which is the one that runs. */
-function renderIn(chain: readonly ts.ClassLikeDeclaration[]): Entry[] {
+function renderIn(chain: readonly ts.ClassLikeDeclaration[]): Start[] {
   for (const one of chain) {
     const body = renderOf(one);
     if (body !== undefined) return [{ body, name: "render" }];
@@ -193,17 +206,20 @@ function renderIn(chain: readonly ts.ClassLikeDeclaration[]): Entry[] {
 }
 
 /** Every initializer, the bases' too, and a hook's props callback, which runs when the hook is made. */
-function fieldsIn(chain: readonly ts.ClassLikeDeclaration[], resolve: Resolver): Entry[] {
-  const fields: Entry[] = [];
+function fieldsIn(chain: readonly ts.ClassLikeDeclaration[], resolve: Resolver): Start[] {
+  const fields: Start[] = [];
+  const written = new Set<string>();
   for (const one of chain) {
     for (const member of one.members) {
       if (!ts.isPropertyDeclaration(member) || member.initializer === undefined || isStatic(member)) continue;
       const name = memberName(member);
       if (name === undefined) continue;
-      fields.push({ body: member.initializer, name });
+      const field = written.has(name) ? undefined : member;
+      written.add(name);
+      fields.push({ body: member.initializer, name, field });
       if (!ts.isCallExpression(member.initializer) || !isThisUse(member.initializer)) continue;
       const callback = propsCallbackOf(member.initializer.arguments[1], one, resolve);
-      if (callback?.body !== undefined) fields.push({ body: callback.body, name });
+      if (callback?.body !== undefined) fields.push({ body: callback.body, name, field });
     }
   }
   return fields;
@@ -216,16 +232,67 @@ function classNamed(name: ts.Node, resolve: Resolver): ts.ClassDeclaration | und
   );
 }
 
-/** Every class a server render surely builds. */
+/**
+ * Whether what this expression answers goes on the page where it stands: handed back, or a child of an
+ * element. Not when it is put in a variable or a prop, handed to a call, or only asked about.
+ */
+function inPlace(node: ts.Node): boolean {
+  let at = node;
+  for (;;) {
+    const parent = at.parent;
+    if (ts.isReturnStatement(parent) || ts.isArrowFunction(parent)) return true;
+    if (ts.isJsxElement(parent) || ts.isJsxFragment(parent)) return true;
+    const passes =
+      ts.isParenthesizedExpression(parent) ||
+      ts.isAsExpression(parent) ||
+      ts.isNonNullExpression(parent) ||
+      ts.isArrayLiteralExpression(parent) ||
+      (ts.isJsxExpression(parent) && !ts.isJsxAttribute(parent.parent)) ||
+      (ts.isConditionalExpression(parent) && at !== parent.condition) ||
+      (ts.isBinaryExpression(parent) &&
+        (parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+          parent.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+          (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && at === parent.right)));
+    if (!passes) return false;
+    at = parent;
+  }
+}
+
+function isMarkup(node: ts.Node): node is ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment {
+  return ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node);
+}
+
+/** `this.props.children`, or a local holding it. */
+function isChildren(node: ts.Node, resolve: Resolver): boolean {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text === "children";
+  if (!ts.isIdentifier(node)) return false;
+  const declared = resolve(node)?.declarations?.[0];
+  if (declared === undefined) return false;
+  if (ts.isBindingElement(declared)) return (declared.propertyName ?? declared.name).getText() === "children";
+  return (
+    ts.isVariableDeclaration(declared) &&
+    declared.initializer !== undefined &&
+    ts.isPropertyAccessExpression(declared.initializer) &&
+    declared.initializer.name.text === "children"
+  );
+}
+
+/** Every class a server render surely builds, and the markup it surely sends. */
 export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolver): FirstRender {
   const built = new Set<ts.ClassLikeDeclaration>();
   const queue: ts.ClassDeclaration[] = [];
+  const sent = new Set<ts.Node>();
 
   const build = (cls: ts.ClassDeclaration | undefined): void => {
     if (cls === undefined || built.has(cls)) return;
     built.add(cls);
     queue.push(cls);
   };
+
+  /** What a call or a declaration holds is on the page where its name is, and not where it is written. */
+  const isPutAway = (node: ts.Node): boolean =>
+    ts.isVariableDeclaration(node) ||
+    (ts.isCallExpression(node.parent) && node.parent.arguments.some((argument) => argument === node));
 
   const showsChildren = new Map<ts.ClassDeclaration, boolean>();
   /** Whether a wrapper surely puts its children on the page. One this program does not hold is taken to. */
@@ -238,65 +305,88 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     showsChildren.set(cls, false);
     let found = false;
     walkFirstRender(cls, "render", resolve, (node) => {
-      if (shownElsewhere(node)) return "skip";
-      if (ts.isPropertyAccessExpression(node) && node.name.text === "children") found = true;
-      if (ts.isBindingElement(node) && (node.propertyName ?? node.name).getText() === "children") found = true;
+      if (isPutAway(node) || keptByAComponent(node)) return "skip";
+      if (isChildren(node, resolve) && inPlace(node)) found = true;
     });
     showsChildren.set(cls, found);
     return found;
   };
 
   /** Markup a component may keep to itself: in one of its props, or among children it does not show. */
-  const shownElsewhere = (node: ts.Node): boolean =>
+  const keptByAComponent = (node: ts.Node): boolean =>
     ts.isJsxAttributes(node) ||
     (ts.isJsxElement(node.parent) &&
       node !== node.parent.openingElement &&
       node !== node.parent.closingElement &&
       !passesChildren(node.parent.openingElement.tagName));
 
-  /** Reads one node for what it builds. */
-  const builds = (node: ts.Node): "skip" | void => {
-    if (shownElsewhere(node)) return "skip";
-    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) build(classNamed(node.tagName, resolve));
-    if (ts.isCallExpression(node) && isThisUse(node) && node.arguments[0] !== undefined) {
-      build(classNamed(hookNamed(node.arguments[0]), resolve));
+  /** Reads one node of markup that is on the page. */
+  const show = (node: ts.Node): "skip" | void => {
+    if (keptByAComponent(node)) return "skip";
+    if (isMarkup(node)) sent.add(node);
+    if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+    build(classNamed(node.tagName, resolve));
+    if (!resolve.fromPackage(node.tagName, "@ramonda/router", "RouteOutlet")) return;
+    for (const attribute of node.attributes.properties) {
+      if (!ts.isJsxAttribute(attribute) || attribute.name.getText() !== "routes") continue;
+      const table = attribute.initializer;
+      if (table !== undefined && ts.isJsxExpression(table) && table.expression !== undefined) {
+        readTable(table.expression);
+      }
     }
   };
 
-  /** The tags in what a route table or a server entry is handed, on no branch of it. */
+  /** What a server entry is handed, or one route of a table: the tags in it, on no branch. */
   const readTree = (node: ts.Node): void => {
-    if (onlyDefined(node) || onABranch(node) || builds(node) === "skip") return;
+    if (onlyDefined(node) || onABranch(node) || show(node) === "skip") return;
     ts.forEachChild(node, readTree);
+  };
+
+  /** `createRoutes(moduleRoutes, { "/": <Home /> })`: each part's own routes. */
+  const readTable = (table: ts.Expression): void => {
+    const held = heldIn(table, resolve);
+    if (!ts.isCallExpression(held)) return;
+    if (!resolve.fromPackage(held.expression, "@ramonda/router", "createRoutes")) return;
+    for (const part of held.arguments) {
+      const routes = heldIn(part, resolve);
+      if (ts.isObjectLiteralExpression(routes)) readTree(routes);
+      else if (routes !== table) readTable(part);
+    }
   };
 
   for (const file of sources) {
     (function look(node: ts.Node): void {
-      if (ts.isCallExpression(node) && startsATree(node.expression, resolve)) {
-        for (const argument of node.arguments) readTree(heldIn(argument, resolve));
+      if (ts.isCallExpression(node)) {
+        const core = resolve.coreName(node.expression);
+        const first = node.arguments[0];
+        if (first !== undefined && core !== undefined && SERVER_ENTRIES.has(core)) readTree(heldIn(first, resolve));
+        if (first !== undefined && resolve.fromPackage(node.expression, "@ramonda/router/server", "defineServer")) {
+          readTable(first);
+        }
       }
       ts.forEachChild(node, look);
     })(file);
   }
 
   for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
-    walkFirstRender(next, "field", resolve, builds);
-    walkFirstRender(next, "render", resolve, builds);
+    walkFirstRender(next, "field", resolve, (node) => {
+      if (ts.isCallExpression(node) && isThisUse(node) && node.arguments[0] !== undefined) {
+        build(classNamed(hookNamed(node.arguments[0]), resolve));
+      }
+    });
+    walkFirstRender(next, "render", resolve, (node) => {
+      if (isPutAway(node) || (isMarkup(node) && !inPlace(node))) return "skip";
+      return show(node);
+    });
   }
-  return { builds: (cls) => built.has(cls), reported: new Set() };
+  return { builds: (cls) => built.has(cls), sends: (element) => sent.has(element), reported: new Set() };
 }
 
-/** `createRoutes(…)`, or a call that renders on a server. */
-function startsATree(callee: ts.Expression, resolve: Resolver): boolean {
-  const core = resolve.coreName(callee);
-  if (core !== undefined) return SERVER_ENTRIES.has(core);
-  return resolve.fromPackage(callee, "@ramonda/router", "createRoutes");
-}
-
-/** `renderPage(app)` with `const app = <App />`: the value the name holds. */
-function heldIn(argument: ts.Expression, resolve: Resolver): ts.Node {
-  if (!ts.isIdentifier(argument)) return argument;
-  const declared = resolve(argument)?.declarations?.[0];
+/** The value a name holds: `renderPage(app)` with `const app = <App />`. */
+function heldIn(expression: ts.Expression, resolve: Resolver): ts.Expression {
+  if (!ts.isIdentifier(expression)) return expression;
+  const declared = resolve(expression)?.declarations?.[0];
   return declared !== undefined && ts.isVariableDeclaration(declared) && declared.initializer !== undefined
     ? declared.initializer
-    : argument;
+    : expression;
 }

@@ -1,8 +1,10 @@
 import ts from "typescript";
-import { positionOf } from "../syntax";
+import { memberName, positionOf, thisMemberWritten, writesUnder } from "../syntax";
 import { type Half, walkFirstRender } from "./first-render";
 import { isTheGlobal } from "./globals";
 import { namesThePlatform } from "./platform";
+import { clientOnlyBecause } from "./lifecycle-env";
+import { hasDecorator, heritage } from "./render-reach";
 import type { Resolver, Rule } from "./rule";
 
 /**
@@ -174,6 +176,40 @@ function throwsThere({ absent }: Read, node: ts.Node): boolean {
   );
 }
 
+/** Whether the server's value is an array or an object: by its type, or by the default written for a server. */
+function holdsAnObject(value: ts.Expression, resolve: Resolver): boolean {
+  const at = unwrapped(value);
+  if (ts.isBinaryExpression(at) && isADefault(at.operatorToken.kind)) return holdsAnObject(at.right, resolve);
+  if (ts.isArrayLiteralExpression(at) || ts.isObjectLiteralExpression(at)) return true;
+  return !resolve.holdsOnlyText(at) && resolve.propertyNames(at) !== undefined;
+}
+
+function isADefault(operator: ts.SyntaxKind): boolean {
+  return operator === ts.SyntaxKind.QuestionQuestionToken || operator === ts.SyntaxKind.BarBarToken;
+}
+
+/**
+ * Whether a field crosses to the browser as the server has it, so both sides show one answer. `@state` and
+ * `@persist` are carried in the page, but for a primitive the field's own initializer gave: the browser runs
+ * that again. So an array or an object crosses, and so does anything a lifecycle wrote on the server.
+ */
+function travels(cls: ts.ClassDeclaration, field: ts.PropertyDeclaration, resolve: Resolver): boolean {
+  if (!hasDecorator(field, "state", resolve) && !hasDecorator(field, "persist", resolve)) return false;
+  const value = field.initializer;
+  if (value !== undefined && holdsAnObject(value, resolve)) return true;
+
+  const name = memberName(field);
+  return [cls, ...heritage(cls, resolve)].some((one) =>
+    one.members.some((member) => {
+      if (!hasDecorator(member, "created", resolve) && !hasDecorator(member, "mounted", resolve)) return false;
+      if (clientOnlyBecause(member, { resolve }) !== undefined) return false;
+      let written = false;
+      writesUnder(member, true, (target) => (written ||= thisMemberWritten(target) === name));
+      return written;
+    }),
+  );
+}
+
 export const browserReadInTheFirstRender = {
   id: "browser-read-in-the-first-render",
   needsServerRendering: true,
@@ -211,11 +247,12 @@ export const browserReadInTheFirstRender = {
     const shown = new Set<string>();
 
     const readIn = (half: Half): void =>
-      walkFirstRender(cls, half, resolve, (node, through) => {
+      walkFirstRender(cls, half, resolve, (node, through, { field }) => {
         if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
           if (half === "render") shown.add(node.name.text);
         }
-        const isShown = half === "render" || shown.has(through[0] ?? "");
+        const isShown =
+          half === "render" || (field !== undefined && shown.has(through[0] ?? "") && !travels(cls, field, resolve));
         if (!isShown && ts.isTryStatement(node.parent) && node === node.parent.tryBlock) {
           if (node.parent.catchClause !== undefined) return "skip";
         }

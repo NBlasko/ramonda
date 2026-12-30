@@ -14,3 +14,4 @@ export class Guarded extends Hook {
 
 export class ByName extends Hook<{ at: number }> {}
 export class Listening extends Hook<{ width: number; on: () => number }> {}
+export class Tip extends Hook<{ content: unknown }> {}

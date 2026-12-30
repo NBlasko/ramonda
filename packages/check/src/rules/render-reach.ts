@@ -456,11 +456,7 @@ export function walkRenders(cls: ts.ClassDeclaration, reach: RenderReach): void 
   };
 
   if (reach.from !== undefined) {
-    for (const { body, name } of reach.from) {
-      // Each start on its own: a helper two fields call may be a fault of one and not of the other.
-      seen.clear();
-      walk(body, [name], true, 0);
-    }
+    for (const { body, name } of reach.from) walk(body, [name], true, 0);
     return;
   }
 

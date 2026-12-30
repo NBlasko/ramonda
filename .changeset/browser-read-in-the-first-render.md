@@ -10,5 +10,5 @@ A read on any branch, or in a loop or a row callback, is not reported, and neith
 
 Also:
 
-- `tag-needs-its-parent` reports a `<tr>` straight in a `<table>`, in a project that renders on a server. The HTML parser puts a `<tbody>` around it, so hydration finds an element the client never wrote.
+- `tag-needs-its-parent` reports a `<tr>` straight in a `<table>` where a server surely sends it. The HTML parser puts a `<tbody>` around it, so hydration finds an element the client never wrote.
 - `clock-read-while-rendering` and `state-written-while-rendering` read a function handed by name to `list` or an array method, `list(rows, this.row)` or `rows.map(rowOf)`. Only one written in the call was read.

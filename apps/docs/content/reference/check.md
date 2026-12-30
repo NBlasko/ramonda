@@ -280,7 +280,7 @@ so a rule cannot be added without appearing here.
 | [`row-without-a-key`](/rules/row-without-a-key) | a row built by `map` or by `list()` has no `key` — also [`RMD023`](/reference/diagnostics/rmd023), [`RMD067`](/reference/diagnostics/rmd067) |
 | [`index-as-key`](/rules/index-as-key) | a row's `key` is built from the `.map` index and nothing else, which is the identity the diff already had — also [`RMD023`](/reference/diagnostics/rmd023) |
 | [`class-instead-of-classname`](/rules/class-instead-of-classname) | an element carries `class` where Ramonda reads `className` — also [`RMD039`](/reference/diagnostics/rmd039) |
-| [`tag-needs-its-parent`](/rules/tag-needs-its-parent) | a tag is written outside the parent it requires — `<tr>` with no table above it, `<option>` with no select; in a project that renders on a server, `<tr>` straight in a `<table>` — also [`RMD028`](/reference/diagnostics/rmd028) |
+| [`tag-needs-its-parent`](/rules/tag-needs-its-parent) | a tag is written outside the parent it requires — `<tr>` with no table above it, `<option>` with no select; `<tr>` straight in a `<table>`, where a server surely sends it — also [`RMD028`](/reference/diagnostics/rmd028) |
 | [`parent-with-a-foreign-child`](/rules/parent-with-a-foreign-child) | a container whose children are fixed by the content model holds a tag that is not one of them — also [`RMD028`](/reference/diagnostics/rmd028) |
 | [`interactive-inside-interactive`](/rules/interactive-inside-interactive) | an interactive element is nested inside another of the same kind: a link in a link, a button in a button, a form in a form |
 | [`unnamed-image`](/rules/unnamed-image) | an `img`, `area`, image `input` or empty `object` has no `alt`, `aria-label`, `aria-labelledby` or `title` |

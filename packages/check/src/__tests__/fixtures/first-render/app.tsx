@@ -1,8 +1,8 @@
-import { Component, compute, list, mounted, renderPage, state } from "@ramonda/core";
-import { createRoutes } from "@ramonda/router";
+import { Component, bootstrap, compute, created, list, mounted, renderPage, state } from "@ramonda/core";
+import { createRoutes, RouteOutlet } from "@ramonda/router";
 import { readLocale, savedLocale } from "./helpers";
 import { Again, Based, Own } from "./base";
-import { ByName, Guarded, Listening, Sized } from "./hooks";
+import { ByName, Guarded, Listening, Sized, Tip } from "./hooks";
 
 /** Every read here runs on the server. */
 class Page extends Component {
@@ -189,11 +189,85 @@ class Named extends Component {
   }
 }
 
-export const routes = createRoutes({ "/": <Page />, "/named": <Named /> });
+/** Shown behind a branch each time, and held first. */
+class Holding extends Component {
+  @state isClient = false;
+  kept = <Chart />;
+  tip = this.use(Tip, () => ({ content: <Chart /> }));
+
+  held() {
+    return <Chart />;
+  }
+
+  render() {
+    const chart = <Chart />;
+    const other = this.held();
+    if (!this.isClient) return <Unwrapped>{<Chart />}</Unwrapped>;
+    return [chart, other, this.kept];
+  }
+}
+
+class Unwrapped extends Component {
+  @state ready = false;
+  render() {
+    const { children } = this.props;
+    return this.ready ? children : null;
+  }
+}
+
+/** What crosses to the browser as the server has it. */
+class Carried extends Component {
+  @state filled = window.innerWidth; // quiet: the server writes another
+  @state languages = navigator.languages ?? ["en"]; // quiet: an array is in the page
+  @created({ env: "server" }) fill() {
+    this.filled = 800;
+  }
+  render() {
+    return <p>{this.filled + String(this.languages)}</p>;
+  }
+}
+
+class Widths extends Component {
+  width = window.scrollX; // quiet: Fixed writes the one that is shown
+  render() {
+    return <p>{this.width}</p>;
+  }
+}
+
+class Fixed extends Widths {
+  width = 0;
+}
+
+/** A tree only the browser starts, over a table of its own. */
+class Admin extends Component {
+  render() {
+    return <p>{window.innerWidth}</p>;
+  }
+}
+const adminRoutes = createRoutes({ "/": <Admin /> });
+class AdminApp extends Component {
+  render() {
+    return <RouteOutlet routes={adminRoutes} />;
+  }
+}
+bootstrap(<AdminApp />, document.body);
+
+const more = createRoutes({ "/holding": <Holding />, "/carried": <Carried />, "/fixed": <Fixed /> });
+const routes = createRoutes(more, { "/": <Page />, "/named": <Named /> });
+
+class App extends Component {
+  render() {
+    return (
+      <div>
+        <RouteOutlet routes={routes} />
+      </div>
+    );
+  }
+}
 
 export async function serve(ready: boolean) {
   if (!ready) return undefined;
-  return renderPage(<Page />);
+  return renderPage(<App />);
 }
 
 export { Unused };
