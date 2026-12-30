@@ -242,12 +242,19 @@ function denies(a: readonly string[], b: readonly string[]): boolean {
   return a.some((one) => {
     // `not` takes the whole query, and a list or an `or` on either side says less than its parts.
     const found = /^(@media|@supports|@container(?: [\w-]+)?) not (.*)$/i.exec(one);
-    if (found === null || LOOSE.test(one)) return false;
+    if (found === null) return false;
     const [, rule, query] = found;
+    // `not ((a) or (b))` is not `(a) or (b)`, whatever is in it.
+    if (
+      !/^@media/i.test(rule) &&
+      b.some((other) => query === `(${other.slice(rule.length + 1)})` && other.startsWith(`${rule} `))
+    )
+      return true;
+    if (isLoose(query)) return false;
     const box = /^@container/i.test(rule);
     const asked = new Set(
       b
-        .filter((other) => other.startsWith(`${rule} `) && !LOOSE.test(other))
+        .filter((other) => other.startsWith(`${rule} `) && !isLoose(other))
         // Two queries about different features may find two boxes, as {@link bySubject} says.
         .filter((other) => !box || featuresAsked(other) === featuresAsked(one))
         .map((other) => other.slice(rule.length + 1))
@@ -261,8 +268,20 @@ function denies(a: readonly string[], b: readonly string[]): boolean {
   });
 }
 
-/** What makes a condition hold where one of its parts does not. */
-const LOOSE = /,|\bor\b/i;
+/** Whether a condition may hold where one of its parts does not. What is in brackets is one part: `color-mix(a, b)`. */
+function isLoose(query: string): boolean {
+  let depth = 0;
+  for (let index = 0; index < query.length; index++) {
+    if (query[index] === "(") depth++;
+    else if (query[index] === ")") depth--;
+    else if (
+      depth === 0 &&
+      (query[index] === "," || /^\bor\b/i.test(query.slice(Math.max(index - 1, 0), index + 3).trim()))
+    )
+      return true;
+  }
+  return false;
+}
 
 /** `(a) and (b)` as its parts — a group is not opened, so one with an `and` in it is one part. */
 function partsOf(written: string): string[] {

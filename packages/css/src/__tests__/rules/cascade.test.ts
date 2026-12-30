@@ -3,7 +3,7 @@ import { checkBlock } from "../../compiler/rules";
 import { describe, expect, test } from "vitest";
 import { findBlocks } from "../../compiler/scan";
 import { readBlock } from "../../compiler/read";
-import { checkNamed, checkNamedFree } from "./helpers";
+import { checkNamed, checkNamedFree, messages } from "./helpers";
 
 /**
  * The shorthand table, which composition needs and nothing before it did.
@@ -634,4 +634,16 @@ test("two container queries about different features may both hold", () => {
     `@container (min-width: 40rem) { padding-left: 1px; }\n@container (max-width: 30rem)${second} { padding: 2px; }`;
   expect(checkNamedFree(css(" and (min-height: 1px)")).map((one) => one.rule)).toEqual(["override-out-of-order"]);
   expect(checkNamedFree(css("")).map((one) => one.rule)).toEqual([]);
+});
+
+describe("what a four-sided shorthand below a logical one is told", () => {
+  test.each([
+    ["@media (min-width: 40rem) { padding-inline: 24px; } padding: 8px;", "conditional rules after unconditional ones"],
+    ["margin: 4px; margin-inline: var(--b);", "set the longhands you mean"],
+    ["@media print { flex-shrink: $(on) ? 2 : 3; } flex: $(on) ? 2 : 3;", "conditional rules after unconditional ones"],
+  ])("%s", (css, says) => {
+    const said = messages(css).join(" ");
+    expect(said).toContain(says);
+    expect(said).not.toContain("writing-mode");
+  });
 });

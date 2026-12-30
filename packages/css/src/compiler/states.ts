@@ -665,8 +665,11 @@ export function saysTheSame(one: Written, other: Written): boolean {
   if ((one.holes?.length ?? 0) > 0 || (other.holes?.length ?? 0) > 0) return false;
   if (one.canonical === undefined || other.canonical === undefined) return false;
   const name = ({ property }: UnderSelector) => standardFormOf(property) ?? property;
-  // `$(on) ? red : blue` in both is one value whichever it is, though `red` is not `blue`.
-  if (one.chooses !== undefined && one.chooses === other.chooses) return name(one) === name(other);
+  // `$(on) ? red : blue` in both is one value whichever it is, though `red` is not `blue`. As ONE property:
+  // `flex: 2` says a `flex-shrink` of 1, and not of 2.
+  const by = (each: Written) => standardFormOf(each.from ?? each.property) ?? each.from ?? each.property;
+  if (one.chooses !== undefined && one.chooses === other.chooses && by(one) === by(other))
+    return name(one) === name(other);
   // `-webkit-user-select: none` and `user-select: none` are one value too.
   const said = (each: Written) => `${name(each)}${(each.canonical ?? "").slice(each.property.length)}`;
   return one.canonical === other.canonical || sameSpelling(said(one)) === sameSpelling(said(other));

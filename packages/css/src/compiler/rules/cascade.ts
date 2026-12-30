@@ -297,7 +297,7 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
        * The other direction needs no message, because it needs no rule: `margin` sets all four
        * sides whatever the mode, so it clears `margin-inline` and the merge settles it above.
        */
-      if (onlyTheModeDecides(earlier.property, later.property)) {
+      if (onlyTheModeDecides(first, name)) {
         findings.push({
           rule: "override-out-of-order",
           at: later.at ?? 0,
@@ -319,7 +319,7 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
         message:
           `\`${name}\` is written to override ${where} above it, and it will not — the ` +
           `stylesheet emits ${becauseOf({ ...earlier, property: first }, { ...later, property: name })}, so the earlier one wins wherever both ` +
-          `apply. Write it above, or put it under the same condition.`,
+          `apply. Write it above, or ${sameContext ? "set the longhands you mean" : "put it under the same condition"}.`,
       });
       return;
     }

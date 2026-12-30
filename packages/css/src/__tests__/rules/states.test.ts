@@ -374,6 +374,14 @@ describe("override-out-of-order between two states of one weight", () => {
     ["a child of one and no child of it", ".card > & { color: red; } &:not(.card > *) { color: blue; }"],
     ["a child it has and no such thing inside", "&:has(> img) { padding: 0; } &:not(:has(img)) { padding: 1px; }"],
     ["one of what it has none of", "&:has(> img) { padding: 0; } &:not(:has(img, video)) { padding: 1px; }"],
+    [
+      "a `@supports` with a comma in its value, and its `not`",
+      "@supports (color: color-mix(in srgb, red, blue)) { &:hover { color: red; } } @supports not (color: color-mix(in srgb, red, blue)) { &:focus { color: blue; } }",
+    ],
+    [
+      "one of two features, and neither",
+      "@supports (display: grid) or (display: flex) { &:hover { color: red; } } @supports not ((display: grid) or (display: flex)) { &:focus { color: blue; } }",
+    ],
     ["a prefix denied, and a longer one", `&:not([href^="http"]) { color: red; } &[href^="https"] { color: blue; }`],
     [
       "the first children denied, and the first",
@@ -565,6 +573,16 @@ describe("override-out-of-order between two states of one weight", () => {
     [
       "&:hover { color: $(on) ? blue : gray; } &:focus { color: $(on) ? gray : blue; }",
       "Set the first `color` under `&:hover:not(:focus)` instead.",
+    ],
+    // One text, and two values: `transition: 1s` sets a delay of 0s.
+    [
+      "&:hover { transition-delay: $(on) ? 1s : 2s; } &:focus { transition: $(on) ? 1s : 2s; }",
+      "is written to override `transition-delay`",
+    ],
+    // The first of the two may be there with the second.
+    [
+      "@supports (display: grid) or (display: flex) { &:hover { color: red; } } @supports not (display: grid) { &:focus { color: blue; } }",
+      "for when both hold",
     ],
     // Two heights a tall screen is over.
     [
