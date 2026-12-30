@@ -102,6 +102,12 @@ describe("an installed component that reads the browser", () => {
 });
 
 describe("the certificate of a package", () => {
+  test("knows a class exported in a list, or by default, for an exported one", () => {
+    const { graph } = run("exported-below");
+    const exported = graph.nodes.filter((node) => node.exported === true).map((node) => node.name);
+    expect(exported.sort()).toEqual(["Default", "Listed", "Marked"]);
+  });
+
   test("names what a server cannot render, and makes no fault of it", () => {
     const certificate = certify(run("vendor-charts"), join(fixtures, "vendor-charts"), {
       name: "@acme/charts",
@@ -140,10 +146,13 @@ describe("packages found in node_modules", () => {
     /** `index.tsx` for a package whose types are its source. */
     types?: string;
     nodes: object[];
+    dependencies?: Record<string, string>;
+    /** For one that ships no graph. */
+    graphless?: boolean;
     /** For one with no name of its own: what its graph calls it. */
     unnamed?: boolean;
   }
-  const install = (at: string, { name, entry, exports, types = "index.d.ts", nodes, unnamed }: Package): void => {
+  const install = (at: string, { name, entry, exports, types = "index.d.ts", nodes, ...rest }: Package): void => {
     const text = entry ?? declared(exports ?? "");
     const hash = createHash("sha256").update(text).digest("hex");
     const graph = {
@@ -155,7 +164,13 @@ describe("packages found in node_modules", () => {
       nodes,
       edges: [],
     };
-    const about = { ...(unnamed ? {} : { name }), version: "1.0.0", types, ramonda: { graph: "graph.json" } };
+    const about = {
+      ...(rest.unnamed ? {} : { name }),
+      version: "1.0.0",
+      types,
+      dependencies: rest.dependencies,
+      ...(rest.graphless ? {} : { ramonda: { graph: "graph.json" } }),
+    };
     write(`${at}/package.json`, JSON.stringify(about));
     write(`${at}/${types}`, text);
     write(`${at}/graph.json`, JSON.stringify(graph));
@@ -172,6 +187,20 @@ describe("packages found in node_modules", () => {
   });
   const reading = (read: string) => ({ reads: [{ read, absent: true, at: "somewhere:4:9" }] });
 
+  const project = (at: string, files: string[], paths: object): string => {
+    const base = JSON.parse(readFileSync(join(fixtures, "tsconfig.base.json"), "utf8")) as { compilerOptions: object };
+    return write(
+      at,
+      JSON.stringify({
+        compilerOptions: {
+          ...base.compilerOptions,
+          paths: { "@ramonda/core": [join(fixtures, "framework.ts")], ...paths },
+        },
+        files: [...files, join(fixtures, "framework.ts"), join(fixtures, "jsx-runtime.ts")],
+      }),
+    );
+  };
+
   /** Runs an app that shows `tag` of what `imports` brings, with these packages installed at these places. */
   const app = (packages: Record<string, Package>, imports: string, tag: string, paths = {}) => {
     rmSync(join(root, "node_modules"), { recursive: true, force: true });
@@ -185,20 +214,13 @@ class Page extends Component { render() { return <main><${tag} /></main>; } }
 export const answer = renderPage(<Page />);
 `,
     );
-    const base = JSON.parse(readFileSync(join(fixtures, "tsconfig.base.json"), "utf8")) as { compilerOptions: object };
-    const tsconfig = write(
-      "tsconfig.json",
-      JSON.stringify({
-        compilerOptions: {
-          ...base.compilerOptions,
-          paths: { "@ramonda/core": [join(fixtures, "framework.ts")], ...paths },
-        },
-        files: ["app.tsx", join(fixtures, "framework.ts"), join(fixtures, "jsx-runtime.ts")],
-      }),
-    );
-    const { findings, notes } = analyzeProject(tsconfig);
+    const { findings, notes } = analyzeProject(project("tsconfig.json", ["app.tsx"], paths));
     const found = findings["installed-component-reads-the-browser"];
-    return { reads: found.map((one) => `${one.through.join(" → ")}: ${one.read}`), notes };
+    return {
+      reads: found.map((one) => `${one.through.join(" → ")}: ${one.read}`),
+      own: findings["browser-read-in-the-first-render"].map((one) => `${one.component}: ${one.read}`),
+      notes,
+    };
   };
 
   /**
@@ -210,6 +232,7 @@ export const answer = renderPage(<Page />);
     const outer = {
       name: "@acme/outer",
       exports: "Dash",
+      dependencies: { "@acme/inner": "1", "@acme/old": "1" },
       nodes: [node("@acme/outer/src/Dash.tsx#Dash", { builds: [meter] })],
     };
     const withInner = (nodes?: object[]) =>
@@ -249,7 +272,12 @@ export const answer = renderPage(<Page />);
         {
           [at]: { ...outer, nodes: [both] },
           [`${at}/node_modules/@acme/inner`]: { name: "@acme/inner", exports: "Meter", nodes: [node(meter, {})] },
-          "node_modules/@acme/old": { name: "@acme/old", exports: "Legacy", nodes: [old] },
+          "node_modules/@acme/old": {
+            name: "@acme/old",
+            exports: "Legacy",
+            dependencies: { "@acme/inner": "1" },
+            nodes: [old],
+          },
           "node_modules/@acme/old/node_modules/@acme/inner": {
             name: "@acme/inner",
             exports: "Meter",
@@ -260,6 +288,82 @@ export const answer = renderPage(<Page />);
         "Dash",
       );
       expect(reads).toEqual(["Dash → Legacy → Meter: localStorage"]);
+    });
+  });
+
+  /** `"inner-v1": "npm:@acme/inner@1"`, with another version higher up that is not the one used. */
+  test("a dependency under another name is found by that name", () => {
+    const meter = "@acme/inner/src/Meter.tsx#Meter";
+    const inner = (nodes: object[]) => ({ name: "@acme/inner", exports: "Meter", nodes });
+    const { reads, notes } = app(
+      {
+        "node_modules/@acme/outer": {
+          name: "@acme/outer",
+          exports: "Dash",
+          dependencies: { "inner-v1": "npm:@acme/inner@1" },
+          nodes: [node("@acme/outer/src/Dash.tsx#Dash", { builds: [meter] })],
+        },
+        "node_modules/@acme/outer/node_modules/inner-v1": inner([node(meter, {})]),
+        "node_modules/@acme/inner": inner([node(meter, reading("localStorage"))]),
+      },
+      `import { Dash } from "@acme/outer";`,
+      "Dash",
+    );
+    expect(reads).toEqual([]);
+    expect(notes).toEqual([]);
+  });
+
+  /** With no graph to ask, its source is still there to read, and the app's own markup is inside it. */
+  test("a wrapper installed as source, with no graph, is read from its source", () => {
+    const entry = `import { Component } from "@ramonda/core";
+export class Card extends Component { render() { return <section>{this.props.children}</section>; } }
+`;
+    const cards = { name: "@acme/cards", entry, types: "index.tsx", nodes: [], graphless: true };
+    const { own } = app(
+      { "node_modules/@acme/cards": cards },
+      `import { Card } from "@acme/cards";
+class Size extends Component { render() { return <p>{window.innerWidth}</p>; } }
+class Boxed extends Component { render() { return <Card><Size /></Card>; } }`,
+      "Boxed",
+    );
+    expect(own).toEqual(["Size: window.innerWidth"]);
+  });
+
+  /** A private package of the same repository is bundled in, and no app has it installed to ask. */
+  test("what a package bundles of another's source is its own", () => {
+    write(
+      "ui/package.json",
+      JSON.stringify({ name: "@acme/ui", version: "1.0.0", dependencies: { "@acme/kept": "1" } }),
+    );
+    for (const name of ["internal", "kept"]) {
+      write(`${name}/package.json`, JSON.stringify({ name: `@acme/${name}`, version: "1.0.0" }));
+      write(
+        `${name}/index.tsx`,
+        `import { Component } from "@ramonda/core";
+class Inside extends Component { render() { return <p>{window.innerWidth}</p>; } }
+export class Meter extends Component { render() { return <Inside />; } }
+`,
+      );
+    }
+    write(
+      "ui/index.tsx",
+      `import { Component } from "@ramonda/core";
+import { Meter } from "@acme/internal";
+import { Meter as Kept } from "@acme/kept";
+export class Dash extends Component { render() { return <Meter />; } }
+export class Other extends Component { render() { return <Kept />; } }
+`,
+    );
+    const { graph } = analyzeProject(
+      project("ui/tsconfig.json", ["index.tsx"], {
+        "@acme/internal": [join(root, "internal/index.tsx")],
+        "@acme/kept": [join(root, "kept/index.tsx")],
+      }),
+    );
+    const facts = Object.fromEntries(graph.nodes.map((one) => [one.name, one.firstRender]));
+    expect(facts).toEqual({
+      Dash: { reads: [{ read: "window.innerWidth", absent: true, at: "@acme/internal/index.tsx:2:56" }] },
+      Other: { builds: ["@acme/kept/index.tsx#Meter"] },
     });
   });
 
@@ -293,7 +397,7 @@ export class Chart extends Component { width = window.innerWidth; render() { ret
     expect(reads).toEqual(["Chart: window.innerWidth"]);
   });
 
-  /** `class Chart …; export { Chart }` carries no mark, so the marked one may be the one nobody can import. */
+  /** A mark says that a file exports the class, and not that the package does. */
   test("two of one name are told apart by nothing, so neither is reported", () => {
     const plain = node("@acme/charts/src/plain/Chart.tsx#Chart", {}, false);
     const charts = { name: "@acme/charts", exports: "Chart", nodes: [chart, plain] };

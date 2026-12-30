@@ -6,8 +6,16 @@ import { fileMayHoldABlock, mayHoldABlock, virtualFile } from "@ramonda/css/comp
 import { toAuthorEdits } from "./authorEdits";
 import ts from "typescript";
 import { declarationEntryOf, fingerprint, packageOf, packageRootOf } from "./fragment";
-import { type Installed, type ReachedRead, declaredName, installedPackages, readsReached } from "./installed";
-import type { ComponentGraph, GraphEdge, GraphNode, NodeFirstRender, Where } from "./graph";
+import {
+  type Installed,
+  type ReachedRead,
+  declaredName,
+  externals,
+  installedPackages,
+  packageIn,
+  readsReached,
+} from "./installed";
+import type { ComponentGraph, GraphEdge, GraphNode, NodeFirstRender, SureRead, Where } from "./graph";
 import { hookNamed, isThisUse, positionOf } from "./syntax";
 import { coreExportName, importedFromPackage } from "./rules/core-import";
 import type { FormType, FormValue, Resolver, Silencer } from "./rules/rule";
@@ -576,12 +584,8 @@ interface ComponentNode {
    */
   stableProps?: string[];
   /**
-   * Whether the class carries an `export` modifier — what a library's surface is.
-   *
-   * The modifier and not the package's entry point: a class re-exported by a barrel with
-   * `export { X } from "./x"` reads as internal here, which understates the surface rather than
-   * overstating it. Understating costs a report an app could have had; overstating would invite one
-   * to mount something the package never published.
+   * Whether the file that declares the class exports it — what a library's surface is taken to be. Asked of
+   * the file and not of the package's entry point, so a class no entry hands on counts as well.
    */
   exported: boolean;
   /** Hooks (or components) this one mounts with `this.use(...)`. */
@@ -1902,7 +1906,10 @@ export function analyzeProgram(
       slotHoles: [],
       slots: slotsOf(node),
       stableProps: [...stablePropsOf(node.name, resolver)],
-      exported: (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0 || insideAnExport(node),
+      exported:
+        (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0 ||
+        exportedBelow(node.name) ||
+        insideAnExport(node),
       uses: new Set(),
       opaque: false,
       usesChildren: node.getText().includes("children"),
@@ -4308,22 +4315,42 @@ export function analyzeProgram(
   /**
    * `GraphNode.firstRender` for the classes a graph is of, by id. Of a library alone: an app is told of its
    * own reads where they stand, and nobody splices it.
+   *
+   * What it builds of a package it does not depend on is bundled into it, so no app has that package to ask:
+   * its reads are this one's own, and what it builds is built here.
    */
-  function firstRenders(owned: (id: string) => boolean): Map<string, NodeFirstRender> {
+  function firstRenders(owned: (id: string) => boolean, home: { name: string; root: string } | undefined) {
     const first = resolver.firstRender();
     const facts = new Map<string, NodeFirstRender>();
+    const outside = home === undefined ? undefined : externals(home.root);
+    const isBundled = (id: string): boolean =>
+      home !== undefined && !owned(id) && outside?.has(packageIn(id)) === false;
+
     for (const [cls, { id }] of nodeOfClass) {
       if (!owned(id)) continue;
-      const reads = readsInTheFirstRender(cls, resolver, new Set());
-      const { classes, installed } = first.builtBy(cls);
-      const builds = new Set([
-        ...[...classes].flatMap((one) => nodeOfClass.get(one)?.id ?? []),
-        ...[...installed.values()].map((one) => one.node.id),
-      ]);
+      const reads: SureRead[] = [];
+      const builds = new Set<string>();
+      const inside = new Set([cls]);
+      for (const one of inside) {
+        for (const { node, read, absent } of readsInTheFirstRender(one, resolver, new Set())) {
+          reads.push({ read, absent, at: whereOf(node) });
+        }
+        const { classes, installed } = first.builtBy(one);
+        for (const built of classes) {
+          const node = nodeOfClass.get(built);
+          if (node === undefined) continue;
+          if (isBundled(node.id)) inside.add(built);
+          else builds.add(node.id);
+        }
+        for (const built of new Set(installed.values())) {
+          if (!isBundled(built.node.id)) builds.add(built.node.id);
+          else
+            for (const { read, absent, at } of readsReached(built, packages.withId).reads)
+              reads.push({ read, absent, at });
+        }
+      }
       facts.set(id, {
-        ...(reads.length > 0
-          ? { reads: reads.map(({ node, read, absent }) => ({ read, absent, at: whereOf(node) })) }
-          : {}),
+        ...(reads.length > 0 ? { reads } : {}),
         ...(builds.size > 0 ? { builds: [...builds].sort() } : {}),
         ...(first.showsChildren(cls) ? { showsChildren: true as const } : {}),
       });
@@ -4435,7 +4462,7 @@ export function analyzeProgram(
     const owned = (id: string): boolean => scope === "app" || ownedBy === undefined || id.startsWith(ownedBy);
 
     if (scope === "library") {
-      const facts = firstRenders(owned);
+      const facts = firstRenders(owned, home);
       for (const node of nodes) {
         const firstRender = facts.get(node.id);
         if (firstRender !== undefined) node.firstRender = firstRender;
@@ -5068,6 +5095,23 @@ function insideContent(source: ts.SourceFile, position: number): boolean {
 let arrangementsVisited = 0;
 export function arrangementsVisitedSoFar(): number {
   return arrangementsVisited;
+}
+
+/** `export { Chart }`, `export { Chart as Graph }` or `export default Chart`, in the file that declares it. */
+function exportedBelow(name: ts.Identifier): boolean {
+  if (!ts.isSourceFile(name.parent.parent)) return false;
+  return name.parent.parent.statements.some((statement) => {
+    if (ts.isExportAssignment(statement)) {
+      return ts.isIdentifier(statement.expression) && statement.expression.text === name.text;
+    }
+    if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier !== undefined) return false;
+    const names = statement.exportClause;
+    return (
+      names !== undefined &&
+      ts.isNamedExports(names) &&
+      names.elements.some((one) => (one.propertyName ?? one.name).text === name.text)
+    );
+  });
 }
 
 /**

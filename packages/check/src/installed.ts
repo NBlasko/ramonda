@@ -43,7 +43,7 @@ export function installedPackages(notes: string[]): InstalledPackages {
     },
     withId(id, from) {
       const name = packageIn(id);
-      const root = packageOf(from).name === name ? from : installedNear(name, from);
+      const root = packageOf(from).name === name ? from : installedNear(externals(from).get(name), from);
       if (root === undefined) return undefined;
       const graph = at(root);
       // An id holds the file, and another version of the package may keep the class in another one.
@@ -62,8 +62,8 @@ export function declaredName(symbol: ts.Symbol): string {
 }
 
 /**
- * The component or hook of this name. Not where there are two: `exported` marks a class with the keyword and
- * not one exported in a list, so the marked one may be the one an app cannot reach.
+ * The component or hook of this name. Not where there are two: `exported` says that a file exports the class,
+ * and not that the package does, so the marked one may be the one an app cannot reach.
  */
 function onlyOne(fragment: LoadedFragment | undefined, name: string): GraphNode | undefined {
   const [node, another] = (fragment?.graph.nodes ?? []).filter(
@@ -72,8 +72,29 @@ function onlyOne(fragment: LoadedFragment | undefined, name: string): GraphNode 
   return another === undefined ? node : undefined;
 }
 
+/**
+ * The packages this one expects to find installed, each with the folder it is installed in: another name than
+ * its own for `"inner-v1": "npm:@acme/inner@1"`. What it uses beside these, a bundler puts into its own files.
+ */
+export function externals(root: string): ReadonlyMap<string, string> {
+  const found = new Map<string, string>();
+  let about: Record<string, unknown> = {};
+  try {
+    about = JSON.parse(ts.sys.readFile(`${root}/package.json`) ?? "{}") as Record<string, unknown>;
+  } catch {
+    // A malformed package.json names no dependency.
+  }
+  for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+    for (const [folder, version] of Object.entries(about[field] ?? {})) {
+      const alias = /^npm:(@?[^@]+)/.exec(String(version));
+      found.set(alias?.[1] ?? folder, folder);
+    }
+  }
+  return found;
+}
+
 /** `@acme/ui/src/Grid.tsx#Grid` is `@acme/ui`'s. */
-function packageIn(id: string): string {
+export function packageIn(id: string): string {
   return id
     .split("/")
     .slice(0, id.startsWith("@") ? 2 : 1)
@@ -81,7 +102,8 @@ function packageIn(id: string): string {
 }
 
 /** Where a package installed at `from` finds another, the way a module is looked for. */
-function installedNear(name: string, from: string): string | undefined {
+function installedNear(name: string | undefined, from: string): string | undefined {
+  if (name === undefined) return undefined;
   let dir = ts.sys.realpath?.(from) ?? from;
   for (;;) {
     const root = `${dir}/node_modules/${name}`;

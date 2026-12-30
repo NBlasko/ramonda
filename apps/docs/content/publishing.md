@@ -39,8 +39,8 @@ dependency, and it stops the build on a fault as it does anywhere else.
 - **After the declarations.** The graph carries a fingerprint of the `.d.ts` it was written beside. An app
   that finds another one there refuses the graph and says so, which catches a build that left the graph
   behind, but only where the types changed as well.
-- **Export a class where you declare it**: `export class Chart`. A class exported further down, in a list, is
-  taken for one of the package's own.
+- **List what you build on in `dependencies` or `peerDependencies`.** The app looks into the graph of each of
+  those. Anything else is taken to be bundled into your files, and what it reads is written as your own.
 - **Give each class a name of its own.** The app finds a component in the graph by its name, and of two that
   share one it says nothing.
 

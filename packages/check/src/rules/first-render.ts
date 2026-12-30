@@ -280,15 +280,16 @@ function fieldsIn(cls: ts.ClassDeclaration, chain: readonly ts.ClassLikeDeclarat
   return fields;
 }
 
-function isInstalled(file: ts.SourceFile): boolean {
-  return file.isDeclarationFile || file.fileName.includes("/node_modules/");
-}
-
-/** The class a tag or a `this.use` names, when this program declares it. An installed one's graph speaks for it. */
+/**
+ * The class a tag or a `this.use` names, when there is source to read it from. Not one an installed package's
+ * graph speaks for: a package installed as source and with no graph is read as the app's own is.
+ */
 function classNamed(name: ts.Node, resolve: Resolver): ts.ClassDeclaration | undefined {
-  return resolve(name)?.declarations?.find(
-    (one): one is ts.ClassDeclaration => ts.isClassDeclaration(one) && !isInstalled(one.getSourceFile()),
+  const cls = resolve(name)?.declarations?.find(
+    (one): one is ts.ClassDeclaration => ts.isClassDeclaration(one) && !one.getSourceFile().isDeclarationFile,
   );
+  const isInstalled = cls?.getSourceFile().fileName.includes("/node_modules/") === true;
+  return isInstalled && resolve.installed(name) !== undefined ? undefined : cls;
 }
 
 /**
