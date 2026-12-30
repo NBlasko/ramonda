@@ -80,11 +80,15 @@ export const ONE_FIELD: ReadonlyMap<string, string> = new Map([
   ["cardnumber", "cc-number"],
 ]);
 
-/** The value with its field named, alone or after the one group word every field takes. */
-function named(written: string): string | undefined {
+/**
+ * The value with its field named, alone or after the one group word every field takes.
+ *
+ * Not a phone on a `<select>`, which may be the country code beside a number.
+ */
+function named(tag: string, written: string): string | undefined {
   const words = written.trim().toLowerCase().split(/\s+/);
   const field = ONE_FIELD.get(words.at(-1) ?? "");
-  if (field === undefined) return undefined;
+  if (field === undefined || (field === "tel" && tag !== "input")) return undefined;
   if (words.length === 1) return field;
   const [group] = words;
   return words.length === 2 && (group === "shipping" || group === "billing") ? `${group} ${field}` : undefined;
@@ -136,7 +140,7 @@ export const autocompleteThatFillsNothing = {
     const read = autofillFieldOf(written);
     if (read === undefined || read.field !== undefined) return [];
 
-    const value = named(written);
+    const value = named(tag, written);
     const edit = value === undefined ? undefined : attributeRewritten(openingOf(element), "autocomplete", value);
     return [
       {
