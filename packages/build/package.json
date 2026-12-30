@@ -56,8 +56,8 @@
   },
   "dependencies": {
     "esbuild": "^0.28.2",
-    "magic-string": "^1.5.3",
-    "oxc-parser": "^0.164.0"
+    "magic-string": "^1.5.4",
+    "oxc-parser": "^0.165.1"
   },
   "devDependencies": {
     "@ramonda/check": "workspace:^",
@@ -65,7 +65,7 @@
     "@types/node": "^26.6.12",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",
-    "vite": "8.4.5",
+    "vite": "8.4.6",
     "vite-7": "npm:vite@7.3.8",
     "vitest": "^5.1.2"
   }
