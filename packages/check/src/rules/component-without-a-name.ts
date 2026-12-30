@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { positionOf } from "../syntax";
-import type { ModuleRule } from "./rule";
+import type { ModuleRule, TextEdit } from "./rule";
 import { coreKindOf } from "./core-classes";
 
 /**
@@ -29,9 +29,47 @@ export interface ComponentWithoutANameIssue {
   kind: "component" | "hook";
   /** How it was written. */
   shape: "class-expression" | "anonymous-default";
+  /** The declaration, where the `const` already says the name. */
+  edit?: TextEdit;
   file: string;
   line: number;
   column: number;
+}
+
+/**
+ * `const Card = class` as `class Card`, when that is all the `const` does.
+ *
+ * Only the words before the body are written, so what is in it — a style block, another fault's edit —
+ * is not touched. Nothing is offered where the class goes by another name inside, where a type or a
+ * namespace of the same name would meet the class, which is a type too, or where a comment would go.
+ */
+function declared(written: ts.ClassExpression): TextEdit | undefined {
+  const { parent } = written;
+  if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name) || parent.type !== undefined) return undefined;
+  const list = parent.parent;
+  if (!ts.isVariableDeclarationList(list)) return undefined;
+  const statement = list.parent;
+  if (!ts.isVariableStatement(statement) || list.declarations.length !== 1) return undefined;
+  if ((list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const || written.modifiers !== undefined) {
+    return undefined;
+  }
+
+  const name = parent.name.text;
+  if (written.name !== undefined && written.name.text !== name) return undefined;
+  const scope = statement.parent;
+  if (!ts.isSourceFile(scope) && !ts.isBlock(scope) && !ts.isModuleBlock(scope)) return undefined;
+  const meets = scope.statements.some(
+    (one) =>
+      (ts.isInterfaceDeclaration(one) || ts.isTypeAliasDeclaration(one) || ts.isModuleDeclaration(one)) &&
+      one.name.text === name,
+  );
+  if (meets) return undefined;
+
+  const from = list.getStart();
+  const to = written.name?.getEnd() ?? written.getStart() + "class".length;
+  const goes = written.getSourceFile().text.slice(from, to);
+  if (goes.includes("/*") || goes.includes("//")) return undefined;
+  return { from, to, text: `class ${name}`, says: `\`const ${name} = class\` → \`class ${name}\`` };
 }
 
 export const componentWithoutAName = {
@@ -70,7 +108,10 @@ export const componentWithoutAName = {
           : undefined;
       if (shape !== undefined) {
         const kind = coreKindOf(node as ts.ClassLikeDeclaration, context.resolve);
-        if (kind !== undefined) found.push({ kind, shape, ...positionOf(node) });
+        if (kind !== undefined) {
+          const edit = ts.isClassExpression(node) ? declared(node) : undefined;
+          found.push({ kind, shape, ...(edit ? { edit } : {}), ...positionOf(node) });
+        }
       }
       ts.forEachChild(node, look);
     })(file);

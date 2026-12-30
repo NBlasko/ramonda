@@ -150,6 +150,49 @@ describe("a function that reads `this`, written in a field", () => {
   });
 });
 
+const kept = (code: string) => `import { Component, StableProps } from "@ramonda/core";\n${code}\n`;
+
+/** The edit stops at the word `class`, so a `;` after the body stays, for the app's formatter. */
+describe("a component held in a `const`", () => {
+  const body = "extends Component { render() { return null; } }";
+  test.each([
+    ["exported", `export const Card = class ${body};`, `export class Card ${body};`],
+    ["not exported", `const Card = class ${body};`, `class Card ${body};`],
+    ["named the same inside", `const Card = class Card ${body}`, `class Card ${body}`],
+    ["with a type parameter", `const Card = class<T> ${body};`, `class Card<T> ${body};`],
+    [
+      "in a function",
+      `function made() { const Card = class ${body}; return Card; }`,
+      `function made() { class Card ${body}; return Card; }`,
+    ],
+    [
+      "with a style block",
+      "const Card = class extends Component { render() { return <p className={@@( color: red; )} />; } };",
+      "class Card extends Component { render() { return <p className={@@( color: red; )} />; } };",
+    ],
+  ])("%s", (_name, code, expected) => {
+    const { text, before, after } = fixed("component-without-a-name", kept(code));
+    expect(text).toBe(kept(expected));
+    expect([before, after]).toEqual([1, 0]);
+  });
+
+  test.each([
+    ["it goes by another name inside", `const Card = class Inner ${body};`],
+    ["a type of that name would meet the class", `const Card = class ${body};\ntype Card = InstanceType<typeof Card>;`],
+    ["it can be given another class", `let Card = class ${body};`],
+    ["the `const` has a type", `const Card: typeof Component = class ${body};`],
+    ["the `const` holds two things", `const one = 1, Card = class ${body};`],
+    ["a decorator is on it", `const Card = @StableProps("a") class ${body};`],
+    ["a comment would be lost", `const Card = /* why */ class ${body};`],
+    ["it has no name to take", `export default class ${body}`],
+    ["a call takes it", `declare const wrap: <T>(of: T) => T; const Card = wrap(class ${body});`],
+  ])("is left to the reader when %s", (_name, code) => {
+    const { text, before } = fixed("component-without-a-name", kept(code));
+    expect(text).toBe(kept(code));
+    expect(before).toBe(1);
+  });
+});
+
 /**
  * A file with a style block is checked as a rewritten copy, so an edit's place in it is not its place in
  * the file on disk: kilobytes of declarations go in front, and every block becomes a call.
