@@ -56,7 +56,7 @@ const named = (code: string) =>
   [...code.matchAll(/"((?:r-[\w-]+ ?)+)"/g)].flatMap((each) => (each[1] ?? "").trim().split(" "));
 const defined = (code: string) => [...code.matchAll(/\.(r-[\w-]+)/g)].map((each) => each[1]);
 
-async function serve(source: string, config?: string, alongside?: string) {
+async function serve(source: string, config?: string, alongside?: string, before: readonly object[] = []) {
   /**
    * `realpathSync`, and it had to be measured: on macOS a temporary directory is `/var/…`, which is
    * a symlink to `/private/var/…`. Vite resolves the id through the real path and then checks it
@@ -134,7 +134,7 @@ async function serve(source: string, config?: string, alongside?: string) {
     // about chokidar noticing a file; the change event is emitted below, which is the input the
     // plugin is under test for.
     server: { middlewareMode: true, ws: false, watch: null },
-    plugins: [ramondaCss({ runtime }) as never, holding.plugin as never],
+    plugins: [...(before as never[]), ramondaCss({ runtime }) as never, holding.plugin as never],
   });
   servers.push(server);
 
@@ -408,6 +408,56 @@ describe.each(VITES)("on %s", (_name, create) => {
     await finish();
     const css = await server.transformRequest("/src/main.ts.ramonda-css.css");
     expect(defined(css?.code ?? "")).toEqual(["r-disp-block"]);
+  });
+
+  test("a file read while it had no block does not empty the stylesheet its save filled", async () => {
+    const { hold, save, server } = await serve("export default 1;\nif (import.meta.hot) import.meta.hot.accept();\n");
+    await server.transformRequest("/src/main.ts");
+    const graph = server.environments.client.moduleGraph;
+    const main = await graph.getModuleByUrl("/src/main.ts");
+    if (main !== undefined) graph.invalidateModule(main);
+    const finish = await hold("/src/main.ts", "load");
+    await save(withDisplay("grid"));
+    // The new JavaScript is what tells a browser the stylesheet exists.
+    await server.transformRequest("/src/main.ts");
+    await finish();
+    // Asked for again: Vite already holds the answer it gave before the old request ended.
+    const sheet = await graph.getModuleByUrl("/src/main.ts.ramonda-css.css");
+    if (sheet !== undefined) graph.invalidateModule(sheet);
+    const css = await server.transformRequest("/src/main.ts.ramonda-css.css");
+    expect(defined(css?.code ?? "")).toEqual(["r-disp-grid"]);
+  });
+
+  test("a text only a request saw, written between two saves, does not put its rules back", async () => {
+    const { hold, save, firstLoad, fetchBoth, server } = await serve(withDisplay("flex"));
+    await firstLoad();
+    const graph = server.environments.client.moduleGraph;
+    const main = await graph.getModuleByUrl("/src/main.ts");
+    writeFileSync(join(server.config.root, "src", "main.ts"), withDisplay("grid"));
+    if (main !== undefined) graph.invalidateModule(main);
+    const finish = await hold("/src/main.ts", "load");
+    await save(withDisplay("block"));
+    await finish();
+    expect((await fetchBoth()).css).toEqual(["r-disp-block"]);
+  });
+
+  /** The rules follow what the transform was handed, whatever the disk says. */
+  test("a file an earlier plugin rewrites keeps the rewritten rules through its saves", async () => {
+    const brand = {
+      name: "brand",
+      enforce: "pre",
+      transform: {
+        order: "pre",
+        handler: (code: string) => (code.includes("BRAND") ? code.replace("BRAND", "grid") : null),
+      },
+    };
+    const { save, firstLoad } = await serve(withDisplay("BRAND"), undefined, undefined, [brand]);
+    expect(await firstLoad()).toEqual({ css: ["r-disp-grid"], js: ["r-disp-grid"] });
+    for (const display of ["BRAND", "flex", "BRAND", "BRAND"]) {
+      await save(withDisplay(display));
+      const wants = display === "BRAND" ? "r-disp-grid" : `r-disp-${display}`;
+      expect(await firstLoad()).toEqual({ css: [wants], js: [wants] });
+    }
   });
 
   test("a save that puts an earlier text back serves that text's rules", async () => {

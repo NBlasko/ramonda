@@ -255,27 +255,35 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
   const answeredFor = new Map<string, string>();
 
   /**
-   * The texts a save has replaced, the last few of each file.
+   * The last few texts each file was read as, noted when a request for it begins.
    *
-   * A request may read a file before a save and compile it after. Its answer is dropped by Vite, but the
-   * sheet is ours: it took the old rules back, and served them. By the text, because a transform is not told
-   * which request it is for. A file an earlier plugin rewrites matches nothing here, and is compiled as ever.
+   * A transform handed one of these was handed what the disk held, now or before a save: no earlier
+   * plugin rewrote it. The last few, because only a request still under way can bring an old one back.
    */
-  const replaced = new Map<string, Set<string>>();
+  const readAs = new Map<string, Set<string>>();
+  /**
+   * Files whose last transform was handed the disk's own text, so the disk says what their rules are.
+   *
+   * A request may read a file before a save and compile it after. Vite drops its answer, but the sheet is
+   * ours and took the old rules back. `load` compiles such a file's text again, so what the sheet held does not matter.
+   */
+  const asWritten = new Set<string>();
 
-  /** Takes what the disk says now as what the file's rules answer for. */
-  function answerFor(file: string, code: string): void {
-    const before = answeredFor.get(file) ?? compiled.get(file)?.source;
-    answeredFor.set(file, code);
-    const old = replaced.get(file) ?? new Set<string>();
-    if (before !== undefined) old.add(before);
-    old.delete(code);
-    // Only a request still under way can bring one back, so a long session keeps no more than these.
-    for (const oldest of old) {
-      if (old.size <= 10) break;
-      old.delete(oldest);
+  function noteRead(file: string): void {
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      return;
     }
-    replaced.set(file, old);
+    const texts = readAs.get(file) ?? new Set<string>();
+    texts.delete(text);
+    texts.add(text);
+    for (const oldest of texts) {
+      if (texts.size <= 10) break;
+      texts.delete(oldest);
+    }
+    readAs.set(file, texts);
   }
 
   /**
@@ -352,9 +360,6 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       });
     }
 
-    // Compiled for the request that asked, and the sheet keeps the rules of the text that replaced it.
-    if (replaced.get(file)?.has(code)) return result;
-
     if (result === undefined) {
       compiled.delete(file);
       if (styled.has(file)) {
@@ -392,7 +397,7 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
     // A file that has never held a block, and does not now, has nothing here to be stale.
     if (!styled.has(file) && !mayHoldABlock(code)) return undefined;
 
-    answerFor(file, code);
+    answeredFor.set(file, code);
     try {
       compile(file, code);
     } catch {
@@ -624,7 +629,11 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
      * asking the server for a path it may not serve. A build writes one sheet and needs neither.
      */
     load(id) {
-      if (!id.endsWith(SUFFIX)) return null;
+      if (!id.endsWith(SUFFIX)) {
+        const source = id.split("?")[0];
+        if (!production && !building && fileMayHoldABlock(source) && !source.includes("node_modules")) noteRead(source);
+        return null;
+      }
       const file = id.slice(0, -SUFFIX.length);
       if (production || building) return sheet.cssFor(file);
       let content: string | undefined;
@@ -636,9 +645,9 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
       // Empty is a file an editor has cleared and not written yet, and its rules are not gone.
       if (content !== undefined && content !== "") {
         const before = answeredFor.get(file);
-        answerFor(file, content);
+        answeredFor.set(file, content);
         try {
-          if (before !== undefined && before !== content) compile(file, content);
+          if (asWritten.has(file) || (before !== undefined && before !== content)) compile(file, content);
         } catch {
           // The file's own transform reports it, at the author's line.
         }
@@ -691,6 +700,8 @@ export function ramondaCss(options: CssPluginOptions = {}): CssPluginLike {
           }
         };
         if (mayHoldABlock(code)) watchConfigs();
+        if (readAs.get(file)?.has(code)) asWritten.add(file);
+        else asWritten.delete(file);
 
         let result: ReturnType<typeof compile>;
         try {
