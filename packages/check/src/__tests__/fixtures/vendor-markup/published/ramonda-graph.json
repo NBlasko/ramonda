@@ -5,7 +5,7 @@
     "name": "@acme/markup",
     "version": "1.0.0"
   },
-  "hash": "sha256:2de5216db54da8585cea62c3b1c5691be212342ebd207c2963bae4f69d1c83ec",
+  "hash": "sha256:952ca94c557c1aa689532222fe873f62c9b35c79ca845d3922e98db6904a854e",
   "describes": {
     "file": "published/index.d.ts",
     "hash": "sha256:126f3ff55885903ef3bfad20d47d419e4b2ae2c77b696b560cd5370cce086627"
@@ -17,7 +17,49 @@
       "name": "Action",
       "at": "@acme/markup/src/index.tsx:30:1",
       "exported": true,
-      "firstRender": {}
+      "firstRender": {},
+      "markup": {
+        "sometimes": [
+          {
+            "tag": "a",
+            "when": [
+              {
+                "prop": "href",
+                "set": true
+              }
+            ]
+          },
+          {
+            "tag": "button",
+            "when": [
+              {
+                "prop": "href",
+                "set": false
+              }
+            ]
+          }
+        ],
+        "shows": [
+          {
+            "tags": ["a"],
+            "when": [
+              {
+                "prop": "href",
+                "set": true
+              }
+            ]
+          },
+          {
+            "tags": ["button"],
+            "when": [
+              {
+                "prop": "href",
+                "set": false
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "id": "@acme/markup/src/index.tsx#Anchor",
@@ -40,7 +82,20 @@
       "name": "Beside",
       "at": "@acme/markup/src/index.tsx:140:1",
       "exported": true,
-      "firstRender": {}
+      "firstRender": {},
+      "markup": {
+        "sometimes": [
+          {
+            "tag": "tr",
+            "when": [
+              {
+                "prop": "plain",
+                "set": true
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "id": "@acme/markup/src/index.tsx#Bullets",
@@ -65,7 +120,28 @@
       "firstRender": {},
       "markup": {
         "outermost": ["a"],
-        "mayBeNothing": true
+        "mayBeNothing": true,
+        "sometimes": [
+          {
+            "tag": "a",
+            "inside": true,
+            "when": [
+              {
+                "prop": "plain",
+                "set": true
+              }
+            ]
+          },
+          {
+            "tag": "a",
+            "when": [
+              {
+                "prop": "plain",
+                "set": true
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -74,7 +150,40 @@
       "name": "Handed",
       "at": "@acme/markup/src/index.tsx:116:1",
       "exported": true,
-      "firstRender": {}
+      "firstRender": {},
+      "markup": {
+        "sometimes": [
+          {
+            "tag": "a",
+            "when": [
+              {
+                "prop": "href",
+                "set": true
+              }
+            ]
+          },
+          {
+            "tag": "button",
+            "when": [
+              {
+                "prop": "href",
+                "set": false
+              }
+            ]
+          }
+        ],
+        "shows": [
+          {
+            "tags": ["button"],
+            "when": [
+              {
+                "prop": "href",
+                "set": false
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "id": "@acme/markup/src/index.tsx#Keep",
@@ -98,7 +207,18 @@
       "firstRender": {},
       "markup": {
         "outermost": ["tr"],
-        "mayBeNothing": true
+        "mayBeNothing": true,
+        "sometimes": [
+          {
+            "tag": "tr",
+            "when": [
+              {
+                "prop": "plain",
+                "set": true
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -118,7 +238,40 @@
       "name": "Rest",
       "at": "@acme/markup/src/index.tsx:124:1",
       "exported": true,
-      "firstRender": {}
+      "firstRender": {},
+      "markup": {
+        "sometimes": [
+          {
+            "tag": "a",
+            "when": [
+              {
+                "prop": "href",
+                "set": true
+              }
+            ]
+          },
+          {
+            "tag": "button",
+            "when": [
+              {
+                "prop": "href",
+                "set": false
+              }
+            ]
+          }
+        ],
+        "shows": [
+          {
+            "tags": ["button"],
+            "when": [
+              {
+                "prop": "href",
+                "set": false
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "id": "@acme/markup/src/index.tsx#Row",
@@ -185,7 +338,18 @@
         "showsChildren": true
       },
       "markup": {
-        "outermost": ["div"]
+        "outermost": ["div"],
+        "shows": [
+          {
+            "tags": ["div", "menu", "li"]
+          },
+          {
+            "tags": ["div", "ol"]
+          },
+          {
+            "tags": ["div", "ul"]
+          }
+        ]
       }
     }
   ],

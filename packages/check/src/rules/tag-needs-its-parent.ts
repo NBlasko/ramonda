@@ -1,7 +1,7 @@
 import { positionOf } from "../syntax";
 import { openingOf } from "./element";
 import { NEEDS_PARENT } from "./html";
-import { tagsAround } from "./markup";
+import { givenHere, waysAround } from "./markup";
 import type { ElementRule } from "./rule";
 
 /**
@@ -83,40 +83,41 @@ export const tagNeedsItsParent = {
   evenWhenSpreading: true,
 
   read(element, { tag, resolve }) {
-    const { tagName } = openingOf(element);
-    const givenBy = tag === undefined ? tagName.getText() : undefined;
-    const markup = tag === undefined ? resolve.markupOf(tagName) : undefined;
-    const given = tag === undefined ? (markup?.outermost ?? []) : [tag];
-    const needy = given.filter((one) => NEEDS_PARENT[one] !== undefined);
+    const opening = openingOf(element);
+    const givenBy = tag === undefined ? opening.tagName.getText() : undefined;
+    const given =
+      tag === undefined ? givenHere(opening, resolve).filter((one) => !one.inside) : [{ tag, isSometimes: false }];
+    const needy = given.filter((one) => NEEDS_PARENT[one.tag] !== undefined);
     if (needy.length === 0) return [];
+    const mayBeNothing = tag === undefined && resolve.markupOf(opening.tagName)?.mayBeNothing === true;
 
     /**
      * Nothing around it means this is the root of a render, was returned from somewhere this cannot follow, or
      * stands in a component whose markup is not known. Either way the parent is decided elsewhere, so nothing is
      * claimed about it.
      */
-    const [around] = tagsAround(element, resolve);
-    if (around === undefined) return [];
-    const { tag: found, by: foundBy } = around;
+    const parents = waysAround(element, resolve).flatMap((way) => way.slice(0, 1));
 
-    return needy.flatMap((one) => {
+    return needy.flatMap(({ tag: one, isSometimes }) => {
       const wants = NEEDS_PARENT[one] ?? [];
       /**
        * `<table><tr>` is legal HTML, and a browser's `appendChild` keeps it as written. The PARSER puts a
        * `<tbody>` around the row, so the page a server sends has an element the client's tree does not:
        * planted in an app with a test for every page, only hydrating the page said so, as `RMD007`.
        */
-      const isSent = markup?.mayBeNothing !== true && resolve.firstRender().sends(element);
-      const isMovedByTheParser = one === "tr" && found === "table" && isSent;
-      if (wants.includes(found) && !isMovedByTheParser) return [];
+      const isSure = !isSometimes && !mayBeNothing && parents.length === 1;
+      const isMovedByTheParser = (found: string): boolean =>
+        one === "tr" && found === "table" && isSure && resolve.firstRender().sends(element);
+      const wrong = parents.find(({ tag: found }) => !wants.includes(found) || isMovedByTheParser(found));
+      if (wrong === undefined) return [];
       return [
         {
           tag: one,
           ...(givenBy === undefined ? {} : { givenBy }),
-          found,
-          ...(foundBy === undefined ? {} : { foundBy }),
-          wants: isMovedByTheParser ? ROW_PARENTS_ON_A_SERVER : wants,
-          ...positionOf(openingOf(element)),
+          found: wrong.tag,
+          ...(wrong.by === undefined ? {} : { foundBy: wrong.by }),
+          wants: isMovedByTheParser(wrong.tag) ? ROW_PARENTS_ON_A_SERVER : wants,
+          ...positionOf(opening),
         },
       ];
     });

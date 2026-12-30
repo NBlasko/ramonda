@@ -1,11 +1,11 @@
-import { afterAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeProject } from "../analyze";
 import { certify } from "../certify";
+import { made, project } from "./projectInAFolder";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const run = (name: string) => analyzeProject(join(fixtures, name, "tsconfig.json"));
@@ -65,22 +65,44 @@ describe("a package's graph", () => {
   const markup = Object.fromEntries(graph.nodes.map((node) => [node.name, node.markup]));
 
   test("says what each component gives, and what its children stand in", () => {
+    const [set, unset] = [true, false].map((is) => [{ prop: "href", set: is }]);
+    const asked = [{ prop: "plain", set: true }];
+    const either = [
+      { tag: "a", when: set },
+      { tag: "button", when: unset },
+    ];
     expect(markup).toEqual({
       Anchor: { outermost: ["a"], inside: ["a"], around: ["a"] },
       Teaser: { outermost: ["article"], inside: ["a"], around: ["article", "section"] },
-      Action: undefined,
+      Action: {
+        sometimes: either,
+        shows: [
+          { tags: ["a"], when: set },
+          { tags: ["button"], when: unset },
+        ],
+      },
       Row: { outermost: ["tr"], around: ["tr"] },
       Rows: { outermost: ["tr"], mayBeNothing: true },
-      Handed: undefined,
-      Rest: undefined,
+      Handed: { sometimes: either, shows: [{ tags: ["button"], when: unset }] },
+      Rest: { sometimes: either, shows: [{ tags: ["button"], when: unset }] },
       Styled: { outermost: ["label"], inside: ["label"], around: ["label"] },
       Bullets: { outermost: ["nav"], around: ["nav", "ul"] },
       Keep: { around: [] },
-      Twice: { outermost: ["div"] },
+      Twice: {
+        outermost: ["div"],
+        shows: [{ tags: ["div", "menu", "li"] }, { tags: ["div", "ol"] }, { tags: ["div", "ul"] }],
+      },
       Parts: { outermost: ["caption", "tbody", "thead"] },
-      Maybe: { outermost: ["tr"], mayBeNothing: true },
-      Beside: undefined,
-      Guarded: { outermost: ["a"], mayBeNothing: true },
+      Maybe: { outermost: ["tr"], mayBeNothing: true, sometimes: [{ tag: "tr", when: asked }] },
+      Beside: { sometimes: [{ tag: "tr", when: asked }] },
+      Guarded: {
+        outermost: ["a"],
+        mayBeNothing: true,
+        sometimes: [
+          { tag: "a", inside: true, when: asked },
+          { tag: "a", when: asked },
+        ],
+      },
     });
   });
 
@@ -95,26 +117,6 @@ describe("a package's graph", () => {
     expect(published).toEqual(JSON.parse(JSON.stringify(graph)));
   });
 });
-
-/** A project in a folder of its own, written file by file. */
-const made: string[] = [];
-afterAll(() => {
-  for (const dir of made) rmSync(dir, { recursive: true, force: true });
-});
-function project(files: Record<string, string>) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ramonda-markup-")));
-  made.push(dir);
-  const tsconfig = {
-    extends: join(fixtures, "tsconfig.base.json"),
-    compilerOptions: { paths: { "@ramonda/core": [join(fixtures, "framework.ts")] } },
-    include: ["*.tsx", join(fixtures, "framework.ts"), join(fixtures, "jsx-runtime.ts")],
-  };
-  for (const [name, text] of Object.entries({ "tsconfig.json": JSON.stringify(tsconfig), ...files })) {
-    mkdirSync(dirname(join(dir, name)), { recursive: true });
-    writeFileSync(join(dir, name), text);
-  }
-  return analyzeProject(join(dir, "tsconfig.json"));
-}
 
 describe("the names a class is given out under", () => {
   const givenAs = (files: Record<string, string>) =>
@@ -435,7 +437,7 @@ test("a row handed to a component that shows more than its children is not all i
   const found = markupOf(`
     export class Words extends Component<Props> { render() { return <>words{this.props.children}</>; } }
     export class Box extends Component<Props> { render() { return <Words rows={[]}>{this.props.on && <tr />}</Words>; } }`);
-  expect(found.Box).toBeUndefined();
+  expect(found.Box).toEqual({ sometimes: [{ tag: "tr", when: [{ prop: "on", set: true }] }] });
 });
 
 describe("a render whose end is not reached", () => {
@@ -456,7 +458,7 @@ describe("a render whose end is not reached", () => {
     ["switch (this.props.href) { case 'a': break; default: return <tr />; }"],
     ["try { return <tr />; } catch {}"],
   ])("%s may give nothing", (body) => {
-    expect(markupOf(`export class Box extends Component<Props> { render() { ${body} } }`).Box).toEqual({
+    expect(markupOf(`export class Box extends Component<Props> { render() { ${body} } }`).Box).toMatchObject({
       outermost: ["tr"],
       mayBeNothing: true,
     });
@@ -501,17 +503,18 @@ test("what is filled or written again after it is made is not what was written f
       open() { this.view = () => <div />; }
       render() { return this.view(); } }
     export class Kept extends Component<Props> { view = () => <tr />; render() { return this.view(); } }`);
+  const li = { sometimes: [{ tag: "li", when: [{ prop: "on", set: false }] }] };
   expect(found).toEqual({
-    Filled: undefined,
+    Filled: li,
     Chosen: undefined,
     Given: undefined,
     Mapped: { outermost: ["li"], mayBeNothing: true },
     Parts: { outermost: ["td", "th"] },
     Written: undefined,
-    Columns: undefined,
-    Cast: undefined,
-    Short: undefined,
-    Shared: undefined,
+    Columns: li,
+    Cast: li,
+    Short: li,
+    Shared: li,
     Replaced: undefined,
     Hidden: undefined,
     Kept: { outermost: ["tr"] },

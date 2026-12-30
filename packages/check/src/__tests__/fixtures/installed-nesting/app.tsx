@@ -48,6 +48,7 @@ class Links extends Component {
         {/* A link only when it is given an address. */}
         <a href="/i">
           <Action>in</Action>
+          <Action href="/x">in</Action> {/* SAME */}
         </a>
         <a href="/m">
           <Guarded /> {/* SAME */}
@@ -115,7 +116,7 @@ class Lists extends Component {
       <div>
         <ul>
           <Teaser /> {/* FOREIGN */}
-          <Action />
+          <Action /> {/* FOREIGN */}
           <Keep>
             <li>in</li>
             <p>out</p> {/* FOREIGN */}
@@ -128,8 +129,8 @@ class Lists extends Component {
           <Teaser /> {/* FOREIGN */}
         </Bullets>
         <Twice>
-          <div>somewhere</div>
-          <li>somewhere</li>
+          <div>out</div> {/* FOREIGN */}
+          <li>in one, and in an li in another</li> {/* PARENT */}
         </Twice>
       </div>
     );
