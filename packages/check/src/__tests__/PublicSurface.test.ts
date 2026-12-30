@@ -101,6 +101,7 @@ const EXPECTED_TYPES = [
   "FreshObjectInPropsIssue",
   "FunctionUsedAsATagIssue",
   "ObjectAmongTheChildrenIssue",
+  "PropsReadAsAWholeIssue",
   "PropsWrittenByTheReceiverIssue",
   "InstalledComponentReadsTheBrowserIssue",
   "LazyImportsThatCollideIssue",

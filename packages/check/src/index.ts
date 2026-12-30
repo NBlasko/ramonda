@@ -60,6 +60,7 @@ export type {
   FreshObjectInPropsIssue,
   FunctionUsedAsATagIssue,
   ObjectAmongTheChildrenIssue,
+  PropsReadAsAWholeIssue,
   PropsWrittenByTheReceiverIssue,
   InstalledComponentReadsTheBrowserIssue,
   LazyImportsThatCollideIssue,

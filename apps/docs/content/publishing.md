@@ -103,6 +103,27 @@ export class Sales extends Component {
 
 You can do the same inside the package, and then every app may show the chart as it is.
 
+## A link when it has an address
+
+A component of yours may give one tag or another. The graph says which, and what it rests on:
+
+```tsx
+import { Component } from "@ramonda/core";
+
+export class Action extends Component<{ href?: string; label: string }> {
+  render() {
+    if (this.props.href) return <a href={this.props.href}>{this.props.label}</a>;
+    return <button type="button">{this.props.label}</button>;
+  }
+}
+```
+
+An app that writes `<a><Action href="/x" label="Open" /></a>` is told of a link in a link. With no `href` it is
+a button, and nothing is said. A tag that waits for data of the component's own, `this.user ? <a … /> : …`, may
+show at any moment, and an app is told of it always.
+
+## What it does not say
+
 The graph holds what a first render **surely** reads. A read on a branch, in a handler, or behind something
 the check cannot follow is not in it, so a component it says nothing of is not proven to work on a server.
 
