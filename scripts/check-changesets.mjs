@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -327,8 +336,14 @@ if (selftest("scaffold")) {
  * `status` plans the release and writes nothing, so what fails while WRITING it was seen on `main` only:
  * changesets 3 formats the changelogs it writes, through a command that does not exist here (`pnpm exec
  * @biomejs/biome`), and four merges in a row had a red release. The copy is a worktree of HEAD with the
- * changesets on disk put in, so one not committed yet is asked about too.
+ * changesets and manifests on disk put in, so what is not committed yet is asked about too.
+ *
+ * **The copy's `node_modules` is the real one, so nothing here may install.** pnpm installs before `pnpm
+ * exec` when a workspace looks out of date, and the copy does: the first version of this rewrote the real
+ * tool shims to point into the copy. So that is off for this run.
  */
+const MANIFESTS = ["package.json", "*/package.json", "pnpm-workspace.yaml"];
+
 function versionStep() {
   const into = mkdtempSync(join(tmpdir(), "ramonda-version-"));
   const copy = join(into, "copy");
@@ -338,12 +353,21 @@ function versionStep() {
     if (added.status !== 0) return `no copy to try it in: ${added.stderr}`;
     rmSync(join(copy, ".changeset"), { recursive: true, force: true });
     cpSync(dir, join(copy, ".changeset"), { recursive: true });
+    const manifests = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...MANIFESTS);
+    for (const file of manifests.stdout.split("\0").filter(Boolean)) {
+      if (existsSync(join(root, file))) cpSync(join(root, file), join(copy, file));
+      else rmSync(join(copy, file), { force: true });
+    }
     symlinkSync(join(root, "node_modules"), join(copy, "node_modules"), "dir");
     if (selftest("version")) {
       const at = join(copy, ".changeset", "config.json");
-      writeFileSync(at, JSON.stringify({ ...JSON.parse(readFileSync(at, "utf8")), format: "biome" }));
+      writeFileSync(at, JSON.stringify({ ...JSON.parse(readFileSync(at, "utf8")), changelog: "./not-there.cjs" }));
     }
-    const run = spawnSync("changeset", ["version"], { cwd: copy, encoding: "utf8", env });
+    const run = spawnSync("changeset", ["version"], {
+      cwd: copy,
+      encoding: "utf8",
+      env: { ...env, pnpm_config_verify_deps_before_run: "false" },
+    });
     if (run.status !== 0) return `${run.stdout ?? ""}${run.stderr ?? ""}${run.error?.message ?? ""}`;
     const left = readdirSync(join(copy, ".changeset")).filter((name) => files.includes(name));
     return left.length === 0 ? undefined : `it left these where they were: ${left.join(", ")}`;

@@ -16,9 +16,12 @@ send a request, and which queries to ask again after a write.
 ```ts
 import type { FetchContext, QueryClient, QueryFetcher } from "@ramonda/query";
 
+/** The full address: a server render sends the request too, and has no page to complete `/graphql` from. */
+const ENDPOINT = "https://api.example.com/graphql";
+
 /** Sends one request. GraphQL answers a failed query with status 200, so `errors` is read too. */
 export async function send<Data>(text: string, variables: object, signal?: AbortSignal): Promise<Data> {
-  const response = await fetch("/graphql", {
+  const response = await fetch(ENDPOINT, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ query: text, variables }),
@@ -79,6 +82,10 @@ class Tasks extends Component<{ project: string }> {
 The text and the variables are both in the key, so another project is another entry in the cache, and
 two components asking for the same one make one request. To set `staleTime` or another option, spread
 the query: `({ ...tasksOf({ project }), staleTime: 60_000 })`.
+
+With a server render the query runs there first, without the reader's cookies. One whose answer
+depends on who is signed in takes [`clientOnly: true`](/query/server#data-only-the-browser-has) the
+same way.
 
 ## Writing
 
