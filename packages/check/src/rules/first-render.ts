@@ -3,6 +3,8 @@ import { hookNamed, invokedOnTheSpot, isStatic, isThisUse, memberName } from "..
 import { propsCallbackOf } from "./props-callback";
 import { heritage, walkRenders } from "./render-reach";
 import type { Resolver } from "./rule";
+import { crossesToTheBrowser } from "./crosses-to-the-browser";
+import { type ShownValues, shownValuesOf } from "./shown-value";
 
 /**
  * What a server render SURELY runs: the classes it surely builds, and in each of them the code on no
@@ -35,11 +37,12 @@ export interface FirstRender {
   builds(cls: ts.ClassLikeDeclaration): boolean;
   /** Whether this element is surely in the HTML a server sends. */
   sends(element: ts.Node): boolean;
-  /**
-   * Whether what is written here surely reaches the page, where it stands: not in an event or a `ref`, and
-   * not among children a component keeps until the browser.
-   */
-  reachesThePage(node: ts.Node): boolean;
+  /** Whether this child stands among children its component keeps, for the browser or for good. */
+  keepsToItself(child: ts.Node): boolean;
+  /** Where the values this class reads end up. */
+  shownIn(cls: ts.ClassDeclaration): ShownValues;
+  /** Whether the component this tag names shows, in its first render, what it is given as this prop. */
+  showsProp(tag: ts.JsxTagNameExpression, name: string): boolean;
   /** What a rule has reported: two classes over one base run the same line. */
   reported: Set<ts.Node>;
 }
@@ -59,7 +62,7 @@ export const SERVER_ENTRIES: ReadonlySet<string> = new Set([
 const THERE_ON_THE_SERVER: ReadonlySet<string> = new Set(["window", "document", "navigator", "globalThis"]);
 
 /** What a condition answers during a server render, when it is one that can be known. */
-function onTheServer(condition: ts.Expression): boolean | undefined {
+export function onTheServer(condition: ts.Expression): boolean | undefined {
   if (ts.isParenthesizedExpression(condition)) return onTheServer(condition.expression);
   if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken) {
     const inner = onTheServer(condition.operand);
@@ -398,19 +401,26 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     });
   }
 
-  const reachesThePage = (node: ts.Node): boolean => {
-    for (let at = node; at.parent !== undefined && !ts.isFunctionLike(at); at = at.parent) {
-      if (ts.isJsxAttribute(at) && /^(on|ref$)/.test(at.name.getText())) return false;
-      if (ts.isJsxExpression(at) && keptByAComponent(at)) return false;
-    }
-    return true;
-  };
-  return {
+  const shownValues = new Map<ts.ClassDeclaration, ShownValues>();
+  const first: FirstRender = {
     builds: (cls) => built.has(cls),
     sends: (element) => sent.has(element),
-    reachesThePage,
+    keepsToItself: (node) => !ts.isJsxAttributes(node) && keptByAComponent(node),
+    shownIn(cls) {
+      let known = shownValues.get(cls);
+      if (known === undefined) {
+        known = shownValuesOf(cls, resolve, first, (field) => crossesToTheBrowser(cls, field, resolve));
+        shownValues.set(cls, known);
+      }
+      return known;
+    },
+    showsProp(tag, name) {
+      const cls = classNamed(tag, resolve);
+      return cls !== undefined && first.shownIn(cls).showsProp(name);
+    },
     reported: new Set(),
   };
+  return first;
 }
 
 /** The value a `const` holds: `renderPage(app)` with `const app = <App />`. A `let` may hold another by then. */

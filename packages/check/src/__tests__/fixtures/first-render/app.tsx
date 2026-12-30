@@ -274,6 +274,69 @@ class NotShown extends Component {
   }
 }
 
+/** Where a value goes after it is read: each of these is quiet, or loud, by its last use. */
+class Followed extends Component {
+  @state isClient = false;
+  @state guarded = typeof window !== "undefined" ? window.outerWidth : 1024; // REPORT shown, and no guard
+  taken = window.outerHeight; // REPORT shown, taken out of `this`
+  first = window.devicePixelRatio; // REPORT shown through the next field
+  second = this.first * 2;
+
+  @compute get wide() {
+    return window.innerWidth > 900; // quiet: only a wrapper that keeps its children has it
+  }
+  @compute get tall() {
+    return window.innerHeight > 900; // REPORT shown
+  }
+  measured() {
+    return window.scrollX; // quiet: its answer is used on a branch
+  }
+  render() {
+    const { taken } = this;
+    const width = window.innerWidth; // quiet: through two locals, to a branch
+    const isWide = width > 900;
+    const measured = this.measured();
+    const height = window.innerHeight; // REPORT shown, through two locals
+    const half = height / 2;
+    console.log(window.scrollY); // quiet: nothing the page shows
+    let saved = "";
+    try {
+      saved = localStorage.getItem("saved") ?? ""; // REPORT caught, and shown
+    } catch {}
+    try {
+      localStorage.getItem("seen"); // quiet: caught, and shown nowhere
+    } catch {}
+    return (
+      <div title={saved}>
+        <ClientOnly>
+          <p>{window.innerWidth}</p>
+        </ClientOnly>
+        <ClientOnly>{this.wide}</ClientOnly>
+        <Draggable from={window.scrollX} to={window.scrollY /* REPORT its component shows it */} />
+        {this.isClient ? isWide || measured : null}
+        {half}
+        {this.guarded + this.second + taken}
+        {this.tall ? "tall" : "short"}
+      </div>
+    );
+  }
+}
+
+class Chosen extends Component {
+  render() {
+    if (window.scrollX > 0) return <p>scrolled</p>; // REPORT it chooses what is shown
+    return null;
+  }
+}
+
+class Draggable extends Component {
+  start = () => this.props.from;
+  render() {
+    const { to } = this.props;
+    return <p onpointerdown={this.start}>{to}</p>;
+  }
+}
+
 const itself: unknown = createRoutes(itself);
 
 /** What a render only asks about is not on the page, and nor is what an installed wrapper may keep. */
@@ -323,6 +386,8 @@ const more = createRoutes({
   "/carried": <Carried />,
   "/fixed": <Fixed />,
   "/themed": <Themed />,
+  "/followed": <Followed />,
+  "/chosen": <Chosen />,
   "/not-shown": <NotShown />,
   "/asking": <Asking />,
   "/helper": <CarriedByAHelper />,

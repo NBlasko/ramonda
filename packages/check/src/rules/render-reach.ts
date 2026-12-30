@@ -332,6 +332,19 @@ function bodyOf(declaration: ts.Declaration | undefined): ts.Node | undefined {
   return undefined;
 }
 
+/** Whether this is an arrow in a local of one of these classes' methods, where `this` is still the component. */
+function keepsThis(declared: ts.Node | undefined, own: readonly ts.ClassLikeDeclaration[]): boolean {
+  if (declared === undefined || !ts.isVariableDeclaration(declared)) return false;
+  if (declared.initializer === undefined || !ts.isArrowFunction(declared.initializer)) return false;
+  let at: ts.Node = declared;
+  while (at.parent !== undefined && !(ts.isFunctionLike(at) && !ts.isArrowFunction(at))) at = at.parent;
+  return !isStaticMember(at) && own.some((one) => one === at.parent);
+}
+
+function isStaticMember(node: ts.Node): boolean {
+  return ts.isMethodDeclaration(node) && (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static) !== 0;
+}
+
 /**
  * Walks everything the class's renders reach, calling `visit` for each node along the way.
  *
@@ -436,16 +449,18 @@ export function walkRenders(cls: ts.ClassDeclaration, reach: RenderReach): void 
             const body = memberBody(nearest(own, handed.name.text));
             if (body) walk(body, [...through, handed.name.text], true, depth + 1);
           } else if (ts.isIdentifier(handed)) {
-            const body = bodyOf(reach.resolve(handed)?.declarations?.[0]);
-            if (body) walk(body, [...through, handed.text], false, depth + 1);
+            const declared = reach.resolve(handed)?.declarations?.[0];
+            const body = bodyOf(declared);
+            if (body) walk(body, [...through, handed.text], insideTheClass && keepsThis(declared, own), depth + 1);
           }
         }
 
         // A plain name — a module function, or one imported from anywhere. `resolve` follows the
         // import for us, which is what makes a helper three files away reachable.
         if (ts.isIdentifier(callee)) {
-          const body = bodyOf(reach.resolve(callee)?.declarations?.[0]);
-          if (body) walk(body, [...through, callee.text], false, depth + 1);
+          const declared = reach.resolve(callee)?.declarations?.[0];
+          const body = bodyOf(declared);
+          if (body) walk(body, [...through, callee.text], insideTheClass && keepsThis(declared, own), depth + 1);
         }
       }
 

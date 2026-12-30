@@ -23,7 +23,7 @@ describe("a read of the browser in the first render", () => {
           .split("\n")
           .flatMap((line, at) => (line.includes("REPORT") ? [`${name}:${at + 1}`] : [])),
       );
-    expect(marked).toHaveLength(26);
+    expect(marked).toHaveLength(34);
     expect(found.map((issue) => `${basename(issue.file)}:${issue.line}`).sort()).toEqual(marked.sort());
   });
 

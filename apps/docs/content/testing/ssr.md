@@ -56,9 +56,13 @@ test.each(Object.entries(pages))("%s renders on the server and hydrates", async 
   if (server.includes(route) || (route === "*" && hasServer)) asked.search = opened.search;
 
   window.history.replaceState(null, "", asked);
-  const { html, redirect } = await renderOnServer({ url: asked });
+  const { html, portals, redirect } = await renderOnServer({ url: asked });
   expect(redirect).toBeUndefined();
 
+  // A named portal's block stands outside the app, where the server's page puts it.
+  document.body.innerHTML = Object.entries(portals ?? {})
+    .map(([name, block]) => `<div data-ramonda-portal-target="${name}">${block}</div>`)
+    .join("");
   const { container } = render(<App />, { url: address, hydrate: html });
   expect(container.textContent).not.toBe("");
 });

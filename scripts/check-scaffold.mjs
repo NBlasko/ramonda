@@ -768,26 +768,46 @@ try {
     const planted = [
       {
         where: "src/App.tsx",
-        from: "    return (\n      <div className={page}>",
-        to: "    return (\n      <div className={page} data-from={window.location.search}>",
+        edits: [
+          [
+            "    return (\n      <div className={page}>",
+            "    return (\n      <div className={page} data-from={window.location.search}>",
+          ],
+        ],
         at: "/about?from=mail",
         expect: "RMD007",
       },
       {
         where: "src/modules/greeting/GreetingPage.tsx",
-        from: "  render() {",
-        to: '  render() {\n    JSON.parse("{");',
+        edits: [["  render() {", '  render() {\n    JSON.parse("{");']],
         at: "/about",
         expect: "SyntaxError",
+      },
+      {
+        // Outside the app's own markup, so only a test that puts the server's block in the page sees it.
+        where: "src/App.tsx",
+        edits: [
+          ["import { Component } from", "import { Component, Portal, portalTarget } from"],
+          [
+            "  router = this.use(Router);",
+            '  router = this.use(Router);\n  banner = this.use(Portal, () => ({ target: portalTarget("banner"), children: <p>{window.location.search}</p> }));',
+          ],
+        ],
+        at: "/about?from=mail",
+        expect: "RMD007",
       },
     ];
     const test = join(app, "src/every-page.test.tsx");
     const testSource = readFileSync(test, "utf8");
-    for (const { where, from, to, at, expect } of planted) {
+    for (const { where, edits, at, expect } of planted) {
       const file = join(app, where);
       const source = readFileSync(file, "utf8");
-      if (!source.includes(from)) fail(`could not plant a fault in ${where} for every-page.test.tsx`);
-      writeFileSync(file, source.replace(from, to));
+      let faulty = source;
+      for (const [from, to] of edits) {
+        if (!faulty.includes(from)) fail(`could not plant a fault in ${where} for every-page.test.tsx`);
+        faulty = faulty.replace(from, () => to);
+      }
+      writeFileSync(file, faulty);
       writeFileSync(test, testSource.replace('"/about": "/about"', `"/about": "${at}"`));
       let said;
       try {

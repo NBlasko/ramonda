@@ -1,10 +1,8 @@
 import ts from "typescript";
-import { memberName, positionOf, thisMemberWritten, writesUnder } from "../syntax";
+import { positionOf } from "../syntax";
 import { type Half, walkFirstRender } from "./first-render";
 import { isTheGlobal } from "./globals";
 import { namesThePlatform } from "./platform";
-import { clientOnlyBecause } from "./lifecycle-env";
-import { hasDecorator, heritage } from "./render-reach";
 import type { Resolver, Rule } from "./rule";
 
 /**
@@ -28,10 +26,10 @@ import type { Resolver, Rule } from "./rule";
  * ## Where it stays quiet
  *
  * On any branch, and in a component only a branch shows — see `first-render.ts`: that is the documented
- * way to show a thing only a browser knows. And in a field whose read does not throw and which the first
- * render does not read: the browser runs the initializer again, so a click handler finds the right value.
- * A field the render does read is the mismatch, `?? 800` or a `catch` beside it or not: each side shows
- * its own answer.
+ * way to show a thing only a browser knows. And where the read does not throw and its value is not surely
+ * shown — see `shown-value.ts`: the browser runs the same line again, so a click handler finds the right
+ * value. One the first render does show is the mismatch, `?? 800` or a `catch` beside it or not: each side
+ * shows its own answer.
  */
 export interface BrowserReadInTheFirstRenderIssue {
   /** The component or hook. */
@@ -89,7 +87,7 @@ function ownerOf(node: ts.Expression, resolve: Resolver): "window" | "document" 
   return name === "document" || name === "navigator" ? name : undefined;
 }
 
-function unwrapped(node: ts.Expression): ts.Expression {
+export function unwrapped(node: ts.Expression): ts.Expression {
   let at = node;
   while (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at) || ts.isAsExpression(at)) at = at.expression;
   return at;
@@ -105,7 +103,7 @@ function judged(owner: "window" | "document" | "navigator" | undefined, member: 
 }
 
 /** What this node reads from the browser, written any of the ways a member of a global is. */
-function browserRead(node: ts.Node, resolve: Resolver): Read | undefined {
+export function browserRead(node: ts.Node, resolve: Resolver): Read | undefined {
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
     const member = ts.isPropertyAccessExpression(node)
       ? node.name.text
@@ -160,15 +158,6 @@ function onlyAskedOrWritten(node: ts.Node): boolean {
   );
 }
 
-/** The declaration of the local this read is the value of, or is a part of: `const { innerWidth } = window`. */
-function heldBy(node: ts.Node): ts.Node | undefined {
-  for (let at = node; at !== undefined && !ts.isStatement(at) && !ts.isFunctionLike(at); at = at.parent) {
-    if (ts.isBindingElement(at)) return at;
-    if (ts.isVariableDeclaration(at)) return ts.isIdentifier(at.name) ? at : undefined;
-  }
-  return undefined;
-}
-
 /** Whether a server render throws at this read, rather than going on with `undefined`. */
 function throwsThere({ absent }: Read, node: ts.Node): boolean {
   if (!absent || ts.isBindingElement(node)) return false;
@@ -185,60 +174,6 @@ function throwsThere({ absent }: Read, node: ts.Node): boolean {
   );
 }
 
-/**
- * Whether a field crosses to the browser as the server has it, so both sides show one answer. `@state` and
- * `@persist` are carried in the page, but for a primitive the field's own initializer gave: the browser runs
- * that again. So this is `false` only for a value known to be a primitive, in a class with no server
- * lifecycle that writes the field or calls something that may.
- */
-function travels(cls: ts.ClassDeclaration, field: ts.PropertyDeclaration, resolve: Resolver): boolean {
-  if (!hasDecorator(field, "state", resolve) && !hasDecorator(field, "persist", resolve)) return false;
-  const typed = ts.isIdentifier(field.name) && resolve.holdsOnlyText(field.name);
-  if (!typed && !(field.type === undefined && isAPrimitive(field.initializer, resolve))) return true;
-
-  const name = memberName(field);
-  return [cls, ...heritage(cls, resolve)].some((one) =>
-    one.members.some((member) => {
-      if (!hasDecorator(member, "created", resolve) && !hasDecorator(member, "mounted", resolve)) return false;
-      if (clientOnlyBecause(member, { resolve }) !== undefined) return false;
-      let written = false;
-      writesUnder(member, true, (target) => (written ||= thisMemberWritten(target) === name));
-      return written || callsOut(member);
-    }),
-  );
-}
-
-/** Whether a call under this hands the component on: `this.fill()`, `fill(this)`. */
-function callsOut(member: ts.Node): boolean {
-  return (
-    ts.forEachChild(member, function look(node): true | undefined {
-      if (ts.isCallExpression(node)) {
-        const callee = node.expression;
-        if (ts.isPropertyAccessExpression(callee) && callee.expression.kind === ts.SyntaxKind.ThisKeyword) return true;
-        if (node.arguments.some((argument) => argument.kind === ts.SyntaxKind.ThisKeyword)) return true;
-      }
-      return ts.forEachChild(node, look);
-    }) ?? false
-  );
-}
-
-/**
- * A primitive by how it is written, for a read whose type this analyzer does not have — it never loads the
- * DOM library: the read alone, with a primitive for a default, compared, or in a template.
- */
-function isAPrimitive(value: ts.Expression | undefined, resolve: Resolver): boolean {
-  if (value === undefined) return false;
-  const at = unwrapped(value);
-  if (ts.isTemplateExpression(at) || ts.isPrefixUnaryExpression(at)) return true;
-  if (ts.isBinaryExpression(at)) {
-    const operator = at.operatorToken.kind;
-    if (operator !== ts.SyntaxKind.QuestionQuestionToken && operator !== ts.SyntaxKind.BarBarToken) return true;
-    // On a server the read answers nothing, so the default is the value.
-    return resolve.holdsOnlyText(at.right) || isAPrimitive(at.right, resolve);
-  }
-  return browserRead(at, resolve) !== undefined;
-}
-
 export const browserReadInTheFirstRender = {
   id: "browser-read-in-the-first-render",
   needsServerRendering: true,
@@ -246,7 +181,7 @@ export const browserReadInTheFirstRender = {
   report: {
     severity: "error",
     reportedWhen:
-      "`localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` or another thing only a browser knows is read by code the first render surely runs, on no branch, in a project that renders on a server: in a render, or in a field where the read throws there or the render reads the field",
+      "`localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` or another thing only a browser knows is read by code the first render surely runs, on no branch, in a project that renders on a server, where the read throws there or the first render shows what it answers",
     alsoReportedAs: "RMD007",
     heading: (found) => `${found.length} read(s) of the browser in the first render, which a server runs too:`,
     lines: (issue) => [
@@ -260,7 +195,7 @@ export const browserReadInTheFirstRender = {
       "    @state wide = false;\n" +
       '    @mounted({ env: "client" }) measure() { this.wide = window.innerWidth > 900; }\n\n' +
       "A default beside the read — `?? 800`, a `catch` — keeps the server from throwing, and the two sides\n" +
-      "still show two things. A field the render never reads may read the browser, where that does not throw.\n\n" +
+      "still show two things. A value the first render does not show may be read from the browser, where that does not throw.\n\n" +
       '`typeof window !== "undefined"` does not help: a server render has a `window`, with none of this\n' +
       "on it.\n\n" +
       "A component shown only once such a field is set — `this.isClient ? <Chart /> : <Skeleton />` —\n" +
@@ -272,39 +207,20 @@ export const browserReadInTheFirstRender = {
     if (!first.builds(cls)) return [];
 
     const found: BrowserReadInTheFirstRenderIssue[] = [];
-    /** The members of this component its first render shows. */
-    const shown = new Set<string>();
-    /** A read a local holds, reported where the first render uses the local. */
-    const held = new Map<ts.Node, () => void>();
-
     const readIn = (half: Half): void =>
-      walkFirstRender(cls, half, resolve, (node, through, { field }) => {
-        if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
-          if (half === "render" && first.reachesThePage(node)) shown.add(node.name.text);
-        }
-        if (held.size > 0 && ts.isIdentifier(node) && isBareRead(node) && first.reachesThePage(node)) {
-          for (const declared of resolve(node)?.declarations ?? []) held.get(declared)?.();
-        }
-        const isShown =
-          (half === "render" && first.reachesThePage(node)) ||
-          (field !== undefined && shown.has(through[0] ?? "") && !travels(cls, field, resolve));
-        if (!isShown && ts.isTryStatement(node.parent) && node === node.parent.tryBlock) {
-          if (node.parent.catchClause !== undefined) return "skip";
-        }
+      walkFirstRender(cls, half, resolve, (node, through) => {
         const read = browserRead(node, resolve);
         if (read === undefined) return;
         if (onlyAskedOrWritten(node) || first.reported.has(node)) return "skip";
-        const report = (): void => {
-          if (first.reported.has(node)) return;
+        const values = first.shownIn(cls);
+        // A helper two fields call is reported for the one that is shown.
+        const isShown = values.shows(node) && (half === "render" || values.showsField(through[0] ?? ""));
+        if (isShown || (throwsThere(read, node) && !values.isCaught(node))) {
           first.reported.add(node);
           found.push({ component: self.name, ...read, half, through: [...through], ...positionOf(node) });
-        };
-        const local = half === "render" ? heldBy(node) : undefined;
-        if (throwsThere(read, node) || (isShown && local === undefined)) report();
-        else if (isShown && local !== undefined) held.set(local, report);
+        }
         return "skip";
       });
-    // The render first: what a field holds matters where the render reads it.
     readIn("render");
     readIn("field");
     return found;
