@@ -119,6 +119,8 @@ export interface PropTest {
   prop: string;
   /** Whether it is truthy. */
   set?: boolean;
+  /** It is a list the rows come from. One whose length is not known is taken to have some. */
+  rows?: boolean;
   /** What it is equal to, `null` for a prop that is not given. */
   is?: string | number | boolean | null;
   /** Everything but that. */

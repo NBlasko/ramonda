@@ -757,3 +757,125 @@ describe("components that show their children in more than one place", () => {
     expect(Page?.sometimes).toContainEqual({ tag: "a", inside: true });
   });
 });
+
+describe("nothing is claimed of a field a prop has to do with, however it gets there", () => {
+  test.each([
+    [
+      "a callback with a body",
+      "@state on = false; set(f: any) { this.on = f(this.on); } go() { this.set(() => { return this.props.on; }); } render() { return this.on ? <a /> : <p />; }",
+    ],
+    [
+      "a handler beside a prop, in what a hook is given",
+      "@state open = false; key = this.use(Toggle, () => ({ enabled: this.props.may, on: this.show })); show() { this.open = true; } render() { return this.open ? <a /> : <p />; }",
+    ],
+    [
+      "a handler beside a prop, in what a function is given",
+      "@state open = false; show() { this.open = true; } go() { other({ v: this.props.may, f: this.show }); } render() { return this.open ? <a /> : <p />; }",
+    ],
+    [
+      "a function of the method's own",
+      "@state open: any = false; go() { const put = (v: any) => { this.open = v; }; put(this.props.may); } render() { return this.open ? <a /> : <p />; }",
+    ],
+    [
+      "an object made with a handler",
+      "@state open = false; show() { this.open = true; } go() { const made = new other(this.show); made.run(this.props.may); } render() { return this.open ? <a /> : <p />; }",
+    ],
+    [
+      "a button it hides",
+      "@state on = false; go() { this.on = true; } render() { return <div><button hidden={!this.props.may} onclick={this.go} />{this.on && <a />}</div>; }",
+    ],
+    [
+      "a list it parts by kind",
+      "render() { return <>{this.props.items!.filter((i) => i.kind === 'link').map((i) => <a key={i} />)}{this.props.items!.filter((i) => i.kind !== 'link').map((i) => <p key={i} />)}</>; }",
+    ],
+  ])("%s", (_name, members) => {
+    expect(inALink(members, "<Box items={[{ kind: 'text' }]} />")).toEqual([]);
+  });
+});
+
+describe("what is still found", () => {
+  const MENU = "render() { return <nav>{this.props.items!.map((one) => <a key={one} />)}</nav>; }";
+  test.each([
+    [
+      "a prop shown by a function with a body",
+      "@state on = false; go() { this.on = !this.on; } render() { const title = () => { return this.props.title; }; return <div>{title()}<button onclick={this.go} />{this.on && <a />}</div>; }",
+      "<Box />",
+    ],
+    [
+      "rows after a switch that only sets a name",
+      "render() { let l = ''; switch (this.props.kind) { case 'a': l = 'A'; break; default: l = 'B'; } return <nav>{l}{this.props.items!.map((i) => <a key={i} />)}</nav>; }",
+      "<Box items={[1]} />",
+    ],
+    [
+      "rows after a loop that skips",
+      "render() { let n = 0; for (const one of LINKS) { if (!one) continue; n++; } return <nav>{n}{this.props.items!.map((i) => <a key={i} />)}</nav>; }",
+      "<Box items={[1]} />",
+    ],
+    [
+      "a list with one to fall back on",
+      "render() { return <nav>{(this.props.items ?? LINKS).map((i) => <a key={i} />)}</nav>; }",
+      "<Box />",
+    ],
+    [
+      "a list and a constant one",
+      "render() { return <nav>{[...(this.props.items ?? []), ...LINKS].map((i) => <a key={i} />)}</nav>; }",
+      "<Box />",
+    ],
+    [
+      "a constant list put after one",
+      "render() { return <nav>{(this.props.items ?? []).concat(LINKS).map((i) => <a key={i} />)}</nav>; }",
+      "<Box />",
+    ],
+    ["a list of any type", MENU, "<Box items={other} />"],
+    ["a list a function gives", MENU, "<Box items={other()} />"],
+    [
+      "two locals of one name",
+      "@state a: any; @state b: any; x() { const k = this.a.k; return k > 1 ? this.y() : null; } y() { const k = this.b.k; return k > 1 ? <p /> : <a />; } render() { return this.x(); }",
+      "<Box />",
+    ],
+    [
+      "a default that runs into a case",
+      "render() { switch (this.props.kind) { default: case 'link': return <a />; case 'p': return <p />; } }",
+      "<Box />",
+    ],
+    [
+      "a case that runs into the default",
+      "render() { switch (this.props.kind) { case 'p': return <p />; case 'link': default: return <a />; } }",
+      "<Box />",
+    ],
+  ])("%s", (_name, members, tag) => {
+    expect(inALink(members, tag)).toEqual(LINK);
+  });
+
+  test("but not of a list left out, or one with nothing in it", () => {
+    expect(inALink(MENU, "<Box />")).toEqual([]);
+    expect(inALink(MENU, "<Box items={[]} />")).toEqual([]);
+    expect(inALink(MENU, "<Box items={this.props.on ? [] : LINKS} />")).toEqual([]);
+  });
+
+  test("nor of a case the prop is not", () => {
+    const members =
+      "render() { switch (this.props.kind) { default: case 'link': return <a />; case 'p': return <p />; } }";
+    expect(inALink(members, '<Box kind="p" />')).toEqual([]);
+  });
+});
+
+test("a tag that stands where its condition cannot hold", () => {
+  const run = (body: string) =>
+    project(
+      {
+        "app.tsx": `${HEAD}
+          class Wrap extends Component<Props> { render() { return this.props.on ? <a>{this.props.children}</a> : <div>{this.props.children}</div>; } }
+          class App extends Component<Props> { @state on = false; @state user: any; render() { ${body} } }
+          bootstrap(<App />, null);`,
+      },
+      { strict: true },
+    ).findings["interactive-inside-interactive"].length;
+  const shown = "<Wrap on={this.on}><a /></Wrap>";
+  expect(run(`return ${shown};`)).toBe(1);
+  expect(run(`switch (this.on) { case true: return <p />; default: return ${shown}; }`)).toBe(0);
+  expect(run(`switch (this.on) { case true: return <p />; } return ${shown};`)).toBe(0);
+  expect(run(`if (!this.on) { load(); } else { return <p />; } return ${shown};`)).toBe(0);
+  expect(run(`if (!this.on) return <p />; return ${shown};`)).toBe(1);
+  expect(run("let to = ''; if (!this.on) to = '/x'; return <Wrap on={this.on}><Inner href={to} /></Wrap>;")).toBe(0);
+});

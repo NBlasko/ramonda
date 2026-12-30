@@ -4,7 +4,7 @@ import { contains, memberName } from "../syntax";
 import { unwrap } from "./follow-value";
 import { isOwnProps } from "./first-render";
 import { leaves } from "./guard-walk";
-import { ownDataOf } from "./own-data";
+import { leavesSomewhere, ownDataOf } from "./own-data";
 import { heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
@@ -123,14 +123,27 @@ export function conditionsIn(
   const whenData = (value: ts.Expression, test: Omit<PropTest, "prop">): When =>
     isOwnData(value) ? [{ prop: `${OWN}${nameOf(value)}`, ...test }] : "app";
 
-  /** `url` of `const { url } = this` is `this.url`. */
+  /**
+   * `url` of `const { url } = this` is `this.url`. Any other local goes by where it is written too: two may have one
+   * name.
+   */
   const nameOf = (value: ts.Expression): string => {
+    const locals: string[] = [];
+    const look = (node: ts.Node): void => {
+      const [local] = ts.isIdentifier(node) ? (resolve(node)?.declarations ?? []) : [];
+      const isLocal = local !== undefined && (ts.isVariableDeclaration(local) || ts.isParameter(local));
+      if (isLocal || (local !== undefined && ts.isBindingElement(local))) {
+        locals.push(`${local.getSourceFile().fileName}:${local.pos}`);
+      }
+      ts.forEachChild(node, look);
+    };
+    look(value);
     const declared = ts.isIdentifier(value) ? resolve(value)?.declarations?.[0] : undefined;
     const from = declared && ts.isBindingElement(declared) ? declared.parent.parent : undefined;
     const isOfThis = from !== undefined && ts.isVariableDeclaration(from) && isThis(from.initializer);
     return isOfThis
       ? `this.${((declared as ts.BindingElement).propertyName ?? (declared as ts.BindingElement).name).getText()}`
-      : value.getText();
+      : [value.getText(), ...locals].join(" ");
   };
 
   /** The constants being followed: two may name each other. */
@@ -186,23 +199,25 @@ export function conditionsIn(
   const isFilled = (written: ts.Expression): When => {
     const list = unwrap(written);
     const prop = propRead(list, resolve);
-    if (prop !== undefined) return [{ prop, set: true }];
+    if (prop !== undefined) return [{ prop, set: true, rows: true }];
     if (ts.isArrayLiteralExpression(list)) {
-      const [first] = list.elements;
       if (list.elements.some((one) => !ts.isSpreadElement(one))) return ALWAYS;
-      return first !== undefined && ts.isSpreadElement(first) ? isFilled(first.expression) : "app";
+      return anyFilled(list.elements.map((one) => (one as ts.SpreadElement).expression));
     }
     // `Object.entries(this.props.map)`, `Array.from(rows)`.
     const [of] = ts.isCallExpression(list) ? list.arguments : [];
     const maker =
       ts.isCallExpression(list) && ts.isPropertyAccessExpression(list.expression) && list.expression.expression;
     if (of !== undefined && maker && ["Object", "Array"].includes(maker.getText())) return isFilled(of);
-    if (ts.isBinaryExpression(list)) return isFilled(list.left);
-    const isPart =
-      ts.isCallExpression(list) &&
-      ts.isPropertyAccessExpression(list.expression) &&
-      PARTS.has(list.expression.name.text);
-    if (isPart) return isFilled((list.expression as ts.PropertyAccessExpression).expression);
+    if (ts.isBinaryExpression(list)) {
+      const isAnd = list.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+      return isAnd ? isFilled(list.right) : anyFilled([list.left, list.right]);
+    }
+    if (ts.isCallExpression(list) && ts.isPropertyAccessExpression(list.expression)) {
+      const { name, expression } = list.expression;
+      if (name.text === "concat") return anyFilled([expression, ...list.arguments]);
+      if (PARTS.has(name.text)) return isFilled(expression);
+    }
     const held = constantOf(list);
     if (held !== undefined && !followed.has(held)) {
       followed.add(held);
@@ -211,6 +226,17 @@ export function conditionsIn(
       return when;
     }
     return whenData(list, { set: true });
+  };
+
+  /** Where one of several lists is enough. `[]` or `{}`, written to fall back on, adds nothing. */
+  const anyFilled = (lists: readonly ts.Expression[]): When => {
+    const isEmpty = (one: ts.Expression): boolean => {
+      const list = unwrap(one);
+      if (ts.isObjectLiteralExpression(list)) return list.properties.length === 0;
+      return ts.isArrayLiteralExpression(list) && list.elements.length === 0;
+    };
+    const some = lists.filter((one) => !isEmpty(one));
+    return some.length === 0 ? "app" : some.map(isFilled).reduce(or, "never");
   };
 
   /** `this.props.kind === "link"`, and `=== undefined`, which is `null` here. */
@@ -274,24 +300,35 @@ export function conditionsIn(
     if (prop !== undefined) return [{ ...test, prop }];
     if (!isPresence(test)) return "app";
     const isThere = test.set === true ? holds(expression, true) : isGiven(expression, true);
-    // `href={urlOf(one)}`: nothing says what it is made of, and its type says it is there.
-    const isSure = isThere === "app" && !mayBeEmpty(expression) && resolve.isSurelyThere(expression);
+    // `href={urlOf(one)}`: nothing says what it is made of, and its type says it is there. Nobody hands over a list
+    // to show no row of it, so one is there whatever its type.
+    const isSure =
+      isThere === "app" &&
+      !mayBeEmpty(expression, test.rows === true) &&
+      (test.rows === true || resolve.isSurelyThere(expression));
     return isSure ? ALWAYS : isThere;
   };
 
   /** `isIn ? "" : url` is of the type `string`, and says that there may be none. */
-  const mayBeEmpty = (written: ts.Expression): boolean => {
+  const mayBeEmpty = (written: ts.Expression, isList: boolean): boolean => {
     const expression = unwrap(written);
     const literal = literalOf(expression);
     if (literal !== undefined) return Boolean(literal.value) === false;
     if (ts.isConditionalExpression(expression)) {
-      return mayBeEmpty(expression.whenTrue) || mayBeEmpty(expression.whenFalse);
+      return mayBeEmpty(expression.whenTrue, isList) || mayBeEmpty(expression.whenFalse, isList);
     }
-    if (ts.isBinaryExpression(expression)) return mayBeEmpty(expression.left) || mayBeEmpty(expression.right);
+    if (ts.isBinaryExpression(expression)) {
+      return mayBeEmpty(expression.left, isList) || mayBeEmpty(expression.right, isList);
+    }
+    if (isList && ts.isArrayLiteralExpression(expression)) return expression.elements.length === 0;
+    // A `let` may have been given another on the way.
+    const declared = ts.isIdentifier(expression) ? resolve(expression)?.declarations?.[0] : undefined;
+    const isLet = declared !== undefined && ts.isVariableDeclaration(declared);
+    if (!isList && isLet && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0) return true;
     const held = constantOf(expression);
     if (held === undefined || followed.has(held)) return false;
     followed.add(held);
-    const isEmpty = mayBeEmpty(held);
+    const isEmpty = mayBeEmpty(held, isList);
     followed.delete(held);
     return isEmpty;
   };
@@ -307,7 +344,6 @@ const PARTS: ReadonlySet<string> = new Set([
   "toReversed",
   "sort",
   "reverse",
-  "concat",
   "flat",
   "flatMap",
   "map",
@@ -339,9 +375,9 @@ export function mayShow(
     return given === "unread" || given.expression === undefined ? [] : [...namesIn(given.expression, resolve)];
   });
   for (const { condition, wanted } of conditionsAround(shown)) {
-    if (join(left, conditions.holds(condition, wanted)) === "never") return undefined;
+    if (wanted !== undefined && join(left, conditions.holds(condition, wanted)) === "never") return undefined;
     // `this.user && <Box href={this.user.url} />` asks for the same thing the tag needs.
-    const isForIt = wanted && isAName(unwrap(condition));
+    const isForIt = wanted === true && isAName(unwrap(condition));
     const names = namesIn(condition, resolve);
     if (!isForIt && asked.some((name) => names.has(name))) return undefined;
   }
@@ -357,24 +393,47 @@ function isAName(node: ts.Expression): boolean {
   return ts.isIdentifier(node) || node.kind === ts.SyntaxKind.ThisKeyword;
 }
 
+/** One an element stands under. Without `wanted` it has a say, and which one is not read. */
+interface Asked {
+  condition: ts.Expression;
+  wanted?: boolean;
+}
+
 /** Every condition an element stands under in the function it is written in. */
-function conditionsAround(shown: ts.Node): { condition: ts.Expression; wanted: boolean }[] {
-  const found: { condition: ts.Expression; wanted: boolean }[] = [];
+function conditionsAround(shown: ts.Node): Asked[] {
+  const found: Asked[] = [];
+  const add = (written: ts.Expression, isWanted?: boolean): void => {
+    let [condition, wanted] = [unwrap(written), isWanted];
+    while (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken) {
+      condition = unwrap(condition.operand);
+      wanted = wanted === undefined ? undefined : !wanted;
+    }
+    found.push({ condition, ...(wanted === undefined ? {} : { wanted }) });
+  };
+  /** A statement that may have ended the run before the element is reached. */
+  const passed = (before: ts.Node): void => {
+    if (ts.isIfStatement(before)) {
+      if (leaves(before.thenStatement)) return add(before.expression, false);
+      if (before.elseStatement && leaves(before.elseStatement)) return add(before.expression, true);
+    }
+    if (ts.isIfStatement(before) || ts.isSwitchStatement(before)) add(before.expression);
+    ts.forEachChild(before, (child) => {
+      if (!ts.isFunctionLike(child) && !ts.isClassLike(child)) passed(child);
+    });
+  };
   for (let at = shown; at.parent !== undefined && !ts.isClassLike(at.parent); at = at.parent) {
     const { parent } = at;
     if (ts.isConditionalExpression(parent) && at !== parent.condition) {
-      found.push({ condition: parent.condition, wanted: at === parent.whenTrue });
+      add(parent.condition, at === parent.whenTrue);
     } else if (ts.isIfStatement(parent) && at !== parent.expression) {
-      found.push({ condition: parent.expression, wanted: at === parent.thenStatement });
+      add(parent.expression, at === parent.thenStatement);
     } else if (ts.isBinaryExpression(parent) && at === parent.right) {
-      const isAnd = parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
-      found.push({ condition: parent.left, wanted: isAnd });
-    } else if (ts.isBlock(parent)) {
+      add(parent.left, parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken);
+    } else if (ts.isBlock(parent) || ts.isCaseOrDefaultClause(parent)) {
+      if (!ts.isBlock(parent)) add(parent.parent.parent.expression);
       for (const before of parent.statements) {
         if (before === at) break;
-        if (ts.isIfStatement(before) && leaves(before.thenStatement)) {
-          found.push({ condition: before.expression, wanted: false });
-        }
+        if (leavesSomewhere(before)) passed(before);
       }
     }
   }

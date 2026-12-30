@@ -301,7 +301,8 @@
             "when": [
               {
                 "prop": "rows",
-                "set": true
+                "set": true,
+                "rows": true
               }
             ]
           }

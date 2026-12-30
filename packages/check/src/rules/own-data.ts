@@ -114,7 +114,10 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
   const judge = (read: ts.Node): Use => {
     for (let at = read; ; at = at.parent) {
       const { parent } = at;
-      if (isOnlyPassedOn(parent) || isPlainOperator(parent)) continue;
+      if (isOnlyPassedOn(parent) || isPlainOperator(parent)) {
+        if (partsOf(parent).some((one) => one !== at && acts(one))) return "harmful";
+        continue;
+      }
       if (ts.isConditionalExpression(parent)) {
         if (at === parent.condition && (acts(parent.whenTrue) || acts(parent.whenFalse))) return "harmful";
         continue;
@@ -138,7 +141,7 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
         const others = (parent.arguments ?? []).filter((one) => one !== at);
         if (ts.isCallExpression(parent) && isThisUse(parent)) continue;
         const isOnItself = rootOf(parent.expression) !== undefined && rootOf(parent.expression) !== "props";
-        if (isOnItself && actsWhenCalled(parent.expression)) return "harmful";
+        if (isOnItself ? actsWhenCalled(parent.expression) : acts(parent.expression)) return "harmful";
         if (others.some(acts)) return "harmful";
         if (ts.isCallExpression(parent) && isAsked(parent)) return "harmless";
         continue;
@@ -149,7 +152,7 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
       }
       if (ts.isJsxAttribute(parent) || ts.isJsxSpreadAttribute(parent)) {
         const opening = parent.parent.parent;
-        const isShown = ts.isJsxAttribute(parent) && isATag(opening.tagName) && parent.name.getText() !== "disabled";
+        const isShown = ts.isJsxAttribute(parent) && isATag(opening.tagName) && !TURNS_OFF.has(parent.name.getText());
         const whole = ts.isJsxOpeningElement(opening) ? opening.parent : opening;
         return !isShown && acts(whole) ? "harmful" : "harmless";
       }
@@ -158,13 +161,13 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
         nameEach(parent.name);
         return "harmless";
       }
-      if (ts.isArrowFunction(parent) || ts.isFunctionExpression(parent)) continue;
+      if (ts.isArrowFunction(parent) || ts.isFunctionExpression(parent) || ts.isMethodDeclaration(parent)) continue;
       if (ts.isReturnStatement(parent)) {
         const fn = functionAround(parent);
         if (fn === undefined) return "harmful";
         if (ts.isClassLike(fn.parent)) return answers(fn as ts.ClassElement);
-        at = fn;
-        if (ts.isFunctionDeclaration(fn)) return "harmful";
+        if (ts.isFunctionDeclaration(fn) || fn.body === undefined) return "harmful";
+        at = fn.body;
         continue;
       }
       if (ts.isPropertyDeclaration(parent)) return answers(parent);
@@ -175,7 +178,8 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
         if (fn === undefined || acts(leavesSomewhere(statement) ? fn : statement)) return "harmful";
         if (!leavesSomewhere(statement)) return "harmless";
         if (ts.isClassLike(fn.parent)) return answers(fn as ts.ClassElement);
-        at = fn;
+        if (fn.body === undefined) return "harmful";
+        at = fn.body;
         continue;
       }
       if (ts.isForOfStatement(parent)) {
@@ -507,6 +511,15 @@ function isOnlyPassedOn(node: ts.Node): boolean {
   );
 }
 
+/** What stands beside each other in a literal, and goes together wherever it goes. */
+function partsOf(node: ts.Node): readonly ts.Node[] {
+  if (ts.isObjectLiteralExpression(node)) return node.properties;
+  return ts.isArrayLiteralExpression(node) ? node.elements : [];
+}
+
+/** The attributes of a tag that say whether anybody can press what is in it. */
+const TURNS_OFF: ReadonlySet<string> = new Set(["disabled", "hidden", "inert", "open"]);
+
 function isPlainOperator(node: ts.Node): boolean {
   if (ts.isTypeOfExpression(node) || ts.isVoidExpression(node)) return true;
   if (!ts.isPrefixUnaryExpression(node)) return false;
@@ -559,9 +572,16 @@ function isATag(name: ts.JsxTagNameExpression): boolean {
   return ts.isIdentifier(name) && /^[a-z]/.test(name.text);
 }
 
-/** Whether a statement may end the run it stands in, somewhere in it: a return, a throw, a break. */
-export function leavesSomewhere(node: ts.Node): boolean {
+/**
+ * Whether a statement may end the run it stands in, somewhere in it: a return, a throw, a break. One that only ends a
+ * loop or a `switch` written in the statement does not.
+ */
+export function leavesSomewhere(node: ts.Node, isLoop = false, isSwitch = false): boolean {
   if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
-  if (ts.isReturnStatement(node) || ts.isThrowStatement(node) || ts.isBreakOrContinueStatement(node)) return true;
-  return ts.forEachChild(node, (child) => leavesSomewhere(child) || undefined) === true;
+  if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true;
+  if (ts.isContinueStatement(node)) return !isLoop || node.label !== undefined;
+  if (ts.isBreakStatement(node)) return !(isLoop || isSwitch) || node.label !== undefined;
+  const isIn = isLoop || ts.isIterationStatement(node, false);
+  const ends = isSwitch || ts.isSwitchStatement(node);
+  return ts.forEachChild(node, (child) => leavesSomewhere(child, isIn, ends) || undefined) === true;
 }

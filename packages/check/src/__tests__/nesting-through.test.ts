@@ -85,7 +85,7 @@ describe("a package's graph", () => {
       Rows: {
         outermost: ["tr"],
         mayBeNothing: true,
-        sometimes: [{ tag: "tr", when: [{ prop: "rows", set: true }] }],
+        sometimes: [{ tag: "tr", when: [{ prop: "rows", set: true, rows: true }] }],
       },
       Handed: { sometimes: either, shows: [{ tags: ["button"], when: unset }] },
       Rest: { sometimes: either, shows: [{ tags: ["button"], when: unset }] },
@@ -512,7 +512,11 @@ test("what is filled or written again after it is made is not what was written f
     Filled: li,
     Chosen: undefined,
     Given: undefined,
-    Mapped: { outermost: ["li"], mayBeNothing: true, sometimes: [{ tag: "li", when: [{ prop: "rows", set: true }] }] },
+    Mapped: {
+      outermost: ["li"],
+      mayBeNothing: true,
+      sometimes: [{ tag: "li", when: [{ prop: "rows", set: true, rows: true }] }],
+    },
     Parts: { outermost: ["td", "th"] },
     Written: undefined,
     Columns: li,
@@ -540,7 +544,10 @@ test("two components that show each other are read the same whichever comes firs
   expect(one).toEqual(other);
   expect(one).toEqual({
     Item: { outermost: ["li"], inside: ["a"] },
-    Menu: { outermost: ["ul"], sometimes: [{ tag: "a", inside: true, when: [{ prop: "rows", set: true }] }] },
+    Menu: {
+      outermost: ["ul"],
+      sometimes: [{ tag: "a", inside: true, when: [{ prop: "rows", set: true, rows: true }] }],
+    },
   });
 });
 

@@ -414,20 +414,20 @@ export function markupReader(resolve: Resolver): {
         const { clauses } = at.caseBlock;
         const written = clauses.flatMap((one) => (ts.isCaseClause(one) ? [one.expression] : []));
         const isNone = join(when, conditions.isCase(at.expression, written, true));
-        /** The cases with nothing of their own that run into the next one. */
+        /** The cases with nothing of their own that run into the next one, and whether `default` is one of them. */
         let shared: ts.Expression[] = [];
+        let isAnyOther = false;
         let runsOn = false;
         for (const clause of clauses) {
           if (ts.isCaseClause(clause)) shared.push(clause.expression);
-          const isOwn = ts.isDefaultClause(clause)
-            ? shared.length > 0
-              ? "app"
-              : isNone
-            : join(when, conditions.isCase(at.expression, shared, false));
+          else isAnyOther = true;
+          const others = isAnyOther ? written.filter((one) => !shared.includes(one)) : shared;
+          const isOwn = join(when, conditions.isCase(at.expression, others, isAnyOther));
           const reached = all(clause.statements, runsOn ? "app" : isOwn);
           if (clause.statements.length === 0) continue;
           runsOn = reached !== "never";
           shared = [];
+          isAnyOther = false;
         }
         if (leaves(at)) return "never";
         const isNoWayPast = clauses.every((one) => one.statements.some(leaves)) && !hasABreak(at.caseBlock);
@@ -525,6 +525,27 @@ export function markupReader(resolve: Resolver): {
       return isFilled(declared.parent.parent.parent);
     };
 
+    /**
+     * One of several parts of a list, `items.filter(isLink)` beside `items.filter(isText)`: it is made to show some of
+     * the rows, and which it has is not said.
+     */
+    const isParted = (each: ts.Expression): boolean => {
+      const listOf = (node: ts.Node): string | undefined => {
+        const isFilter = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression);
+        if (!isFilter) return undefined;
+        const { name, expression } = node.expression as ts.PropertyAccessExpression;
+        return name.text === "filter" ? expression.getText() : undefined;
+      };
+      const list = listOf(each);
+      if (list === undefined) return false;
+      let parts = 0;
+      (function look(node: ts.Node): void {
+        if (listOf(node) === list) parts++;
+        ts.forEachChild(node, look);
+      })(cls);
+      return parts > 1;
+    };
+
     /** `this.head()`, `rows.map(row)` or `list(rows, row)`. */
     const called = (call: ts.CallExpression, above: Above, when: When): Given => {
       const callee = call.expression;
@@ -541,6 +562,7 @@ export function markupReader(resolve: Resolver): {
       const callback = isOwn ? methodCalled(row.name.text) : isWritten ? row : undefined;
       const [item] = callback === undefined ? [] : argumentsOf(callback as ts.SignatureDeclaration);
       const each = isMap ? callee.expression : call.arguments[0];
+      if (each !== undefined && isParted(each)) return UNKNOWN;
       if (item !== undefined && each !== undefined) rows.set(item, each);
       // No row without an item, so a list of the app's is the app's to say.
       const isFilled = each === undefined ? "app" : conditions.isFilled(each);
