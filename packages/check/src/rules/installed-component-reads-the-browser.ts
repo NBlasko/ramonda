@@ -1,4 +1,3 @@
-import ts from "typescript";
 import { positionOf } from "../syntax";
 import type { ProjectRule } from "./rule";
 
@@ -17,7 +16,7 @@ import type { ProjectRule } from "./rule";
 export interface InstalledComponentReadsTheBrowserIssue {
   /** The component or hook, as its package names it. */
   component: string;
-  /** Whether the app mounts it with a tag or with `this.use`. */
+  /** Whether it is mounted with a tag or with `this.use`. */
   kind: "component" | "hook";
   /** What is read, as the package wrote it. */
   read: string;
@@ -70,7 +69,7 @@ export const installedComponentReadsTheBrowser = {
       if (first === undefined) continue;
       found.push({
         component: installed.node.name ?? installed.node.id,
-        kind: ts.isCallExpression(site) ? "hook" : "component",
+        kind: installed.node.kind === "hook" ? "hook" : "component",
         read: first.read,
         absent: first.absent,
         readAt: first.at,

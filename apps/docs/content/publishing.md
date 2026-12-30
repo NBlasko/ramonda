@@ -39,6 +39,8 @@ dependency, and it stops the build on a fault as it does anywhere else.
 - **After the declarations.** The graph carries a fingerprint of the `.d.ts` it was written beside. An app
   that finds another one there refuses the graph and says so, which catches a build that left the graph
   behind, but only where the types changed as well.
+- **Export a class where you declare it**: `export class Chart`. One exported further down, in a list, is taken
+  for one of the package's own.
 - **List what you build on in `dependencies` or `peerDependencies`.** The app looks into the graph of each of
   those. Anything else is taken to be bundled into your files, and what it reads is written as your own.
 - **Give each class a name of its own.** The app finds a component in the graph by its name, and of two that
@@ -116,7 +118,7 @@ $ ramonda-check tsconfig.json --certify
   ✓ plain     nothing needed an exemption written beside it
   ✓ current   the graph fingerprints the declaration file it ships
 
-  On a server: 1 of the 8 exported surely read the browser in the first render.
+  On a server: 1 of the 9 surely read the browser in the first render.
   That is no fault. An app that renders on a server is told to show them once it is in a browser.
       Chart — `window.innerWidth`, at @acme/charts/src/index.tsx:5:11
 ```

@@ -32,7 +32,7 @@ import { askedOnce, type ShownValues, shownValuesOf } from "./shown-value";
  *
  * A component behind `lazy()`, markup held in a variable or handed over in a prop, a route table handed
  * over in one or written in an installed package, a member read off another hook (`this.viewport.width`), and
- * what a class inherits from an installed one. Nor whether a missing object fails
+ * what a class with a render of its own inherits from an installed one. Nor whether a missing object fails
  * once it is handed back by a getter or given to a helper: `get store() { return window.localStorage; }`. Each
  * is a miss and not a wrong report.
  */
@@ -47,7 +47,7 @@ export interface FirstRender {
   shownIn(cls: ts.ClassDeclaration): ShownValues;
   /** Whether the component this tag names shows, in its first render, what it is given as this prop, or what is at `path` in that. */
   showsProp(tag: ts.JsxTagNameExpression, name: string, path: readonly string[]): boolean;
-  /** Every place that surely builds an installed component or hook its package's graph knows: a tag, or a `this.use`. */
+  /** Every place that surely builds an installed component or hook: a tag, a `this.use`, or an `extends`. */
   installed: ReadonlyMap<ts.Node, Installed>;
   /** What building this class surely builds, wherever the class itself may be. */
   builtBy(cls: ts.ClassDeclaration): Built;
@@ -280,6 +280,15 @@ function fieldsIn(cls: ts.ClassDeclaration, chain: readonly ts.ClassLikeDeclarat
   return fields;
 }
 
+/** The installed class this one extends, at whatever depth, where no class between them writes a render. */
+function installedBase(cls: ts.ClassDeclaration, resolve: Resolver): ts.Expression | undefined {
+  const chain = [cls, ...heritage(cls, resolve)];
+  const clause = chain.at(-1)?.heritageClauses?.find((one) => one.token === ts.SyntaxKind.ExtendsKeyword);
+  const base = clause?.types[0]?.expression;
+  // Ramonda's own `Component` and `Hook` read nothing.
+  return base === undefined || resolve.coreName(base) !== undefined || renderIn(chain).length > 0 ? undefined : base;
+}
+
 /** The class a tag or a `this.use` names, when there is source to read it from. */
 function classNamed(name: ts.Node, resolve: Resolver): ts.ClassDeclaration | undefined {
   return resolve(name)?.declarations?.find(
@@ -440,6 +449,9 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     if (known !== undefined) return known;
     const into = nothing();
     builds.set(cls, into);
+    const base = installedBase(cls, resolve);
+    const installed = base === undefined ? undefined : resolve.installed(base);
+    if (base !== undefined && installed !== undefined) into.installed.set(base, installed);
     walkFirstRender(cls, "field", resolve, (node) => {
       if (ts.isCallExpression(node) && isThisUse(node) && node.arguments[0] !== undefined) {
         build(hookNamed(node.arguments[0]), node, into);

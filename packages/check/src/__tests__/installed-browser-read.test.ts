@@ -102,25 +102,21 @@ describe("an installed component that reads the browser", () => {
 });
 
 describe("the certificate of a package", () => {
-  test("knows a class exported in a list, by its own name, for an exported one", () => {
-    const { graph } = run("exported-below");
-    const exported = graph.nodes.filter((node) => node.exported === true).map((node) => node.name);
-    expect(exported.sort()).toEqual(["Listed", "Marked"]);
-  });
-
   test("names what a server cannot render, and makes no fault of it", () => {
     const certificate = certify(run("vendor-charts"), join(fixtures, "vendor-charts"), {
       name: "@acme/charts",
       version: "1.0.0",
     });
+    // `Frame` too, which carries no `export`: a class exported in a list carries none either.
     expect(certificate.onAServer?.browserOnly.map((one) => one.name).sort()).toEqual([
       "Board",
       "Chart",
+      "Frame",
       "Media",
       "Themed",
     ]);
     const said = renderCertificate(certificate);
-    expect(said).toContain("On a server: 4 of the 8 exported surely read the browser");
+    expect(said).toContain("On a server: 5 of the 9 surely read the browser");
     expect(said).toContain("Board — `window.innerWidth` through Board → Frame → Chart");
     expect(said).toContain("Every claim holds");
   });
@@ -475,6 +471,41 @@ export class Other extends Component { render() { return <Kept />; } }
     const charts = { name: "@acme/charts", entry, nodes: [chart] };
     const { reads } = app({ "node_modules/@acme/charts": charts }, `import Graph from "@acme/charts";`, "Graph");
     expect(reads).toEqual(["Chart: window.innerWidth"]);
+  });
+
+  /** A bundler of declarations renames a class whose name something else in the file has. */
+  test("a class the declaration file calls Chart$1 is the graph's Chart", () => {
+    const entry = `import { Component } from "@ramonda/core";
+declare class Chart$1 extends Component {}
+export { Chart$1 as Chart };
+`;
+    const charts = { name: "@acme/charts", entry, nodes: [chart] };
+    const { reads } = app({ "node_modules/@acme/charts": charts }, `import { Chart } from "@acme/charts";`, "Chart");
+    expect(reads).toEqual(["Chart: window.innerWidth"]);
+  });
+
+  /** The way `@ramonda/router` gives out its `Link`. */
+  test("a class given out as a constant of the same name is known too", () => {
+    const entry = `import { ComponentClassKind } from "@ramonda/core";
+export declare const Chart: ComponentClassKind;
+`;
+    const charts = { name: "@acme/charts", entry, nodes: [chart] };
+    const { reads } = app({ "node_modules/@acme/charts": charts }, `import { Chart } from "@acme/charts";`, "Chart");
+    expect(reads).toEqual(["Chart: window.innerWidth"]);
+  });
+
+  /** The base's fields run, and its render too where the class that extends it writes none. */
+  test("a class that extends an installed one, and writes no render, reads what that one reads", () => {
+    const charts = { name: "@acme/charts", exports: "Chart", nodes: [chart] };
+    const { reads, notes } = app(
+      { "node_modules/@acme/charts": charts },
+      `import { Chart } from "@acme/charts";
+class Sales extends Chart {}
+class Other extends Chart { render() { return <p><Sales /></p>; } }`,
+      "Other",
+    );
+    expect(reads).toEqual(["Chart: window.innerWidth"]);
+    expect(notes).toEqual([]);
   });
 
   test("a package whose types are its source is known by its graph all the same", () => {

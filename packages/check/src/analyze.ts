@@ -584,8 +584,12 @@ interface ComponentNode {
    */
   stableProps?: string[];
   /**
-   * Whether the file that declares the class exports it — what a library's surface is taken to be. Asked of
-   * the file and not of the package's entry point, so a class no entry hands on counts as well.
+   * Whether the class carries an `export` modifier — what a library's surface is.
+   *
+   * The modifier and not the package's entry point: a class re-exported by a barrel with
+   * `export { X } from "./x"` reads as internal here, which understates the surface rather than
+   * overstating it. Understating costs a report an app could have had; overstating would invite one
+   * to mount something the package never published.
    */
   exported: boolean;
   /** Hooks (or components) this one mounts with `this.use(...)`. */
@@ -1906,10 +1910,7 @@ export function analyzeProgram(
       slotHoles: [],
       slots: slotsOf(node),
       stableProps: [...stablePropsOf(node.name, resolver)],
-      exported:
-        (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0 ||
-        exportedBelow(node.name) ||
-        insideAnExport(node),
+      exported: (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0 || insideAnExport(node),
       uses: new Set(),
       opaque: false,
       usesChildren: node.getText().includes("children"),
@@ -5107,23 +5108,6 @@ function insideContent(source: ts.SourceFile, position: number): boolean {
 let arrangementsVisited = 0;
 export function arrangementsVisitedSoFar(): number {
   return arrangementsVisited;
-}
-
-/**
- * `export { Chart }`, in the file that declares it. Not `export { Chart as Graph }`: by its own name that one is
- * not exported, and may stand beside a `Chart` that is.
- */
-function exportedBelow(name: ts.Identifier): boolean {
-  if (!ts.isSourceFile(name.parent.parent)) return false;
-  return name.parent.parent.statements.some((statement) => {
-    if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier !== undefined) return false;
-    const names = statement.exportClause;
-    return (
-      names !== undefined &&
-      ts.isNamedExports(names) &&
-      names.elements.some((one) => one.propertyName === undefined && one.name.text === name.text)
-    );
-  });
 }
 
 /**

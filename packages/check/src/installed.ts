@@ -42,13 +42,16 @@ export function installedPackages(notes: string[]): InstalledPackages {
       const root = packageRootOf(file.fileName);
       if (root === undefined) return undefined;
       const fragment = at(root);
-      if (!symbol.declarations?.some(ts.isClassDeclaration)) return undefined;
       // With no graph, one installed as source can be read, and one the app only declares is the app's own.
       const isReadElsewhere = !file.isDeclarationFile || !file.fileName.includes("/node_modules/");
       if (fragment === undefined && isReadElsewhere) return undefined;
       const name = declaredName(symbol);
+      const node = onlyOne(fragment, name);
+      if (node !== undefined) return { node, root };
+      // A constant may be a component given out under another name than its class has, or not one at all.
+      if (!symbol.declarations?.some(ts.isClassDeclaration)) return undefined;
       const id = `${packageOf(root).name}/#${name}`;
-      return { node: onlyOne(fragment, name) ?? { id, kind: "component", name, at: id }, root };
+      return { node: { id, kind: "component", name, at: id }, root };
     },
     withId(id, from) {
       const name = packageIn(id);
@@ -62,12 +65,17 @@ export function installedPackages(notes: string[]): InstalledPackages {
   };
 }
 
-/** What a class is called where it is written: the symbol of an `export default class Chart` is `default`. */
+/**
+ * What a class is called where it is written. The symbol of an `export default class Chart` is `default`, and a
+ * bundler of declarations writes `Chart$1` where something else in the file is a `Chart`.
+ */
 export function declaredName(symbol: ts.Symbol): string {
   const declared = symbol.declarations?.[0];
-  return declared !== undefined && ts.isClassDeclaration(declared) && declared.name !== undefined
-    ? declared.name.text
-    : symbol.name;
+  const name =
+    declared !== undefined && ts.isClassDeclaration(declared) && declared.name !== undefined
+      ? declared.name.text
+      : symbol.name;
+  return declared?.getSourceFile().isDeclarationFile === true ? name.replace(/\$\d+$/, "") : name;
 }
 
 /**

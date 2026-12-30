@@ -42,14 +42,17 @@ export interface Certificate {
   covers: { components: number; exported: number };
   claims: Claim[];
   /**
-   * Which exported components and hooks an app that renders on a server cannot show as they are. Not a
+   * Which components and hooks an app that renders on a server cannot show as they are. Not a
    * claim: a component made for the browser is no fault. Absent for an app.
    */
   onAServer?: OnAServer;
 }
 
 export interface OnAServer {
-  /** Those whose first render surely reads something only a browser knows. */
+  /**
+   * Those whose first render surely reads something only a browser knows. Of all the package has, as a class
+   * exported in a list carries no `exported` in the graph.
+   */
   browserOnly: { name: string; reads: ReachedRead[] }[];
   /** The packages this one builds something of that do not say, so `browserOnly` may not be all. */
   unjudged: string[];
@@ -142,7 +145,7 @@ function onAServer(graph: AnalyzeResult["graph"], root: string): OnAServer {
   const browserOnly: OnAServer["browserOnly"] = [];
   const notSaid = new Set<string>();
   for (const node of graph.nodes) {
-    if (node.exported !== true || node.firstRender === undefined) continue;
+    if (node.firstRender === undefined) continue;
     const { reads, unjudged } = readsReached({ node, root }, (id, from) => {
       const mine = own.get(id);
       return mine === undefined ? packages.withId(id, from) : { node: mine, root };
@@ -231,8 +234,8 @@ function serverLines({ onAServer, covers }: Certificate): string[] {
   const lines = [
     "",
     browserOnly.length === 0
-      ? "  On a server: none of what it exports surely reads the browser in its first render."
-      : `  On a server: ${browserOnly.length} of the ${covers.exported} exported surely read the browser in the first render.` +
+      ? "  On a server: none of them surely reads the browser in its first render."
+      : `  On a server: ${browserOnly.length} of the ${covers.components} surely read the browser in the first render.` +
         "\n  That is no fault. An app that renders on a server is told to show them once it is in a browser.",
   ];
   for (const { name, reads } of browserOnly) {
