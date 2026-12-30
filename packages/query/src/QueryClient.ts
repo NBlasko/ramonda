@@ -1,6 +1,7 @@
 import { createEntry, isStale, type QueryEntry } from "./cacheEntry";
 import { asError, deserializeError, serializeError, type SerializedError } from "./errors";
 import { hashKey, keyStartsWith } from "./hashKey";
+import { plainKey } from "./plainKey";
 import { replaceEqualDeep } from "./structuralSharing";
 import type {
   ObserverBehaviour,
@@ -166,14 +167,14 @@ export class QueryClient {
     const hash = hashKey(key);
     let entry = this.entries.get(hash);
     if (!entry) {
-      entry = createEntry(hash, key, this.now());
+      entry = createEntry(hash, plainKey(key), this.now());
       this.entries.set(hash, entry);
     } else {
       // The hash matched, so this key is equal to the stored one — but not
       // necessarily the same array. Keeping the newest means prefix matching in
       // `invalidate` compares against a key that is still reachable, rather than
       // one captured by a component that has since unmounted.
-      entry.key = key;
+      entry.key = plainKey(key);
     }
     return entry as QueryEntry<TData>;
   }
