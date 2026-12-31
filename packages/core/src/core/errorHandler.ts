@@ -1,4 +1,5 @@
 import type { MaybeComponent } from "../types/vdom";
+import { whileItIsTold } from "../reactivity/renderReads";
 import { COMPONENT_RUNTIME } from "./runtime";
 
 /**
@@ -8,8 +9,15 @@ import { COMPONENT_RUNTIME } from "./runtime";
  * boundary caught mid-adoption is not initialized yet, so the state its handler writes schedules
  * nothing, and it has to be queued once the walk that is adopting it has finished. The build path
  * ignores the answer, because there the boundary is live and its own state write is the whole of it.
+ *
+ * `isMarked`: see `whileItIsTold`.
  */
-export function errorHandler(e: unknown, placeholderComponent: MaybeComponent): MaybeComponent {
+export function errorHandler(e: unknown, placeholderComponent: MaybeComponent, isMarked = false): MaybeComponent {
+  if (!placeholderComponent) throw e;
+  return whileItIsTold(placeholderComponent[COMPONENT_RUNTIME], isMarked, () => tellOf(e, placeholderComponent));
+}
+
+function tellOf(e: unknown, placeholderComponent: MaybeComponent): MaybeComponent {
   let errorCatcherComponent = placeholderComponent;
   let isErrorHandled = false;
 

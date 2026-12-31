@@ -24,11 +24,47 @@ export class RenderReads {
  * Renders a component for a change of a signal that is not its own.
  *
  * Not for a write that a render makes, which is a mistake reported as RMD001. Through a function that writes what it
- * reads, given to two components, each render would have the other one render, without end. Nor for what a
- * `@catchError` writes about the update of this one that threw, which would throw again, and be written again.
+ * reads, given to two components, each render would have the other one render, without end.
  */
 export function renderForAnother(runtime: Runtime): void {
-  if (rendering.by === null && rendering.failed !== runtime) runtime.reBuild();
+  if (rendering.by !== null) return;
+  if (rendering.failed === runtime) rendering.isFailedAsked = true;
+  else runtime.reBuild();
+}
+
+/** Those rendered again after an error in this drain — see `whileItIsTold`. */
+const triedAgain = new Set<Runtime>();
+
+/**
+ * Tells a `@catchError` of an error that came from this component, and renders the component again if it reads what
+ * was written then: `this.error ? <p>failed</p> : this.table()`. Once in a drain, for it may throw again, and be
+ * told of again.
+ *
+ * `isMarked` is for one that threw before its render and is marked as queued still. It stays so while its own
+ * `@catchError` is told, or what that writes would run what threw again, without end. And not after: a component
+ * that stays marked is never queued again.
+ */
+export function whileItIsTold<T>(runtime: ComponentRuntime, isMarked: boolean, tell: () => T): T {
+  const { failed, isFailedAsked } = rendering;
+  rendering.failed = runtime;
+  rendering.isFailedAsked = false;
+  try {
+    return tell();
+  } finally {
+    const isAsked = rendering.isFailedAsked;
+    rendering.failed = failed;
+    rendering.isFailedAsked = isFailedAsked;
+    if (isMarked) runtime.inBuildQueue = false;
+    if (isAsked && !triedAgain.has(runtime)) {
+      triedAgain.add(runtime);
+      runtime.reBuild();
+    }
+  }
+}
+
+/** The drain is over, and the next error is a new one. */
+export function forgetTriedAgain(): void {
+  triedAgain.clear();
 }
 
 /**

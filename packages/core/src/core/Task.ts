@@ -1,4 +1,4 @@
-import { rendering } from "../reactivity/tracker";
+import { forgetTriedAgain } from "../reactivity/renderReads";
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
@@ -354,7 +354,10 @@ function processTask() {
     // `endCommit` because a profiler left mid-commit reports nonsense forever
     // after. `processing` first: a DEV hook that throws below must not leave every
     // field believing a drain is running.
-    if (outer) processing = false;
+    if (outer) {
+      processing = false;
+      forgetTriedAgain();
+    }
     if (__DEV__) {
       endCommit();
       // Cheap, gated ping — no-op unless the devtools is actively watching.
@@ -415,16 +418,7 @@ function processTask() {
             updateBuild(component);
           }
         } catch (e) {
-          const { failed } = rendering;
-          rendering.failed = component[COMPONENT_RUNTIME];
-          try {
-            errorHandler(e, component);
-          } finally {
-            rendering.failed = failed;
-            // Still marked as queued while a `@catchError` of its own is told, or what that writes would run what threw
-            // again, without end. And not after: a component that stays marked is never queued again.
-            if (!isPrepared) component[COMPONENT_RUNTIME].inBuildQueue = false;
-          }
+          errorHandler(e, component, !isPrepared);
         }
       }
 
