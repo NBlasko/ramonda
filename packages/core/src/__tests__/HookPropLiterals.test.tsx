@@ -21,7 +21,7 @@ class Leveled extends Hook<{ level: 1 | 2; open?: true }> {}
 class Values<T> extends Hook<{ values: T; send: (values: T) => void }> {
   declare read: T;
 }
-class Value<T> extends Hook<{ value: T }> {
+class Value<T> extends Hook<{ value: T; send?: () => void }> {
   declare read: T;
 }
 
@@ -61,6 +61,14 @@ describe("a literal in a hook's props", () => {
       // With a parameter it is read as the literal, and a type argument says otherwise.
       narrow: Value<"a"> = this.use(Value, (_self) => ({ value: "a" }));
       said = this.use(Value<string>, (_self) => ({ value: "a" }));
+      // The same beside a method that says `this`, and not beside another function.
+      method: Value<"a"> = this.use(Value, () => ({
+        value: "a",
+        send() {
+          void this;
+        },
+      }));
+      arrow: Value<string> = this.use(Value, () => ({ value: "a", send: () => {} }));
       // The type arguments written out, as before the literals were asked for.
       two = this.use<Sized, { size: Size }>(Sized, () => ({ size: "s" }));
       three = this.use<Sized, { size: Size }, this>(Sized, () => ({ size: "s" }));

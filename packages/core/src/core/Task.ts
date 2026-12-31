@@ -403,6 +403,8 @@ function processTask() {
         if (++builds > MAX_BUILDS_PER_DRAIN) {
           const name = displayName(component);
           abandonQueue();
+          // The loop is gone with the queue, and what waits besides is not a part of it.
+          builds = 0;
           throw new Error(
             `[Ramonda] Update loop: one update rebuilt components ${MAX_BUILDS_PER_DRAIN} times without settling, ` +
               `so Ramonda stopped it rather than let the tab freeze. The last component in the loop was <${name} />, ` +

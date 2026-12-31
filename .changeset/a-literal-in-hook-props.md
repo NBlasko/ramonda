@@ -6,4 +6,4 @@ A hook's prop that takes one of a few values is written as that value, with no `
 
 `as const` still compiles. A prop that is a tuple is still read as an array.
 
-One thing can stop compiling: a hook that takes its own type from its props, given a literal through a callback **with a parameter**. `this.use(Stored, (self) => ({ key: self.props.id, initial: "light" }))` is now a `Stored<"light">`, and setting it to `"dark"` is refused. Write the type, `this.use(Stored<string>, (self) => …)`, or leave the parameter out: `() => ({ key: this.props.id, initial: "light" })` is a `Stored<string>`, as before.
+One thing can stop compiling: a hook that takes its own type from its props, given a literal through a callback **with a parameter**, or beside a method that says `this`. `this.use(Stored, (self) => ({ key: self.props.id, initial: "light" }))` is now a `Stored<"light">`, and setting it to `"dark"` is refused. Write the type, `this.use(Stored<string>, (self) => …)`, or, for the parameter, leave it out: `() => ({ key: this.props.id, initial: "light" })` is a `Stored<string>`, as before.
