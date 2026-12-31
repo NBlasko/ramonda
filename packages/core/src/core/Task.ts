@@ -152,25 +152,24 @@ export function walkOwnedProps(component: BaseComponent<unknown>): void {
   if (owned !== undefined) for (const hook of owned) hook[PROPS_WALK]();
 }
 
-function updateBuild(component: BaseComponent<unknown>) {
-  try {
-    if (component[INTERNAL_HOOKS]) {
-      for (const update of component[INTERNAL_HOOKS]) {
-        update();
-      }
+/** What runs before a component's render on an update: its hooks' props, and what watches its own. */
+function prepareBuild(component: BaseComponent<unknown>) {
+  if (component[INTERNAL_HOOKS]) {
+    for (const update of component[INTERNAL_HOOKS]) {
+      update();
     }
-    // Before inBuildQueue is cleared: that keeps a state write inside a watchProp
-    // callback from scheduling a second pass, and lets its new value land in the
-    // render below.
-    runWatchProps(component);
-    // A hook that reads its own props takes its value here, after every write a `@watchProp` makes and before
-    // the render — see `PROPS_SOURCE`.
-    walkOwnedProps(component);
-  } finally {
-    // Also where one of them threw: a component still marked as queued is never queued again.
-    component[COMPONENT_RUNTIME].inBuildQueue = false;
   }
+  // Before inBuildQueue is cleared: that keeps a state write inside a watchProp
+  // callback from scheduling a second pass, and lets its new value land in the
+  // render below.
+  runWatchProps(component);
+  // A hook that reads its own props takes its value here, after every write a `@watchProp` makes and before
+  // the render — see `PROPS_SOURCE`.
+  walkOwnedProps(component);
+  component[COMPONENT_RUNTIME].inBuildQueue = false;
+}
 
+function updateBuild(component: BaseComponent<unknown>) {
   // Renders and reconciles its own block. The render lives in there rather than here because a
   // component owns a RANGE: what comes back is a list of children, and only the region knows which
   // parent they belong in and which nodes it held last time.
@@ -395,6 +394,7 @@ function processTask() {
           );
         }
 
+        let isPrepared = false;
         try {
           /**
            * Timed only while the profiler is recording, and the bracket is the one the catch already
@@ -404,13 +404,23 @@ function processTask() {
           if (__DEV__ && isRecording()) {
             const name = displayName(component);
             const started = performance.now();
+            prepareBuild(component);
+            isPrepared = true;
             updateBuild(component);
             recordBuild(name, performance.now() - started);
           } else {
+            prepareBuild(component);
+            isPrepared = true;
             updateBuild(component);
           }
         } catch (e) {
-          errorHandler(e, component);
+          try {
+            errorHandler(e, component);
+          } finally {
+            // Still marked as queued while a `@catchError` of its own is told, or what that writes would run what threw
+            // again, without end. And not after: a component that stays marked is never queued again.
+            if (!isPrepared) component[COMPONENT_RUNTIME].inBuildQueue = false;
+          }
         }
       }
 

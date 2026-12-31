@@ -1,4 +1,4 @@
-import type { ComponentRuntime } from "../core/runtime";
+import type { ComponentRuntime, Runtime } from "../core/runtime";
 import { createId } from "../helpers/createId";
 import { attach, detach, isHeardBy } from "../helpers/constants";
 import type { State } from "./State";
@@ -15,13 +15,19 @@ export class RenderReads {
   signals = new Set<State<unknown>>();
   constructor(readonly runtime: ComponentRuntime) {}
 
-  /**
-   * Not for a write its own render makes, through a function that writes what it reads: the render that heard it would
-   * write it again, without end. A list row does the same — see `rowChanged`.
-   */
   reBuild(): void {
-    if (rendering.by !== this.runtime) this.runtime.reBuild();
+    renderForAnother(this.runtime);
   }
+}
+
+/**
+ * Renders a component for a change of a signal that is not its own.
+ *
+ * Not for a write that a render makes, which is a mistake reported as RMD001. Through a function that writes what it
+ * reads, given to two components, each render would have the other one render, without end.
+ */
+export function renderForAnother(runtime: Runtime): void {
+  if (rendering.by === null) runtime.reBuild();
 }
 
 /**

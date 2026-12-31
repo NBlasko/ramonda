@@ -25,6 +25,7 @@ import type { HookClassKind } from "../types/commonTypes";
 import { HOOK_META, type BaseHook, type HookMeta, type HookProps } from "../types/HookTypes";
 import type { BaseComponent } from "../types/vdom";
 import { propsPhase } from "../debug/purityGuard";
+import { renderForAnother } from "../reactivity/renderReads";
 import { trackerContainer } from "../reactivity/tracker";
 import type { State } from "../reactivity/State";
 import { createId } from "./createId";
@@ -328,7 +329,7 @@ export function useCommon<T extends BaseHook<unknown>, P>(
     if (cache) cache.isDirty = true;
     // A signal of the owner's renders it already. One of another component, read through a function the owner was
     // given, `() => ({ n: this.props.count() })`, reaches it here.
-    that[GLOBAL_RUNTIME].reBuild();
+    renderForAnother(that[GLOBAL_RUNTIME]);
   };
 
   /**
