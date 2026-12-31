@@ -1,0 +1,60 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { Component, ErrorBoundary, bootstrap, catchError, state, unmount } from "../../index";
+import { flushSync } from "../../testing";
+
+/**
+ * A caught error that repeats, where `__DEV__` is false: no count of rebuilds stops a component by name here, so the
+ * limit on what a handler is told is what ends it. The shapes that are no loop are in the development run.
+ */
+const page = document.createElement("div");
+let held: Hands;
+
+class Breaks extends Component<{ n: number; failed: number }> {
+  render() {
+    if (this.props.n === 1) throw new Error("broken");
+    return <i>fine</i>;
+  }
+}
+
+class Hands extends Component<{ children: number }> {
+  @state n = 0;
+  @state failed = 0;
+  @catchError whenItBreaks() {
+    this.failed++;
+  }
+  render() {
+    held = this;
+    return (
+      <div>
+        {Array.from({ length: this.props.children }, (_, i) => (
+          <Breaks key={i} n={this.n} failed={this.failed} />
+        ))}
+      </div>
+    );
+  }
+}
+
+afterEach(() => unmount(page));
+
+test("a boundary above shows its fallback, for one that throws and for two", async () => {
+  expect(__DEV__).toBe(false);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  for (const children of [1, 2]) {
+    class App extends Component {
+      render() {
+        return (
+          <ErrorBoundary fallback={() => <b>sorry</b>}>
+            <Hands>{children}</Hands>
+          </ErrorBoundary>
+        );
+      }
+    }
+    bootstrap(<App />, page);
+    held.n = 1;
+    flushSync();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(page.textContent).toBe("sorry");
+    expect(held.failed).toBeLessThanOrEqual(10 * children);
+    unmount(page);
+  }
+});

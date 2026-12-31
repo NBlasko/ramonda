@@ -58,6 +58,13 @@ describe("a literal in a hook's props", () => {
         this.wide.read = "b";
       }
 
+      // With a parameter it is read as the literal, and a type argument says otherwise.
+      narrow: Value<"a"> = this.use(Value, (_self) => ({ value: "a" }));
+      said = this.use(Value<string>, (_self) => ({ value: "a" }));
+      // The type arguments written out, as before the literals were asked for.
+      two = this.use<Sized, { size: Size }>(Sized, () => ({ size: "s" }));
+      three = this.use<Sized, { size: Size }, this>(Sized, () => ({ size: "s" }));
+
       // @ts-expect-error — not a size
       wrong = this.use(Sized, () => ({ size: "xl" }));
       // @ts-expect-error — not a side

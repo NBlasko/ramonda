@@ -96,6 +96,11 @@ export type PropsFactory<Q, S = never> = (self: S) => Q;
  *
  * An inferred array stays an array. A `const` type parameter keeps the literal too, and makes a readonly tuple of
  * `children: [<A />, <B />]`, which is no `RamondaNode[]`; and `NoInfer<Q>` on the callback keeps nothing.
+ *
+ * Where a hook takes a type of its own from its props, `Value<T>` from `{ value: T }`, and the callback has a
+ * parameter, that type is the literal as well: `(self) => ({ value: "a" })` makes a `Value<"a">`, and `() => …` a
+ * `Value<string>`. TypeScript keeps a literal for both uses or for neither; an overload without `V`, in any place
+ * among these, was measured to change nothing or to refuse the literals. `Value<string>` at the call says it.
  */
 export type LiteralProps<Q, V> = { [K in keyof Q]: Q[K] | V | Literals<V> };
 

@@ -8,6 +8,8 @@ import { flushSync } from "../testing";
  * rendered with it. It is told ten times in one update, and then the error goes to the next handler above, or out.
  */
 const TOLD_AT_MOST = 10;
+/** Of what is made anew after each error, which may be the next one to try. */
+const ANEW_AT_MOST = 40;
 
 abstract class Caught extends Component {
   @state n = 0;
@@ -107,7 +109,7 @@ describe("a caught error that repeats", () => {
       }
     }
     expect(run(MakesItAnew)).toBe("broken");
-    expect(held.told).toBe(TOLD_AT_MOST);
+    expect(held.told).toBe(ANEW_AT_MOST);
   });
 
   test("the same where it throws once shown", () => {
@@ -199,6 +201,52 @@ describe("a caught error that repeats", () => {
     for (const one of them) one.n = 1;
     flushSync();
     expect(held.told).toBe(30);
+  });
+
+  test("ends where two are handed the error, and what throws out leaves the other waiting", async () => {
+    class Two extends Caught {
+      render() {
+        held = this;
+        return (
+          <div>
+            <Breaks n={this.n} failed={this.failed} />
+            <Breaks n={this.n} failed={this.failed} />
+          </div>
+        );
+      }
+    }
+    const uncaught = vi.fn((event: Event) => event.preventDefault());
+    const later = vi.fn();
+    window.addEventListener("error", uncaught);
+    process.prependListener("uncaughtException", later);
+    const others = process.listeners("uncaughtException").filter((one) => one !== later);
+    for (const one of others) process.removeListener("uncaughtException", one);
+    try {
+      expect(run(Two)).toBe("broken");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    } finally {
+      for (const one of others) process.on("uncaughtException", one);
+      process.removeListener("uncaughtException", later);
+      window.removeEventListener("error", uncaught);
+    }
+    expect(held.told).toBeLessThanOrEqual(2 * TOLD_AT_MOST);
+  });
+
+  test("a handler that goes on to the next source gets to the one that works", () => {
+    class Source extends Component<{ at: number }> {
+      render() {
+        if (this.props.at < 12) throw new Error("no such source");
+        return <i>{this.props.at}</i>;
+      }
+    }
+    class Player extends Caught {
+      render() {
+        held = this;
+        return <div>{this.n === 1 ? <Source key={this.failed.length} at={this.failed.length} /> : null}</div>;
+      }
+    }
+    expect(run(Player)).toBe("nothing");
+    expect(page.textContent).toBe("12");
   });
 
   test("the next update starts from nothing", () => {

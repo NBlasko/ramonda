@@ -170,8 +170,8 @@ export abstract class Component<P extends ComponentProps = DefaultProps> impleme
   protected use<
     T extends BaseHook<Q>,
     Q extends LiteralProps<Q, V>,
-    V extends string | number | boolean,
     S extends this = this,
+    V extends string | number | boolean = string | number | boolean,
   >(hook: HookClassKind<T, Q>, props: PropsFactory<Q, S>, meta?: HookMeta): T;
   protected use<T extends BaseHook<Q>, Q extends HookProps>(
     hook: HookClassKind<T, Q>,

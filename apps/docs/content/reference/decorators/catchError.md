@@ -77,6 +77,9 @@ errors from one component **ten times in one update** at most. After that the er
 above, or out if there is none, and a development build says which handler was passed over
 ([`RMD009`](/reference/diagnostics/rmd009)).
 
+A component that throws **as it is made** may be another one each time, as where the handler goes on to the next source,
+so there the count is forty.
+
 Trying again a few times is fine. Once a component has failed for good, render something else in its place, as
 `Panel` does above.
 

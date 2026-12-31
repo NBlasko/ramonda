@@ -276,8 +276,11 @@ function abandonQueue(): void {
  * throws costs one microtask each and then the queue is empty.
  */
 function resumeIfWorkRemains(): void {
-  if (taskQueue.length === 0 && !hasPendingPostCommit() && !hasPendingUpdated()) return;
-  queueMicrotask(processTask);
+  if (hasWork()) queueMicrotask(processTask);
+}
+
+function hasWork(): boolean {
+  return taskQueue.length > 0 || hasPendingPostCommit() || hasPendingUpdated();
 }
 
 /** A drain is running: its builds, its post-commit work, or something they called. */
@@ -355,7 +358,9 @@ function processTask() {
     // field believing a drain is running.
     if (outer) {
       processing = false;
-      forgetWhatWasTold();
+      // Not while something waits: an error that left through a throw has the rest of its update run in the drain
+      // after this one, and counted from nothing there, two that throw would keep each other going without end.
+      if (!hasWork()) forgetWhatWasTold();
     }
     if (__DEV__) {
       endCommit();
