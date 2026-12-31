@@ -9,7 +9,7 @@ import { Component, list, state, created, mounted, destroyed } from "@ramonda/co
 // commit built is in the document — that is where DOM work belongs.
 //
 // Unmount it and @destroyed runs, while reactive values are still readable.
-class Tracked extends Component<{ log: (line: string) => void }> {
+class Tracked extends Component<{ log: (line: string) => void; note: (line: string) => void }> {
   @created born() {
     this.props.log(`@created — element in document? ${document.getElementById("tracked") !== null}`);
   }
@@ -23,7 +23,7 @@ class Tracked extends Component<{ log: (line: string) => void }> {
   }
 
   render() {
-    this.props.log("render");
+    this.props.note("render");
     return (
       <div>
         <span id="tracked">I am the tracked component.</span>
@@ -36,12 +36,16 @@ export class LifecycleLog extends Component {
   @state shown = false;
   @state lines: string[] = [];
 
-  // The child calls `log` while it renders. Reading `this.lines` there would have it
-  // render again for every new line, so what was written is kept in a plain field.
+  // A render writes no state, so the child's `render()` calls `note`, which only keeps
+  // the line. The next `log`, from its @mounted, puts both on the page.
   written: string[] = [];
 
-  log(line: string): void {
+  note(line: string): void {
     this.written.push(line);
+  }
+
+  log(line: string): void {
+    this.note(line);
     this.lines = [...this.written];
   }
 
@@ -70,7 +74,7 @@ export class LifecycleLog extends Component {
               clear log
             </button>
           </p>
-          {this.shown ? <Tracked log={this.log} /> : null}
+          {this.shown ? <Tracked log={this.log} note={this.note} /> : null}
           <ul className="demo-log">{list(this.lines, this.renderLine)}</ul>
         </div>
       </div>

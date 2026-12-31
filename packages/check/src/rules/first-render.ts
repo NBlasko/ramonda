@@ -219,7 +219,7 @@ export function walkFirstRender(
   for (const start of starts) {
     walkRenders(cls, {
       resolve,
-      from: [start],
+      from: [{ body: start.body, through: [start.name], isOwn: true }],
       runs: invokedOnTheSpot,
       visit(node, through) {
         if (ts.isTypeNode(node) || onlyDefined(node) || onABranch(node)) return "skip";

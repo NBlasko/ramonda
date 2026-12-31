@@ -78,7 +78,7 @@ export const clockReadWhileRendering = {
   report: {
     severity: "error",
     reportedWhen:
-      "`Date.now()`, `new Date()` or `Math.random()` is reached from a render, by any path; or read in a hook's props callback — a random read always, a clock where the callback uses its owner or its props in any way, as any use may read a signal, or the project renders on a server",
+      "`Date.now()`, `new Date()` or `Math.random()` is reached from a render, by any path, a function handed as a prop to a component that calls it in its own among them; or read in a hook's props callback — a random read always, a clock where the callback uses its owner or its props in any way, as any use may read a signal, or the project renders on a server",
     alsoReportedAs: "RMD021",
     heading: (found) => `${found.length} clock or random read(s) reached from a render:`,
     lines: (issue) => [

@@ -2,6 +2,7 @@ import type ts from "typescript";
 import type { NodeMarkup } from "../graph";
 import type { Installed, ReachedRead } from "../installed";
 import type { FirstRender } from "./first-render";
+import type { FunctionProps } from "./function-props";
 
 /**
  * A rule that reads ONE class and answers with what it found there.
@@ -595,6 +596,8 @@ export interface Resolver {
   markupOf(tag: ts.JsxTagNameExpression): NodeMarkup | undefined;
   /** What a server render surely runs, read once per program. See `first-render.ts`. */
   firstRender(): FirstRender;
+  /** What of a class another component calls while it renders. See `function-props.ts`. */
+  functionProps(): FunctionProps;
   /**
    * Whether this assertion puts an `HTMLFormElement` under a type that is not a form and does not
    * hold one — `form as unknown as Canvas` — so its `reset` cannot be followed past it. Asked of the
