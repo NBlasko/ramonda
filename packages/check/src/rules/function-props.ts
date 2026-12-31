@@ -4,7 +4,6 @@ import { classNamed, isOwnProps } from "./first-render";
 import { unwrap } from "./follow-value";
 import { bodyOf, callsItNow, entryPoints, heritage, keepsThis, memberBody, nearest, walkRenders } from "./render-reach";
 import type { Resolver } from "./rule";
-import { countStep } from "./steps";
 
 /**
  * What of a class runs while ANOTHER component renders, because it was handed over as a prop:
@@ -65,6 +64,13 @@ interface PropCall {
   waiting: ((way: readonly string[]) => void)[];
 }
 
+let functionsRead = 0;
+
+/** For the test that each is read once: a count is the same on a busy machine, and a time is not. */
+export function functionsReadSoFar(): number {
+  return functionsRead;
+}
+
 /**
  * Reads every component's render once, and then every function found to run in one. A prop is found to be called at
  * most once, and what waits for that is told then, so a long chain of components costs what its length does, and two
@@ -105,7 +111,7 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
   };
 
   const read = (cls: ts.ClassLikeDeclaration, from: HandedOver, own: readonly ts.ClassLikeDeclaration[]): void => {
-    countStep();
+    functionsRead++;
     walkRenders(cls, {
       resolve,
       from: [from],

@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeProject } from "../analyze";
-import { stepsSoFar } from "../rules/steps";
+import { functionsReadSoFar } from "../rules/function-props";
 import { project } from "./projectInAFolder";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -83,12 +83,12 @@ describe("a function handed as a prop, which the component given it calls while 
     );
     const names = Array.from({ length: 12 }, (_, at) => `M${at}`);
     const round = names.map((name) => component(name, names.map((one) => `<${one} a={this.x} />`).join("")));
-    const before = stepsSoFar();
+    const before = functionsReadSoFar();
     const { findings: found } = project({
       "app.tsx": `import { Component } from "@ramonda/core";\n${[...down, ...round].join("\n")}`,
     });
     // A render each, and `x` of each of the thirty but the last.
-    expect(stepsSoFar() - before).toBeLessThan(100);
+    expect(functionsReadSoFar() - before).toBe(42 + 29);
     expect(found["clock-read-while-rendering"]).toEqual([]);
   });
 });
