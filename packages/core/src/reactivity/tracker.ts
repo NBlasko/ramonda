@@ -18,14 +18,9 @@ export const reactivityScope: {
  */
 export const rendering: {
   by: ComponentRuntime | null;
-  /** The one an error came from, while a `@catchError` is told of it, and whether what that wrote is read by it. */
-  failed: ComponentRuntime | null;
-  isFailedAsked: boolean;
   reads: Set<State<unknown>> | undefined;
 } = {
   by: null,
-  failed: null,
-  isFailedAsked: false,
   reads: undefined,
 };
 

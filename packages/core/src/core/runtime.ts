@@ -101,6 +101,8 @@ export interface ComponentRuntime extends Runtime {
   propsSignals: PropSignals | undefined;
   /** The signals of other components its last render read, which it listens to — see `readingWhatItRenders`. */
   reads: RenderReads | undefined;
+  /** Whether a `@catchError` was told of an error that came from it since its last render — see `renderForAnother`. */
+  isErrorTold: boolean;
   /** Whether construction is over — see `finishConstruction`. */
   constructed: boolean;
   parent?: BaseComponent;
@@ -329,6 +331,7 @@ class ComponentRuntimeRecord {
   depth = 1;
   propsSignals: PropSignals | undefined = undefined;
   reads: RenderReads | undefined = undefined;
+  isErrorTold = false;
   env: RenderEnv = "client";
   constructed = false;
   catchError: ((e: unknown) => unknown) | undefined = undefined;

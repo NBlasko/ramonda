@@ -148,6 +148,10 @@ class Page extends Component {
 }
 ```
 
+After an error that a `@catchError` took, this stops until the child renders for a reason of its own: new props, or
+its own `@state`. To show what went wrong in the child, hand the error down as a prop, or put an `ErrorBoundary`
+around it.
+
 A plain field is not a signal, and no component hears of a change to one.
 
 A slot that takes the component CLASS rather than a rendered node — `view={Header}` — is the same

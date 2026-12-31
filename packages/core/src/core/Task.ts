@@ -1,4 +1,3 @@
-import { forgetFailures } from "../reactivity/renderReads";
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
@@ -277,10 +276,7 @@ function abandonQueue(): void {
  * throws costs one microtask each and then the queue is empty.
  */
 function resumeIfWorkRemains(): void {
-  if (taskQueue.length === 0 && !hasPendingPostCommit() && !hasPendingUpdated()) {
-    if (!processing) forgetFailures();
-    return;
-  }
+  if (taskQueue.length === 0 && !hasPendingPostCommit() && !hasPendingUpdated()) return;
   queueMicrotask(processTask);
 }
 

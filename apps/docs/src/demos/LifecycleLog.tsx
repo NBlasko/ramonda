@@ -36,10 +36,13 @@ export class LifecycleLog extends Component {
   @state shown = false;
   @state lines: string[] = [];
 
-  // Not @state on `lines` alone — pushing into an array in place would not be a
-  // new value, so nothing would notice. Replace it. (RMD005 reports the mistake.)
+  // The child calls `log` while it renders. Reading `this.lines` there would have it
+  // render again for every new line, so what was written is kept in a plain field.
+  written: string[] = [];
+
   log(line: string): void {
-    this.lines = [...this.lines, line];
+    this.written.push(line);
+    this.lines = [...this.written];
   }
 
   toggle() {
@@ -47,6 +50,7 @@ export class LifecycleLog extends Component {
   }
 
   clear() {
+    this.written = [];
     this.lines = [];
   }
 

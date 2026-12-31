@@ -1,4 +1,4 @@
-import type { ComponentRuntime, Runtime } from "../core/runtime";
+import type { ComponentRuntime } from "../core/runtime";
 import { createId } from "../helpers/createId";
 import { attach, detach, isHeardBy } from "../helpers/constants";
 import type { State } from "./State";
@@ -25,34 +25,13 @@ export class RenderReads {
  *
  * Not for a write that a render makes, which is a mistake reported as RMD001. Through a function that writes what it
  * reads, given to two components, each render would have the other one render, without end.
+ *
+ * And not after an error came from it that a `@catchError` was told of, until it renders for a reason of its own: new
+ * props, or its own state. The handler writes what went wrong, and one that reads that would throw again, be told of
+ * again, and so on without end.
  */
-export function renderForAnother(runtime: Runtime): void {
-  if (rendering.by !== null) return;
-  if (rendering.failed === null) runtime.reBuild();
-  else if (rendering.failed === runtime) rendering.isFailedAsked = true;
-  else if (mayTryAgain(runtime)) runtime.reBuild();
-}
-
-/** How often an error came from each component since the queue was last empty. */
-let failures: WeakMap<Runtime, number> | undefined;
-
-export function countFailure(runtime: Runtime): void {
-  failures ??= new WeakMap();
-  failures.set(runtime, (failures.get(runtime) ?? 0) + 1);
-}
-
-/**
- * Whether what a `@catchError` wrote may render this component. One that reads it may show what it shows instead,
- * `this.error ? <p>failed</p> : this.table()`, or throw again and be told of again, so one that keeps throwing is
- * left as it is until something else changes. Twice, for a render and an `@updated` of one component may both throw.
- */
-export function mayTryAgain(runtime: Runtime): boolean {
-  return (failures?.get(runtime) ?? 0) <= 2;
-}
-
-/** Nothing is left to render, and the next error is a new one. */
-export function forgetFailures(): void {
-  failures = undefined;
+export function renderForAnother(runtime: ComponentRuntime): void {
+  if (rendering.by === null && !runtime.isErrorTold) runtime.reBuild();
 }
 
 /**
@@ -62,6 +41,7 @@ export function forgetFailures(): void {
  */
 export function readingWhatItRenders<T>(runtime: ComponentRuntime, render: () => T): T {
   const { by, reads } = rendering;
+  runtime.isErrorTold = false;
   rendering.by = runtime;
   rendering.reads = undefined;
   let isDone = false;

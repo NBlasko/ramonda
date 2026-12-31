@@ -6,7 +6,6 @@ import {
   catchError,
   compute,
   createContext,
-  hydrateRoot,
   list,
   memoized,
   mounted,
@@ -17,7 +16,6 @@ import {
 import { attach, detach } from "../helpers/constants";
 import { State } from "../reactivity/State";
 import { renderToString } from "../hydration/ssr";
-import { flushSync } from "../testing";
 import { getDOM } from "../test/setup";
 
 /**
@@ -384,17 +382,6 @@ describe("only what the last render read is heard", () => {
         return <div>{this.props.row(1)}</div>;
       }
     }
-    class Shown extends Hook<{ node: RamondaNode }> {
-      get node() {
-        return this.props.node;
-      }
-    }
-    class ByAHook extends Component<{ row: Row }> {
-      shown = this.use(Shown, () => ({ node: this.props.row(1) }));
-      render() {
-        return <div>{this.shown.node}</div>;
-      }
-    }
     abstract class Catches extends Component<{ Tag?: any }> {
       @state n = 0;
       @state error: unknown = undefined;
@@ -409,43 +396,78 @@ describe("only what the last render read is heard", () => {
       }
     }
 
-    test.each<[string, any]>([
-      ["in a render", Table],
-      ["in the props of a hook", ByAHook],
-    ])("what is shown instead is there, where it threw %s", async (_, Tag) => {
-      class App extends Catches {
+    test.each<[string, boolean]>([
+      ["at once", false],
+      ["later", true],
+    ])("is told once of one that throws, where it writes %s", async (_, isLater) => {
+      class App extends Component {
+        @state n = 0;
+        @state error: unknown = undefined;
+        @catchError async caught(error: unknown) {
+          told++;
+          if (isLater) await Promise.resolve();
+          // Stops what would go on without end, which the count then shows.
+          if (told < 20) this.error = error;
+        }
         row() {
-          if (this.error !== undefined) return <p>failed</p>;
-          if (this.n === 1) throw new Error("one");
+          if (this.n === 1) throw new Error(`one ${typeof this.error}`);
           return <p>{this.n}</p>;
         }
-      }
-      const { instance, container, settle } = await getDOM<App>(<App Tag={Tag} />);
-      instance.n = 1;
-      await settle();
-      expect(container.textContent).toBe("failed");
-      expect(told).toBe(1);
-    });
-
-    test("and what is shown instead of a component that cannot be built", async () => {
-      class App extends Catches {
-        row() {
-          return this.error === undefined ? <Broken /> : <p>failed</p>;
+        render() {
+          return <Table row={this.row} />;
         }
       }
-      const { container, settle } = await getDOM<App>(<App />);
-      await settle();
-      expect(container.textContent).toBe("failed");
+      const { instance, settle } = await getDOM<App>(<App />);
+      instance.n = 1;
+      for (let again = 0; again < 30; again++) await settle();
+      expect(told).toBe(1);
+      expect(instance.error).toBeInstanceOf(Error);
     });
 
-    test("one that throws again is tried twice more and no further, until something else changes", async () => {
+    test("is told once of one whose child cannot be built, and of one whose @updated throws", async () => {
       class App extends Catches {
+        @state isBroken = false;
+        row() {
+          return (
+            <p title={String(this.error)}>
+              {this.n}
+              {this.isBroken ? <Broken /> : null}
+            </p>
+          );
+        }
+      }
+      const first = await getDOM<App>(<App Tag={Watched} />);
+      first.instance.isBroken = true;
+      await first.settle();
+      expect(told).toBe(1);
+
+      told = 0;
+      const second = await getDOM<App>(<App Tag={Watched} />);
+      updated = () => {
+        throw new Error("after");
+      };
+      second.instance.n = 2;
+      await second.settle();
+      expect(told).toBe(1);
+      expect(second.container.textContent).toBe("2");
+    });
+
+    test("one that threw hears again once it has rendered for a reason of its own", async () => {
+      class App extends Catches {
+        @state other = 0;
         row() {
           if (this.n === 1) throw new Error("one");
+          return `${this.n} ${this.error === undefined ? "" : "failed"}`;
+        }
+        override render() {
+          return <Named row={this.row} name={this.other} />;
+        }
+      }
+      class Named extends Component<{ row: Row; name: number }> {
+        render() {
           return (
             <p>
-              {this.n}
-              {this.error === undefined ? "" : "failed"}
+              {this.props.name} {this.props.row(1)}
             </p>
           );
         }
@@ -453,36 +475,13 @@ describe("only what the last render read is heard", () => {
       const { instance, container, settle } = await getDOM<App>(<App />);
       instance.n = 1;
       await settle();
-      expect(told).toBe(3);
       instance.n = 2;
+      instance.other = 1;
       await settle();
-      expect(container.textContent).toBe("2failed");
-      instance.n = 1;
+      expect(container.textContent).toBe("1 2 failed");
+      instance.n = 3;
       await settle();
-      expect(told).toBe(6);
-    });
-
-    test("nor is one whose child cannot be built, or whose @updated throws", async () => {
-      class App extends Catches {
-        row() {
-          return (
-            <p title={String(this.error)}>
-              {this.n}
-              {this.n === 1 ? <Broken /> : null}
-            </p>
-          );
-        }
-      }
-      const { instance, settle } = await getDOM<App>(<App Tag={Watched} />);
-      instance.n = 1;
-      await settle();
-      expect(told).toBe(3);
-      updated = () => {
-        throw new Error("after");
-      };
-      instance.n = 2;
-      await settle();
-      expect(told).toBe(6);
+      expect(container.textContent).toBe("1 3 failed");
     });
 
     test("two that share a function that throws do not have each other try without end, and a third is right", async () => {
@@ -508,7 +507,7 @@ describe("only what the last render read is heard", () => {
       const { instance, container, settle } = await getDOM<App>(<App />);
       instance.n = 1;
       await settle();
-      expect(told).toBeLessThanOrEqual(6);
+      expect(told).toBe(2);
       expect(container.querySelector("u")?.textContent).toBe((instance.error as Error).message);
     });
 
@@ -539,28 +538,7 @@ describe("only what the last render read is heard", () => {
           // Nobody took it: it is thrown to whoever drains.
         }
       }
-      expect(told).toBeLessThanOrEqual(6);
-    });
-
-    test("on a page a server made, what is shown instead is there as well", async () => {
-      let isServer = true;
-      class OnlyThere extends Component {
-        render() {
-          if (!isServer) throw new Error("broken");
-          return <b>there</b>;
-        }
-      }
-      class App extends Catches {
-        row() {
-          return this.error === undefined ? <OnlyThere /> : <p>failed</p>;
-        }
-      }
-      const container = document.createElement("div");
-      container.innerHTML = await renderToString(<App />);
-      isServer = false;
-      hydrateRoot(<App />, container);
-      flushSync();
-      expect(container.textContent).toBe("failed");
+      expect(told).toBe(2);
     });
   });
 

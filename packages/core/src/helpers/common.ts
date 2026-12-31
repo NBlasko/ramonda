@@ -31,7 +31,7 @@ import type { State } from "../reactivity/State";
 import { createId } from "./createId";
 import { diagnose } from "../debug/diagnostics";
 import { constructingOnServer } from "../hydration/initialState";
-import { rendersOnServer } from "../core/renderEnv";
+import { ownerRuntime, rendersOnServer } from "../core/renderEnv";
 
 /**
  * A props bag as this file handles it: keys the hook's author chose, values it cannot know.
@@ -329,7 +329,7 @@ export function useCommon<T extends BaseHook<unknown>, P>(
     if (cache) cache.isDirty = true;
     // A signal of the owner's renders it already. One of another component, read through a function the owner was
     // given, `() => ({ n: this.props.count() })`, reaches it here.
-    renderForAnother(that[GLOBAL_RUNTIME]);
+    renderForAnother(ownerRuntime(that));
   };
 
   /**
