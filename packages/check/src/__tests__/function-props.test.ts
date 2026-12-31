@@ -48,7 +48,9 @@ describe("a function handed as a prop, which the component given it calls while 
 
   test("however it is called, and however it is handed over", () => {
     expect(said(findings["clock-read-while-rendering"], "shapes.tsx")).toEqual([
+      "AsATyped: Table.render → row",
       "Built: Table.render → rowOf",
+      "ByAHelper: Table.render → row",
       "ByGetter: Table.render → row",
       "CalledEachWay: FromLength.render → cell",
       "CalledEachWay: FromMap.render → cell",
@@ -57,8 +59,12 @@ describe("a function handed as a prop, which the component given it calls while 
       "CalledEachWay: OrPlain.render → cell",
       "CalledEachWay: OrPlainOn.render → Table.render → cell",
       "CalledEachWay: Table.render → row → Table.render → cell",
+      "OwnCell: Table.render → row → cell",
+      "ShowsIt: Table.render → row",
       "Static: Table.render → row",
+      "StaticArrow: Table.render → row",
       "Taken: Table.render → row",
+      "WithACell: Table.render → row",
     ]);
   });
 

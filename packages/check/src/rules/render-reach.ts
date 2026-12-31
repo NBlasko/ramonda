@@ -1,5 +1,6 @@
 import ts from "typescript";
-import { invokedOnTheSpot, memberName } from "../syntax";
+import { invokedOnTheSpot, isStatic, memberName } from "../syntax";
+import { unwrap } from "./follow-value";
 import type { HandedOver } from "./function-props";
 import type { Resolver } from "./rule";
 
@@ -338,8 +339,9 @@ export function bodyOf(declaration: ts.Declaration | undefined): ts.Node | undef
   if (file.isDeclarationFile || file.fileName.includes("node_modules")) return undefined;
 
   if (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) return declaration.body;
+  if (ts.isPropertyDeclaration(declaration) && isStatic(declaration)) return memberBody(declaration);
   if (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
-    const value = declaration.initializer;
+    const value = unwrap(declaration.initializer);
     if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value.body;
   }
   return undefined;
@@ -348,7 +350,7 @@ export function bodyOf(declaration: ts.Declaration | undefined): ts.Node | undef
 /** Whether this is an arrow in a local of one of these classes' methods, where `this` is still the component. */
 export function keepsThis(declared: ts.Node | undefined, own: readonly ts.ClassLikeDeclaration[]): boolean {
   if (declared === undefined || !ts.isVariableDeclaration(declared)) return false;
-  if (declared.initializer === undefined || !ts.isArrowFunction(declared.initializer)) return false;
+  if (declared.initializer === undefined || !ts.isArrowFunction(unwrap(declared.initializer))) return false;
   let at: ts.Node = declared;
   while (at.parent !== undefined && !(ts.isFunctionLike(at) && !ts.isArrowFunction(at))) at = at.parent;
   return !isStaticMember(at) && own.some((one) => one === at.parent);
@@ -380,6 +382,10 @@ export function walkRenders(cls: ts.ClassLikeDeclaration, reach: RenderReach): v
       // returned, assigned or handed to an attribute runs at some other time, and the body of one
       // is exactly where writing state is correct.
       if ((ts.isArrowFunction(current) || ts.isFunctionExpression(current)) && !runs(current)) return;
+
+      // `{ onClick() { … } }`: a method of an object, which somebody calls later, and whose `this` is the object.
+      const isOfAnObject = current.parent !== undefined && ts.isObjectLiteralExpression(current.parent);
+      if (isOfAnObject && (ts.isMethodDeclaration(current) || ts.isAccessor(current))) return;
 
       if (reach.visit(current, through, insideTheClass) === "skip") return;
 

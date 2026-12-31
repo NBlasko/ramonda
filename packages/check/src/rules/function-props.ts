@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { contains, isStatic } from "../syntax";
+import { isStatic } from "../syntax";
 import { classNamed, isOwnProps } from "./first-render";
 import { unwrap } from "./follow-value";
 import { bodyOf, callsItNow, entryPoints, heritage, keepsThis, memberBody, nearest, walkRenders } from "./render-reach";
@@ -78,7 +78,7 @@ export function functionsReadSoFar(): number {
  */
 export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Resolver): FunctionProps {
   const calls = new Map<ts.ClassLikeDeclaration, Map<string, PropCall>>();
-  const handed = new Map<ts.ClassLikeDeclaration, Map<ts.Node, HandedOver & { isOfABase: boolean }>>();
+  const handed = new Map<ts.ClassLikeDeclaration, Map<ts.Node, HandedOver>>();
   const toRead: { cls: ts.ClassLikeDeclaration; from: HandedOver }[] = [];
 
   const callOf = (cls: ts.ClassLikeDeclaration, prop: string): PropCall => {
@@ -137,8 +137,7 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
               let known = handed.get(cls);
               if (known === undefined) handed.set(cls, (known = new Map()));
               if (known.has(fn.body)) return;
-              const isOfABase = !contains(cls, node) && !contains(cls, fn.body);
-              const from = { body: fn.body, through: [...way, fn.name], isOwn: fn.isOwn, isOfABase };
+              const from = { body: fn.body, through: [...way, fn.name], isOwn: fn.isOwn };
               known.set(fn.body, from);
               toRead.push({ cls, from });
             });
@@ -154,9 +153,31 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
   for (const { cls, from } of toRead) read(cls, from, [cls, ...heritage(cls, resolve)]);
 
   return {
-    // What a base both writes and hands over is told of the base.
-    handedTo: (cls) => [...(handed.get(cls)?.values() ?? [])].filter((one) => !one.isOfABase),
+    // What a base hands over by itself is told of the base, unless this class puts something of its own in it.
+    handedTo: (cls) => {
+      const bases = heritage(cls, resolve);
+      return [...(handed.get(cls)?.values() ?? [])].filter(
+        ({ body }) => !bases.some((base) => handed.get(base)?.has(body) && !callsAnOverride(body, cls, base, resolve)),
+      );
+    },
   };
+}
+
+/** Whether this body, the base's, names a member that is another one in this class. */
+function callsAnOverride(
+  body: ts.Node,
+  cls: ts.ClassLikeDeclaration,
+  base: ts.ClassLikeDeclaration,
+  resolve: Resolver,
+): boolean {
+  const ofClass = [cls, ...heritage(cls, resolve)];
+  const ofBase = [base, ...heritage(base, resolve)];
+  const look = (node: ts.Node): boolean =>
+    (ts.isPropertyAccessExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      nearest(ofClass, node.name.text) !== nearest(ofBase, node.name.text)) ||
+    (ts.forEachChild(node, (child) => look(child) || undefined) ?? false);
+  return look(body);
 }
 
 function componentsIn(file: ts.SourceFile): ts.ClassDeclaration[] {

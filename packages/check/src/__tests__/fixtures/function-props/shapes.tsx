@@ -106,7 +106,97 @@ export class Taken extends Component {
   }
 }
 
+export class AsATyped extends Component {
+  render() {
+    const row = ((id: number) => <p>{id + Date.now()}</p>) as Row;
+    return <Table row={row} />;
+  }
+}
+export class StaticArrow extends Component {
+  static row = (id: number) => <p>{id + Date.now()}</p>;
+  render() {
+    return <Table row={StaticArrow.row} />;
+  }
+}
+
+/** The tag is in a function of the module. */
+function grid() {
+  return <Table row={() => <p>{Date.now()}</p>} />;
+}
+export class ByAHelper extends Component {
+  render() {
+    return <div>{grid()}</div>;
+  }
+}
+
+/** Only the subclass renders the tag its base writes. */
+abstract class HasATable extends Component {
+  row(id: number) {
+    return <p>{id + Date.now()}</p>;
+  }
+  table() {
+    return <Table row={this.row} />;
+  }
+}
+export class ShowsIt extends HasATable {
+  render() {
+    return this.table();
+  }
+}
+
+/** The base's own row is told of the base, and what a subclass puts in it of the subclass. */
+export class WithACell extends Component {
+  cell(): number {
+    return 1;
+  }
+  row(id: number) {
+    return (
+      <p>
+        {id + Date.now()}
+        {this.cell()}
+      </p>
+    );
+  }
+  render(): RamondaNode {
+    return <Table row={this.row} />;
+  }
+}
+export class SameCell extends WithACell {}
+export class OwnCell extends WithACell {
+  override cell() {
+    return Math.random();
+  }
+}
+
 /* ── correct code ── */
+
+declare class Chart extends Component<{ options: object }> {}
+class Charted extends Component<{ done: () => void }> {
+  render() {
+    const { done } = this.props;
+    return (
+      <Chart
+        options={{
+          onClick() {
+            done();
+          },
+          get later() {
+            return done();
+          },
+        }}
+      />
+    );
+  }
+}
+export class ToAChart extends Component {
+  @state n = 0;
+  finish() {
+    this.n = 1;
+  }
+  render() {
+    return <Charted done={this.finish} />;
+  }
+}
 
 /** The tag is in a method nothing calls. */
 export class Unused extends Component {
