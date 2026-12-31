@@ -416,7 +416,8 @@ And the call site hands over one prop, typed by the schema:
 
 **`Field` is required, and `ramonda-check` refuses a component without it.** Read straight off the node, a
 field answers through the whole form, so the component renders again on every change anywhere in it: a
-keystroke in one field renders all of them. `Field` listens to the one field it was given.
+keystroke in one field renders all of them. Read off a row that a `Field` handed out, it answers through nothing,
+and the component stays at the first value. `Field` listens to the one field it was given.
 
 `Field` answers everything a node's `$` does — `value`, `error`, `errors`, `touched`, `dirty`, `name`,
 `inputValue`, `invalid`, `oninput`, `onblur`, `set`, `reset`, and the list members for an array field — so a component written against

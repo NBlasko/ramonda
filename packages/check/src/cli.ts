@@ -28,8 +28,8 @@ import { reportOf } from "./report";
  *   nothing, since every method is already bound;
  * - a single-use decorator declared twice, which the runtime can only report once the class is
  *   reached — a class behind a condition nobody clicked ships with the fault;
- * - a component that READS a form field it was handed without watching it, which renders again on every
- *   change in the form, and which nothing at runtime can report, because the form cannot see who is rendering.
+ * - a component that READS a form field it was handed without watching it, which hears every change
+ *   in the form, or none, and which nothing at runtime can report, because the form cannot see who is rendering.
  *
  * Meant to sit in an app's `build` script: a check nobody runs is a check that does not exist.
  *

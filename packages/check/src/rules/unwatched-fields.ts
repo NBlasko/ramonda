@@ -6,9 +6,10 @@ import type { Rule } from "./rule";
 /**
  * A component that READS a form field it was handed, without watching it.
  *
- * Such a component renders again on every change in the form. Core has a render listen to what it read through a
- * prop, and a field read off the form is read through the form's one counter: measured over 300 rows, one keystroke
- * renders all of them. The fix is `Field`, the hook that subscribes the component to that one path.
+ * Which of two faults that is depends on where the field came from. One read off the form is read through the form's
+ * one counter, and core has a render listen to what it read through a prop, so the component renders again on every
+ * change in the form: measured over 300 rows, one keystroke renders all of them. One that came out of a `Field`, a
+ * row of `this.f.rows`, is read through nothing that renders, and the component never shows a change. The fix is `Field`, the hook that subscribes the component to that one path.
  *
  * **Only a READ counts.** A component that only WRITES through a field it was handed — `set` from a
  * click handler — is correct as written: writing needs no subscription, and the component showing the
@@ -85,7 +86,7 @@ function handedOver(node: ts.Expression): boolean {
  * stricter, and it would also make the check silent for a re-export — an app's own
  * `export { Field } from "@ramonda/form"`, or a wrapper hook named `Field` that uses it. A local class
  * of that name is the cost, and the direction of the mistake is what settles it: a false negative here
- * is a form that renders whole on each keystroke, and a false positive is a line of advice about a name
+ * is an input that stays at its first value, and a false positive is a line of advice about a name
  * somebody chose.
  *
  * That reasoning is also why this rule declares no `needs`. Gating it on an import of
@@ -97,16 +98,18 @@ export const unwatchedFields = {
 
   report: {
     severity: "error",
-    reportedWhen: "a component reads a form field it does not watch, so it renders again on every change in the form",
+    reportedWhen: "a component reads a form field it does not watch, so it hears every change in the form or none",
     heading: (found) => `${found.length} component(s) reading a form field they do not watch:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
       `    <${issue.component}> reads \`${issue.member}\` from a field in its props, so it\n` +
-        `    renders again on every change in the form, not only on a change to that field.`,
+        `    hears every change in the form, or none, and not the ones to that field.`,
       "",
     ],
     advice:
-      "A field read off the form answers through the form, which has one signal for all of its values.\n\n" +
+      "A field read off the form answers through the form, which has one signal for all of its values, so the\n" +
+      "component renders on every keystroke in it. A row that a `Field` hands out answers through none, and the\n" +
+      "component stays at the first value.\n\n" +
       "Watch the field, and the component wakes when that one field changes:\n\n" +
       "    f = this.use(Field<string>, () => ({ of: this.props.of }));\n" +
       "    render() { return <input name={this.f.name} value={this.f.inputValue} oninput={this.f.oninput} … />; }\n\n" +

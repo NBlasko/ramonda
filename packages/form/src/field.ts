@@ -58,6 +58,8 @@ interface Watchable {
  *
  * It makes a change surgical. A component handed a field node and reading it directly reads the form's one counter,
  * and a render listens to what it read, so the component renders again on every change anywhere in the form.
+ * One handed a row of a `Field`, `this.f.rows`, reads through the quiet tree and never renders again: a row's
+ * component needs a `Field` of its own to show what is true.
  * The subscription here is per path, so a keystroke wakes the fields that changed and no others. Measured over 300
  * rows, one keystroke: every row rebuilt without it, 45 ms of it, and one row with it.
  *

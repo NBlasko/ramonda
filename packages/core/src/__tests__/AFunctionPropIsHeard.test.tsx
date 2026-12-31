@@ -7,11 +7,13 @@ import {
   createContext,
   list,
   memoized,
+  mounted,
   state,
   type RamondaNode,
 } from "../index";
 import { attach, detach } from "../helpers/constants";
 import { State } from "../reactivity/State";
+import { renderToString } from "../hydration/ssr";
 import { effectLike } from "../test/effectLike";
 import { getDOM } from "../test/setup";
 
@@ -234,6 +236,23 @@ describe("where it is not the render that calls it", () => {
     await settle();
     expect(seen).toEqual([0, 4]);
   });
+});
+
+test("on a server, where what the parent waited for came after the first render", async () => {
+  class App extends Component {
+    @state n = 0;
+    @mounted async load() {
+      await Promise.resolve();
+      this.n = 7;
+    }
+    row() {
+      return <p>{this.n}</p>;
+    }
+    render() {
+      return <Table row={this.row} />;
+    }
+  }
+  expect(await renderToString(<App />)).toContain("<p>7</p>");
 });
 
 describe("only what the last render read is heard", () => {

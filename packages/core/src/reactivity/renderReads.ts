@@ -6,11 +6,11 @@ import { rendering } from "./tracker";
 /**
  * Runs a component's `render()` and has the component listen to what it read that is not its own — see `rendering`.
  *
- * A server render is done once, and nothing read in it is listened to.
+ * On a server too: it renders again what changed while it waited for the app's data.
  */
 export function readingWhatItRenders<T>(runtime: ComponentRuntime, render: () => T): T {
   const { by, reads } = rendering;
-  rendering.by = runtime.env === "server" ? null : runtime;
+  rendering.by = runtime;
   rendering.reads = undefined;
   let isDone = false;
   try {

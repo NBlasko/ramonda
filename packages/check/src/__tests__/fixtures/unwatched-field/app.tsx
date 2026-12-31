@@ -3,7 +3,7 @@ import { bootstrap, Component, Field, Form } from "@ramonda/core";
 declare const schema: unknown;
 declare const defaultValues: unknown;
 
-/** THE FAULT: reads a field it was handed, and watches nothing. It renders on every change in the form. */
+/** THE FAULT: reads a field it was handed, and watches nothing. It hears every change in the form, or none. */
 class Broken extends Component<{ of: any }> {
   render() {
     return <input value={this.props.of.$.inputValue} />;

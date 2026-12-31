@@ -9,8 +9,8 @@ import type { FieldNode, Row, StandardResult, StandardSchemaV1 } from "../types"
  * A field in its own component, which is the shape every design system needs.
  *
  * **Does one keystroke wake one field?** That is what the per-path subscription buys, and it is what a form with
- * three hundred rows needs. A child that reads the field node directly shows what is true as well, and pays for it
- * by rendering on every change in the form.
+ * three hundred rows needs. A child that reads a node of the form directly renders on every change in the form, and
+ * one that reads a row a `Field` handed out renders on none.
  */
 
 interface Values {
@@ -425,6 +425,47 @@ describe("a watcher hears only about what it reads", () => {
       // counter wakes whoever used the hook. What that costs here is one vnode — `<Rows />` — whose
       // props have not changed, so the diff stops there and the three hundred rows are never touched.
       expect(renders.page ?? 0).toBeGreaterThan(0);
+    } finally {
+      unmount();
+    }
+  });
+
+  /** A row a `Field` hands out reads through nothing that renders, so that `Field` hears no keystroke in it. */
+  test("a row of the container's that does not watch its field stays as it was", async () => {
+    class Plain extends Component<{ item: Row<{ v: string }> }> {
+      render(): RamondaNode {
+        return <i>{(this.props.item.field as FieldNode<{ v: string }>).v.$.value}</i>;
+      }
+    }
+    class PlainRows extends Component<{ of: FieldNode<{ v: string }[]> }> {
+      f = this.use(Field<{ v: string }[]>, () => ({ of: this.props.of }));
+      render(): RamondaNode {
+        return (
+          <div>
+            {list(this.f.rows, (item) => (
+              <Plain key={item.id} item={item} />
+            ))}
+          </div>
+        );
+      }
+    }
+    let form!: Form<typeof schema>;
+    class Page extends Component {
+      private f = this.use(Form<typeof schema>, () => ({
+        schema,
+        defaultValues: { ...EMPTY, a: "ok", rows: [{ v: "filled" }] },
+        onSubmit: () => {},
+      }));
+      render(): RamondaNode {
+        form = this.f;
+        return <PlainRows of={this.f.fields.rows} />;
+      }
+    }
+    const { container, unmount } = render((<Page />) as never);
+    try {
+      await act(async () => (form.fields.rows.$.rows[0].field as FieldNode<{ v: string }>).v.$.set("edited"));
+      expect(form.values.rows[0].v).toBe("edited");
+      expect(container.textContent).toBe("filled");
     } finally {
       unmount();
     }

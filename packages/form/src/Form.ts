@@ -61,7 +61,8 @@ import { report } from "./diagnostics";
  *
  * **And, separately, whichever fields moved.** A component that watches ONE field asks for it with
  * `Field`, and then a keystroke reaches that component and no other. A child handed a field node and reading it
- * directly reads the one counter behind the whole form, so it re-renders on every change in it. See `Field`.
+ * directly reads the one counter behind the whole form, so it re-renders on every change in it — and one
+ * handed a row of a `Field` re-renders on none. See `Field`.
  *
  * Measured over 300 rows through `list()`, one keystroke: **45 ms and every row rebuilt** before
  * per-path subscriptions; **1.9 ms and one row** with them; **0.6 ms** once the component holding the
