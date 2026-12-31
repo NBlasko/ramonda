@@ -108,6 +108,39 @@ export interface NodeMarkup {
   inside?: string[];
   /** The tags its children stand in, outermost first, and `[]` where it puts nothing around them. */
   around?: string[];
+  /** What it gives in some of its uses only, each with what has to hold of its props. */
+  sometimes?: SometimesGiven[];
+  /**
+   * The places its children may stand in, where there is more than one or it does not always show them. An empty list
+   * beside `around`: they stand there, and on what it rests that they show was not read.
+   */
+  shows?: SometimesShown[];
+}
+
+/** One test of a component's props. A tag settles it by what it writes: `<Action href="/x" />`. */
+export interface PropTest {
+  prop: string;
+  /** Whether it is truthy. */
+  set?: boolean;
+  /** It is a list the rows come from. One whose length is not known is taken to have some. */
+  rows?: boolean;
+  /** What it is equal to, `null` for a prop that is not given. */
+  is?: string | number | boolean | null;
+  /** Everything but that. */
+  not?: boolean;
+}
+
+/** Without `when`, it may show whatever the app writes: it waits for data of the component's own. */
+export interface SometimesGiven {
+  tag: string;
+  /** Deeper in the markup, and not outermost. Said only of a link, a button, a form and a label. */
+  inside?: boolean;
+  when?: PropTest[];
+}
+
+export interface SometimesShown {
+  tags: string[];
+  when?: PropTest[];
 }
 
 /**

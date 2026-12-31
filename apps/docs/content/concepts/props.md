@@ -196,6 +196,36 @@ export class Panel extends Component<{ children?: RamondaNode }> {
 }
 ```
 
+## Handing on every prop
+
+A component around one element often takes whatever that element does. Hand it all on with `forwarded`,
+naming the props the component keeps for itself:
+
+```tsx
+import { Component, forwarded, type RamondaNode } from "@ramonda/core";
+
+type BoxProps = JSX.IntrinsicElements["div"] & { tone: "ok" | "bad"; children?: RamondaNode };
+
+export class Box extends Component<BoxProps> {
+  render() {
+    return (
+      <div {...forwarded(this, ["tone", "children"])} data-tone={this.props.tone}>
+        {this.props.children}
+      </div>
+    );
+  }
+}
+```
+
+`<Box tone="ok" id="total" title="Total">` puts `id` and `title` on the `<div>`. What is written after the
+spread wins, so the component's own attributes go last.
+
+**`{...this.props}` hands on nothing**, and so does `const { tone, ...rest } = this.props`. Props are read one
+by one, by name, and that is how a component knows which of them it depends on. The object they are read from
+lists none. `ramonda-check` reports both, with the call to write in their place.
+
+Call `forwarded` in `render`, which runs again when a prop is added.
+
 ## Next
 
 - [Lifecycle](/concepts/lifecycle) — `@created`, `@mounted`, `@destroyed`, and their order.

@@ -92,6 +92,7 @@ import { computeTakesNoArguments } from "./compute-takes-no-arguments";
 import { stateFieldTheBuildCannotWrite } from "./state-field-the-build-cannot-write";
 import { stateHiddenByASubclass } from "./state-hidden-by-a-subclass";
 import { instanceCopied } from "./instance-copied";
+import { propsReadAsAWhole } from "./props-read-as-a-whole";
 import { markupHelperInRender } from "./markup-helper-in-render";
 import { freshArrayToList } from "./fresh-array-to-list";
 import { cachedReadOfAPlainField } from "./cached-read-of-a-plain-field";
@@ -312,6 +313,7 @@ export {
 } from "./state-field-the-build-cannot-write";
 export { stateHiddenByASubclass, type StateHiddenByASubclassIssue } from "./state-hidden-by-a-subclass";
 export { instanceCopied, type InstanceCopiedIssue } from "./instance-copied";
+export { propsReadAsAWhole, type PropsReadAsAWholeIssue } from "./props-read-as-a-whole";
 export { markupHelperInRender, type MarkupHelperInRenderIssue } from "./markup-helper-in-render";
 export { freshArrayToList, type FreshArrayToListIssue } from "./fresh-array-to-list";
 export { rowReadsAPlainField, type RowReadsAPlainFieldIssue } from "./row-reads-a-plain-field";
@@ -344,6 +346,7 @@ export const CLASS_RULES = [
   stateFieldTheBuildCannotWrite,
   stateHiddenByASubclass,
   instanceCopied,
+  propsReadAsAWhole,
   markupHelperInRender,
   asyncRender,
   stateWrittenWhileRendering,

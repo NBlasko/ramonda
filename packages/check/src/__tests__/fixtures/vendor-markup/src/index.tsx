@@ -70,7 +70,7 @@ export class Keep extends Component<Props> {
   }
 }
 
-/** Its children stand in two places, so nothing is said of them. */
+/** Its children stand in several places, and what is wrong in one of them is wrong. */
 export class Twice extends Component<Props> {
   render() {
     return (
@@ -112,7 +112,7 @@ export class Maybe extends Component<Props> {
   }
 }
 
-/** Hands its children on in a spread where it has an address, so they do not always stand in the button. */
+/** Hands its children on in a spread where it has an address, and shows them in a button where it has none. */
 export class Handed extends Component<Props> {
   render() {
     if (this.props.href) return <a {...this.props} />;

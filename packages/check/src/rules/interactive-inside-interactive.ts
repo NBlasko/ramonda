@@ -1,8 +1,7 @@
 import { positionOf } from "../syntax";
-import type { NodeMarkup } from "../graph";
 import { openingOf } from "./element";
 import { NOT_INSIDE_ITSELF } from "./html";
-import { tagsAround } from "./markup";
+import { givenHere, mayStandIn, surroundingsOf } from "./markup";
 import type { ElementRule } from "./rule";
 
 /**
@@ -27,11 +26,6 @@ export interface InteractiveInsideInteractiveIssue {
   file: string;
   line: number;
   column: number;
-}
-
-/** What a component gives, or gives when it gives anything: a link that shows only to some is still a link. */
-function namesOf(markup: NodeMarkup | undefined): string[] {
-  return [...new Set([...(markup?.outermost ?? []), ...(markup?.inside ?? [])])];
 }
 
 export const interactiveInsideInteractive = {
@@ -59,20 +53,24 @@ export const interactiveInsideInteractive = {
       "One this cannot follow is left alone.\n\n",
   },
 
+  /** The subject is the tag and what it stands in, and no attribute that a spread may carry changes either. */
+  evenWhenSpreading: true,
+
   /**
    * Any element around it, not just the nearest: `<a><span><a/></span></a>` is the same fault with a wrapper in it,
    * and a wrapper is exactly how it gets written.
    */
   read(element, { tag, resolve }) {
-    const { tagName } = openingOf(element);
-    const givenBy = tag === undefined ? tagName.getText() : undefined;
-    const given = tag === undefined ? namesOf(resolve.markupOf(tagName)) : [tag];
-    const nested = given.filter((one) => NOT_INSIDE_ITSELF.has(one));
+    const opening = openingOf(element);
+    const givenBy = tag === undefined ? opening.tagName.getText() : undefined;
+    const given = tag === undefined ? givenHere(opening, resolve) : [{ tag, when: [] }];
+    const nested = given.filter((one) => NOT_INSIDE_ITSELF.has(one.tag));
     if (nested.length === 0) return [];
 
-    const around = [...tagsAround(element, resolve)];
-    return nested.flatMap((one) => {
-      const outer = around.find((at) => at.tag === one);
+    const around = surroundingsOf(element, resolve).all;
+    return [...new Set(nested.map((one) => one.tag))].flatMap((one) => {
+      const ways = nested.filter((way) => way.tag === one);
+      const outer = around.find((at) => at.tag === one && ways.some((way) => mayStandIn(way.when, at)));
       if (outer === undefined) return [];
       return [
         {

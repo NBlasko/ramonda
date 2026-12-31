@@ -785,6 +785,18 @@ app's tag. They read the app's own components the same way, from source. One a g
 alone. `givenAs` lists the constants that are the class under another type, `const Link = LinkImpl as …`, so an
 app that imports one finds it.
 
+A tag it gives only sometimes is under `sometimes`, and a place its children stand in only sometimes under
+`shows`, each with what has to hold of its props: `{ "tag": "a", "when": [{ "prop": "href", "set": true }] }`.
+`"rows": true` in one says that the prop is a list, and a list on the tag is taken to have something in it.
+An empty `shows` beside `around` says that children stand there, on a condition that was not read.
+One that waits for data of the component's own, `this.user ? <a /> : <button />`, has no `when`, as it may show at
+any moment: an `<a>` around it is reported. One that rests on a prop is judged by what the tag writes, so
+`<a><Action /></a>` is left alone and `<a><Action href="/x" /></a>` is not. Where neither can be read, a sum over
+a prop, a context, a spread, nothing is claimed. Nor is anything claimed of a component's own fields unless each
+prop in it is only shown, or is what a server is asked with, `await load(this.props.id)`: a prop that a method reads may be what fills the field.
+Two conditions are not proved to rule each other out in every way they can be written, so opposite ones on two
+different fields that never hold together are taken to be able to.
+
 **A graph describes what a project ships**, so test files are left out: `__tests__/`, `test/`,
 `tests/`, `*.test.*` and `*.spec.*`, judged relative to the directory holding the tsconfig. A test's
 `bootstrap` is not the app's root, and a class written to be checked is not one the package
