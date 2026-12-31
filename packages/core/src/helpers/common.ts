@@ -348,20 +348,28 @@ export function useCommon<T extends BaseHook<unknown>, P>(
       // Detach first, then re-track: a callback with a branch in it reads a DIFFERENT set of
       // signals depending on which way it went, so the old set cannot be assumed to be a subset
       // of the new one.
-      for (const dep of cache.deps) dep[detach](cacheId);
-      cache.deps.clear();
+      const before = cache.deps;
+      for (const dep of before) dep[detach](cacheId);
+      cache.deps = new Set();
 
       const prevTracker = trackerContainer.current;
       trackerContainer.current = cache;
 
       let raw: Bag;
+      let isDone = false;
       try {
         raw = buildProps(that, className(hook), hookProps, declaredStable, cache);
+        isDone = true;
       } finally {
         trackerContainer.current = prevTracker;
+        // One that threw is called again once something it read changes, or something it read before. One that
+        // threw on its first call made no hook, and nothing would ever let go of what it listens to.
+        if (!isDone) {
+          if (prevProps === undefined) cache.deps.clear();
+          else for (const dep of before) cache.deps.add(dep);
+        }
+        for (const dep of cache.deps) dep[attach]({ id: cacheId, onChange: invalidate });
       }
-
-      for (const dep of cache.deps) dep[attach]({ id: cacheId, onChange: invalidate });
 
       cache.bag = settleProps(raw, prevProps, declaredStable);
       cache.isDirty = false;

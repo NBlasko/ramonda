@@ -221,6 +221,47 @@ describe("where it is not the render that calls it", () => {
     expect(container.textContent).toBe("8");
   });
 
+  test("the props of a hook, which threw and then could be read again", async () => {
+    class Show extends Hook<{ n: number }> {
+      get value() {
+        return this.props.n;
+      }
+    }
+    let total: Total | undefined;
+    class Total extends Component<{ count: () => number }> {
+      @state own = "a";
+      shown = this.use(Show, () => ({ n: this.props.count() }));
+      render() {
+        total = this;
+        return (
+          <p>
+            {this.shown.value}
+            {this.own}
+          </p>
+        );
+      }
+    }
+    class Throwing extends Component {
+      @state n = 0;
+      count() {
+        if (this.n === 1) throw new Error("one");
+        return this.n;
+      }
+      render() {
+        return <Total count={this.count} />;
+      }
+    }
+    const { instance, container, settle } = await getDOM<Throwing>(<Throwing />);
+    instance.n = 1;
+    expect(() => settle()).toThrow("one");
+    instance.n = 2;
+    await settle();
+    expect(container.textContent).toBe("2a");
+    (total as Total).own = "b";
+    await settle();
+    expect(container.textContent).toBe("2b");
+  });
+
   test("a subscription", async () => {
     const seen: number[] = [];
     class Total extends Component<{ count: () => number }> {
@@ -296,6 +337,23 @@ describe("only what the last render read is heard", () => {
     instance.n = 1;
     await settle();
     expect(container.textContent).toBe("1");
+    expect(renders).toBe(2);
+  });
+
+  test("a method that writes what it reads does not have the component render without end", async () => {
+    class App extends Component {
+      @state calls = 0;
+      row() {
+        this.calls++;
+        return <p>{this.calls}</p>;
+      }
+      render() {
+        return <Table row={this.row} />;
+      }
+    }
+    const { instance, settle } = await getDOM<App>(<App />);
+    instance.calls = 10;
+    await settle();
     expect(renders).toBe(2);
   });
 

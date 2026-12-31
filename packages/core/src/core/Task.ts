@@ -153,20 +153,23 @@ export function walkOwnedProps(component: BaseComponent<unknown>): void {
 }
 
 function updateBuild(component: BaseComponent<unknown>) {
-  if (component[INTERNAL_HOOKS]) {
-    for (const update of component[INTERNAL_HOOKS]) {
-      update();
+  try {
+    if (component[INTERNAL_HOOKS]) {
+      for (const update of component[INTERNAL_HOOKS]) {
+        update();
+      }
     }
+    // Before inBuildQueue is cleared: that keeps a state write inside a watchProp
+    // callback from scheduling a second pass, and lets its new value land in the
+    // render below.
+    runWatchProps(component);
+    // A hook that reads its own props takes its value here, after every write a `@watchProp` makes and before
+    // the render — see `PROPS_SOURCE`.
+    walkOwnedProps(component);
+  } finally {
+    // Also where one of them threw: a component still marked as queued is never queued again.
+    component[COMPONENT_RUNTIME].inBuildQueue = false;
   }
-  const componentRuntime = component[COMPONENT_RUNTIME];
-  // Before inBuildQueue is cleared: that keeps a state write inside a watchProp
-  // callback from scheduling a second pass, and lets its new value land in the
-  // render below.
-  runWatchProps(component);
-  // A hook that reads its own props takes its value here, after every write a `@watchProp` makes and before
-  // the render — see `PROPS_SOURCE`.
-  walkOwnedProps(component);
-  componentRuntime.inBuildQueue = false;
 
   // Renders and reconciles its own block. The render lives in there rather than here because a
   // component owns a RANGE: what comes back is a list of children, and only the region knows which

@@ -1,7 +1,28 @@
 import type { ComponentRuntime } from "../core/runtime";
+import { createId } from "../helpers/createId";
 import { attach, detach, isHeardBy } from "../helpers/constants";
 import type { State } from "./State";
 import { rendering } from "./tracker";
+
+/**
+ * The signals of other components that a component's last render read, and what listens to them for it.
+ *
+ * Under an id of its own and not the component's, under which its own signals tell it: a signal is asked for that one
+ * when it is read, and what is listened to here has to be found among the reads again on the next render.
+ */
+export class RenderReads {
+  readonly id = createId();
+  signals = new Set<State<unknown>>();
+  constructor(readonly runtime: ComponentRuntime) {}
+
+  /**
+   * Not for a write its own render makes, through a function that writes what it reads: the render that heard it would
+   * write it again, without end. A list row does the same — see `rowChanged`.
+   */
+  reBuild(): void {
+    if (rendering.by !== this.runtime) this.runtime.reBuild();
+  }
+}
 
 /**
  * Runs a component's `render()` and has the component listen to what it read that is not its own — see `rendering`.
@@ -21,42 +42,32 @@ export function readingWhatItRenders<T>(runtime: ComponentRuntime, render: () =>
     const read = rendering.reads;
     rendering.by = by;
     rendering.reads = reads;
-    if (read !== undefined || runtime.reads !== undefined) listenTo(runtime, read, isDone);
+    if (read !== undefined || runtime.reads !== undefined) listenTo(runtime, read ?? new Set(), isDone);
   }
 }
 
-function listenTo(runtime: ComponentRuntime, read: Set<State<unknown>> | undefined, isDone: boolean): void {
-  const before = runtime.reads;
-  const id = listenerIdOf(runtime);
-  if (read !== undefined) {
-    for (const signal of read) {
-      // A context is subscribed to where it is first read, which is after that read.
-      if (signal[isHeardBy](runtime.id)) read.delete(signal);
-      else if (!before?.has(signal)) signal[attach]({ id, onChange: runtime });
-    }
+function listenTo(runtime: ComponentRuntime, read: Set<State<unknown>>, isDone: boolean): void {
+  const listener = runtime.reads ?? new RenderReads(runtime);
+  const before = listener.signals;
+  for (const signal of read) {
+    // A context is subscribed to where it is first read, which is after that read.
+    if (signal[isHeardBy](runtime.id)) read.delete(signal);
+    else if (!before.has(signal)) signal[attach]({ id: listener.id, onChange: listener });
   }
-  if (before !== undefined) {
-    for (const signal of before) {
-      if (read?.has(signal)) continue;
-      // One that threw did not get to all it reads: what the last one read may still be what has to change.
-      if (isDone) signal[detach](id);
-      else (read ??= new Set()).add(signal);
-    }
+  for (const signal of before) {
+    if (read.has(signal)) continue;
+    // One that threw did not get to all it reads: what the last one read may still be what has to change.
+    if (isDone) signal[detach](listener.id);
+    else read.add(signal);
   }
-  runtime.reads = read === undefined || read.size === 0 ? undefined : read;
+  listener.signals = read;
+  runtime.reads = read.size === 0 ? undefined : listener;
 }
 
 /** Lets go of everything a component that is gone listened to. */
 export function stopListening(runtime: ComponentRuntime): void {
-  if (runtime.reads === undefined) return;
-  for (const signal of runtime.reads) signal[detach](listenerIdOf(runtime));
+  const listener = runtime.reads;
+  if (listener === undefined) return;
+  for (const signal of listener.signals) signal[detach](listener.id);
   runtime.reads = undefined;
-}
-
-/**
- * Not the component's own id, under which its own signals tell it: a signal is asked for that one when it is read,
- * and what is listened to here has to be found among the reads again on the next render. Ids count up from one.
- */
-function listenerIdOf(runtime: ComponentRuntime): number {
-  return -runtime.id;
 }
