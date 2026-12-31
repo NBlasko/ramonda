@@ -234,22 +234,18 @@ specialised, so only declarations on one class body are counted.
 
 ## A form field read by a component that does not watch it
 
-A component handed a field and reading it directly **never re-renders**. Its message never appears,
-and a write from anywhere else never reaches its input.
+A component handed a field and reading it directly renders again **on every change anywhere in the form**: one
+keystroke renders every field.
 
 ```text
 [ramonda-check] 1 component(s) reading a form field they do not watch:
 
   src/TextField.tsx:9:23
-    <TextField> reads `inputValue` from a field in its props, so it will
-    never show a change to it — the component does not re-render at all.
+    <TextField> reads `inputValue` from a field in its props, so it
+    renders again on every change in the form, not only on a change to that field.
 ```
 
-Two deliberate things make it so, and neither is going to change. A field node is **one object for
-the life of the form** — a fresh one per access means a fresh `oninput` per access, which
-`RMD020` reports — so the props diff has nothing to notice and skips the component. And a hook's
-state belongs to whoever **used** the hook, so the form's counter wakes the form's owner and nobody
-else.
+A field read off the form answers through the form, which has one signal for all of its values.
 
 The fix is the `Field` hook, which subscribes the component to that one path — and then a keystroke
 wakes it and no other field:

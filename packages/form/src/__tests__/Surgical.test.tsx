@@ -8,14 +8,9 @@ import type { FieldNode, Row, StandardResult, StandardSchemaV1 } from "../types"
 /**
  * A field in its own component, which is the shape every design system needs.
  *
- * Two questions, and the first one is not about speed. **Does it work at all** — a child handed a
- * field node used to re-render never: the node is one cached object for the life of the form, so its
- * props never change and the diff skips it, and the form's `@state` belongs to the form's owner, so
- * the child was subscribed to nothing. It showed an empty input and no message while the form held
- * both, and said nothing about it.
- *
- * And then: **does one keystroke wake one field**. That is what the per-path subscription buys, and it
- * is what a form with three hundred rows needs.
+ * **Does one keystroke wake one field?** That is what the per-path subscription buys, and it is what a form with
+ * three hundred rows needs. A child that reads the field node directly shows what is true as well, and pays for it
+ * by rendering on every change in the form.
  */
 
 interface Values {
@@ -114,7 +109,7 @@ describe("a field in its own component", () => {
     return { form, ...mounted };
   }
 
-  test("its message appears, which it never did before", async () => {
+  test("its message appears", async () => {
     renders = {};
     const { form, container, unmount } = mount();
     try {
@@ -345,7 +340,7 @@ describe("at three hundred rows", () => {
     }
   });
 
-  test("without the hook a row hears nothing at all, which is the fault and not the saving", async () => {
+  test("without the hook every row is rebuilt, and shows what the form holds", async () => {
     renders = {};
     const { form, container, unmount } = mountMany(NaiveRow);
     try {
@@ -353,11 +348,9 @@ describe("at three hundred rows", () => {
       renders = {};
       await act(async () => (rows[0].field as FieldNode<{ v: string }>).v.$.set("edited"));
 
-      // Zero rows rebuilt looks like the best possible result and is the bug: the form holds the new
-      // value and the input on screen still shows the old one.
-      expect(Object.keys(renders).filter((key) => key.startsWith("row:"))).toEqual([]);
+      expect(Object.keys(renders).filter((key) => key.startsWith("row:"))).toHaveLength(300);
       expect(form.values.rows[0].v).toBe("edited");
-      expect((container.querySelector("input") as HTMLInputElement).value).toBe("filled");
+      expect((container.querySelector("input") as HTMLInputElement).value).toBe("edited");
     } finally {
       unmount();
     }

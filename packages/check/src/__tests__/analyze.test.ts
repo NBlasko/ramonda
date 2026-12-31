@@ -330,9 +330,8 @@ describe("single-use decorators declared twice", () => {
 
 describe("a form field read by a component that does not watch it", () => {
   /**
-   * The silent one. Such a component never re-renders: the field node is one cached object for the
-   * life of the form, so its props never change, and the form's `@state` belongs to the form's owner.
-   * Nothing at runtime can report it — the form cannot see who is rendering — so this is the gate.
+   * Such a component renders again on every change in the form, whose one counter it reads through. Nothing at
+   * runtime can report it — the form cannot see who is rendering — so this is the gate.
    */
   test("reports the read, however it is written", () => {
     const unwatchedFields = run("unwatched-field").findings["unwatched-fields"];

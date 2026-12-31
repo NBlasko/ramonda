@@ -6,18 +6,9 @@ import type { Rule } from "./rule";
 /**
  * A component that READS a form field it was handed, without watching it.
  *
- * Such a component never re-renders. Two things have to be true at once for that, and both are
- * deliberate: a field node is ONE cached object for the life of the form — a fresh one per access
- * means a fresh `oninput` per access, which RMD020 reports — so the component's props never
- * change and the props diff skips it; and a hook's `@state` belongs to the component that used the
- * hook, so the form's counter wakes the form's OWNER and nobody else. The fix is `Field`, the hook
- * that subscribes the component to that one path.
- *
- * **Why this cannot be a runtime diagnostic.** The form would have to know who is rendering, and it
- * cannot: core's render phase is internal to core. Nothing in the running page can tell "the owner is
- * reading its own field" from "a child is reading a field it will never hear about again". Statically
- * it is plain, which is why it lives here — and it is the one silent failure the form package has
- * left, so it is worth a build gate rather than a note in the docs.
+ * Such a component renders again on every change in the form. Core has a render listen to what it read through a
+ * prop, and a field read off the form is read through the form's one counter: measured over 300 rows, one keystroke
+ * renders all of them. The fix is `Field`, the hook that subscribes the component to that one path.
  *
  * **Only a READ counts.** A component that only WRITES through a field it was handed — `set` from a
  * click handler — is correct as written: writing needs no subscription, and the component showing the
@@ -94,7 +85,7 @@ function handedOver(node: ts.Expression): boolean {
  * stricter, and it would also make the check silent for a re-export — an app's own
  * `export { Field } from "@ramonda/form"`, or a wrapper hook named `Field` that uses it. A local class
  * of that name is the cost, and the direction of the mistake is what settles it: a false negative here
- * is the silent never-re-renders bug shipping, and a false positive is a line of advice about a name
+ * is a form that renders whole on each keystroke, and a false positive is a line of advice about a name
  * somebody chose.
  *
  * That reasoning is also why this rule declares no `needs`. Gating it on an import of
@@ -106,19 +97,16 @@ export const unwatchedFields = {
 
   report: {
     severity: "error",
-    reportedWhen:
-      "a component reads a form field it does not watch, so it never re-renders when that " + "field changes",
+    reportedWhen: "a component reads a form field it does not watch, so it renders again on every change in the form",
     heading: (found) => `${found.length} component(s) reading a form field they do not watch:`,
     lines: (issue) => [
       `  ${issue.file}:${issue.line}:${issue.column}`,
-      `    <${issue.component}> reads \`${issue.member}\` from a field in its props, so it will\n` +
-        `    never show a change to it — the component does not re-render at all.`,
+      `    <${issue.component}> reads \`${issue.member}\` from a field in its props, so it\n` +
+        `    renders again on every change in the form, not only on a change to that field.`,
       "",
     ],
     advice:
-      "Two deliberate things make that so: a field node is ONE object for the life of the form, so the\n" +
-      "props diff has nothing to notice and skips the component; and a hook's state belongs to whoever\n" +
-      "used the hook, so the form's counter wakes the form's owner and nobody else.\n\n" +
+      "A field read off the form answers through the form, which has one signal for all of its values.\n\n" +
       "Watch the field, and the component wakes when that one field changes:\n\n" +
       "    f = this.use(Field<string>, () => ({ of: this.props.of }));\n" +
       "    render() { return <input name={this.f.name} value={this.f.inputValue} oninput={this.f.oninput} … />; }\n\n" +

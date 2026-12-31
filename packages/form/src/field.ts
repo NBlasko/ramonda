@@ -54,30 +54,15 @@ interface Watchable {
  * <TextInput of={form.fields.email} label="E-mail" />
  * ```
  *
- * ## Why this exists, which is not what it looks like
+ * ## Why this exists
  *
- * It looks like an optimisation. It is a CORRECTNESS fix: a component handed a field and reading it
- * directly never re-renders at all, and nothing says so.
+ * It makes a change surgical. A component handed a field node and reading it directly reads the form's one counter,
+ * and a render listens to what it read, so the component renders again on every change anywhere in the form.
+ * The subscription here is per path, so a keystroke wakes the fields that changed and no others. Measured over 300
+ * rows, one keystroke: every row rebuilt without it, 45 ms of it, and one row with it.
  *
- * - A hook's `@state` belongs to the component that used the hook, so the form's counter wakes the
- *   form's owner and nobody else. A child reading through the field tree is subscribed to nothing.
- * - And the child's props never change: a field node is ONE cached object for the life of the form,
- *   deliberately — a fresh one per access means a fresh `oninput` per access, which RMD020
- *   reports on every render. So the props diff has
- *   nothing to notice, and the child is skipped entirely.
- *
- * Measured: put a field in its own component, submit an invalid form, and the child shows no message
- * while the form holds `"required"`; write to the field and the input keeps the old value. The same
- * field read inline in the owner shows both. So a styled input, a shared field component and a row of
- * a list all need this hook — not for speed, but to work.
- *
- * ## And it is what makes a change surgical
- *
- * The subscription is per path, so a keystroke wakes the fields that changed and no others. Measured
- * over 300 rows through `list()`, one keystroke: every row rebuilt, 45 ms of it, because every row
- * read the form's one counter through the field tree and so depended on every change anywhere in the
- * form. The granularity was always in the list engine — one tracker per item — and one shared counter
- * flattened it.
+ * The node itself never says that anything changed: it is ONE cached object for the life of the form, deliberately —
+ * a fresh one per access means a fresh `oninput` per access, which RMD020 reports on every render.
  *
  * ## What it hears about
  *

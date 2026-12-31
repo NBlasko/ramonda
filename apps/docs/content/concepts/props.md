@@ -124,6 +124,32 @@ any of those in place, and an object changed in place compares equal to the copy
 change would never be shown. A slots object or array that should compare by content is declared on
 the child — `@StableProps("slots")` — which is the child saying it is never changed in place.
 
+**A function that gives markup reads for whoever calls it.** `row={this.row}` is the same method on every render
+of the parent, so handing it down never renders the child again. What the method reads does: a component listens
+to every signal its `render()` reads, the ones behind a function it was given among them.
+
+```tsx
+class Table extends Component<{ row: (id: number) => RamondaNode }> {
+  render() {
+    return <div>{this.props.row(1)}</div>;
+  }
+}
+
+class Page extends Component {
+  @state unit = "kg";
+
+  row(id: number) {
+    return <p>{id} {this.unit}</p>;
+  }
+
+  render() {
+    return <Table row={this.row} />;       // `Table` renders again when `unit` changes
+  }
+}
+```
+
+A plain field is not a signal, and no component hears of a change to one.
+
 A slot that takes the component CLASS rather than a rendered node — `view={Header}` — is the same
 reference for the life of the module, and there is nothing to compare.
 

@@ -414,10 +414,9 @@ And the call site hands over one prop, typed by the schema:
 <TextField of={f.address.street} label="Street" />
 ```
 
-**`Field` is required, not an optimisation.** Without it such a component never re-renders: a field
-node is one cached object for the life of the form — deliberately, so `oninput` keeps its
-identity — so the component's props never change and the diff skips it. Its message would never
-appear, and a write from anywhere else would never reach its input.
+**`Field` is required, and `ramonda-check` refuses a component without it.** Read straight off the node, a
+field answers through the whole form, so the component renders again on every change anywhere in it: a
+keystroke in one field renders all of them. `Field` listens to the one field it was given.
 
 `Field` answers everything a node's `$` does — `value`, `error`, `errors`, `touched`, `dirty`, `name`,
 `inputValue`, `invalid`, `oninput`, `onblur`, `set`, `reset`, and the list members for an array field — so a component written against
