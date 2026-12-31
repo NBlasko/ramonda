@@ -413,7 +413,7 @@ export function markupReader(resolve: Resolver): {
       const cases = (at: ts.SwitchStatement, when: When): When => {
         const { clauses } = at.caseBlock;
         const written = clauses.flatMap((one) => (ts.isCaseClause(one) ? [one.expression] : []));
-        const isNone = join(when, conditions.isCase(at.expression, written, true));
+        const isNone = join(when, conditions.isCase(at.expression, written, true, written));
         /** The cases with nothing of their own that run into the next one, and whether `default` is one of them. */
         let shared: ts.Expression[] = [];
         let isAnyOther = false;
@@ -422,7 +422,7 @@ export function markupReader(resolve: Resolver): {
           if (ts.isCaseClause(clause)) shared.push(clause.expression);
           else isAnyOther = true;
           const others = isAnyOther ? written.filter((one) => !shared.includes(one)) : shared;
-          const isOwn = join(when, conditions.isCase(at.expression, others, isAnyOther));
+          const isOwn = join(when, conditions.isCase(at.expression, others, isAnyOther, written));
           const reached = all(clause.statements, runsOn ? "app" : isOwn);
           if (clause.statements.length === 0) continue;
           runsOn = reached !== "never";

@@ -979,3 +979,66 @@ test("a row is not claimed of a constant list that is filtered", () => {
   expect(run("LINKS.filter((l) => l === this.props.role)")).toBe(0);
   expect(run("[this.props.x && 'x'].filter(Boolean)")).toBe(0);
 });
+
+describe("nothing is claimed of a tag that what is asked further up rules out", () => {
+  test.each([
+    [
+      "a `default` under a case",
+      "@state k = 'a'; render() { switch (this.k) { case 'a': return <p>{this.body()}</p>; default: return <p />; } } body() { switch (this.k) { case 'a': return <b />; default: return <a />; } }",
+    ],
+    [
+      "two cases under another",
+      "@state k = 'a'; render() { return this.k === 'a' ? <p>{this.body()}</p> : <p />; } body() { switch (this.k) { case 'b': case 'c': return <a />; case 'a': return <b />; } return null; }",
+    ],
+    [
+      "a check that throws",
+      "@state u: any; check() { if (!this.props.k) throw new Error(); } @created go() { this.check(); this.u = 1; } render() { return this.u ? <a /> : <p />; }",
+    ],
+    [
+      "a prop that makes a call throw",
+      "@state u: any; @created go() { try { new URL(this.props.k); } catch { this.u = true; } } render() { return this.u ? <a /> : <p />; }",
+    ],
+    [
+      "a list that a prop turns on",
+      "@state rows: any[] = []; render() { return <p>{list(this.props.group && this.rows, (r) => <a />)}</p>; }",
+    ],
+    [
+      "not `null` under `null`",
+      "@state u: any; render() { if (this.u === null) return <p>{this.b()}</p>; return <p />; } b() { return this.u !== null ? <a /> : <b />; }",
+    ],
+    [
+      "something under `null`",
+      "@state u: any; render() { if (this.u === null) return <p>{this.b()}</p>; return <p />; } b() { return this.u ? <a /> : <b />; }",
+    ],
+  ])("%s", (_name, members) => {
+    expect(inALink(members, "<Box group={null} />")).toEqual([]);
+  });
+
+  test("a method that is called when there is nothing", () => {
+    const run = (called: string) =>
+      project(
+        {
+          "app.tsx": `${HEAD}
+            class App extends Component<Props> { @state url = ""; @state on = false;
+              card() { return <a href="/"><Inner href={this.url} /></a>; } render() { return ${called}; } }
+            bootstrap(<App />, null);`,
+        },
+        { strict: true },
+      ).findings["interactive-inside-interactive"].length;
+    expect(run("this.url ? <p /> : this.card()")).toBe(0);
+    expect(run("this.on ? <p /> : this.card()")).toBe(1);
+    expect(run("this.card()")).toBe(1);
+  });
+});
+
+test("what is asked of data of its own is still found", () => {
+  const group =
+    "@state k = 'a'; render() { switch (this.k) { case 'a': return <p />; case 'b': case 'c': return <a />; default: return <p />; } }";
+  expect(inALink(group)).toEqual(LINK);
+  const asks =
+    "@state user: any; @created async go() { try { this.user = await other(this.props.id); } catch { this.user = null; } } render() { return this.user === null ? <a /> : <p />; }";
+  expect(inALink(asks)).toEqual(LINK);
+  const menu = "render() { return <ul>{this.props.items!.map((r) => <li key={r}><a /></li>)}</ul>; }";
+  expect(inALink(menu, "<Box items={this.props.items ?? []} />")).toEqual(LINK);
+  expect(inALink(menu, "<Box items={other || []} />")).toEqual(LINK);
+});

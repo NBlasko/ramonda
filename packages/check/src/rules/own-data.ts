@@ -196,7 +196,7 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
       if (ts.isVariableDeclaration(parent)) {
         if ((ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const) === 0) return "harmful";
         nameEach(parent.name);
-        return "harmless";
+        return isGiven && acts(tryAround(parent)) ? "harmful" : "harmless";
       }
       if (ts.isArrowFunction(parent) || ts.isFunctionExpression(parent) || ts.isMethodDeclaration(parent)) continue;
       if (ts.isReturnStatement(parent)) {
@@ -211,6 +211,8 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
       if (ts.isIfStatement(parent) || ts.isSwitchStatement(parent) || ts.isCaseClause(parent)) {
         const statement = ts.isCaseClause(parent) ? parent.parent.parent : parent;
         const fn = functionAround(parent);
+        // Thrown, it ends whoever called as well.
+        if (throwsSomewhere(statement)) return "harmful";
         // What comes after a return rests on it as well, so it is asked of the whole function.
         if (fn === undefined || acts(leavesSomewhere(statement) ? fn : statement)) return "harmful";
         if (!leavesSomewhere(statement)) return "harmless";
@@ -228,7 +230,8 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
       if (!ts.isExpressionStatement(parent)) return "harmful";
       // A call for what it does: `console.log(this.props.id)` does nothing here, `Object.assign(this.m, this.props.m)`
       // does.
-      return isGiven && holdsAMember(parent) ? "harmful" : "harmless";
+      // Nor where it may throw, and what is caught writes.
+      return isGiven && (holdsAMember(parent) || acts(tryAround(parent))) ? "harmful" : "harmless";
     }
   };
 
@@ -516,6 +519,19 @@ function functionAround(node: ts.Node): ts.FunctionLikeDeclaration | undefined {
   let at = node.parent;
   while (at !== undefined && !ts.isFunctionLike(at) && !ts.isClassLike(at)) at = at.parent;
   return at !== undefined && ts.isFunctionLike(at) ? (at as ts.FunctionLikeDeclaration) : undefined;
+}
+
+/** The `try` a statement stands in, in its own function. */
+function tryAround(node: ts.Node): ts.Node | undefined {
+  for (let at = node; at.parent !== undefined && !ts.isFunctionLike(at); at = at.parent) {
+    if (ts.isTryStatement(at.parent) && at === at.parent.tryBlock) return at.parent;
+  }
+  return undefined;
+}
+
+function throwsSomewhere(node: ts.Node): boolean {
+  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+  return ts.isThrowStatement(node) || ts.forEachChild(node, (child) => throwsSomewhere(child) || undefined) === true;
 }
 
 /** A name that says which member is meant, and is not itself a value. */

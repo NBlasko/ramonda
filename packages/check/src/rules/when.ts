@@ -88,7 +88,14 @@ export const UNSAID: readonly PropTest[] = [{ prop: `${OWN}?`, set: undefined }]
 const isSame = (one: PropTest, other: PropTest): boolean =>
   one.prop !== `${OWN}?` && JSON.stringify(one) === JSON.stringify(other);
 
+/** Follows the name of a value in the question whether it is `null`. */
+const IS_NULL = " === null";
+
 function rulesOut(one: PropTest, other: PropTest): boolean {
+  // What is `null` is not truthy, and is equal to nothing else.
+  if (one.set === true && one.prop === `${other.prop}${IS_NULL}`) {
+    return other.set === true || ("is" in other && !other.not && other.is !== null);
+  }
   if (one.prop !== other.prop) return false;
   if (one.set !== undefined && other.set !== undefined) return one.set !== other.set;
   if ("is" in one && "is" in other) return one.is === other.is ? one.not !== other.not : !one.not && !other.not;
@@ -103,8 +110,13 @@ export interface Conditions {
   isGiven(expression: ts.Expression, wanted: boolean): When;
   /** When this list has something in it. */
   isFilled(list: ts.Expression): When;
-  /** When this expression is one of a `switch`'s cases, or none of them for `default`. */
-  isCase(subject: ts.Expression, among: readonly ts.Expression[], isDefault: boolean): When;
+  /** When this expression is one of these cases of a `switch`, or none of them for `default`. `written` is all. */
+  isCase(
+    subject: ts.Expression,
+    among: readonly ts.Expression[],
+    isDefault: boolean,
+    written: readonly ts.Expression[],
+  ): When;
   /** What tests of a component's props come to where this tag shows it, as tests of the props of the class around. */
   atTag(when: readonly PropTest[], opening: ts.JsxOpeningLikeElement): When;
 }
@@ -135,6 +147,9 @@ export function conditionsIn(
   const isOwnData = ownDataOf(cls, resolve, rows);
   const whenData = (value: ts.Expression, test: Omit<PropTest, "prop">): When =>
     isOwnData(value) ? [{ prop: `${OWN}${nameOf(value)}`, ...test }] : "app";
+
+  const whenNull = (value: ts.Expression, is: boolean): When =>
+    isOwnData(value) ? [{ prop: `${OWN}${nameOf(value)}${IS_NULL}`, set: is }] : "app";
 
   /**
    * `url` of `const { url } = this` is `this.url`. Any other local goes by where it is written too: two may have one
@@ -186,7 +201,8 @@ export function conditionsIn(
         if (same !== undefined) return [isEqual === wanted ? same : { ...same, not: true }];
         const literal = literalOf(unwrap(right));
         // `null` is not `undefined`, and here both are one: the whole question is the name then.
-        if (literal !== undefined && literal.isNull !== true) {
+        if (literal?.isNull === true) return whenNull(unwrap(left), isEqual === wanted);
+        if (literal !== undefined) {
           return whenData(unwrap(left), { is: literal.value, ...(isEqual === wanted ? {} : { not: true }) });
         }
       }
@@ -224,7 +240,7 @@ export function conditionsIn(
     if (of !== undefined && maker && ["Object", "Array"].includes(maker.getText())) return isFilled(of);
     if (ts.isBinaryExpression(list)) {
       const isAnd = list.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
-      return isAnd ? isFilled(list.right) : anyFilled([list.left, list.right]);
+      return isAnd ? join(holds(list.left, true), isFilled(list.right)) : anyFilled([list.left, list.right]);
     }
     if (ts.isCallExpression(list) && ts.isPropertyAccessExpression(list.expression)) {
       const { name, expression } = list.expression;
@@ -249,12 +265,7 @@ export function conditionsIn(
 
   /** Where one of several lists is enough. `[]` or `{}`, written to fall back on, adds nothing. */
   const anyFilled = (lists: readonly ts.Expression[]): When => {
-    const isEmpty = (one: ts.Expression): boolean => {
-      const list = unwrap(one);
-      if (ts.isObjectLiteralExpression(list)) return list.properties.length === 0;
-      return ts.isArrayLiteralExpression(list) && list.elements.length === 0;
-    };
-    const some = lists.filter((one) => !isEmpty(one));
+    const some = lists.filter((one) => !isEmptyLiteral(one));
     return some.length === 0 ? "app" : some.map(isFilled).reduce(or, "never");
   };
 
@@ -284,16 +295,28 @@ export function conditionsIn(
     return isConst && !contains(declared, written) ? declared.initializer : undefined;
   };
 
-  const isCase = (subject: ts.Expression, among: readonly ts.Expression[], isDefault: boolean): When => {
+  const isCase: Conditions["isCase"] = (subject, among, isDefault, written) => {
     const tests = among.map((one) => isLiteral(subject, one));
     if (tests.every((one) => one !== undefined)) {
       if (isDefault) return tests.reduce<When>((all, one) => join(all, [{ ...one, not: true }]), ALWAYS);
       if (tests.length === 1) return tests;
     }
+    // What it is not, one test for each, and for several cases of one body also which they are.
+    const value = unwrap(subject);
+    const others = isDefault ? among : written.filter((one) => !among.includes(one));
+    const isNot = (one: ts.Expression): When => {
+      const literal = literalOf(unwrap(one));
+      if (literal === undefined) return ALWAYS;
+      return literal.isNull === true ? whenNull(value, false) : whenData(value, { is: literal.value, not: true });
+    };
     const [only] = among;
-    const literal = among.length === 1 && only !== undefined ? literalOf(unwrap(only)) : undefined;
-    const isOne = literal !== undefined && !isDefault;
-    return whenData(unwrap(subject), isOne ? { is: literal.value } : { set: undefined });
+    if (!isDefault && among.length === 1 && only !== undefined) {
+      const literal = literalOf(unwrap(only));
+      if (literal !== undefined) return literal.isNull ? whenNull(value, true) : whenData(value, { is: literal.value });
+    }
+    const which = `${isDefault ? "none" : "one"} of ${among.map((one) => one.getText()).join()}`;
+    const itself: When = isOwnData(value) ? [{ prop: `${OWN}${nameOf(value)} ${which}`, set: true }] : "app";
+    return others.map(isNot).reduce(join, itself);
   };
 
   const atTag = (when: readonly PropTest[], opening: ts.JsxOpeningLikeElement): When =>
@@ -337,6 +360,8 @@ export function conditionsIn(
       return mayBeEmpty(expression.whenTrue, isList) || mayBeEmpty(expression.whenFalse, isList);
     }
     if (ts.isBinaryExpression(expression)) {
+      // `rows ?? []` is written for the type, or for a list that is on its way.
+      if (isList && isEmptyLiteral(expression.right)) return mayBeEmpty(expression.left, isList);
       return mayBeEmpty(expression.left, isList) || mayBeEmpty(expression.right, isList);
     }
     if (isList && ts.isArrayLiteralExpression(expression)) return expression.elements.length === 0;
@@ -394,6 +419,13 @@ export function mayShow(
   return left;
 }
 
+/** `[]` and `{}`. */
+function isEmptyLiteral(written: ts.Expression): boolean {
+  const list = unwrap(written);
+  if (ts.isObjectLiteralExpression(list)) return list.properties.length === 0;
+  return ts.isArrayLiteralExpression(list) && list.elements.length === 0;
+}
+
 function isThis(node: ts.Node | undefined): boolean {
   return node?.kind === ts.SyntaxKind.ThisKeyword;
 }
@@ -414,8 +446,30 @@ interface Asked {
   wanted?: boolean;
 }
 
-/** Every condition an element stands under in the function it is written in. */
-function conditionsAround(shown: ts.Node): Asked[] {
+/** Where each class reads its own members: `this.card()`. */
+const readIn = new WeakMap<ts.Node, Map<string, ts.Node[]>>();
+
+function readsOf(cls: ts.Node, name: string): readonly ts.Node[] {
+  let reads = readIn.get(cls);
+  if (reads === undefined) {
+    const found = new Map<string, ts.Node[]>();
+    (function look(node: ts.Node): void {
+      if (ts.isPropertyAccessExpression(node) && isThis(node.expression)) {
+        found.set(node.name.text, [...(found.get(node.name.text) ?? []), node]);
+      }
+      ts.forEachChild(node, look);
+    })(cls);
+    reads = found;
+    readIn.set(cls, reads);
+  }
+  return reads.get(name) ?? [];
+}
+
+/**
+ * Every condition an element stands under in the member it is written in, and those each read of that member stands
+ * under.
+ */
+function conditionsAround(shown: ts.Node, seen = new Set<ts.Node>()): Asked[] {
   const found: Asked[] = [];
   const add = (written: ts.Expression, isWanted?: boolean): void => {
     let [condition, wanted] = [unwrap(written), isWanted];
@@ -436,7 +490,8 @@ function conditionsAround(shown: ts.Node): Asked[] {
       if (!ts.isFunctionLike(child) && !ts.isClassLike(child)) passed(child);
     });
   };
-  for (let at = shown; at.parent !== undefined && !ts.isClassLike(at.parent); at = at.parent) {
+  let at = shown;
+  for (; at.parent !== undefined && !ts.isClassLike(at.parent); at = at.parent) {
     const { parent } = at;
     if (ts.isConditionalExpression(parent) && at !== parent.condition) {
       add(parent.condition, at === parent.whenTrue);
@@ -452,7 +507,10 @@ function conditionsAround(shown: ts.Node): Asked[] {
       }
     }
   }
-  return found;
+  const name = at.parent !== undefined && ts.isClassElement(at) ? memberName(at) : undefined;
+  if (name === undefined || seen.has(at)) return found;
+  seen.add(at);
+  return [...found, ...readsOf(at.parent, name).flatMap((read) => conditionsAround(read, seen))];
 }
 
 /** What an expression is made of: `this.on`, `props.href`, a local by its name, and what a constant holds. */
