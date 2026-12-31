@@ -1,5 +1,6 @@
 import type { BaseComponent, RamondaNode } from "../types/vdom";
-import { GLOBAL_RUNTIME } from "../core/runtime";
+import { COMPONENT_RUNTIME, GLOBAL_RUNTIME } from "../core/runtime";
+import { readingWhatItRenders } from "../reactivity/renderReads";
 import { displayName, isArray } from "./utils";
 import { normalizeChildren } from "../vdom/h";
 import { renderPhase } from "../debug/renderPhase";
@@ -59,7 +60,9 @@ function buildRenderOutput(component: BaseComponent) {
 
   let innerRendered: RamondaNode;
   try {
-    innerRendered = (component as Required<BaseComponent>).render();
+    innerRendered = readingWhatItRenders(component[COMPONENT_RUNTIME], () =>
+      (component as Required<BaseComponent>).render(),
+    );
   } finally {
     currentOrigin.id = previousOrigin;
   }

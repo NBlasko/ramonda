@@ -115,6 +115,8 @@ export function runComponentEffects(component: BaseComponent<unknown>) {
           id: eff.id,
           onChange: () => {
             eff.shouldRebuild = true;
+            // Effects run after a render of their component, and a signal of another one starts none.
+            component[GLOBAL_RUNTIME].reBuild();
           },
         });
       }

@@ -98,6 +98,8 @@ export interface ComponentRuntime extends Runtime {
    * change of props renders the component again.
    */
   propsSignals: PropSignals | undefined;
+  /** The signals of other components its last render read, which it listens to — see `readingWhatItRenders`. */
+  reads: Set<State<unknown>> | undefined;
   /** Whether construction is over — see `finishConstruction`. */
   constructed: boolean;
   parent?: BaseComponent;
@@ -325,6 +327,7 @@ class ComponentRuntimeRecord {
   rawProps: Record<string | symbol, unknown>;
   depth = 1;
   propsSignals: PropSignals | undefined = undefined;
+  reads: Set<State<unknown>> | undefined = undefined;
   env: RenderEnv = "client";
   constructed = false;
   catchError: ((e: unknown) => unknown) | undefined = undefined;

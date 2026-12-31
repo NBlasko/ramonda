@@ -326,6 +326,9 @@ export function useCommon<T extends BaseHook<unknown>, P>(
     // top-down: the parent sets the child's prop signals BEFORE recursing, so a child whose
     // input just moved is marked dirty before it is consulted.
     if (cache) cache.isDirty = true;
+    // A signal of the owner's renders it already. One of another component, read through a function the owner was
+    // given, `() => ({ n: this.props.count() })`, reaches it here.
+    that[GLOBAL_RUNTIME].reBuild();
   };
 
   /**

@@ -1,4 +1,5 @@
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME } from "../core/runtime";
+import { stopListening } from "../reactivity/renderReads";
 import { displayName } from "./utils";
 import type { BaseComponent } from "../types/vdom";
 import { detach } from "./constants";
@@ -94,6 +95,7 @@ export function lifecycleCleanupManagement(component: BaseComponent<unknown>) {
   for (const reactiveSignal of clearReactives) {
     runCleanup("unsubscribing a signal", component, reactiveSignal);
   }
+  stopListening(component[COMPONENT_RUNTIME]);
 
   if (__DEV__) {
     // Last: effect cleanups (@interval/@timeout) and @destroyed have both had

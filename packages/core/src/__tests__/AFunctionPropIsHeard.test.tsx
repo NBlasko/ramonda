@@ -1,0 +1,369 @@
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import {
+  Component,
+  ErrorBoundary,
+  Hook,
+  compute,
+  createContext,
+  list,
+  memoized,
+  state,
+  type RamondaNode,
+} from "../index";
+import { attach, detach } from "../helpers/constants";
+import { State } from "../reactivity/State";
+import { effectLike } from "../test/effectLike";
+import { getDOM } from "../test/setup";
+
+/**
+ * A component that calls a function it was given reads what that function reads. A method handed as a prop is the
+ * same function on every render, so nothing but those reads can say that the page has to change.
+ */
+type Row = (id: number) => RamondaNode;
+
+let renders = 0;
+beforeEach(() => {
+  renders = 0;
+});
+
+class Table extends Component<{ row: Row; other?: number }> {
+  render() {
+    renders++;
+    return <div>{this.props.row(1)}</div>;
+  }
+}
+
+describe("what a function prop reads is heard by the component that calls it", () => {
+  test("the parent's state, each time it changes", async () => {
+    class App extends Component {
+      @state n = 0;
+      row() {
+        return <p>{this.n}</p>;
+      }
+      render() {
+        return <Table row={this.row} />;
+      }
+    }
+    const { instance, container, settle } = await getDOM<App>(<App />);
+    expect(container.textContent).toBe("0");
+    for (const n of [7, 8, 9]) {
+      instance.n = n;
+      await settle();
+      expect(container.textContent).toBe(String(n));
+    }
+    expect(renders).toBe(4);
+  });
+
+  test("the parent's props", async () => {
+    class Middle extends Component<{ label: string }> {
+      row() {
+        return <p>{this.props.label}</p>;
+      }
+      render() {
+        return <Table row={this.row} />;
+      }
+    }
+    class App extends Component {
+      @state label = "a";
+      render() {
+        return <Middle label={this.label} />;
+      }
+    }
+    const { instance, container, settle } = await getDOM<App>(<App />);
+    instance.label = "b";
+    await settle();
+    expect(container.textContent).toBe("b");
+  });
+
+  test("a @compute of the parent's, and a method built by @memoized", async () => {
+    class App extends Component {
+      @state n = 1;
+      @compute get twice() {
+        return this.n * 2;
+      }
+      @memoized word(end: string) {
+        const n = this.n;
+        return () => `${n}${end}`;
+      }
+      row() {
+        return (
+          <p>
+            {this.twice} {this.word("!")()}
+          </p>
+        );
+      }
+      render() {
+        return <Table row={this.row} />;
+      }
+    }
+    const { instance, container, settle } = await getDOM<App>(<App />);
+    instance.n = 4;
+    await settle();
+    expect(container.textContent).toBe("8 4!");
+    instance.n = 5;
+    await settle();
+    expect(container.textContent).toBe("10 5!");
+  });
+
+  test("a context and a hook the parent uses", async () => {
+    const [Provider, Consumer] = createContext({ theme: "light" });
+    class Count extends Hook {
+      @state n = 0;
+    }
+    let count: Count | undefined;
+    class Middle extends Component {
+      where = this.use(Consumer);
+      count = this.use(Count);
+      row() {
+        count = this.count;
+        return (
+          <p>
+            {this.where.theme} {this.count.n}
+          </p>
+        );
+      }
+      render() {
+        return <Table row={this.row} />;
+      }
+    }
+    class App extends Component {
+      @state theme = "light";
+      given = this.use(Provider, () => ({ theme: this.theme }));
+      render() {
+        return <Middle />;
+      }
+    }
+    const { instance, container, settle } = await getDOM<App>(<App />);
+    instance.theme = "dark";
+    await settle();
+    expect(container.textContent).toBe("dark 0");
+    (count as Count).n = 3;
+    await settle();
+    expect(container.textContent).toBe("dark 3");
+  });
+
+  test("through two components that hand it on", async () => {
+    class Outer extends Component<{ row: Row }> {
+      render() {
+        return <Table row={this.props.row} />;
+      }
+    }
+    class App extends Component {
+      @state n = 0;
+      row() {
+        return <p>{this.n}</p>;
+      }
+      render() {
+        return <Outer row={this.row} />;
+      }
+    }
+    const { instance, container, settle } = await getDOM<App>(<App />);
+    instance.n = 2;
+    await settle();
+    expect(container.textContent).toBe("2");
+  });
+
+  test("the fallback of an ErrorBoundary", async () => {
+    class Broken extends Component {
+      render(): RamondaNode {
+        throw new Error("no");
+      }
+    }
+    class App extends Component {
+      @state n = 0;
+      broke() {
+        return <p>{this.n}</p>;
+      }
+      render() {
+        return (
+          <ErrorBoundary fallback={this.broke}>
+            <Broken />
+          </ErrorBoundary>
+        );
+      }
+    }
+    const { instance, container, settle } = await getDOM<App>(<App />);
+    instance.n = 2;
+    await settle();
+    expect(container.textContent).toBe("2");
+  });
+});
+
+describe("where it is not the render that calls it", () => {
+  class App extends Component<{ Tag: any }> {
+    @state n = 0;
+    count() {
+      return this.n;
+    }
+    render() {
+      const { Tag } = this.props;
+      return <Tag count={this.count} />;
+    }
+  }
+
+  test("the props of a hook", async () => {
+    class Twice extends Hook<{ n: number }> {
+      get value() {
+        return this.props.n * 2;
+      }
+    }
+    class Total extends Component<{ count: () => number }> {
+      twice = this.use(Twice, () => ({ n: this.props.count() }));
+      render() {
+        return <p>{this.twice.value}</p>;
+      }
+    }
+    const { instance, container, settle } = await getDOM<App>(<App Tag={Total} />);
+    instance.n = 4;
+    await settle();
+    expect(container.textContent).toBe("8");
+  });
+
+  test("a subscription", async () => {
+    const seen: number[] = [];
+    class Total extends Component<{ count: () => number }> {
+      @effectLike() tell() {
+        seen.push(this.props.count());
+      }
+      render() {
+        return <p>x</p>;
+      }
+    }
+    const { instance, settle } = await getDOM<App>(<App Tag={Total} />);
+    instance.n = 4;
+    await settle();
+    expect(seen).toEqual([0, 4]);
+  });
+});
+
+describe("only what the last render read is heard", () => {
+  test("a read not made again wakes nobody, and one made again does", async () => {
+    class App extends Component {
+      @state isOn = true;
+      @state n = 0;
+      row() {
+        return <p>{this.isOn ? this.n : "off"}</p>;
+      }
+      render() {
+        return <Table row={this.row} />;
+      }
+    }
+    const { instance, container, settle } = await getDOM<App>(<App />);
+    instance.isOn = false;
+    await settle();
+    expect(renders).toBe(2);
+    instance.n = 1;
+    await settle();
+    expect(renders).toBe(2);
+    instance.isOn = true;
+    await settle();
+    expect(container.textContent).toBe("1");
+    instance.n = 2;
+    await settle();
+    expect(container.textContent).toBe("2");
+  });
+
+  test("one write renders the component once, also where the parent hands it new props", async () => {
+    class App extends Component {
+      @state n = 0;
+      row() {
+        return <p>{this.n}</p>;
+      }
+      render() {
+        return <Table row={this.row} other={this.n} />;
+      }
+    }
+    const { instance, container, settle } = await getDOM<App>(<App />);
+    instance.n = 1;
+    await settle();
+    expect(container.textContent).toBe("1");
+    expect(renders).toBe(2);
+  });
+
+  test("a render that threw is tried again when what it read changes", async () => {
+    class App extends Component {
+      @state n = 0;
+      row() {
+        if (this.n === 1) throw new Error("one");
+        return <p>{this.n}</p>;
+      }
+      render() {
+        return <Table row={this.row} />;
+      }
+    }
+    const { instance, container, settle } = await getDOM<App>(<App />);
+    instance.n = 1;
+    expect(() => settle()).toThrow("one");
+    instance.n = 2;
+    await settle();
+    expect(container.textContent).toBe("2");
+  });
+
+  /** Who a signal has to tell, counted as they come and go. */
+  let heard: Set<unknown>;
+  const [on, off] = [State.prototype[attach], State.prototype[detach]];
+  beforeEach(() => {
+    heard = new Set();
+    State.prototype[attach] = function (listener) {
+      heard.add(listener.id);
+      on.call(this, listener);
+    };
+    State.prototype[detach] = function (id) {
+      heard.delete(id);
+      off.call(this, id);
+    };
+  });
+  afterEach(() => {
+    State.prototype[attach] = on;
+    State.prototype[detach] = off;
+  });
+
+  test("a component that is gone is let go of", async () => {
+    class App extends Component {
+      @state isThere = true;
+      @state n = 0;
+      row() {
+        return <p>{this.n}</p>;
+      }
+      render() {
+        return this.isThere ? <Table row={this.row} /> : null;
+      }
+    }
+    const { instance, settle } = await getDOM<App>(<App />);
+    expect(heard.size).toBe(1);
+    instance.isThere = false;
+    await settle();
+    expect(heard.size).toBe(0);
+  });
+
+  test("a component that reads its own, or its context, listens to nothing more", async () => {
+    const [Provider, Consumer] = createContext({ theme: "light" });
+    class Own extends Component<{ given: number }> {
+      where = this.use(Consumer);
+      @state n = 0;
+      @compute get twice() {
+        return this.n * 2;
+      }
+      render() {
+        return (
+          <p>
+            {this.n} {this.props.given} {this.where.theme}
+          </p>
+        );
+      }
+    }
+    class App extends Component {
+      given = this.use(Provider, () => ({ theme: "dark" }));
+      rows = [{ id: 1 }];
+      row(row: { id: number }) {
+        return <Own key={row.id} given={1} />;
+      }
+      render() {
+        return <div>{list(this.rows, this.row)}</div>;
+      }
+    }
+    await getDOM<App>(<App />);
+    // The context's own subscription, which was there before.
+    expect(heard.size).toBe(1);
+  });
+});
