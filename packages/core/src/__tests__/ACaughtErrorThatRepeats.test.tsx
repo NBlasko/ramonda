@@ -253,8 +253,8 @@ describe("a caught error that repeats", () => {
       }
     }
     expect(run(Wraps)).toBe("broken");
-    // And once of the first, which was not made after an error.
-    expect(held.told).toBe(ANEW_AT_MOST + 1);
+    // Once more for the first, which took no other's place, and once as the one before is still there while this is made.
+    expect(held.told).toBe(ANEW_AT_MOST + 2);
     unmount(page);
 
     class ShowsAnew extends Caught {
@@ -265,6 +265,81 @@ describe("a caught error that repeats", () => {
     }
     expect(run(ShowsAnew)).toBe("broken");
     expect(held.told).toBe(ANEW_AT_MOST + 1);
+  });
+
+  /** Fifty that stay on the page and throw once each, in a rebuild of their own. */
+  class Card extends Component {
+    static all: Card[] = [];
+    @state n = 0;
+    hasThrown = false;
+    @mounted shown() {
+      Card.all.push(this);
+      if (held.n === 1) this.n = 1;
+    }
+    render() {
+      if (this.n === 1 && !this.hasThrown) {
+        this.hasThrown = true;
+        throw new Error("card");
+      }
+      return <i>.</i>;
+    }
+  }
+
+  test("many made after an error, which each throw once and stay, are each told of", () => {
+    class Page extends Caught {
+      @catchError override whenItBreaks() {
+        this.told++;
+      }
+      render() {
+        held = this;
+        return (
+          <div>
+            {this.n === 1 ? <Breaks n={1} /> : null}
+            {this.n === 1 ? Array.from({ length: 50 }, (_, i) => <Card key={i} />) : null}
+          </div>
+        );
+      }
+    }
+    expect(run(Page)).toBe("nothing");
+    expect(held.told).toBe(51);
+    expect(said.filter((line) => line.includes("RMD009"))).toEqual([]);
+  });
+
+  test("an error in the first render counts for nothing in a later update", () => {
+    class Page extends Caught {
+      @catchError override whenItBreaks() {
+        this.told++;
+      }
+      render() {
+        held = this;
+        return (
+          <div>
+            <Breaks n={1} />
+            {Array.from({ length: 50 }, (_, i) => (
+              <Card key={i} />
+            ))}
+          </div>
+        );
+      }
+    }
+    Card.all = [];
+    bootstrap(<Page />, page);
+    const { told } = held;
+    for (const card of Card.all) card.n = 1;
+    flushSync();
+    expect(held.told - told).toBe(50);
+  });
+
+  test("three that are made anew each time end as one does", () => {
+    class Three extends Caught {
+      render() {
+        held = this;
+        const round = this.failed.length;
+        return <div>{this.n === 1 ? [0, 1, 2].map((i) => <BreaksOnceShown key={`${round}-${i}`} n={1} />) : null}</div>;
+      }
+    }
+    expect(run(Three)).toBe("broken");
+    expect(held.told).toBeLessThanOrEqual(3 * (ANEW_AT_MOST + 1));
   });
 
   test("an error of its own is told of, however many sources it went through", () => {
