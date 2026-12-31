@@ -22,13 +22,15 @@ import type { Resolver } from "./rule";
  *
  * ## What it says nothing about
  *
- * An installed component, whose source is not here, but for the two of core's that call theirs. A prop a spread
+ * An installed component whose package's graph does not say what it calls. A prop a spread
  * written after it may replace. A prop a component reads by a getter or a method of its own. A hook that calls what it is handed. Markup kept in a field. A callback given to a
  * function that may keep it: `this.when(() => this.props.row())`.
  */
 export interface FunctionProps {
   /** Every function of this class that a component calls while it renders, and the way to it. */
   handedTo(cls: ts.ClassLikeDeclaration): readonly HandedOver[];
+  /** The props this class calls while it renders. */
+  calledBy(cls: ts.ClassLikeDeclaration): string[];
 }
 
 export interface HandedOver {
@@ -45,14 +47,14 @@ const CORE_CALLS: ReadonlyMap<string, readonly string[]> = new Map([
 ]);
 
 /** A prop given to a component. */
-interface Given {
+export interface Given {
   tag: ts.JsxTagNameExpression;
   as: string;
   value: ts.Expression;
 }
 
 /** A function a prop may be. */
-interface Fn {
+export interface Fn {
   name: string;
   body: ts.Node;
   isOwn: boolean;
@@ -103,6 +105,11 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
       if (CORE_CALLS.get(core)?.includes(as)) tell([`${core}.render`]);
       return;
     }
+    const installed = resolve.installed(tag);
+    if (installed !== undefined) {
+      if (installed.node.calls?.includes(as)) tell([`${installed.node.name ?? tag.getText()}.render`]);
+      return;
+    }
     const cls = classNamed(tag, resolve);
     if (cls === undefined) return;
     const call = callOf(cls, as);
@@ -120,7 +127,7 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
         // now, and here it would be told of another component, which is right.
         if (isHandedToACall(node) && !callsItNow(node.parent, resolve)) return "skip";
         if (ts.isCallExpression(node) && insideTheClass) {
-          const run = callsItNow(node, resolve) ? [node.expression, ...node.arguments] : [node.expression];
+          const run = callsItNow(node, resolve) ? [node.expression, ...runBy(node, resolve)] : [node.expression];
           for (const one of run) for (const prop of propsIn(one, resolve)) isCalled(cls, prop, through);
         }
         if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
@@ -151,6 +158,8 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
   for (const { cls, from } of toRead) read(cls, from, [cls, ...heritage(cls, resolve)]);
 
   return {
+    calledBy: (cls) =>
+      [...(calls.get(cls) ?? [])].flatMap(([prop, { way }]) => (way === undefined ? [] : [prop])).sort(),
     // What a base hands over by itself is told of the base, unless this class puts something of its own in it.
     handedTo: (cls) => {
       const bases = heritage(cls, resolve);
@@ -211,6 +220,12 @@ function rendersOf(cls: ts.ClassLikeDeclaration, resolve: Resolver): HandedOver[
     });
 }
 
+/** What a call that runs its functions is handed, without the rows: `list(rows, row)`, `Array.from(rows, row)`. */
+function runBy(call: ts.CallExpression, resolve: Resolver): readonly ts.Expression[] {
+  const isOfRows = resolve.coreName(call.expression) === "list" || call.expression.getText() === "Array.from";
+  return isOfRows ? call.arguments.slice(1) : call.arguments;
+}
+
 function isHandedToACall(node: ts.Node): node is ts.Node & { parent: ts.CallExpression } {
   return (
     (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
@@ -220,7 +235,7 @@ function isHandedToACall(node: ts.Node): node is ts.Node & { parent: ts.CallExpr
 }
 
 /** The props written on a component's tag that nothing after them may replace. */
-function givenTo(element: ts.JsxOpeningElement | ts.JsxSelfClosingElement): Given[] {
+export function givenTo(element: ts.JsxOpeningElement | ts.JsxSelfClosingElement): Given[] {
   const tag = element.tagName;
   if (ts.isIdentifier(tag) && /^[a-z]/.test(tag.text)) return [];
   const written = element.attributes.properties;
@@ -257,6 +272,30 @@ function valuesOf(value: ts.Expression, resolve: Resolver): ts.Expression[] {
   };
   look(value);
   return found;
+}
+
+/** The one value this surely is, or `undefined` where a condition chooses it. */
+function theValueOf(value: ts.Expression, resolve: Resolver): ts.Expression | undefined {
+  const seen = new Set<ts.Node>();
+  for (let held = unwrap(value); ; ) {
+    if (seen.has(held) || ts.isConditionalExpression(held) || ts.isBinaryExpression(held)) return undefined;
+    seen.add(held);
+    const constant = ts.isIdentifier(held) ? constantOf(resolve(held)?.declarations?.[0]) : undefined;
+    if (constant === undefined) return held;
+    held = constant;
+  }
+}
+
+/** The one function a prop is surely given. */
+export function theFunctionIn(
+  given: Given,
+  own: readonly ts.ClassLikeDeclaration[],
+  insideTheClass: boolean,
+  resolve: Resolver,
+): Fn | undefined {
+  const value = theValueOf(given.value, resolve);
+  const [fn, another] = value === undefined ? [] : functionsIn({ ...given, value }, own, insideTheClass, resolve);
+  return another === undefined ? fn : undefined;
 }
 
 /** What a `const` holds, a function apart: that is known by the name of the constant. */

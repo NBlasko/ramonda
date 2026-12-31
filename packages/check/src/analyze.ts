@@ -4407,9 +4407,24 @@ export function analyzeProgram(
         ...(builds.size > 0 ? { builds: [...builds].sort() } : {}),
         ...(unjudged.size > 0 ? { unjudged: [...unjudged].sort() } : {}),
         ...(first.showsChildren(cls) ? { showsChildren: true as const } : {}),
+        ...surelyCalled(cls),
       });
     }
     return facts;
+  }
+
+  /** The props the first render of this class surely calls, and the ones whose answer it shows. */
+  function surelyCalled(cls: ts.ClassDeclaration): Pick<NodeFirstRender, "calls" | "showsAnswerOf"> {
+    const shown = resolver.firstRender().shownIn(cls);
+    const calls = resolver
+      .functionProps()
+      .calledBy(cls)
+      .filter((prop) => shown.callsProp(prop));
+    const answers = calls.filter((prop) => shown.showsAnswerOf(prop, []));
+    return {
+      ...(calls.length > 0 ? { calls } : {}),
+      ...(answers.length > 0 ? { showsAnswerOf: answers } : {}),
+    };
   }
 
   /**
@@ -4561,6 +4576,8 @@ export function analyzeProgram(
         if (node === undefined || !owned(id)) continue;
         const said = markup.ofClass(cls);
         if (said !== undefined) node.markup = said;
+        const calls = resolver.functionProps().calledBy(cls);
+        if (calls.length > 0) node.calls = calls;
         const names = given.get(cls);
         if (names !== undefined) node.givenAs = names;
       }

@@ -90,6 +90,12 @@ export interface GraphNode {
    */
   firstRender?: NodeFirstRender;
   /**
+   * The props it calls while it renders, on any branch: `row` for `{this.props.row(id)}`. What an app hands it there
+   * runs in a render. In a library's fragment only, and absent where there is none, or in a graph written before this
+   * was here: then nothing is said.
+   */
+  calls?: string[];
+  /**
    * What its markup is to the markup around it, for the rules on what may stand in what. In a library's fragment
    * only, and absent where nothing is known.
    */
@@ -154,6 +160,10 @@ export interface NodeFirstRender {
   builds?: string[];
   /** Whether it puts its children on the page, on no branch. */
   showsChildren?: true;
+  /** The props it calls, on no branch and in no `try`: what is handed there runs on the server too. */
+  calls?: string[];
+  /** The props it calls whose answer it puts on the page. */
+  showsAnswerOf?: string[];
   /** The packages it has bundled in something of that says nothing of its own first render. */
   unjudged?: string[];
 }

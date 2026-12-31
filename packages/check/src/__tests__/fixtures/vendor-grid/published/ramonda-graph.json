@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "scope": "library",
+  "package": {
+    "name": "@acme/grid",
+    "version": "1.0.0"
+  },
+  "hash": "sha256:ed29f921a2a16d5a4f6765930c33f4584f3d50dfbdfbaa34676f5477278f2a82",
+  "describes": {
+    "file": "published/index.d.ts",
+    "hash": "sha256:e5662a3de371d637fbcd86e31bafe0cc27d80cc2c046b38bdbf922ae9bf01d1c"
+  },
+  "nodes": [
+    {
+      "id": "@acme/grid/src/index.tsx#Between",
+      "kind": "component",
+      "name": "Between",
+      "at": "@acme/grid/src/index.tsx:27:1",
+      "exported": true,
+      "firstRender": {
+        "builds": ["@acme/grid/src/index.tsx#Grid"],
+        "calls": ["cell"],
+        "showsAnswerOf": ["cell"]
+      },
+      "markup": {
+        "outermost": ["div"]
+      },
+      "calls": ["cell"]
+    },
+    {
+      "id": "@acme/grid/src/index.tsx#Framed",
+      "kind": "component",
+      "name": "Framed",
+      "at": "@acme/grid/src/index.tsx:13:1",
+      "exported": true,
+      "firstRender": {
+        "builds": ["@acme/grid/src/index.tsx#Grid"],
+        "calls": ["cell", "foot", "head"],
+        "showsAnswerOf": ["cell", "foot", "head"]
+      },
+      "markup": {
+        "outermost": ["section"]
+      },
+      "calls": ["cell", "foot", "head"]
+    },
+    {
+      "id": "@acme/grid/src/index.tsx#Grid",
+      "kind": "component",
+      "name": "Grid",
+      "at": "@acme/grid/src/index.tsx:6:1",
+      "exported": true,
+      "firstRender": {
+        "calls": ["row"],
+        "showsAnswerOf": ["row"]
+      },
+      "markup": {
+        "outermost": ["div"]
+      },
+      "calls": ["row"]
+    },
+    {
+      "id": "@acme/grid/src/index.tsx#Perhaps",
+      "kind": "component",
+      "name": "Perhaps",
+      "at": "@acme/grid/src/index.tsx:37:1",
+      "exported": true,
+      "firstRender": {
+        "calls": ["measure"]
+      },
+      "markup": {
+        "outermost": ["ul"]
+      },
+      "calls": ["each", "later", "measure", "safe"]
+    },
+    {
+      "id": "@acme/grid/src/index.tsx#Press",
+      "kind": "component",
+      "name": "Press",
+      "at": "@acme/grid/src/index.tsx:68:1",
+      "exported": true,
+      "firstRender": {},
+      "markup": {
+        "outermost": ["button"],
+        "inside": ["button"]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "@acme/grid/src/index.tsx#Between",
+      "to": "@acme/grid/src/index.tsx#Grid",
+      "kind": "renders",
+      "via": "tag",
+      "at": "@acme/grid/src/index.tsx:32:12",
+      "always": true
+    },
+    {
+      "from": "@acme/grid/src/index.tsx#Framed",
+      "to": "@acme/grid/src/index.tsx#Grid",
+      "kind": "renders",
+      "via": "tag",
+      "at": "@acme/grid/src/index.tsx:19:9",
+      "always": true
+    }
+  ]
+}

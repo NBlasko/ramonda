@@ -36,6 +36,10 @@ export interface ShownValues {
   failsLater(node: ts.Node, fails: (use: ts.Node) => boolean): boolean;
   /** Whether an error here surely goes no further than a `catch`, in this function or around every call to it. */
   isCaught(node: ts.Node): boolean;
+  /** Whether the first render surely calls what this prop was given, in no `try`. */
+  callsProp(name: string): boolean;
+  /** Whether it shows what that answers, or what is at `path` in it. */
+  showsAnswerOf(name: string, path: Path): boolean;
 }
 
 /** Where in an object the value is, outermost first: `["layout", "width"]`, and `"0"` for an array's first. */
@@ -210,8 +214,48 @@ export function shownValuesOf(
         return said;
       }
       const calls = callsOf(fn);
-      return calls === undefined || calls.some((call) => shows(call, path));
+      return calls === undefined || calls.some((call) => shows(call, path)) || first.showsHanded(cls, fn, path);
     });
+
+  /** Where the first render calls what this prop was given, and where it hands it on. */
+  const usesOfProp = (name: string): { calls: ts.CallExpression[]; passes: ts.JsxAttribute[] } => {
+    const found: { calls: ts.CallExpression[]; passes: ts.JsxAttribute[] } = { calls: [], passes: [] };
+    const seen = new Set<ts.Node>();
+    const follow = (use: ts.Node): void => {
+      if (seen.has(use)) return;
+      seen.add(use);
+      if (ts.isBindingElement(use)) {
+        usesOf(use).forEach(follow);
+        return;
+      }
+      let at = use;
+      // A function is there, so `this.props.row ?? this.plain` is it.
+      while (
+        ts.isParenthesizedExpression(at.parent) ||
+        ts.isAsExpression(at.parent) ||
+        ts.isSatisfiesExpression(at.parent) ||
+        ts.isNonNullExpression(at.parent) ||
+        ts.isJsxExpression(at.parent) ||
+        (ts.isBinaryExpression(at.parent) &&
+          at === at.parent.left &&
+          (at.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || isOr(at.parent)))
+      ) {
+        at = at.parent;
+      }
+      const parent = at.parent;
+      if (ts.isCallExpression(parent) && parent.expression === at) found.calls.push(parent);
+      else if (ts.isJsxAttribute(parent)) found.passes.push(parent);
+      else if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
+        if (!isWrittenAfter(parent.name, parent.end, resolve)) usesOf(parent).forEach(follow);
+      }
+    };
+    (props.get(name) ?? []).forEach(follow);
+    return found;
+  };
+  const showsTagOf = (attribute: ts.JsxAttribute): boolean => {
+    const tag = attribute.parent.parent;
+    return shows(ts.isJsxSelfClosingElement(tag) ? tag : tag.parent);
+  };
 
   const showsReturn = (statement: ts.ReturnStatement, path: Path): boolean => {
     const fn = functionAround(statement);
@@ -411,6 +455,24 @@ export function shownValuesOf(
       const field = fields.get(name);
       return field !== undefined && !crosses(field) && (members.get(name) ?? []).some((use) => shows(use));
     },
+    callsProp: (name) =>
+      once(cls, `call of ${name}`, () => {
+        const { calls, passes } = usesOfProp(name);
+        return (
+          calls.some((call) => !isCaught(call)) ||
+          passes.some((one) => first.callsProp(one.parent.parent.tagName, one.name.getText()) && showsTagOf(one))
+        );
+      }),
+    showsAnswerOf: (name, path) =>
+      once(cls, ["answer of", name, ...path].join("."), () => {
+        const { calls, passes } = usesOfProp(name);
+        return (
+          calls.some((call) => !isCaught(call) && shows(call, path)) ||
+          passes.some(
+            (one) => first.showsAnswerOf(one.parent.parent.tagName, one.name.getText(), path) && showsTagOf(one),
+          )
+        );
+      }),
     showsProp: (name, path) =>
       once(cls, [`props.${name}`, ...path].join("."), () => (props.get(name) ?? []).some((use) => shows(use, path))),
   };

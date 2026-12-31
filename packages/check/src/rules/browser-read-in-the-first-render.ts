@@ -201,7 +201,7 @@ export const browserReadInTheFirstRender = {
   report: {
     severity: "error",
     reportedWhen:
-      "`localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` or another thing only a browser knows is read by code the first render surely runs, on no branch, in a project that renders on a server, where the read throws there — in a field, a render, or a `@created` or `@mounted` with no `env` — or the first render shows what it answers",
+      "`localStorage`, `window.innerWidth`, `matchMedia`, `navigator.language` or another thing only a browser knows is read by code the first render surely runs, on no branch, a function handed as a prop to a component that surely calls it among it, in a project that renders on a server, where the read throws there — in a field, a render, or a `@created` or `@mounted` with no `env` — or the first render shows what it answers",
     alsoReportedAs: "RMD007",
     heading: (found) => `${found.length} read(s) of the browser in the first render, which a server runs too:`,
     lines: (issue) => [
@@ -218,6 +218,8 @@ export const browserReadInTheFirstRender = {
       "still show two things. A value the first render does not show may be read from the browser, where that does not throw.\n\n" +
       '`typeof window !== "undefined"` does not help: a server render has a `window`, with none of this\n' +
       "on it.\n\n" +
+      "`Table.render → row` is a function handed over as a prop, `<Table row={this.row} />`, which `Table`\n" +
+      "calls in its first render.\n\n" +
       "A component shown only once such a field is set — `this.isClient ? <Chart /> : <Skeleton />` —\n" +
       "never renders on the server, and may read the browser wherever it likes.\n\n",
   },
