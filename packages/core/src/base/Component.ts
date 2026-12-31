@@ -14,7 +14,7 @@ import {
   newPropSignals,
 } from "../core/runtime";
 import { State } from "../reactivity/State";
-import { reactivityScope, trackerContainer } from "../reactivity/tracker";
+import { reactivityScope, rendering, trackerContainer } from "../reactivity/tracker";
 import { guardArray } from "../debug/mutationGuard";
 import { reportPropWrite } from "../debug/renderPhase";
 import { bindInstanceMethods } from "../helpers/bindMethods";
@@ -82,7 +82,9 @@ const propsHandler: ProxyHandler<object> = {
       // Nothing is reading but the component's own render, and a change of props renders it again: the value
       // is all it needs. A signal is made for the first reader that has to be told — a `@compute`, an effect,
       // a hook's props, a list row — and kept from then on.
-      if (reactivityScope.currentEffect === null && trackerContainer.current === null) {
+      // The render of another component, which was given a function that reads it, has to be told as well.
+      const isElsewhere = rendering.by !== null && rendering.by !== componentRuntime;
+      if (!isElsewhere && reactivityScope.currentEffect === null && trackerContainer.current === null) {
         // Unlabelled, as a prop's signal is: RMD005 names "an array in state", as it does for one.
         return __DEV__ ? guardArray(value, componentRuntime) : value;
       }

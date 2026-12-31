@@ -4,6 +4,7 @@ import type { Effect } from "../reactivity/effect";
 import type { BaseComponent, ComponentRegion, LifecycleEntry, WatchPropEntry } from "../types/vdom";
 import { createId } from "../helpers/createId";
 import { addTaskToQueue } from "./Task";
+import type { RenderReads } from "../reactivity/renderReads";
 import type { State } from "../reactivity/State";
 import type { HookProps } from "../types/HookTypes";
 import type { RenderEnv } from "./renderEnv";
@@ -98,6 +99,10 @@ export interface ComponentRuntime extends Runtime {
    * change of props renders the component again.
    */
   propsSignals: PropSignals | undefined;
+  /** The signals of other components its last render read, which it listens to — see `readingWhatItRenders`. */
+  reads: RenderReads | undefined;
+  /** Whether a `@catchError` was told of an error that came from it since its last render — see `renderForAnother`. */
+  isErrorTold: boolean;
   /** Whether construction is over — see `finishConstruction`. */
   constructed: boolean;
   parent?: BaseComponent;
@@ -325,6 +330,8 @@ class ComponentRuntimeRecord {
   rawProps: Record<string | symbol, unknown>;
   depth = 1;
   propsSignals: PropSignals | undefined = undefined;
+  reads: RenderReads | undefined = undefined;
+  isErrorTold = false;
   env: RenderEnv = "client";
   constructed = false;
   catchError: ((e: unknown) => unknown) | undefined = undefined;

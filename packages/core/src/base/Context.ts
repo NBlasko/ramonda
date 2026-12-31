@@ -404,12 +404,12 @@ export function createContext<T extends object>(
             if (!this._subscribedKeys.has(key)) {
               this._subscribedKeys.add(key);
 
-              // Unique id: "contextId:runtimeId:key", e.g. "101:5:theme".
-              const listenerId = `${contextId}:${owner.id}:${key}`;
-              signal[attach]({ id: listenerId, onChange: owner });
+              // Under the component's own id, as its own signals: its render, which asks whether it is told
+              // already, does not listen to this one again.
+              signal[attach]({ id: owner.id, onChange: owner });
 
               // Detach when the consumer's component unmounts.
-              addTo(owner, "clearReactives", () => signal[detach](listenerId));
+              addTo(owner, "clearReactives", () => signal[detach](owner.id));
             }
 
             return signal.get();

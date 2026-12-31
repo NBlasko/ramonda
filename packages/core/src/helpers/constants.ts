@@ -200,3 +200,4 @@ export const REQUEST_ATTR = "data-ramonda-request";
 
 export const attach = Symbol();
 export const detach = Symbol();
+export const isHeardBy = Symbol();

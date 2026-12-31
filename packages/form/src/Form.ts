@@ -60,10 +60,9 @@ import { report } from "./diagnostics";
  * them, and the owner's render is a handful of vnodes whose props have not changed.
  *
  * **And, separately, whichever fields moved.** A component that watches ONE field asks for it with
- * `Field`, and then a keystroke reaches that component and no other. That is not only about speed: a
- * child handed a field node and reading it directly re-renders NEVER, because the node is one cached
- * object for the life of the form and so its props never change. See `Field`, which exists for that
- * reason first and the speed second.
+ * `Field`, and then a keystroke reaches that component and no other. A child handed a field node and reading it
+ * directly reads the one counter behind the whole form, so it re-renders on every change in it — and one
+ * handed a row of a `Field` re-renders on none. See `Field`.
  *
  * Measured over 300 rows through `list()`, one keystroke: **45 ms and every row rebuilt** before
  * per-path subscriptions; **1.9 ms and one row** with them; **0.6 ms** once the component holding the

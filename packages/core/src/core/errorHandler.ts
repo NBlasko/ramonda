@@ -8,14 +8,28 @@ import { COMPONENT_RUNTIME } from "./runtime";
  * boundary caught mid-adoption is not initialized yet, so the state its handler writes schedules
  * nothing, and it has to be queued once the walk that is adopting it has finished. The build path
  * ignores the answer, because there the boundary is live and its own state write is the whole of it.
+ *
+ * `isMarked` is for one that threw before its render and is marked as queued still. It stays so while its own
+ * `@catchError` is told, or what that writes would run what threw again, without end. And not after: a component
+ * that stays marked is never queued again.
  */
-export function errorHandler(e: unknown, placeholderComponent: MaybeComponent): MaybeComponent {
+export function errorHandler(e: unknown, placeholderComponent: MaybeComponent, isMarked = false): MaybeComponent {
+  try {
+    return tellOf(e, placeholderComponent);
+  } finally {
+    if (isMarked && placeholderComponent) placeholderComponent[COMPONENT_RUNTIME].inBuildQueue = false;
+  }
+}
+
+function tellOf(e: unknown, placeholderComponent: MaybeComponent): MaybeComponent {
   let errorCatcherComponent = placeholderComponent;
   let isErrorHandled = false;
 
   while (errorCatcherComponent) {
     const catchError = errorCatcherComponent[COMPONENT_RUNTIME].catchError;
     if (catchError) {
+      // Before it writes anything — see `renderForAnother`.
+      if (placeholderComponent) placeholderComponent[COMPONENT_RUNTIME].isErrorTold = true;
       /**
        * `false` means "not mine" and the walk goes on, which is what lets a
        * boundary DECLINE the error it cannot do anything about.

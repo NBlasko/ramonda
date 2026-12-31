@@ -1,4 +1,4 @@
-import { attach, detach } from "../helpers/constants";
+import { attach, detach, isHeardBy } from "../helpers/constants";
 import { reactivityScope, trackDependency } from "./tracker";
 import { reportWriteDuringRender, reportWriteDuringCompute, reportWriteDuringInspect } from "../debug/renderPhase";
 import { guardArray, unwrapArray } from "../debug/mutationGuard";
@@ -127,6 +127,11 @@ export class State<T> {
       this._listener = undefined;
       this._listenerId = undefined;
     }
+  }
+
+  /** Whether this listener is told already. */
+  [isHeardBy](id: number | string): boolean {
+    return this._listenerId === id || this._listeners?.has(id) === true;
   }
 
   get(): T {
