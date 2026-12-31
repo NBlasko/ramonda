@@ -774,6 +774,15 @@ That is no fault in the package. An app that renders on a server is told at its 
 `installed-component-reads-the-browser`, and an app only a browser runs is told nothing. A graph written
 before this was in it is a note in such an app. `--certify` lists the components it is true of.
 
+**And which props a component calls while it renders**, in `calls`: `row`, for a `Table` whose render has
+`{this.props.row(id)}`. In `<Table row={this.row} />` the app's `row` then runs in a render, and
+`clock-read-while-rendering`, `state-written-while-rendering` and `ref-built-where-it-cannot-be-kept` look inside
+it. `firstRender` has a `calls` of its own, the ones surely called on the server too. Of those, `showsAnswerOf` has
+the ones whose answer the page shows in any way, and `placesAnswerOf` the ones whose answer is itself put there, so a
+component in it is built. With them `browser-read-in-the-first-render` reports a `window.innerWidth` in `row`. Of a
+component whose graph does not say, nothing is claimed, nor of an `async` function handed to one of a package: whether
+its promise is caught in there is not in the graph.
+
 **And what its markup is to the markup around it**, in `markup`: the outermost tags a component surely gives
 (`mayBeNothing` when it gives those or nothing), the links, buttons, forms and labels surely in it, and the tags
 its children stand in. A component adds no element of its own, so `<a><NavLink /></a>` is a link in a link, and

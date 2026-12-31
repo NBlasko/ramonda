@@ -5,9 +5,10 @@ import { propsCallbackOf } from "./props-callback";
 import { runOnTheServer } from "./lifecycle-env";
 import { heritage, walkRenders } from "./render-reach";
 import type { Installed } from "../installed";
+import { type Given, givenTo, theFunctionIn } from "./function-props";
 import type { Resolver } from "./rule";
 import { crossesToTheBrowser, isReplacedAtTheStart } from "./crosses-to-the-browser";
-import { askedOnce, type ShownValues, shownValuesOf } from "./shown-value";
+import { AS_MARKUP, askedOnce, isAsMarkup, isAsync, type ShownValues, shownValuesOf } from "./shown-value";
 
 /**
  * What a server render SURELY runs: the classes it surely builds, and in each of them the code on no
@@ -48,6 +49,17 @@ export interface FirstRender {
   shownIn(cls: ts.ClassDeclaration): ShownValues;
   /** Whether the component this tag names shows, in its first render, what it is given as this prop, or what is at `path` in that. */
   showsProp(tag: ts.JsxTagNameExpression, name: string, path: readonly string[]): boolean;
+  /**
+   * Whether the component this tag names surely calls, in its first render, what it is given as this prop, and
+   * nothing catches what goes wrong in it. `isAsync`: whether what it is given is.
+   */
+  callsProp(tag: ts.JsxTagNameExpression, name: string, isAsync: boolean): boolean;
+  /** Whether it shows what that answers, or what is at `path` in it. */
+  showsAnswerOf(tag: ts.JsxTagNameExpression, name: string, path: readonly string[]): boolean;
+  /** The functions of this class that components in its own first render surely call: `<Table row={this.row} />`. */
+  handedIn(cls: ts.ClassDeclaration): readonly Start[];
+  /** Whether one of those is given this function and shows what it answers. */
+  showsHanded(cls: ts.ClassDeclaration, fn: ts.Node, path: readonly string[]): boolean;
   /** Every place that surely builds an installed component or hook: a tag, a `this.use`, or an `extends`. */
   installed: ReadonlyMap<ts.Node, Installed>;
   /** What building this class surely builds, wherever the class itself may be. */
@@ -210,23 +222,30 @@ export function walkFirstRender(
   visit: (node: ts.Node, through: readonly string[], start: Start) => "skip" | void,
 ): void {
   const chain = [cls, ...heritage(cls, resolve)];
-  const starts =
+  const starts: readonly Start[] =
     half === "render"
-      ? renderIn(chain)
+      ? [...renderIn(chain), ...resolve.firstRender().handedIn(cls)]
       : half === "field"
         ? fieldsIn(cls, chain, resolve)
         : lifecyclesIn(chain, resolve);
-  for (const start of starts) {
-    walkRenders(cls, {
-      resolve,
-      from: [{ body: start.body, through: [start.name], isOwn: true }],
-      runs: invokedOnTheSpot,
-      visit(node, through) {
-        if (ts.isTypeNode(node) || onlyDefined(node) || onABranch(node)) return "skip";
-        return visit(node, through, start);
-      },
-    });
-  }
+  for (const start of starts) walkFrom(cls, start, resolve, (node, through) => visit(node, through, start));
+}
+
+function walkFrom(
+  cls: ts.ClassDeclaration,
+  { body, name, through = [name], isOwn = true }: Start,
+  resolve: Resolver,
+  visit: (node: ts.Node, through: readonly string[], insideTheClass: boolean) => "skip" | void,
+): void {
+  walkRenders(cls, {
+    resolve,
+    from: [{ body, through, isOwn }],
+    runs: invokedOnTheSpot,
+    visit(node, way, insideTheClass) {
+      if (ts.isTypeNode(node) || onlyDefined(node) || onABranch(node)) return "skip";
+      return visit(node, way, insideTheClass);
+    },
+  });
 }
 
 /** Where a walk begins. */
@@ -240,6 +259,12 @@ export interface Start {
   field?: ts.PropertyDeclaration;
   /** Whether this is a lifecycle that runs before the render, so the page shows what it wrote. */
   isBefore?: boolean;
+  /** The way here, where that is more than the name. */
+  through?: readonly string[];
+  /** Whether `this` is the component. It is, but for a function that is not one of the class. */
+  isOwn?: boolean;
+  /** Whether what a component calls here is on the page: not where it calls it and drops the answer. */
+  isShown?: () => boolean;
 }
 
 /** The nearest `render`, which is the one that runs. */
@@ -295,6 +320,20 @@ function installedBase(cls: ts.ClassDeclaration, resolve: Resolver): ts.Expressi
     : base;
 }
 
+/** The installed component a tag names, or one this program only gives another name: `class MyGrid extends Grid {}`. */
+export function installedAs(tag: ts.Node, resolve: Resolver): Installed | undefined {
+  const installed = resolve.installed(tag);
+  if (installed !== undefined) return installed;
+  const cls = classNamed(tag, resolve);
+  return cls && installedUnder(cls, resolve);
+}
+
+/** The installed component this class only gives another name. */
+export function installedUnder(cls: ts.ClassDeclaration, resolve: Resolver): Installed | undefined {
+  const base = installedBase(cls, resolve);
+  return base && resolve.installed(base);
+}
+
 /** The class a tag or a `this.use` names, when there is source to read it from. */
 export function classNamed(name: ts.Node, resolve: Resolver): ts.ClassDeclaration | undefined {
   const seen = new Set<ts.Node>();
@@ -321,7 +360,7 @@ export function givenOut(declared: ts.Node): ts.Identifier | undefined {
  * Whether what this expression answers goes on the page where it stands: handed back, or a child of an
  * element. Not when it is put in a variable or a prop, handed to a call, or only asked about.
  */
-function inPlace(node: ts.Node): boolean {
+export function inPlace(node: ts.Node): boolean {
   let at = node;
   for (;;) {
     const parent = at.parent;
@@ -343,7 +382,7 @@ function inPlace(node: ts.Node): boolean {
   }
 }
 
-function isMarkup(node: ts.Node): node is ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment {
+export function isMarkup(node: ts.Node): node is ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment {
   return ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node);
 }
 
@@ -428,8 +467,8 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     // Answered before it is read, for a wrapper that wraps itself.
     showsChildren.set(cls, false);
     let found = false;
-    walkFirstRender(cls, "render", resolve, (node) => {
-      if (isPutAway(node) || keptByAComponent(node)) return "skip";
+    walkFirstRender(cls, "render", resolve, (node, _through, { isShown }) => {
+      if (isShown?.() === false || isPutAway(node) || keptByAComponent(node)) return "skip";
       if (isChildren(node, resolve) && inPlace(node)) found = true;
     });
     showsChildren.set(cls, found);
@@ -493,44 +532,96 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
         build(hookNamed(node.arguments[0]), node, into);
       }
     });
-    walkFirstRender(cls, "render", resolve, (node) => {
-      if (isPutAway(node)) return "skip";
+    walkFirstRender(cls, "render", resolve, (node, _through, { isShown }) => {
+      if (isShown?.() === false || isPutAway(node)) return "skip";
       return show(node, into);
     });
     return into;
   };
 
-  const page = nothing();
-  for (const file of sources) {
-    (function look(node: ts.Node): void {
-      if (ts.isCallExpression(node)) {
-        const core = resolve.coreName(node.expression);
-        const first = node.arguments[0];
-        if (first !== undefined && core !== undefined && SERVER_ENTRIES.has(core)) {
-          readTree(heldIn(first, resolve), page);
+  /** Read when it is first asked for: what a component is handed is asked of the answer this is part of. */
+  let read: Building | undefined;
+  const page = (): Building => {
+    if (read !== undefined) return read;
+    read = nothing();
+    readPage(read);
+    return read;
+  };
+  const readPage = (page: Building): void => {
+    for (const file of sources) {
+      (function look(node: ts.Node): void {
+        if (ts.isCallExpression(node)) {
+          const core = resolve.coreName(node.expression);
+          const first = node.arguments[0];
+          if (first !== undefined && core !== undefined && SERVER_ENTRIES.has(core)) {
+            readTree(heldIn(first, resolve), page);
+          }
+          if (first !== undefined && resolve.fromPackage(node.expression, "@ramonda/router/server", "defineServer")) {
+            readTable(first, page);
+          }
         }
-        if (first !== undefined && resolve.fromPackage(node.expression, "@ramonda/router/server", "defineServer")) {
-          readTable(first, page);
-        }
-      }
-      ts.forEachChild(node, look);
-    })(file);
-  }
+        ts.forEachChild(node, look);
+      })(file);
+    }
 
-  // A set is walked in the order it was added to, with what is added on the way.
-  for (const cls of page.classes) {
-    const { classes, installed, sent } = builtBy(cls);
-    for (const one of classes) page.classes.add(one);
-    for (const [site, one] of installed) page.installed.set(site, one);
-    for (const one of sent) page.sent.add(one);
-  }
+    // A set is walked in the order it was added to, with what is added on the way.
+    for (const cls of page.classes) {
+      const { classes, installed, sent } = builtBy(cls);
+      for (const one of classes) page.classes.add(one);
+      for (const [site, one] of installed) page.installed.set(site, one);
+      for (const one of sent) page.sent.add(one);
+    }
+  };
+
+  /** Each function handed over, with every place that is given it. */
+  const handed = new Map<ts.ClassDeclaration, { starts: Start[]; to: Map<ts.Node, Given[]> }>();
+  const handedOf = (cls: ts.ClassDeclaration): { starts: Start[]; to: Map<ts.Node, Given[]> } => {
+    const known = handed.get(cls);
+    if (known !== undefined) return known;
+    const found: { starts: Start[]; to: Map<ts.Node, Given[]> } = { starts: [], to: new Map() };
+    // Answered before it is read, for two components that hand each other to themselves.
+    handed.set(cls, found);
+    const own = [cls, ...heritage(cls, resolve)];
+    // A set is walked in the order it was added to, with what is added on the way.
+    const toRead = new Set(renderIn(own));
+    for (const start of toRead) {
+      walkFrom(cls, start, resolve, (node, _through, insideTheClass) => {
+        if (isPutAway(node) || keptByAComponent(node)) return "skip";
+        if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+        for (const given of givenTo(node)) {
+          const fn = theFunctionIn(given, own, insideTheClass, resolve);
+          if (fn === undefined || !first.callsProp(given.tag, given.as, isAsyncBody(fn.body))) continue;
+          let one = found.starts.find(({ body }) => body === fn.body);
+          if (one === undefined) {
+            const name = installedAs(given.tag, resolve)?.node.name ?? classNamed(given.tag, resolve)?.name?.text;
+            one = {
+              ...fn,
+              through: [`${name ?? "?"}.render`, fn.name],
+              isShown: () => isHandedToBeShown(cls, fn.body, AS_MARKUP),
+            };
+            found.starts.push(one);
+            found.to.set(fn.body, []);
+          }
+          found.to.get(fn.body)?.push(given);
+          // The markup of one nobody shows builds nothing, so it hands nothing over either.
+          if (first.showsAnswerOf(given.tag, given.as, AS_MARKUP)) toRead.add(one);
+        }
+      });
+    }
+    return found;
+  };
+
+  const isHandedToBeShown = (cls: ts.ClassDeclaration, body: ts.Node, path: readonly string[]): boolean =>
+    (handedOf(cls).to.get(body) ?? []).some(({ tag, as }) => first.showsAnswerOf(tag, as, path));
 
   const once = askedOnce();
   const shownValues = new Map<ts.ClassDeclaration, ShownValues>();
   const first: FirstRender = {
-    builds: (cls) => ts.isClassDeclaration(cls) && page.classes.has(cls),
-    sends: (element) => page.sent.has(element),
-    installed: page.installed,
+    builds: (cls) => ts.isClassDeclaration(cls) && page().classes.has(cls),
+    sends: (element) => page().sent.has(element),
+    get installed() {
+      return page().installed;
+    },
     builtBy,
     showsChildren: showsItsChildren,
     keepsToItself: (node) => !ts.isJsxAttributes(node) && keptByAComponent(node),
@@ -549,9 +640,35 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
       const cls = classNamed(tag, resolve);
       return cls !== undefined && first.shownIn(cls).showsProp(name, path);
     },
+    callsProp(tag, name, isAsync) {
+      const installed = installedAs(tag, resolve);
+      // What a package does with a promise its graph does not say.
+      if (installed !== undefined) return !isAsync && installed.node.firstRender?.calls?.includes(name) === true;
+      const cls = resolve.coreName(tag) === undefined ? classNamed(tag, resolve) : undefined;
+      return cls !== undefined && first.shownIn(cls).callsProp(name, isAsync);
+    },
+    showsAnswerOf(tag, name, path) {
+      const installed = installedAs(tag, resolve);
+      if (installed !== undefined) {
+        const { showsAnswerOf, placesAnswerOf } = installed.node.firstRender ?? {};
+        if (path.length === 0) return showsAnswerOf?.includes(name) === true;
+        // Put there as it is, a list is there with all that is in it. Which part of an object is the graph does not say.
+        const isOfTheWhole = path.every((one, at) => /^\d+$/.test(one) || (at === path.length - 1 && isAsMarkup(path)));
+        return isOfTheWhole && placesAnswerOf?.includes(name) === true;
+      }
+      const cls = resolve.coreName(tag) === undefined ? classNamed(tag, resolve) : undefined;
+      return cls !== undefined && first.shownIn(cls).showsAnswerOf(name, path);
+    },
+    handedIn: (cls) => handedOf(cls).starts,
+    showsHanded: (cls, fn, path) =>
+      ts.isFunctionLike(fn) && "body" in fn && isHandedToBeShown(cls, fn.body as ts.Node, path),
     reported: new Set(),
   };
   return first;
+}
+
+function isAsyncBody(body: ts.Node): boolean {
+  return ts.isFunctionLike(body.parent) && isAsync(body.parent);
 }
 
 /** The value a `const` holds: `renderPage(app)` with `const app = <App />`. A `let` may hold another by then. */

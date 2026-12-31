@@ -1,6 +1,6 @@
 import ts from "typescript";
-import { isStatic } from "../syntax";
-import { classNamed, isOwnProps } from "./first-render";
+import { isStatic, writesUnder } from "../syntax";
+import { classNamed, installedAs, isOwnProps, onABranch } from "./first-render";
 import { unwrap } from "./follow-value";
 import { bodyOf, callsItNow, entryPoints, heritage, keepsThis, memberBody, nearest, walkRenders } from "./render-reach";
 import type { Resolver } from "./rule";
@@ -22,13 +22,19 @@ import type { Resolver } from "./rule";
  *
  * ## What it says nothing about
  *
- * An installed component, whose source is not here, but for the two of core's that call theirs. A prop a spread
- * written after it may replace. A prop a component reads by a getter or a method of its own. A hook that calls what it is handed. Markup kept in a field. A callback given to a
- * function that may keep it: `this.when(() => this.props.row())`.
+ * An installed component whose package's graph does not say what it calls. A prop a spread written after it may
+ * replace. A prop a component reads by a getter or a method of its own. A hook that calls what it is handed. Markup
+ * kept in a field. A callback given to a function that may keep it: `this.when(() => this.props.row())`.
+ *
+ * ## What it takes for the function handed over that is not
+ *
+ * A field replaced by `Object.assign(this, { row })` before the render, or a static replaced in another file.
  */
 export interface FunctionProps {
   /** Every function of this class that a component calls while it renders, and the way to it. */
   handedTo(cls: ts.ClassLikeDeclaration): readonly HandedOver[];
+  /** The props this class calls while it renders. */
+  calledBy(cls: ts.ClassLikeDeclaration): string[];
 }
 
 export interface HandedOver {
@@ -45,14 +51,14 @@ const CORE_CALLS: ReadonlyMap<string, readonly string[]> = new Map([
 ]);
 
 /** A prop given to a component. */
-interface Given {
+export interface Given {
   tag: ts.JsxTagNameExpression;
   as: string;
   value: ts.Expression;
 }
 
 /** A function a prop may be. */
-interface Fn {
+export interface Fn {
   name: string;
   body: ts.Node;
   isOwn: boolean;
@@ -103,6 +109,11 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
       if (CORE_CALLS.get(core)?.includes(as)) tell([`${core}.render`]);
       return;
     }
+    const installed = installedAs(tag, resolve);
+    if (installed !== undefined) {
+      if (installed.node.calls?.includes(as)) tell([`${installed.node.name ?? tag.getText()}.render`]);
+      return;
+    }
     const cls = classNamed(tag, resolve);
     if (cls === undefined) return;
     const call = callOf(cls, as);
@@ -120,7 +131,7 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
         // now, and here it would be told of another component, which is right.
         if (isHandedToACall(node) && !callsItNow(node.parent, resolve)) return "skip";
         if (ts.isCallExpression(node) && insideTheClass) {
-          const run = callsItNow(node, resolve) ? [node.expression, ...node.arguments] : [node.expression];
+          const run = callsItNow(node, resolve) ? [node.expression, ...runBy(node, resolve)] : [node.expression];
           for (const one of run) for (const prop of propsIn(one, resolve)) isCalled(cls, prop, through);
         }
         if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
@@ -151,6 +162,8 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
   for (const { cls, from } of toRead) read(cls, from, [cls, ...heritage(cls, resolve)]);
 
   return {
+    calledBy: (cls) =>
+      [...(calls.get(cls) ?? [])].flatMap(([prop, { way }]) => (way === undefined ? [] : [prop])).sort(),
     // What a base hands over by itself is told of the base, unless this class puts something of its own in it.
     handedTo: (cls) => {
       const bases = heritage(cls, resolve);
@@ -211,6 +224,12 @@ function rendersOf(cls: ts.ClassLikeDeclaration, resolve: Resolver): HandedOver[
     });
 }
 
+/** What a call that runs its functions is handed, without the rows: `list(rows, row)`, `Array.from(rows, row)`. */
+function runBy(call: ts.CallExpression, resolve: Resolver): readonly ts.Expression[] {
+  const isOfRows = resolve.coreName(call.expression) === "list" || call.expression.getText() === "Array.from";
+  return isOfRows ? call.arguments.slice(1) : call.arguments;
+}
+
 function isHandedToACall(node: ts.Node): node is ts.Node & { parent: ts.CallExpression } {
   return (
     (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
@@ -220,7 +239,7 @@ function isHandedToACall(node: ts.Node): node is ts.Node & { parent: ts.CallExpr
 }
 
 /** The props written on a component's tag that nothing after them may replace. */
-function givenTo(element: ts.JsxOpeningElement | ts.JsxSelfClosingElement): Given[] {
+export function givenTo(element: ts.JsxOpeningElement | ts.JsxSelfClosingElement): Given[] {
   const tag = element.tagName;
   if (ts.isIdentifier(tag) && /^[a-z]/.test(tag.text)) return [];
   const written = element.attributes.properties;
@@ -257,6 +276,32 @@ function valuesOf(value: ts.Expression, resolve: Resolver): ts.Expression[] {
   };
   look(value);
   return found;
+}
+
+/** Whether a condition chooses what this is. */
+function isOneOfSome(value: ts.Expression, resolve: Resolver): boolean {
+  const seen = new Set<ts.Node>();
+  for (let held = unwrap(value); ; ) {
+    if (seen.has(held) || ts.isConditionalExpression(held) || ts.isBinaryExpression(held)) return true;
+    seen.add(held);
+    const constant = ts.isIdentifier(held) ? constantOf(resolve(held)?.declarations?.[0]) : undefined;
+    if (constant === undefined) return false;
+    held = constant;
+  }
+}
+
+/** The one function a prop is surely given: chosen by no condition, in the tag or in what it is answered by. */
+export function theFunctionIn(
+  given: Given,
+  own: readonly ts.ClassLikeDeclaration[],
+  insideTheClass: boolean,
+  resolve: Resolver,
+): Fn | undefined {
+  let isChosen = false;
+  const [fn] = functionsIn(given, own, insideTheClass, resolve, () => {
+    isChosen = true;
+  });
+  return isChosen ? undefined : fn;
 }
 
 /** What a `const` holds, a function apart: that is known by the name of the constant. */
@@ -306,13 +351,14 @@ function isTakenFromThis(from: ts.Node): boolean {
 
 /**
  * The functions a prop is given, on any branch. `insideTheClass` is whether `this` where the tag is written is the
- * component.
+ * component. `chosen` is told where a condition has a say in which it is.
  */
 function functionsIn(
   { as, value }: Given,
   own: readonly ts.ClassLikeDeclaration[],
   insideTheClass: boolean,
   resolve: Resolver,
+  chosen: () => void = () => {},
 ): Fn[] {
   const found: Fn[] = [];
   const seen = new Set<ts.Node>();
@@ -320,6 +366,7 @@ function functionsIn(
   /** What this member is, or answers with: a getter is read here, and what is called here is not called later. */
   const ofMember = (member: ts.ClassElement | undefined, name: string, isOwn: boolean, isCalled: boolean): void => {
     if (member === undefined) return;
+    if (ts.isPropertyDeclaration(member) && isFieldWrittenIn(name, own, resolve)) chosen();
     const answers = isCalled ? memberBody(member) : ts.isGetAccessorDeclaration(member) ? member.body : undefined;
     if (answers !== undefined) answeredBy(answers, name, isOwn);
     else if (!isCalled) add(name, memberBody(member), isOwn);
@@ -338,6 +385,7 @@ function functionsIn(
     }
     const step = (node: ts.Node): void => {
       if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+      if (onABranch(node) && returnsIn(node)) chosen();
       if (ts.isReturnStatement(node) && node.expression !== undefined) look(node.expression, name, isOwn);
       ts.forEachChild(node, step);
     };
@@ -345,6 +393,7 @@ function functionsIn(
   };
 
   const look = (expression: ts.Expression, name: string, isOwn: boolean): void => {
+    if (isOneOfSome(expression, resolve)) chosen();
     for (const one of valuesOf(expression, resolve)) {
       if (ts.isArrowFunction(one) || ts.isFunctionExpression(one)) {
         add(name, one.body, isOwn && ts.isArrowFunction(one));
@@ -364,12 +413,15 @@ function functionsIn(
           // `App.row`, `cells.row` of a module.
           const declared = resolve(read)?.declarations?.[0];
           const body = bodyOf(declared);
+          if (declared !== undefined && isStaticWritten(declared, read.name.text, resolve)) chosen();
           if (body !== undefined && isCalled) answeredBy(body, read.name.text, false);
           else add(read.name.text, isStaticOrFree(declared) ? body : undefined, false);
         }
         continue;
       }
       if (!ts.isIdentifier(read)) continue;
+      const held: ts.Node | undefined = resolve(read)?.declarations?.[0];
+      if (held !== undefined && isWrittenAgain(held, resolve)) chosen();
       const taken = takenFrom(read, resolve);
       if (taken !== undefined) {
         if (isOwn && isTakenFromThis(taken.from)) ofMember(nearest(own, taken.name), taken.name, true, isCalled);
@@ -386,6 +438,61 @@ function functionsIn(
 
   look(value, as, insideTheClass);
   return found;
+}
+
+/** `let row = …`, given another anywhere in the function it is in. */
+function isWrittenAgain(declared: ts.Node, resolve: Resolver): boolean {
+  if (!ts.isVariableDeclaration(declared) && !ts.isBindingElement(declared)) return false;
+  if ((ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0) return false;
+  let scope: ts.Node = declared;
+  while (scope.parent !== undefined && !ts.isFunctionLike(scope)) scope = scope.parent;
+  return isWrittenIn(scope, (target) => ts.isIdentifier(target) && resolve(target)?.declarations?.[0] === declared);
+}
+
+/** `this.row = …` anywhere in the class, whatever name the component goes by there: `self["row"] = …`. */
+function isFieldWrittenIn(name: string, own: readonly ts.ClassLikeDeclaration[], resolve: Resolver): boolean {
+  const isTheComponent = (owner: ts.Expression): boolean => {
+    if (owner.kind === ts.SyntaxKind.ThisKeyword) return true;
+    const declared = ts.isIdentifier(owner) ? resolve(owner)?.declarations?.[0] : undefined;
+    return declared !== undefined && isTakenFromThis(declared);
+  };
+  return own.some((one) =>
+    isWrittenIn(one, (target) =>
+      ts.isPropertyAccessExpression(target)
+        ? target.name.text === name && isTheComponent(target.expression)
+        : ts.isElementAccessExpression(target) &&
+          isTheComponent(target.expression) &&
+          (!ts.isStringLiteralLike(target.argumentExpression) || target.argumentExpression.text === name),
+    ),
+  );
+}
+
+/** `Page.row = …`, in the file the static is of. */
+function isStaticWritten(declared: ts.Node, name: string, resolve: Resolver): boolean {
+  return (
+    ts.isPropertyDeclaration(declared) &&
+    isWrittenIn(
+      declared.getSourceFile(),
+      (target) =>
+        ts.isPropertyAccessExpression(target) &&
+        target.name.text === name &&
+        resolve(target)?.declarations?.[0] === declared,
+    )
+  );
+}
+
+function isWrittenIn(scope: ts.Node, isIt: (target: ts.Expression) => boolean): boolean {
+  let isWritten = false;
+  writesUnder(scope, false, (target) => {
+    isWritten ||= isIt(target);
+  });
+  return isWritten;
+}
+
+function returnsIn(node: ts.Node): boolean {
+  if (ts.isReturnStatement(node)) return true;
+  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+  return ts.forEachChild(node, (child) => returnsIn(child) || undefined) ?? false;
 }
 
 /** Not a method of some object, whose `this` and whose overrides are not known. */
