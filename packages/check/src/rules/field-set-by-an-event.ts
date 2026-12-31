@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { argumentsOf, bindsThis, memberName, positionOf } from "../syntax";
+import { isStatic, isAssignment, isConst, argumentsOf, bindsThis, memberName, positionOf } from "../syntax";
 import { coreElementTag } from "./coreElements";
 import { openingOf, says, trueAttr } from "./element";
 import { unwrap } from "./follow-value";
@@ -288,7 +288,7 @@ export const fieldSetByAnEvent = {
           declared !== undefined &&
           ts.isVariableDeclaration(declared) &&
           declared.initializer !== undefined &&
-          (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0
+          isConst(declared)
         ) {
           return heldBy(declared.initializer, hops + 1);
         }
@@ -339,7 +339,7 @@ export const fieldSetByAnEvent = {
           declared !== undefined &&
           ts.isVariableDeclaration(declared) &&
           declared.initializer !== undefined &&
-          (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0 &&
+          isConst(declared) &&
           reachesAField(declared.initializer, heldBy(declared.initializer), hops + 1)
         );
       }
@@ -370,7 +370,7 @@ export const fieldSetByAnEvent = {
         declared === undefined ||
         !ts.isVariableDeclaration(declared) ||
         declared.initializer === undefined ||
-        (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0
+        !isConst(declared)
       )
         return undefined;
       const initializer = unwrap(declared.initializer);
@@ -681,11 +681,6 @@ function privateFunctionsOf(cls: ts.ClassLikeDeclaration): Functions {
   return found;
 }
 
-/** Whether a class member is `static`. */
-function isStatic(member: ts.ClassElement): boolean {
-  return (ts.getCombinedModifierFlags(member as ts.Declaration) & ts.ModifierFlags.Static) !== 0;
-}
-
 /** The class a node is written in, nearest first. */
 function classAround(node: ts.Node): ts.ClassLikeDeclaration | undefined {
   let at: ts.Node | undefined = node.parent;
@@ -759,11 +754,8 @@ function usedAs(target: ts.Expression): "read" | "written" | "both" {
   for (;;) {
     const up = at.parent;
     if (ts.isBinaryExpression(up) && up.left === at) {
-      const kind = up.operatorToken.kind;
-      if (kind === ts.SyntaxKind.EqualsToken) return "written";
-      return at === target && kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment
-        ? "both"
-        : "read";
+      if (up.operatorToken.kind === ts.SyntaxKind.EqualsToken) return "written";
+      return at === target && isAssignment(up) ? "both" : "read";
     }
     if (ts.isForOfStatement(up) || ts.isForInStatement(up)) return up.initializer === at ? "written" : "read";
     if (
@@ -840,11 +832,7 @@ function localFunction(name: ts.Identifier, resolve: Resolver): ts.FunctionLikeD
   const declared = resolve(name)?.declarations?.[0];
   if (declared === undefined) return undefined;
   if (ts.isFunctionDeclaration(declared)) return declared;
-  if (
-    ts.isVariableDeclaration(declared) &&
-    declared.initializer !== undefined &&
-    (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0
-  ) {
+  if (ts.isVariableDeclaration(declared) && declared.initializer !== undefined && isConst(declared)) {
     const held = unwrap(declared.initializer);
     if (ts.isArrowFunction(held) || ts.isFunctionExpression(held)) return held;
   }
@@ -861,7 +849,7 @@ function eventBuilt(argument: ts.Expression, resolve: Resolver, hops = 0): ts.Ne
     declared === undefined ||
     !ts.isVariableDeclaration(declared) ||
     declared.initializer === undefined ||
-    (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0
+    !isConst(declared)
   ) {
     return undefined;
   }
@@ -917,7 +905,7 @@ function isAnElementQuery(expression: ts.Expression, resolve: Resolver, hops = 0
       declared !== undefined &&
       ts.isVariableDeclaration(declared) &&
       declared.initializer !== undefined &&
-      (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0 &&
+      isConst(declared) &&
       isAnElementQuery(declared.initializer, resolve, hops + 1)
     );
   }

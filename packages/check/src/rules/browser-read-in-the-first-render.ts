@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { positionOf } from "../syntax";
+import { isWrittenOnly, positionOf } from "../syntax";
 import { type Half, walkFirstRender } from "./first-render";
 import { isTheGlobal } from "./globals";
 import { namesThePlatform } from "./platform";
@@ -157,14 +157,6 @@ function isBareRead(node: ts.Identifier): boolean {
     : ts.isShorthandPropertyAssignment(parent);
 }
 
-/** `document.cookie = …` */
-function isWritten(node: ts.Node): boolean {
-  const parent = node.parent;
-  return (
-    ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
-  );
-}
-
 /** Whether a server render throws at this read, rather than going on with `undefined`. */
 function throwsThere({ absent }: Read, node: ts.Node, values: ShownValues): boolean {
   if (!absent) return false;
@@ -251,7 +243,7 @@ export function readsInTheFirstRender(
     walkFirstRender(cls, half, resolve, (node, through, { isBefore }) => {
       const read = browserRead(node, resolve);
       if (read === undefined) return;
-      if (isWritten(node) || reported.has(node)) return "skip";
+      if (isWrittenOnly(node) || reported.has(node)) return "skip";
       const values = resolve.firstRender().shownIn(cls);
       // `typeof localStorage` never throws, and each side has its own answer to it.
       const isAsked = ts.isTypeOfExpression(node.parent);

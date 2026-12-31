@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { memberName, positionOf } from "../syntax";
+import { isAssignment, memberName, positionOf } from "../syntax";
 import { follow, type Looking } from "./follow-value";
 import { heritage, stateFieldsOf } from "./render-reach";
 import type { Rule, RuleContext } from "./rule";
@@ -192,11 +192,7 @@ export const stateMutatedInPlace = {
         }
 
         // `this.user.name = "x"` and `this.items[0] = row`
-        if (
-          ts.isBinaryExpression(node) &&
-          node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-          node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-        ) {
+        if (isAssignment(node)) {
           const target = node.left;
           if (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) {
             const field = stateFieldRead(target.expression, guarded);

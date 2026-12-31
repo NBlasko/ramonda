@@ -68,7 +68,7 @@ const DECIDED = {
   "packages/css/src/adapters/tools.ts ([^./\\\\]+)(\\.[cm]?[jt]sx?)$": "its input is one file path (audit 2026-10-08)",
   "packages/css/src/compiler/rules/selectors.ts [a-zA-Z][\\w-]*$":
     "its input is sliced to the 64 characters before a `(`",
-  'packages/check/src/analyze.ts RegExp(`^${route.replace(/:\\w+/g, "[\\\\w-]+")}$`)':
+  'packages/check/src/analyze/judge.ts RegExp(`^${route.replace(/:\\w+/g, "[\\\\w-]+")}$`)':
     "a route path with each `:param` turned into `[\\\\w-]+` between literal segments, anchored at both ends; its input is one URL path",
   "packages/css/src/compiler/classify.ts RegExp(`(^|[^-\\\\w])${escaped}([^-\\\\w]|$)`)":
     "an escaped literal word between two one-character guards; its input is a property's syntax from the generated tables",
@@ -88,7 +88,7 @@ const DECIDED = {
     "a route the app declared, its parts escaped and joined by `[\\\\w-]+`, anchored; its input is one URL path",
   "packages/css/src/compiler/rules/selectors.ts =\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^\\s\"'\\]]+)\\s+([^\\s\\]]+)\\s*$":
     "its input is the text of ONE attribute selector, between `[` and `]`; two linear forms each changed what it reports (review rounds 1 and 2 of this gate)",
-  "packages/check/src/analyze.ts (?:\\/\\/|\\/\\*).*?ramonda-check-ignore\\b:?(.*)$":
+  "packages/check/src/analyze/directives.ts (?:\\/\\/|\\/\\*).*?ramonda-check-ignore\\b:?(.*)$":
     "it runs only on a line that holds `ramonda-check-ignore`, a comment somebody wrote to excuse a report; 125 ms at 20,000 `/`",
 };
 

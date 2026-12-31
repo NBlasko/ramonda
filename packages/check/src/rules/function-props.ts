@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { isStatic, writesUnder } from "../syntax";
+import { isConst, isStatic, writesUnder } from "../syntax";
 import { classNamed, installedAs, isOwnProps, onABranch } from "./first-render";
 import { unwrap } from "./follow-value";
 import { bodyOf, callsItNow, entryPoints, heritage, keepsThis, memberBody, nearest, walkRenders } from "./render-reach";
@@ -307,7 +307,7 @@ export function theFunctionIn(
 /** What a `const` holds, a function apart: that is known by the name of the constant. */
 function constantOf(declared: ts.Node | undefined): ts.Expression | undefined {
   if (declared === undefined || !ts.isVariableDeclaration(declared) || declared.initializer === undefined) return;
-  if ((ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0) return;
+  if (!isConst(declared)) return;
   const held = unwrap(declared.initializer);
   return ts.isArrowFunction(held) || ts.isFunctionExpression(held) ? undefined : held;
 }
@@ -443,7 +443,7 @@ function functionsIn(
 /** `let row = …`, given another anywhere in the function it is in. */
 function isWrittenAgain(declared: ts.Node, resolve: Resolver): boolean {
   if (!ts.isVariableDeclaration(declared) && !ts.isBindingElement(declared)) return false;
-  if ((ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0) return false;
+  if (isConst(declared)) return false;
   let scope: ts.Node = declared;
   while (scope.parent !== undefined && !ts.isFunctionLike(scope)) scope = scope.parent;
   return isWrittenIn(scope, (target) => ts.isIdentifier(target) && resolve(target)?.declarations?.[0] === declared);

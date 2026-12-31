@@ -3,7 +3,7 @@ import type { Resolver } from "./rule";
 
 /**
  * Whether a name is the platform's: in one of TypeScript's lib files or the DOM's stand-ins — see
- * `createProgram` in `analyze.ts` — or declared nowhere, as in a program a caller of
+ * `createProgram` in `analyze/program.ts` — or declared nowhere, as in a program a caller of
  * `analyzeProgram` built with no lib. All three answer the same, so a rule says the same thing
  * whichever program it is handed.
  */

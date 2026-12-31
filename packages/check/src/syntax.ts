@@ -340,11 +340,7 @@ export function writesUnder(root: ts.Node, keepThis: boolean, visit: (target: ts
   (function walk(at: ts.Node): void {
     if (keepThis && at !== root && bindsThis(at)) return;
     const targets: ts.Expression[] = [];
-    if (
-      ts.isBinaryExpression(at) &&
-      at.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      at.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-    ) {
+    if (isAssignment(at)) {
       targetsOf(at.left, targets);
     } else if (
       (ts.isPostfixUnaryExpression(at) || ts.isPrefixUnaryExpression(at)) &&
@@ -379,4 +375,38 @@ export function invokedOnTheSpot(fn: ts.ArrowFunction | ts.FunctionExpression): 
 /** Whether `inner` lies inside `outer` — the same file, and within its span. */
 export function contains(outer: ts.Node, inner: ts.Node): boolean {
   return outer.getSourceFile() === inner.getSourceFile() && inner.pos >= outer.pos && inner.end <= outer.end;
+}
+
+/** Whether a variable is declared `const`, so nothing can write to it again. */
+export function isConst(declaration: ts.VariableDeclaration | ts.BindingElement): boolean {
+  return (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0;
+}
+
+/** `=` and every operator that writes as it computes: `+=`, `??=`, `||=`. */
+export function isAssignment(node: ts.Node): node is ts.AssignmentExpression<ts.AssignmentOperatorToken> {
+  if (!ts.isBinaryExpression(node)) return false;
+  const { kind } = node.operatorToken;
+  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+}
+
+/** Whether a member is only written — `document.cookie = …`, `x[key] = helper` — and so not read. */
+export function isWrittenOnly(node: ts.Node): boolean {
+  const { parent } = node;
+  return (
+    ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  );
+}
+
+/** `this` or `super`: the two ways a class's own code names the instance. */
+export function isThisOrSuper(node: ts.Node): boolean {
+  return node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword;
+}
+
+/** The type argument on `extends Component<P>` — the props type, as written. */
+export function propsTypeNode(cls: ts.ClassDeclaration): ts.TypeNode | undefined {
+  for (const clause of cls.heritageClauses ?? []) {
+    if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
+    return clause.types[0]?.typeArguments?.[0];
+  }
+  return undefined;
 }

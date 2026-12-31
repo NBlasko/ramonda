@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { isNothing } from "./element";
 import { unwrap } from "./follow-value";
-import { positionOf } from "../syntax";
+import { isConst, positionOf } from "../syntax";
 import { importedFromPackage } from "./core-import";
 import { namesThePlatform } from "./platform";
 import { guardedBy, type Means } from "./guard-walk";
@@ -311,7 +311,7 @@ function narrowing(text: string, resolve: ModuleContext["resolve"]): Means {
     if (!ts.isIdentifier(bare)) return false;
     const declaration = resolve(bare)?.declarations?.[0];
     if (declaration === undefined || !ts.isVariableDeclaration(declaration)) return false;
-    if (declaration.initializer === undefined || !isConstDeclaration(declaration)) return false;
+    if (declaration.initializer === undefined || !isConst(declaration)) return false;
     return pathText(declaration.initializer) === text;
   };
 
@@ -378,12 +378,6 @@ function narrowing(text: string, resolve: ModuleContext["resolve"]): Means {
   };
 
   return { holds: proves, denies: refutes };
-}
-
-/** Whether a variable was declared `const`, which is what makes reading a path into it a proof. */
-function isConstDeclaration(declaration: ts.VariableDeclaration): boolean {
-  const list = declaration.parent;
-  return ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) !== 0;
 }
 
 function isEqual(kind: ts.SyntaxKind): boolean {

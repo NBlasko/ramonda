@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { printWhole } from "./print";
+import { editDistance } from "./editDistance";
 
 /**
  * `ramonda-check explain <code|rule>` and `ramonda-check docs [page]`: the docs for the version that
@@ -28,23 +29,10 @@ function pagesIn(dir: string): string[] {
     .sort();
 }
 
-/** Levenshtein distance, for naming what a slip was meant to be. */
-function distance(a: string, b: string): number {
-  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++) {
-      row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    }
-    previous = row;
-  }
-  return previous[b.length];
-}
-
 /** Up to three names close to `asked`, closest first. */
 function closest(asked: string, among: readonly string[]): string[] {
   return among
-    .map((name) => ({ name, at: distance(asked, name) }))
+    .map((name) => ({ name, at: editDistance(asked, name) }))
     .filter((one) => one.at <= Math.max(2, Math.floor(asked.length / 3)))
     .sort((a, b) => a.at - b.at || a.name.localeCompare(b.name))
     .slice(0, 3)

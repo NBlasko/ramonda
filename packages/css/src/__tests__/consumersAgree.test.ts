@@ -101,7 +101,7 @@ describe("which files can hold a block", () => {
     "../../css/src/adapters/esbuild.ts",
     // Another package, and the one the last sweep missed: it bundles this compiler and overlays
     // every file a `ts.CompilerHost` is handed.
-    "../../check/src/analyze.ts",
+    "../../check/src/analyze/program.ts",
   ])("%s does not ask it privately", async (file) => {
     const { readFileSync } = await import("node:fs");
     const { dirname, resolve } = await import("node:path");

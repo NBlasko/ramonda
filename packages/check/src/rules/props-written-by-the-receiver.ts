@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { positionOf } from "../syntax";
+import { isAssignment, positionOf } from "../syntax";
 import { unwrap } from "./follow-value";
 import type { Rule, RuleContext } from "./rule";
 
@@ -120,11 +120,7 @@ export const propsWrittenByTheReceiver = {
     };
 
     (function walk(node: ts.Node): void {
-      if (
-        ts.isBinaryExpression(node) &&
-        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-      ) {
+      if (isAssignment(node)) {
         record(node.left, "assign", node);
       } else if (ts.isDeleteExpression(node)) {
         record(node.expression, "delete", node);

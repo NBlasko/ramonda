@@ -22,7 +22,7 @@ import { describe, expect, test } from "vitest";
  * finds nothing.
  *
  * So this asserts the RESOLVED options rather than the text of the files — `extends` handled by
- * TypeScript, exactly as `createProgram` in `analyze.ts` has it, because that is the only thing that
+ * TypeScript, exactly as `createProgram` in `analyze/program.ts` has it, because that is the only thing that
  * proves the inheritance arrives.
  *
  * ## What the base holds, and what it must not
@@ -69,7 +69,7 @@ function declared(name: string): Record<string, unknown> {
   return file.config as Record<string, unknown>;
 }
 
-/** `analyze.ts`'s own two calls, so what is asserted is what the analyzer gets. */
+/** `analyze/program.ts`'s own two calls, so what is asserted is what the analyzer gets. */
 function resolved(name: string): ts.ParsedCommandLine {
   const path = join(fixtures, name, "tsconfig.json");
   return ts.parseJsonConfigFileContent(declared(name), ts.sys, dirname(path), undefined, path);

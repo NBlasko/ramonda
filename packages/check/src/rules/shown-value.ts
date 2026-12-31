@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
+import { isThisOrSuper, isAssignment, isConst, invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
 import { browserRead } from "./browser-read-in-the-first-render";
 import {
   type FirstRender,
@@ -137,7 +137,7 @@ export function shownValuesOf(
     const taken = takenFrom(node);
     if (taken === undefined) return;
     runs?.add(node);
-    if (isThis(taken.owner)) add(members, taken.name, node);
+    if (isThisOrSuper(taken.owner)) add(members, taken.name, node);
     else if (isOwnProps(taken.owner, resolve)) add(props, taken.name, node);
     else if (ts.isIdentifier(taken.owner) && isOwnClass(taken.owner)) add(statics, taken.name, node);
   };
@@ -256,7 +256,7 @@ export function shownValuesOf(
       );
     }
     const taken = takenFrom(target);
-    return taken !== undefined && isThis(taken.owner) && showsMember(taken.name, path, inMarkup, target);
+    return taken !== undefined && isThisOrSuper(taken.owner) && showsMember(taken.name, path, inMarkup, target);
   };
 
   /** `inMarkup`: the value stands in markup this answers, which another component may only ask about. */
@@ -341,7 +341,7 @@ export function shownValuesOf(
       }
       if (
         ts.isBinaryExpression(node) &&
-        isAssignment(node.operatorToken.kind) &&
+        isAssignment(node) &&
         // From the end of the whole: an `else` that writes the same local is the other half of the choice.
         showsTarget(node.left, WHOLE, statement.end, false)
       ) {
@@ -355,7 +355,7 @@ export function shownValuesOf(
     const callee = call.expression;
     const taken = takenFrom(callee);
     const declared: ts.Node | undefined =
-      taken !== undefined && isThis(taken.owner)
+      taken !== undefined && isThisOrSuper(taken.owner)
         ? memberOf(taken.owner, taken.name)
         : ts.isIdentifier(callee) || (taken !== undefined && ts.isIdentifier(taken.owner) && isOwnClass(taken.owner))
           ? resolve(callee)?.declarations?.[0]
@@ -407,7 +407,7 @@ export function shownValuesOf(
         return (!isAsMarkup(path) || isShownThen) && decides(parent);
       }
       if (ts.isStatement(parent)) return false;
-      if (ts.isBinaryExpression(parent) && isAssignment(parent.operatorToken.kind)) {
+      if (isAssignment(parent)) {
         return at === parent.right && showsTarget(parent.left, path, parent.end, isInMarkup);
       }
       // `window.innerWidth > 900 && this.isClient`: both sides may answer the right half's `false`. Only
@@ -539,7 +539,7 @@ export function shownValuesOf(
     const written = target && takenFrom(target);
     const field = ts.isPropertyDeclaration(holder)
       ? memberName(holder)
-      : written !== undefined && isThis(written.owner)
+      : written !== undefined && isThisOrSuper(written.owner)
         ? written.name
         : undefined;
     const local = ts.isVariableDeclaration(holder)
@@ -551,7 +551,7 @@ export function shownValuesOf(
     const isIt = (node: ts.Node): boolean => {
       if (local !== undefined) return ts.isIdentifier(node) && resolve(node)?.declarations?.[0] === local;
       const taken = takenFrom(node);
-      return taken !== undefined && isThis(taken.owner) && taken.name === field;
+      return taken !== undefined && isThisOrSuper(taken.owner) && taken.name === field;
     };
     // Every place it is written, and not only what the first render surely comes to.
     const isCaughtIn = (node: ts.Node): boolean => {
@@ -679,8 +679,7 @@ function afterTaking(element: ts.BindingElement, index: number, path: Path): Pat
  */
 function isWrittenAfter(name: ts.Identifier, from: number, resolve: Resolver, ifMissing = false): boolean {
   const declared = name.parent;
-  if (ts.isVariableDeclaration(declared) && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0)
-    return false;
+  if (ts.isVariableDeclaration(declared) && isConst(declared)) return false;
   const scope = functionAround(declared) ?? declared.getSourceFile();
   return (
     ts.forEachChild(scope, function look(node): true | undefined {
@@ -782,10 +781,6 @@ function throwsAgain(block: ts.Node): boolean {
       return ts.isFunctionLike(node) ? undefined : ts.forEachChild(node, look);
     }) ?? false
   );
-}
-
-function isThis(node: ts.Node): boolean {
-  return node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword;
 }
 
 /** Whether this use runs before the write that ends at `end`, in the same function. */
@@ -919,8 +914,4 @@ function isOr(node: ts.Node): node is ts.BinaryExpression {
 
 function isAnd(node: ts.Node): node is ts.BinaryExpression {
   return ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
-}
-
-function isAssignment(operator: ts.SyntaxKind): boolean {
-  return operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
 }

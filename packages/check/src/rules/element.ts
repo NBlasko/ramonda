@@ -3,6 +3,7 @@ import { BOOLEAN_ATTRIBUTES, svgElements } from "@ramonda/dom-facts";
 import { coreElementTag } from "./coreElements";
 import { follow, unwrap, type Looking } from "./follow-value";
 import type { ElementContext, JsxElementLike, Resolver, WrittenAttribute } from "./rule";
+import { isConst } from "../syntax";
 
 /**
  * What every element rule reads, computed once per element rather than once per rule.
@@ -35,7 +36,7 @@ export function holdsNothing(expression: ts.Expression, resolve: Resolver, depth
   if (!ts.isIdentifier(value) || depth > 8) return false;
   const declared = resolve(value)?.declarations?.[0];
   if (declared === undefined || !ts.isVariableDeclaration(declared) || declared.initializer === undefined) return false;
-  if ((ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0) return false;
+  if (!isConst(declared)) return false;
   return holdsNothing(declared.initializer, resolve, depth + 1);
 }
 

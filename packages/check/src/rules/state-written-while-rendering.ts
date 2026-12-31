@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { positionOf } from "../syntax";
+import { isAssignment, positionOf } from "../syntax";
 import { stateFieldsOf, walkRenders } from "./render-reach";
 import type { Rule } from "./rule";
 
@@ -37,12 +37,7 @@ export interface StateWrittenWhileRenderingIssue {
 
 /** The assignment operators. `this.n += 1` and `this.n++` are writes as much as `=` is. */
 function writtenBy(node: ts.Node): ts.PropertyAccessExpression | undefined {
-  if (
-    ts.isBinaryExpression(node) &&
-    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-    ts.isPropertyAccessExpression(node.left)
-  ) {
+  if (isAssignment(node) && ts.isPropertyAccessExpression(node.left)) {
     return node.left;
   }
   if (

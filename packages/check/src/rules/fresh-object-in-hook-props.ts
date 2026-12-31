@@ -1,5 +1,6 @@
 import ts from "typescript";
 import {
+  isConst,
   argumentsOf,
   computedKeyOf,
   contains,
@@ -480,7 +481,7 @@ function madeOfValue(written: ts.Node, callback: ts.Node, resolve: RuleContext["
         ) {
           const fn = ts.isFunctionDeclaration(declared)
             ? declared
-            : ts.isVariableDeclaration(declared) && isConstDeclaration(declared) && declared.initializer !== undefined
+            : ts.isVariableDeclaration(declared) && isConst(declared) && declared.initializer !== undefined
               ? unwrap(declared.initializer)
               : undefined;
           if (
@@ -502,7 +503,7 @@ function madeOfValue(written: ts.Node, callback: ts.Node, resolve: RuleContext["
           declared !== undefined &&
           calledHere &&
           ts.isVariableDeclaration(declared) &&
-          !isConstDeclaration(declared) &&
+          !isConst(declared) &&
           ts.isIdentifier(declared.name) &&
           inCallback(declared)
         ) {
@@ -974,7 +975,7 @@ function literalKey(expression: ts.Expression, resolve: RuleContext["resolve"]):
     declared === undefined ||
     !ts.isVariableDeclaration(declared) ||
     declared.initializer === undefined ||
-    (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0
+    !isConst(declared)
   ) {
     return undefined;
   }
@@ -1106,11 +1107,6 @@ function heldIn(node: ts.Node, resolve: RuleContext["resolve"]): ts.Node {
     if (!frozen && !holdsAsValue(around, at)) return at;
     at = around;
   }
-}
-
-/** Whether a variable is declared `const`. */
-function isConstDeclaration(declaration: ts.VariableDeclaration): boolean {
-  return ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
 }
 
 /** The object literals a callback hands back: what it returns, or its concise body. */
@@ -1348,8 +1344,7 @@ function objectsWritten(
   const declared = resolve(written)?.declarations?.[0];
   return declared !== undefined &&
     ts.isVariableDeclaration(declared) &&
-    ts.isVariableDeclarationList(declared.parent) &&
-    (declared.parent.flags & ts.NodeFlags.Const) !== 0 &&
+    isConst(declared) &&
     declared.initializer !== undefined
     ? objectsWritten(declared.initializer, resolve, depth + 1)
     : [];
