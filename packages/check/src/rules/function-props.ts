@@ -409,6 +409,7 @@ function functionsIn(
           // `App.row`, `cells.row` of a module.
           const declared = resolve(read)?.declarations?.[0];
           const body = bodyOf(declared);
+          if (declared !== undefined && isStaticWritten(declared, read.name.text, resolve)) chosen();
           if (body !== undefined && isCalled) answeredBy(body, read.name.text, false);
           else add(read.name.text, isStaticOrFree(declared) ? body : undefined, false);
         }
@@ -459,6 +460,20 @@ function isFieldWrittenIn(name: string, own: readonly ts.ClassLikeDeclaration[],
           isTheComponent(target.expression) &&
           (!ts.isStringLiteralLike(target.argumentExpression) || target.argumentExpression.text === name),
     ),
+  );
+}
+
+/** `Page.row = …`, in the file the static is of. */
+function isStaticWritten(declared: ts.Node, name: string, resolve: Resolver): boolean {
+  return (
+    ts.isPropertyDeclaration(declared) &&
+    isWrittenIn(
+      declared.getSourceFile(),
+      (target) =>
+        ts.isPropertyAccessExpression(target) &&
+        target.name.text === name &&
+        resolve(target)?.declarations?.[0] === declared,
+    )
   );
 }
 

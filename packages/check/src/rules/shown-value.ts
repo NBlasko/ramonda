@@ -145,6 +145,15 @@ export function shownValuesOf(
   );
 
   const isInTime = (use: ts.Node): boolean => inTime.has(use) || handedOver.has(use);
+  /** The functions only a component they are handed to runs. */
+  let onlyHanded: Set<ts.Node | undefined> | undefined;
+  const isHandedOver = (fn: ts.Node | undefined): boolean => {
+    if (onlyHanded === undefined) {
+      onlyHanded = new Set([...handedOver].map(functionAround));
+      for (const node of inTime) onlyHanded.delete(functionAround(node));
+    }
+    return onlyHanded.has(fn);
+  };
 
   const memberNamed = (name: string, among = chain): ts.ClassElement | undefined => {
     for (const one of among) {
@@ -221,7 +230,7 @@ export function shownValuesOf(
   const isReadAfter = (use: ts.Node, write: ts.Node): boolean =>
     !isBefore(use, write.end, write) &&
     // A function handed over runs after the render, so what it writes is only in what it answers itself.
-    (inTime.has(write) || functionAround(use) === functionAround(write));
+    (!isHandedOver(functionAround(write)) || functionAround(use) === functionAround(write));
 
   /** `x = value`: whoever reads `x` next has it. */
   const showsTarget = (target: ts.Expression, path: Path, from: number): boolean => {
@@ -232,20 +241,22 @@ export function shownValuesOf(
       );
     }
     const taken = takenFrom(target);
-    return taken !== undefined && isThis(taken.owner) && isInTime(target) && showsMember(taken.name, path, target);
+    return taken !== undefined && isThis(taken.owner) && showsMember(taken.name, path, target);
   };
 
-  const showsAnswerOf = (fn: ts.Node, path: Path): boolean =>
-    once(fn, placeOf(path), () => {
+  /** `inMarkup`: the value stands in markup this answers, which another component may only ask about. */
+  const showsAnswerOf = (fn: ts.Node, path: Path, inMarkup: boolean): boolean =>
+    once(fn, `${placeOf(path)}${inMarkup ? MARKUP : ""}`, () => {
       const call = entered.get(fn);
       if (call !== undefined) {
         entered.delete(fn);
-        const said = shows(call, path);
+        const said = shows(call, path, inMarkup);
         entered.set(fn, call);
         return said;
       }
       const calls = callsOf(fn);
-      return calls === undefined || calls.some((call) => shows(call, path)) || first.showsHanded(cls, fn, path);
+      if (calls === undefined || calls.some((call) => shows(call, path, inMarkup))) return true;
+      return first.showsHanded(cls, fn, inMarkup && !isAsMarkup(path) ? [...path, MARKUP] : path);
     });
 
   /** Where the first render calls what this prop was given, uncaught, and where it hands it on. */
@@ -280,7 +291,7 @@ export function shownValuesOf(
       }
       const parent = at.parent;
       if (ts.isCallExpression(parent) && parent.expression === at) {
-        if (!isCallCaught(parent, ofAsync)) found.calls.push(parent);
+        if (!isCallCaught(parent, ofAsync, true)) found.calls.push(parent);
       } else if (ts.isJsxAttribute(parent)) {
         const isGiven = givenTo(parent.parent.parent).some((given) => given.as === parent.name.getText());
         if (isGiven) found.passes.push(parent);
@@ -291,15 +302,15 @@ export function shownValuesOf(
     (props.get(name) ?? []).filter((use) => !isShown || isInTime(use)).forEach(follow);
     return found;
   };
-  /** A component is built, and an attribute shown, only where the tag it is on is put on the page. */
-  const showsTagOf = (attribute: ts.JsxAttribute | ts.JsxSpreadAttribute): boolean => {
+  /** A component runs only where the tag it is on is put on the page. */
+  const showsTagOf = (attribute: ts.JsxAttribute): boolean => {
     const tag = attribute.parent.parent;
     return shows(ts.isJsxSelfClosingElement(tag) ? tag : tag.parent, AS_MARKUP);
   };
 
-  const showsReturn = (statement: ts.ReturnStatement, path: Path): boolean => {
+  const showsReturn = (statement: ts.ReturnStatement, path: Path, inMarkup: boolean): boolean => {
     const fn = functionAround(statement);
-    return fn !== undefined && (isCalledHere(fn) ? shows(fn, path) : showsAnswerOf(fn, path));
+    return fn !== undefined && (isCalledHere(fn) ? shows(fn, path, inMarkup) : showsAnswerOf(fn, path, inMarkup));
   };
 
   /** Whether a branch of this hands back something shown, or writes it: then the condition chooses it. */
@@ -311,7 +322,7 @@ export function shownValuesOf(
       if (!isOwnArm && onABranch(node)) return undefined;
       if (ts.isReturnStatement(node) && node.expression !== undefined) {
         // Where every answer is markup, there is some whichever it is.
-        if (showsReturn(node, answersOnlyMarkup(functionAround(node)) ? AS_MARKUP : WHOLE)) return true;
+        if (showsReturn(node, WHOLE, answersOnlyMarkup(functionAround(node)))) return true;
       }
       if (
         ts.isBinaryExpression(node) &&
@@ -341,11 +352,12 @@ export function shownValuesOf(
     return value !== undefined && (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) ? value : undefined;
   };
 
-  function shows(node: ts.Node, inside: Path = WHOLE): boolean {
+  function shows(node: ts.Node, inside: Path = WHOLE, inMarkup = isMarkup(node)): boolean {
     // `const { innerWidth } = window`: the read is the name it is bound to.
     if (ts.isBindingElement(node)) return showsLocal(node.name, inside, node.end);
 
     let path = inside;
+    let isInMarkup = inMarkup;
     let at = node;
     while (at.parent !== undefined) {
       const parent = at.parent;
@@ -354,9 +366,12 @@ export function shownValuesOf(
         if (taken !== undefined && taken.owner === at) {
           // `sizes.map(…)` is the whole array still, and `layout.columns` is not `layout.width`.
           if (taken.name === path[0]) path = path.slice(1);
-          else if (/^\d+$/.test(path[0] ?? "") && !/^\d+$/.test(taken.name)) path = allOf(path);
-          // `cells.filter(Boolean).slice(0, 3)`
-          else if (path[0] !== MARKUP || !ts.isCallExpression(parent.parent)) return false;
+          else if (/^\d+$/.test(path[0] ?? "") && !/^\d+$/.test(taken.name)) {
+            // `cells.length` is not the markup in there.
+            if (isAsMarkup(path) && !ts.isCallExpression(parent.parent)) return false;
+            path = allOf(path);
+            // `cells.filter(Boolean).slice(0, 3)`
+          } else if (path[0] !== MARKUP || !ts.isCallExpression(parent.parent)) return false;
           at = parent;
           continue;
         }
@@ -366,14 +381,15 @@ export function shownValuesOf(
         const name = memberName(parent) ?? "";
         return fields.get(name) === parent && !isHook(parent) && showsMember(name, path);
       }
-      if (ts.isReturnStatement(parent)) return showsReturn(parent, path);
+      if (ts.isReturnStatement(parent)) return showsReturn(parent, path, isInMarkup);
       if (ts.isArrowFunction(parent)) {
-        if (!isCalledHere(parent)) return showsAnswerOf(parent, path);
+        if (!isCalledHere(parent)) return showsAnswerOf(parent, path, isInMarkup);
         at = parent;
         continue;
       }
       if (ts.isIfStatement(parent) || ts.isSwitchStatement(parent)) {
-        return !isAsMarkup(path) && decides(parent);
+        const isShownThen = ts.isIfStatement(parent) && saysAgain(parent.thenStatement, at);
+        return (!isAsMarkup(path) || isShownThen) && decides(parent);
       }
       if (ts.isStatement(parent)) return false;
       if (ts.isBinaryExpression(parent) && isAssignment(parent.operatorToken.kind)) {
@@ -407,16 +423,20 @@ export function shownValuesOf(
         const index = parent.elements.findIndex((element) => element === at);
         path = parent.elements.slice(0, index + 1).some(ts.isSpreadElement) ? allOf(path) : deeper(String(index), path);
       } else if (ts.isJsxElement(parent) || ts.isJsxFragment(parent)) {
+        isInMarkup = true;
+        path = allOf(path);
+      } else if (isShownWhereThere(parent, at) && isAsMarkup(path)) {
         path = AS_MARKUP;
       } else if (ts.isConditionalExpression(parent) && at === parent.condition) {
         if (isAsMarkup(path)) return false;
-        path =
-          isMarkup(withoutParentheses(parent.whenTrue)) && isMarkup(withoutParentheses(parent.whenFalse))
-            ? AS_MARKUP
-            : WHOLE;
+        path = WHOLE;
+        // Where either is markup, there is some whichever it is.
+        isInMarkup ||= isOnlyMarkup(parent.whenTrue) && isOnlyMarkup(parent.whenFalse);
       } else if (!holdsWhole(parent, at)) {
         // What a call not read here makes of markup is taken to be markup too.
-        if (isAsMarkup(path) && !ts.isCallExpression(parent) && !ts.isSpreadElement(parent)) return false;
+        const isHandedOn = ts.isCallExpression(parent) || ts.isSpreadElement(parent);
+        const isOneOfThem = ts.isElementAccessExpression(parent) && at === parent.expression;
+        if (isAsMarkup(path) && !isHandedOn && !isOneOfThem) return false;
         path = allOf(path);
       }
       at = parent;
@@ -431,7 +451,7 @@ export function shownValuesOf(
     const isInTheHtml = isHost
       ? !isAsMarkup(path) && !/^(on|ref$|key$)/.test(name ?? path[0] ?? "")
       : name !== undefined && first.showsProp(tag.tagName, name, path);
-    return isInTheHtml && showsTagOf(attribute);
+    return isInTheHtml && shows(ts.isJsxSelfClosingElement(tag) ? tag : tag.parent, allOf(path));
   };
 
   /** A question whose answer in the first render is not known here: `this.isClient`, `!this.loading`, `x > 0`. */
@@ -477,8 +497,9 @@ export function shownValuesOf(
   /**
    * An `async` function fails in its promise: past a `try` nobody awaits in, and into a `.catch`. One that is
    * returned fails there. Where it is kept, `const loading = this.load()`, anything that catches it further on will do.
+   * Of one handed over, `isHanded`, only what is plain is said: kept or handed on, it is taken to be caught.
    */
-  const isCallCaught = (call: ts.Node, ofAsync: boolean): boolean => {
+  const isCallCaught = (call: ts.Node, ofAsync: boolean, isHanded = false): boolean => {
     if (!ofAsync) return isCaught(call);
     const { at, isHandled } = promiseOf(call);
     if (isHandled) return true;
@@ -491,7 +512,7 @@ export function shownValuesOf(
       while (!ts.isCallExpression(written)) written = written.parent;
       return isCallCaught(written, true);
     }
-    return isCaught(at) || (!ts.isAwaitExpression(parent) && isCaughtWhereKept(at));
+    return isCaught(at) || (!ts.isAwaitExpression(parent) && (isHanded || isCaughtWhereKept(at)));
   };
 
   /** Whether what this is put in, a local or a field, has a `.catch` anywhere, or is awaited in a `try`. */
@@ -722,7 +743,7 @@ function promiseOf(call: ts.Node): { at: ts.Node; isHandled: boolean } {
     const all = ts.isArrayLiteralExpression(parent) ? parent.parent : parent;
     const how = ts.isCallExpression(all) && at !== all.expression ? all.expression.getText() : "";
     if (how === "Promise.allSettled") return { at, isHandled: true };
-    if (how === "Promise.all" || how === "Promise.race") at = all;
+    if (/^Promise\.(all|any|race)$/.test(how)) at = all;
     else if (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent)) at = parent;
     else return { at, isHandled: false };
   }
@@ -788,7 +809,7 @@ function answersOnlyMarkup(fn: ts.Node | undefined): boolean {
   };
   if (fn !== undefined) ts.forEachChild(fn, look);
   const body = fn !== undefined && ts.isFunctionLike(fn) && "body" in fn ? (fn.body as ts.Node) : undefined;
-  return body !== undefined && alwaysAnswers(body) && answers.every((one) => one !== undefined && isMarkup(one));
+  return body !== undefined && alwaysAnswers(body) && answers.every((one) => one !== undefined && isOnlyMarkup(one));
 }
 
 /** Whether this never runs to its end: `if (wide) return <b />;` answers nothing where it does. */
@@ -796,7 +817,30 @@ function alwaysAnswers(node: ts.Node | undefined): boolean {
   if (node === undefined) return false;
   if (ts.isBlock(node)) return alwaysAnswers(node.statements.at(-1));
   if (ts.isIfStatement(node)) return alwaysAnswers(node.thenStatement) && alwaysAnswers(node.elseStatement);
+  if (ts.isSwitchStatement(node)) {
+    const { clauses } = node.caseBlock;
+    // One with nothing in it goes on to the next.
+    const isFull = clauses.every(({ statements }) => statements.length === 0 || alwaysAnswers(statements.at(-1)));
+    return isFull && clauses.some(ts.isDefaultClause);
+  }
   return ts.isReturnStatement(node) || ts.isThrowStatement(node);
+}
+
+/** Markup, or a choice of nothing but markup. */
+function isOnlyMarkup(node: ts.Expression): boolean {
+  const at = withoutParentheses(node);
+  return ts.isConditionalExpression(at) ? isOnlyMarkup(at.whenTrue) && isOnlyMarkup(at.whenFalse) : isMarkup(at);
+}
+
+/** `header && <header>{header}</header>`, `header ? <header>{header}</header> : null`: it is shown where there is one. */
+function isShownWhereThere(node: ts.Node, asked: ts.Node): boolean {
+  if (ts.isConditionalExpression(node)) return asked === node.condition && saysAgain(node.whenTrue, asked);
+  return isAnd(node) && asked === node.left && saysAgain(node.right, asked);
+}
+
+function saysAgain(node: ts.Node, asked: ts.Node): boolean {
+  if (node.kind === asked.kind && node.getText() === asked.getText()) return true;
+  return ts.forEachChild(node, (child) => saysAgain(child, asked) || undefined) ?? false;
 }
 
 /** An object with the value in it, handed on as it is. */
