@@ -76,7 +76,7 @@ export function mayMeet(one: readonly PropTest[], other: readonly PropTest[]): b
 export function mayPass(passed: readonly PropTest[], when: readonly PropTest[]): boolean {
   if (join(passed, when) === "never") return false;
   const names = (test: PropTest): string[] =>
-    isOfOwnData(test) ? (test.prop.match(/this\.[\w$]+|\S+:\d+/g) ?? []) : [`props.${test.prop}`];
+    isOfOwnData(test) ? (test.prop.match(/this\.[\w$]+|@\d+/g) ?? []) : [`props.${test.prop}`];
   return !passed.some((test) =>
     when.some((other) => !isSame(test, other) && names(test).some((name) => names(other).includes(name))),
   );
@@ -87,6 +87,16 @@ export const UNSAID: readonly PropTest[] = [{ prop: `${OWN}?`, set: undefined }]
 
 const isSame = (one: PropTest, other: PropTest): boolean =>
   one.prop !== `${OWN}?` && JSON.stringify(one) === JSON.stringify(other);
+
+const numbers = new WeakMap<ts.Node, number>();
+let last = 0;
+
+/** A number of its own for each local, whatever its name. */
+function numberOf(local: ts.Node): number {
+  const number = numbers.get(local) ?? ++last;
+  numbers.set(local, number);
+  return number;
+}
 
 /** Follows the name of a value in the question whether it is `null`. */
 const IS_NULL = " === null";
@@ -161,7 +171,7 @@ export function conditionsIn(
       const [local] = ts.isIdentifier(node) ? (resolve(node)?.declarations ?? []) : [];
       const isLocal = local !== undefined && (ts.isVariableDeclaration(local) || ts.isParameter(local));
       if (isLocal || (local !== undefined && ts.isBindingElement(local))) {
-        locals.push(`${local.getSourceFile().fileName}:${local.pos}`);
+        locals.push(`@${numberOf(local)}`);
       }
       ts.forEachChild(node, look);
     };

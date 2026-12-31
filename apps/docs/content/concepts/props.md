@@ -202,9 +202,9 @@ A component around one element often takes whatever that element does. Hand it a
 naming the props the component keeps for itself:
 
 ```tsx
-import { Component, forwarded } from "@ramonda/core";
+import { Component, forwarded, type RamondaNode } from "@ramonda/core";
 
-type BoxProps = JSX.IntrinsicElements["div"] & { tone: "ok" | "bad" };
+type BoxProps = JSX.IntrinsicElements["div"] & { tone: "ok" | "bad"; children?: RamondaNode };
 
 export class Box extends Component<BoxProps> {
   render() {
