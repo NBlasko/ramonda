@@ -153,8 +153,24 @@ its own `@state`. To show what went wrong, put an `ErrorBoundary` around the chi
 something else in its place. A child that is handed the error and calls the same function again throws again.
 
 ```tsx
-render() {
-  return this.error === undefined ? <Table row={this.row} /> : <p>The table could not be shown.</p>;
+declare class Table extends Component<{ row: (id: number) => RamondaNode }> {}
+
+class Page extends Component {
+  @state unit = "kg";
+  @state error: unknown = undefined;
+
+  @catchError failed(error: unknown) {
+    this.error = error;
+  }
+
+  row(id: number) {
+    return <p>{id} {this.unit}</p>;
+  }
+
+  render() {
+    if (this.error !== undefined) return <p>The table could not be shown.</p>;
+    return <Table row={this.row} />;
+  }
 }
 ```
 
