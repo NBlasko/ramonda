@@ -1,5 +1,5 @@
 import { Component, created, mounted, state, type RamondaNode } from "@ramonda/core";
-import { Eager, Grid, Loader, Sized } from "@acme/grid";
+import { Eager, Footed, Grid, Loader, Sized } from "@acme/grid";
 
 /** What decides whether a function handed over surely runs, and whether what it answers is on the page. */
 
@@ -18,9 +18,42 @@ class Hidden extends Component<{ cell: Row }> {
     return <div>{this.isOpen ? cell : null}</div>;
   }
 }
+/** `Placed` puts it on the page. */
+class Chart extends Component {
+  render() {
+    return <p>{window.devicePixelRatio /* BROWSER */}</p>;
+  }
+}
 class Browser extends Component {
   render() {
     return <p>{window.innerWidth}</p>;
+  }
+}
+/** Asks whether there is one, and shows it later. */
+class Panel extends Component<{ footer: () => RamondaNode }> {
+  @state isOpen = false;
+  render() {
+    const footer = this.props.footer();
+    return <div class={footer ? "with" : "without"}>{this.isOpen ? footer : null}</div>;
+  }
+}
+/** By way of a local, a method and a prop of another. */
+class Placed extends Component<{ footer: () => RamondaNode }> {
+  footer() {
+    const footer = this.props.footer();
+    return footer ?? <p>none</p>;
+  }
+  render() {
+    return (
+      <section>
+        <Boxed content={this.footer()} />
+      </section>
+    );
+  }
+}
+class Boxed extends Component<{ content: RamondaNode }> {
+  render() {
+    return <div>{this.props.content}</div>;
   }
 }
 /** Its children stand in what `Hidden` keeps. */
@@ -72,6 +105,24 @@ class Caught extends Component<{ load: () => Promise<unknown> }> {
     return <p>caught</p>;
   }
 }
+/** Caught a line further down. */
+class Kept extends Component<{ load: () => Promise<unknown> }> {
+  @created start() {
+    const loading = this.props.load();
+    loading.catch(() => {});
+  }
+  render() {
+    return <p>kept</p>;
+  }
+}
+class All extends Component<{ load: () => Promise<unknown> }> {
+  @created async start() {
+    await Promise.all([this.props.load()]).catch(() => {});
+  }
+  render() {
+    return <p>all</p>;
+  }
+}
 class Uncaught extends Component<{ load: () => Promise<unknown> }> {
   @created async start() {
     await this.props.load();
@@ -86,6 +137,9 @@ export class Receivers extends Component {
 
   browser() {
     return <Browser />;
+  }
+  chart() {
+    return <Chart />;
   }
   title() {
     return String(window.outerWidth);
@@ -124,6 +178,10 @@ export class Receivers extends Component {
     if (!this.isClient) return;
     return this.clientRow;
   }
+  replacedField = () => <p>{window.innerWidth}</p>;
+  @created choose() {
+    this.replacedField = () => <p>loading</p>;
+  }
   /** And one that is always the same. */
   get held() {
     return this.wide;
@@ -147,8 +205,17 @@ export class Receivers extends Component {
   }
 
   render() {
+    let row = () => <p>{window.innerWidth}</p>;
+    if (!this.isClient) row = () => <p>loading</p>;
     return (
       <main>
+        <Table row={row} />
+        <Table row={this.replacedField} />
+        <Panel footer={this.browser} />
+        <Footed footer={this.browser} />
+        <Placed footer={this.chart} />
+        <Kept load={this.load} />
+        <All load={this.load} />
         <Hidden cell={this.browser} />
         <Probe>
           <Browser />

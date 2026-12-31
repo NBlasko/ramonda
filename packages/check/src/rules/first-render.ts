@@ -8,7 +8,7 @@ import type { Installed } from "../installed";
 import { type Given, givenTo, theFunctionIn } from "./function-props";
 import type { Resolver } from "./rule";
 import { crossesToTheBrowser, isReplacedAtTheStart } from "./crosses-to-the-browser";
-import { askedOnce, type ShownValues, shownValuesOf } from "./shown-value";
+import { AS_MARKUP, askedOnce, isAsMarkup, isAsync, type ShownValues, shownValuesOf } from "./shown-value";
 
 /**
  * What a server render SURELY runs: the classes it surely builds, and in each of them the code on no
@@ -49,8 +49,11 @@ export interface FirstRender {
   shownIn(cls: ts.ClassDeclaration): ShownValues;
   /** Whether the component this tag names shows, in its first render, what it is given as this prop, or what is at `path` in that. */
   showsProp(tag: ts.JsxTagNameExpression, name: string, path: readonly string[]): boolean;
-  /** Whether the component this tag names surely calls, in its first render, what it is given as this prop. */
-  callsProp(tag: ts.JsxTagNameExpression, name: string): boolean;
+  /**
+   * Whether the component this tag names surely calls, in its first render, what it is given as this prop, and
+   * nothing catches what goes wrong in it. `isAsync`: whether what it is given is.
+   */
+  callsProp(tag: ts.JsxTagNameExpression, name: string, isAsync: boolean): boolean;
   /** Whether it shows what that answers, or what is at `path` in it. */
   showsAnswerOf(tag: ts.JsxTagNameExpression, name: string, path: readonly string[]): boolean;
   /** The functions of this class that components in its own first render surely call: `<Table row={this.row} />`. */
@@ -573,21 +576,21 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
         if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
         for (const given of givenTo(node)) {
           const fn = theFunctionIn(given, own, insideTheClass, resolve);
-          if (fn === undefined || !first.callsProp(given.tag, given.as)) continue;
+          if (fn === undefined || !first.callsProp(given.tag, given.as, isAsyncBody(fn.body))) continue;
           let one = found.starts.find(({ body }) => body === fn.body);
           if (one === undefined) {
             const name = resolve.installed(given.tag)?.node.name ?? classNamed(given.tag, resolve)?.name?.text;
             one = {
               ...fn,
               through: [`${name ?? "?"}.render`, fn.name],
-              isShown: () => isHandedToBeShown(cls, fn.body, []),
+              isShown: () => isHandedToBeShown(cls, fn.body, AS_MARKUP),
             };
             found.starts.push(one);
             found.to.set(fn.body, []);
           }
           found.to.get(fn.body)?.push(given);
           // The markup of one nobody shows builds nothing, so it hands nothing over either.
-          if (first.showsAnswerOf(given.tag, given.as, [])) toRead.add(one);
+          if (first.showsAnswerOf(given.tag, given.as, AS_MARKUP)) toRead.add(one);
         }
       });
     }
@@ -623,17 +626,20 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
       const cls = classNamed(tag, resolve);
       return cls !== undefined && first.shownIn(cls).showsProp(name, path);
     },
-    callsProp(tag, name) {
+    callsProp(tag, name, isAsync) {
       const installed = resolve.installed(tag);
-      if (installed !== undefined) return installed.node.firstRender?.calls?.includes(name) === true;
+      // What a package does with a promise its graph does not say.
+      if (installed !== undefined) return !isAsync && installed.node.firstRender?.calls?.includes(name) === true;
       const cls = resolve.coreName(tag) === undefined ? classNamed(tag, resolve) : undefined;
-      return cls !== undefined && first.shownIn(cls).callsProp(name);
+      return cls !== undefined && first.shownIn(cls).callsProp(name, isAsync);
     },
     showsAnswerOf(tag, name, path) {
       const installed = resolve.installed(tag);
       if (installed !== undefined) {
+        const { showsAnswerOf, placesAnswerOf } = installed.node.firstRender ?? {};
         // Which part of an answer it shows the graph does not say.
-        return path.length === 0 && installed.node.firstRender?.showsAnswerOf?.includes(name) === true;
+        if (path.length > 1 || (path.length === 1 && !isAsMarkup(path))) return false;
+        return (path.length === 0 ? showsAnswerOf : placesAnswerOf)?.includes(name) === true;
       }
       const cls = resolve.coreName(tag) === undefined ? classNamed(tag, resolve) : undefined;
       return cls !== undefined && first.shownIn(cls).showsAnswerOf(name, path);
@@ -644,6 +650,10 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     reported: new Set(),
   };
   return first;
+}
+
+function isAsyncBody(body: ts.Node): boolean {
+  return ts.isFunctionLike(body.parent) && isAsync(body.parent);
 }
 
 /** The value a `const` holds: `renderPage(app)` with `const app = <App />`. A `let` may hold another by then. */

@@ -32,3 +32,6 @@ export declare class Sized extends Component<{ size: () => { a: number; b: numbe
 export declare class Loader extends Component<{ load: () => Promise<unknown> }> {
   render(): RamondaNode;
 }
+export declare class Footed extends Component<{ footer: () => RamondaNode }> {
+  render(): RamondaNode;
+}

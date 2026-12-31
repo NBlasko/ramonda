@@ -25,6 +25,7 @@ import { readsInTheFirstRender } from "./rules/browser-read-in-the-first-render"
 import { markupReader } from "./rules/markup";
 import { type FunctionProps, functionPropsOf } from "./rules/function-props";
 import { type FirstRender, classNamed, givenOut, SERVER_ENTRIES, firstRenderOf } from "./rules/first-render";
+import { AS_MARKUP } from "./rules/shown-value";
 import { DOM_STUB_FILE, isTheDomLib } from "./rules/platform";
 import { unwrap } from "./rules/follow-value";
 import { stablePropsOf } from "./rules/fresh-object-in-props";
@@ -4414,13 +4415,15 @@ export function analyzeProgram(
   }
 
   /** The props the first render of this class surely calls, and the ones whose answer it shows. */
-  function surelyCalled(cls: ts.ClassDeclaration): Pick<NodeFirstRender, "calls" | "showsAnswerOf"> {
+  function surelyCalled(cls: ts.ClassDeclaration): Pick<NodeFirstRender, "calls" | "showsAnswerOf" | "placesAnswerOf"> {
     const shown = resolver.firstRender().shownIn(cls);
-    const calls = shown.propsRead().filter((prop) => shown.callsProp(prop));
+    const calls = shown.propsRead().filter((prop) => shown.callsProp(prop, false));
     const answers = calls.filter((prop) => shown.showsAnswerOf(prop, []));
+    const placed = answers.filter((prop) => shown.showsAnswerOf(prop, AS_MARKUP));
     return {
       ...(calls.length > 0 ? { calls } : {}),
       ...(answers.length > 0 ? { showsAnswerOf: answers } : {}),
+      ...(placed.length > 0 ? { placesAnswerOf: placed } : {}),
     };
   }
 

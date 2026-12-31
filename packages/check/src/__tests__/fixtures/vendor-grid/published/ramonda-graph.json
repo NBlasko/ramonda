@@ -5,10 +5,10 @@
     "name": "@acme/grid",
     "version": "1.0.0"
   },
-  "hash": "sha256:90a1b1b1eb9bc8d6725b944791411f4c7feed29fe3d3a87f3dc4269a33af5794",
+  "hash": "sha256:78221a41c3bfe83b3e0f22312be96f256204b26d81648bd39ade4bdd5d35d24b",
   "describes": {
     "file": "published/index.d.ts",
-    "hash": "sha256:19703365ac9d423dd70810fabb514dad5167ba097d459be19b3ed2a123c431ba"
+    "hash": "sha256:620290aa76ca7d3826647baecdcb24f72970cadd9825dd09a718e49e2865efd4"
   },
   "nodes": [
     {
@@ -20,7 +20,8 @@
       "firstRender": {
         "builds": ["@acme/grid/src/index.tsx#Grid"],
         "calls": ["cell"],
-        "showsAnswerOf": ["cell"]
+        "showsAnswerOf": ["cell"],
+        "placesAnswerOf": ["cell"]
       },
       "markup": {
         "outermost": ["div"]
@@ -35,11 +36,27 @@
       "exported": true,
       "firstRender": {
         "calls": ["measure"],
-        "showsAnswerOf": ["measure"]
+        "showsAnswerOf": ["measure"],
+        "placesAnswerOf": ["measure"]
       },
       "markup": {
         "outermost": ["p"]
       }
+    },
+    {
+      "id": "@acme/grid/src/index.tsx#Footed",
+      "kind": "component",
+      "name": "Footed",
+      "at": "@acme/grid/src/index.tsx:95:1",
+      "exported": true,
+      "firstRender": {
+        "calls": ["footer"],
+        "showsAnswerOf": ["footer"]
+      },
+      "markup": {
+        "outermost": ["div"]
+      },
+      "calls": ["footer"]
     },
     {
       "id": "@acme/grid/src/index.tsx#Framed",
@@ -50,7 +67,8 @@
       "firstRender": {
         "builds": ["@acme/grid/src/index.tsx#Grid"],
         "calls": ["cell", "foot", "head"],
-        "showsAnswerOf": ["cell", "foot", "head"]
+        "showsAnswerOf": ["cell", "foot", "head"],
+        "placesAnswerOf": ["cell", "head"]
       },
       "markup": {
         "outermost": ["section"]
@@ -65,7 +83,8 @@
       "exported": true,
       "firstRender": {
         "calls": ["row"],
-        "showsAnswerOf": ["row"]
+        "showsAnswerOf": ["row"],
+        "placesAnswerOf": ["row"]
       },
       "markup": {
         "outermost": ["div"]
@@ -76,9 +95,11 @@
       "id": "@acme/grid/src/index.tsx#Loader",
       "kind": "component",
       "name": "Loader",
-      "at": "@acme/grid/src/index.tsx:95:1",
+      "at": "@acme/grid/src/index.tsx:104:1",
       "exported": true,
-      "firstRender": {},
+      "firstRender": {
+        "calls": ["load"]
+      },
       "markup": {
         "outermost": ["p"]
       }

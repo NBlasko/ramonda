@@ -160,10 +160,15 @@ export interface NodeFirstRender {
   builds?: string[];
   /** Whether it puts its children on the page, on no branch. */
   showsChildren?: true;
-  /** The props it calls, on no branch and in no `try`: what is handed there runs on the server too. */
+  /**
+   * The props it calls, on no branch and in no `try`: what is handed there runs on the server too. What becomes of a
+   * promise one answers is not said.
+   */
   calls?: string[];
   /** The props it calls whose answer it puts on the page. */
   showsAnswerOf?: string[];
+  /** The ones it puts on the page as they are answered, so markup in them is built: not where it only asks of them. */
+  placesAnswerOf?: string[];
   /** The packages it has bundled in something of that says nothing of its own first render. */
   unjudged?: string[];
 }

@@ -22,11 +22,12 @@ describe("what a package's component calls of what it is handed, written in its 
       Eager: undefined,
       Sized: ["size"],
       Loader: undefined,
+      Footed: ["footer"],
     });
   });
 
   test("the ones its first render surely calls, and whether it shows what they answer", () => {
-    expect(nodes.Grid?.firstRender).toEqual({ calls: ["row"], showsAnswerOf: ["row"] });
+    expect(nodes.Grid?.firstRender).toEqual({ calls: ["row"], showsAnswerOf: ["row"], placesAnswerOf: ["row"] });
     expect(nodes.Between?.firstRender).toMatchObject({ calls: ["cell"], showsAnswerOf: ["cell"] });
     expect(nodes.Framed?.firstRender).toMatchObject({
       calls: ["cell", "foot", "head"],
@@ -34,8 +35,13 @@ describe("what a package's component calls of what it is handed, written in its 
     });
     expect(nodes.Perhaps?.firstRender).toEqual({ calls: ["measure"] });
     expect(nodes.Press?.firstRender).toEqual({});
-    expect(nodes.Eager?.firstRender).toEqual({ calls: ["measure"], showsAnswerOf: ["measure"] });
-    expect(nodes.Loader?.firstRender).toEqual({});
+    expect(nodes.Eager?.firstRender).toEqual({
+      calls: ["measure"],
+      showsAnswerOf: ["measure"],
+      placesAnswerOf: ["measure"],
+    });
+    expect(nodes.Loader?.firstRender).toEqual({ calls: ["load"] });
+    expect(nodes.Footed?.firstRender).toEqual({ calls: ["footer"], showsAnswerOf: ["footer"] });
   });
 
   test("and the graph it published is the one this run writes", () => {

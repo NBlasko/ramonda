@@ -91,6 +91,15 @@ export class Sized extends Component<{ size: () => { a: number; b: number } }> {
   }
 }
 
+/** Asks whether there is one, and shows it later. */
+export class Footed extends Component<{ footer: () => RamondaNode }> {
+  @state isOpen = false;
+  render() {
+    const footer = this.props.footer();
+    return <div class={footer ? "with" : "without"}>{this.isOpen ? footer : null}</div>;
+  }
+}
+
 /** What goes wrong in it goes no further. */
 export class Loader extends Component<{ load: () => Promise<unknown> }> {
   @created start() {

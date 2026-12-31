@@ -4,6 +4,7 @@ import { classNamed, isOwnProps, onABranch } from "./first-render";
 import { unwrap } from "./follow-value";
 import { bodyOf, callsItNow, entryPoints, heritage, keepsThis, memberBody, nearest, walkRenders } from "./render-reach";
 import type { Resolver } from "./rule";
+import { isWrittenAfter } from "./shown-value";
 
 /**
  * What of a class runs while ANOTHER component renders, because it was handed over as a prop:
@@ -362,6 +363,7 @@ function functionsIn(
   /** What this member is, or answers with: a getter is read here, and what is called here is not called later. */
   const ofMember = (member: ts.ClassElement | undefined, name: string, isOwn: boolean, isCalled: boolean): void => {
     if (member === undefined) return;
+    if (ts.isPropertyDeclaration(member) && isFieldWrittenIn(name, own)) chosen();
     const answers = isCalled ? memberBody(member) : ts.isGetAccessorDeclaration(member) ? member.body : undefined;
     if (answers !== undefined) answeredBy(answers, name, isOwn);
     else if (!isCalled) add(name, memberBody(member), isOwn);
@@ -414,6 +416,8 @@ function functionsIn(
         continue;
       }
       if (!ts.isIdentifier(read)) continue;
+      const held: ts.Node | undefined = resolve(read)?.declarations?.[0];
+      if (held !== undefined && isWrittenAgain(held, resolve)) chosen();
       const taken = takenFrom(read, resolve);
       if (taken !== undefined) {
         if (isOwn && isTakenFromThis(taken.from)) ofMember(nearest(own, taken.name), taken.name, true, isCalled);
@@ -430,6 +434,25 @@ function functionsIn(
 
   look(value, as, insideTheClass);
   return found;
+}
+
+/** `let row = …`, given another further down. */
+function isWrittenAgain(declared: ts.Node, resolve: Resolver): boolean {
+  if (!ts.isVariableDeclaration(declared) && !ts.isBindingElement(declared)) return false;
+  return ts.isIdentifier(declared.name) && isWrittenAfter(declared.name, declared.end, resolve, true);
+}
+
+/** `this.row = …`, anywhere in the class. */
+function isFieldWrittenIn(name: string, own: readonly ts.ClassLikeDeclaration[]): boolean {
+  const look = (node: ts.Node): boolean =>
+    (ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+      ts.isPropertyAccessExpression(node.left) &&
+      node.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      node.left.name.text === name) ||
+    (ts.forEachChild(node, (child) => look(child) || undefined) ?? false);
+  return own.some(look);
 }
 
 function returnsIn(node: ts.Node): boolean {

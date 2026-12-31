@@ -40,7 +40,7 @@ export interface ShownValues {
   /** The props the first render reads. */
   propsRead(): string[];
   /** Whether the first render surely calls what this prop was given, and nothing catches what goes wrong in it. */
-  callsProp(name: string): boolean;
+  callsProp(name: string, ofAsync: boolean): boolean;
   /** Whether it shows what that answers, or what is at `path` in it. */
   showsAnswerOf(name: string, path: Path): boolean;
 }
@@ -48,6 +48,16 @@ export interface ShownValues {
 /** Where in an object the value is, outermost first: `["layout", "width"]`, and `"0"` for an array's first. */
 type Path = readonly string[];
 const WHOLE: Path = [];
+
+/**
+ * The end of a place that is asked of MARKUP. A value is shown where it decides something, `footer ? "with" : ""`,
+ * and markup is built only where it is itself put on the page.
+ */
+const MARKUP = "<>";
+export const AS_MARKUP: Path = [MARKUP];
+export function isAsMarkup(path: Path): boolean {
+  return path.at(-1) === MARKUP;
+}
 /** Deeper than an object is written by hand. A value put inside itself has a longer place every time round. */
 const DEEPEST = 6;
 
@@ -225,7 +235,11 @@ export function shownValuesOf(
     });
 
   /** Where the first render calls what this prop was given, uncaught, and where it hands it on. */
-  const usesOfProp = (name: string, isShown = false): { calls: ts.CallExpression[]; passes: ts.JsxAttribute[] } => {
+  const usesOfProp = (
+    name: string,
+    ofAsync: boolean,
+    isShown = false,
+  ): { calls: ts.CallExpression[]; passes: ts.JsxAttribute[] } => {
     const found: { calls: ts.CallExpression[]; passes: ts.JsxAttribute[] } = { calls: [], passes: [] };
     const seen = new Set<ts.Node>();
     const follow = (use: ts.Node): void => {
@@ -252,8 +266,7 @@ export function shownValuesOf(
       }
       const parent = at.parent;
       if (ts.isCallExpression(parent) && parent.expression === at) {
-        // What is handed over may be `async` or not, and each fails its own way.
-        if (!isCallCaught(parent, false) && !isCallCaught(parent, true)) found.calls.push(parent);
+        if (!isCallCaught(parent, ofAsync)) found.calls.push(parent);
       } else if (ts.isJsxAttribute(parent)) {
         const isGiven = givenTo(parent.parent.parent).some((given) => given.as === parent.name.getText());
         if (isGiven) found.passes.push(parent);
@@ -264,9 +277,9 @@ export function shownValuesOf(
     (props.get(name) ?? []).filter((use) => !isShown || inTime.has(use)).forEach(follow);
     return found;
   };
-  const showsTagOf = (attribute: ts.JsxAttribute): boolean => {
+  const showsTagOf = (attribute: ts.JsxAttribute | ts.JsxSpreadAttribute, path: Path = WHOLE): boolean => {
     const tag = attribute.parent.parent;
-    return shows(ts.isJsxSelfClosingElement(tag) ? tag : tag.parent);
+    return shows(ts.isJsxSelfClosingElement(tag) ? tag : tag.parent, isAsMarkup(path) ? AS_MARKUP : WHOLE);
   };
 
   const showsReturn = (statement: ts.ReturnStatement, path: Path): boolean => {
@@ -340,7 +353,9 @@ export function shownValuesOf(
         at = parent;
         continue;
       }
-      if (ts.isIfStatement(parent) || ts.isSwitchStatement(parent)) return decides(parent);
+      if (ts.isIfStatement(parent) || ts.isSwitchStatement(parent)) {
+        return !isAsMarkup(path) && decides(parent);
+      }
       if (ts.isStatement(parent)) return false;
       if (ts.isBinaryExpression(parent) && isAssignment(parent.operatorToken.kind)) {
         return at === parent.right && showsTarget(parent.left, path, parent.end);
@@ -372,7 +387,12 @@ export function shownValuesOf(
       } else if (ts.isArrayLiteralExpression(parent)) {
         const index = parent.elements.findIndex((element) => element === at);
         path = parent.elements.slice(0, index + 1).some(ts.isSpreadElement) ? WHOLE : deeper(String(index), path);
-      } else if (!holdsWhole(parent, at)) path = WHOLE;
+      } else if (ts.isJsxElement(parent) || ts.isJsxFragment(parent)) {
+        path = isAsMarkup(path) ? AS_MARKUP : WHOLE;
+      } else if (!holdsWhole(parent, at)) {
+        if (isAsMarkup(path)) return false;
+        path = WHOLE;
+      }
       at = parent;
     }
     return false;
@@ -383,9 +403,9 @@ export function shownValuesOf(
     const name = ts.isJsxAttribute(attribute) ? attribute.name.getText() : undefined;
     const isHost = ts.isIdentifier(tag.tagName) && /^[a-z]/.test(tag.tagName.text);
     const isInTheHtml = isHost
-      ? !/^(on|ref$|key$)/.test(name ?? path[0] ?? "")
+      ? !isAsMarkup(path) && !/^(on|ref$|key$)/.test(name ?? path[0] ?? "")
       : name !== undefined && first.showsProp(tag.tagName, name, path);
-    return isInTheHtml && shows(ts.isJsxSelfClosingElement(tag) ? tag : tag.parent);
+    return isInTheHtml && showsTagOf(attribute, path);
   };
 
   /** A question whose answer in the first render is not known here: `this.isClient`, `!this.loading`, `x > 0`. */
@@ -422,9 +442,10 @@ export function shownValuesOf(
     return false;
   };
 
-  /** An `async` function fails in its promise: past a `try` nobody awaits in, and into a `.catch`. */
-  const isAsync = (fn: ts.Node): boolean =>
-    ts.isFunctionLike(fn) && (ts.getCombinedModifierFlags(fn as ts.Declaration) & ts.ModifierFlags.Async) !== 0;
+  /**
+   * An `async` function fails in its promise: past a `try` nobody awaits in, and into a `.catch`. One that is kept
+   * or handed on, `Promise.all([this.load()])`, may be caught where that is, so it is taken to be.
+   */
   const isCallCaught = (call: ts.Node, ofAsync: boolean): boolean => {
     if (!ofAsync) return isCaught(call);
     let at = call;
@@ -433,7 +454,8 @@ export function shownValuesOf(
       if (name.text === "catch" || (name.text === "then" && at.parent.parent.arguments.length > 1)) return true;
       at = parent;
     }
-    return !ts.isExpressionStatement(at.parent) && !ts.isVoidExpression(at.parent) && isCaught(at);
+    if (ts.isExpressionStatement(at.parent) || ts.isVoidExpression(at.parent)) return false;
+    return !ts.isAwaitExpression(at.parent) || isCaught(at);
   };
 
   const failsLater = (node: ts.Node, fails: (use: ts.Node) => boolean): boolean => {
@@ -470,21 +492,23 @@ export function shownValuesOf(
       const field = fields.get(name);
       return field !== undefined && !crosses(field) && (members.get(name) ?? []).some((use) => shows(use));
     },
-    callsProp: (name) =>
-      once(cls, `call of ${name}`, () => {
-        const { calls, passes } = usesOfProp(name);
+    callsProp: (name, ofAsync) =>
+      once(cls, `call of ${name}${ofAsync ? ", async" : ""}`, () => {
+        const { calls, passes } = usesOfProp(name, ofAsync);
         return (
           calls.length > 0 ||
-          passes.some((one) => first.callsProp(one.parent.parent.tagName, one.name.getText()) && showsTagOf(one))
+          passes.some(
+            (one) => first.callsProp(one.parent.parent.tagName, one.name.getText(), ofAsync) && showsTagOf(one),
+          )
         );
       }),
     showsAnswerOf: (name, path) =>
       once(cls, ["answer of", name, ...path].join("."), () => {
-        const { calls, passes } = usesOfProp(name, true);
+        const { calls, passes } = usesOfProp(name, false, true);
         return (
           calls.some((call) => shows(call, path)) ||
           passes.some(
-            (one) => first.showsAnswerOf(one.parent.parent.tagName, one.name.getText(), path) && showsTagOf(one),
+            (one) => first.showsAnswerOf(one.parent.parent.tagName, one.name.getText(), path) && showsTagOf(one, path),
           )
         );
       }),
@@ -545,7 +569,7 @@ function afterTaking(element: ts.BindingElement, index: number, path: Path): Pat
  * Whether a `let` is given another value further down, on a branch or not. `ifMissing`: counting a write for a
  * value that is not there, `if (!store) store = memory`, which gives only the server another.
  */
-function isWrittenAfter(name: ts.Identifier, from: number, resolve: Resolver, ifMissing = false): boolean {
+export function isWrittenAfter(name: ts.Identifier, from: number, resolve: Resolver, ifMissing = false): boolean {
   const declared = name.parent;
   if (ts.isVariableDeclaration(declared) && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0)
     return false;
@@ -608,6 +632,10 @@ function isTheOtherHalf(write: ts.Node, from: number): boolean {
     if (answer !== undefined && answer !== (at === then)) return true;
   }
   return false;
+}
+
+export function isAsync(fn: ts.Node): boolean {
+  return ts.isFunctionLike(fn) && (ts.getCombinedModifierFlags(fn as ts.Declaration) & ts.ModifierFlags.Async) !== 0;
 }
 
 function throwsAgain(block: ts.Node): boolean {
