@@ -503,7 +503,7 @@ function buildDetachedNode(
     if (__DEV__) checkNesting(parent, diff);
     return diff;
   } catch (e) {
-    errorHandler(e, placeholderComponent, false, true);
+    errorHandler(e, placeholderComponent);
   }
 }
 
@@ -1766,7 +1766,7 @@ export function reconcileEntries(
                 disposeRegions([before]);
                 changed = true;
               }
-              errorHandler(e, placeholderComponent, false, true);
+              errorHandler(e, placeholderComponent);
               continue;
             }
           }

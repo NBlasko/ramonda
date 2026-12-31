@@ -54,7 +54,7 @@ test("a boundary above shows its fallback, for one that throws and for two", asy
     flushSync();
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(page.textContent).toBe("sorry");
-    expect(held.failed).toBeLessThanOrEqual(10 * children);
+    expect(held.failed).toBeLessThanOrEqual(100 * children);
     unmount(page);
   }
 });

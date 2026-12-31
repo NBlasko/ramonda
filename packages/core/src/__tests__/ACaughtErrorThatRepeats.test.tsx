@@ -5,11 +5,9 @@ import { flushSync } from "../testing";
 
 /**
  * A `@catchError` whose answer has the same component throw again: it hands the error down, and what threw is
- * rendered with it. It is told ten times in one update, and then the error goes to the next handler above, or out.
+ * rendered with it. It answers a hundred times in one update, and then the error goes to the next handler above, or out.
  */
-const TOLD_AT_MOST = 10;
-/** Of what is made anew after each error, which may be the next one to try. */
-const ANEW_AT_MOST = 40;
+const ANSWERS_AT_MOST = 100;
 
 abstract class Caught extends Component {
   @state n = 0;
@@ -59,6 +57,22 @@ function run(App: new (...args: ConstructorParameters<typeof Component>) => Comp
   }
 }
 
+/** The same where one error leaves the update and the rest of it runs after, where another may be thrown with no caller. */
+async function runToTheEnd(App: Parameters<typeof run>[0]): Promise<string> {
+  const later = () => {};
+  const others = process.listeners("uncaughtException");
+  process.removeAllListeners("uncaughtException");
+  process.on("uncaughtException", later);
+  try {
+    const out = run(App);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return out;
+  } finally {
+    process.removeListener("uncaughtException", later);
+    for (const one of others) process.on("uncaughtException", one);
+  }
+}
+
 describe("a caught error that repeats", () => {
   beforeEach(() => {
     resetDiagnostics();
@@ -81,9 +95,9 @@ describe("a caught error that repeats", () => {
     }
   }
 
-  test("is told ten times, and then thrown", () => {
+  test("is told a hundred times, and then thrown", () => {
     expect(run(HandsItDown)).toBe("broken");
-    expect(held.told).toBe(TOLD_AT_MOST);
+    expect(held.told).toBe(ANSWERS_AT_MOST);
   });
 
   test("goes to a boundary above, which shows its fallback", () => {
@@ -97,7 +111,7 @@ describe("a caught error that repeats", () => {
       }
     }
     expect(run(App)).toBe("nothing");
-    expect(held.told).toBe(TOLD_AT_MOST);
+    expect(held.told).toBe(ANSWERS_AT_MOST);
     expect(page.textContent).toBe("sorry");
   });
 
@@ -109,7 +123,7 @@ describe("a caught error that repeats", () => {
       }
     }
     expect(run(MakesItAnew)).toBe("broken");
-    expect(held.told).toBe(ANEW_AT_MOST);
+    expect(held.told).toBe(ANSWERS_AT_MOST);
   });
 
   test("the same where it throws once shown", () => {
@@ -120,7 +134,7 @@ describe("a caught error that repeats", () => {
       }
     }
     expect(run(Shows)).toBe("broken");
-    expect(held.told).toBe(TOLD_AT_MOST);
+    expect(held.told).toBe(ANSWERS_AT_MOST);
   });
 
   test("a handler that tries again a few times is not in the way of it", () => {
@@ -215,21 +229,8 @@ describe("a caught error that repeats", () => {
         );
       }
     }
-    const uncaught = vi.fn((event: Event) => event.preventDefault());
-    const later = vi.fn();
-    window.addEventListener("error", uncaught);
-    process.prependListener("uncaughtException", later);
-    const others = process.listeners("uncaughtException").filter((one) => one !== later);
-    for (const one of others) process.removeListener("uncaughtException", one);
-    try {
-      expect(run(Two)).toBe("broken");
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    } finally {
-      for (const one of others) process.on("uncaughtException", one);
-      process.removeListener("uncaughtException", later);
-      window.removeEventListener("error", uncaught);
-    }
-    expect(held.told).toBeLessThanOrEqual(2 * TOLD_AT_MOST);
+    expect(await runToTheEnd(Two)).toBe("broken");
+    expect(held.told).toBeLessThanOrEqual(3 * ANSWERS_AT_MOST);
   });
 
   test("the same where a component around it is made anew, and where it throws once shown", () => {
@@ -253,8 +254,7 @@ describe("a caught error that repeats", () => {
       }
     }
     expect(run(Wraps)).toBe("broken");
-    // Once more for the first, which took no other's place, and once as the one before is still there while this is made.
-    expect(held.told).toBe(ANEW_AT_MOST + 2);
+    expect(held.told).toBe(ANSWERS_AT_MOST);
     unmount(page);
 
     class ShowsAnew extends Caught {
@@ -264,7 +264,7 @@ describe("a caught error that repeats", () => {
       }
     }
     expect(run(ShowsAnew)).toBe("broken");
-    expect(held.told).toBe(ANEW_AT_MOST + 1);
+    expect(held.told).toBe(ANSWERS_AT_MOST);
   });
 
   /** Fifty that stay on the page and throw once each, in a rebuild of their own. */
@@ -330,7 +330,7 @@ describe("a caught error that repeats", () => {
     expect(held.told - told).toBe(50);
   });
 
-  test("three that are made anew each time end as one does", () => {
+  test("three that are made anew each time end as one does", async () => {
     class Three extends Caught {
       render() {
         held = this;
@@ -338,8 +338,8 @@ describe("a caught error that repeats", () => {
         return <div>{this.n === 1 ? [0, 1, 2].map((i) => <BreaksOnceShown key={`${round}-${i}`} n={1} />) : null}</div>;
       }
     }
-    expect(run(Three)).toBe("broken");
-    expect(held.told).toBeLessThanOrEqual(3 * (ANEW_AT_MOST + 1));
+    expect(await runToTheEnd(Three)).toBe("broken");
+    expect(held.told).toBeLessThanOrEqual(3 * ANSWERS_AT_MOST);
   });
 
   test("an error of its own is told of, however many sources it went through", () => {
@@ -383,6 +383,110 @@ describe("a caught error that repeats", () => {
     }
     expect(run(Player)).toBe("nothing");
     expect(page.textContent).toBe("12");
+  });
+
+  test("and where the next source is handed to the one that is there", () => {
+    class Source extends Component<{ at: number }> {
+      render() {
+        if (this.props.at < 12) throw new Error("no such source");
+        return <i>{this.props.at}</i>;
+      }
+    }
+    class Player extends Caught {
+      render() {
+        held = this;
+        return <div>{this.n === 0 ? null : <Source at={this.failed.length} />}</div>;
+      }
+    }
+    expect(run(Player)).toBe("nothing");
+    expect(page.textContent).toBe("12");
+  });
+
+  test("a handler that takes out each card that fails gets through sixty of them", () => {
+    const out = new Set<number>();
+    class Fails extends Component<{ id: number }> {
+      @state n = 0;
+      @mounted shown() {
+        cards.push(this);
+      }
+      render() {
+        if (this.n === 1) throw this.props.id;
+        return <i>.</i>;
+      }
+    }
+    const cards: Fails[] = [];
+    class Page extends Component {
+      @state failed = 0;
+      @catchError whenItBreaks(e: unknown) {
+        out.add(e as number);
+        this.failed++;
+      }
+      render() {
+        return (
+          <div>{Array.from({ length: 60 }, (_, i) => (out.has(i) ? <b key={i}>x</b> : <Fails key={i} id={i} />))}</div>
+        );
+      }
+    }
+    bootstrap(<Page />, page);
+    for (const card of cards) card.n = 1;
+    flushSync();
+    expect(page.textContent).toBe("x".repeat(60));
+    expect(said.filter((line) => line.includes("RMD009"))).toEqual([]);
+  });
+
+  test("a handler above that only notes the error is never passed over", () => {
+    let noted = 0;
+    class Three extends Caught {
+      render() {
+        held = this;
+        return (
+          <div>
+            {[0, 1, 2].map((i) => (
+              <Breaks key={i} n={this.n} failed={this.failed} />
+            ))}
+          </div>
+        );
+      }
+    }
+    class Notes extends Component {
+      @catchError note() {
+        noted++;
+      }
+      render() {
+        return <Three />;
+      }
+    }
+    expect(run(Notes)).toBe("nothing");
+    expect(noted).toBeGreaterThan(0);
+  });
+
+  test("two that both hand it down are each asked, and then it is thrown", () => {
+    let above = 0;
+    class Above extends Component {
+      @state failed = 0;
+      @catchError whenItBreaks() {
+        above++;
+        this.failed++;
+      }
+      render() {
+        return <Below failed={this.failed} />;
+      }
+    }
+    class Below extends Component<{ failed: number }> {
+      @state n = 0;
+      @state mine = 0;
+      told = 0;
+      @catchError whenItBreaks() {
+        this.told++;
+        this.mine++;
+      }
+      render() {
+        held = this as unknown as Caught;
+        return <div>{this.n === 1 ? <Breaks key={`${this.mine}-${this.props.failed}`} n={1} /> : null}</div>;
+      }
+    }
+    expect(run(Above)).toBe("broken");
+    expect([held.told, above]).toEqual([ANSWERS_AT_MOST, ANSWERS_AT_MOST]);
   });
 
   test("the next update starts from nothing", () => {

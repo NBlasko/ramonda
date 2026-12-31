@@ -100,23 +100,34 @@ const MAX_BUILDS_PER_DRAIN = 50;
 const buildsThisDrain = new Map<BaseComponent, number>();
 /** Components already reported in this drain, so one loop reports once. */
 const loopedThisDrain = new Set<BaseComponent>();
+/** And handlers reported as passed over, which is no reason to stop rendering them. */
+const passedOverThisDrain = new Set<BaseComponent>();
 
 export function startDrain(): void {
   // These hold components strongly, so they must not outlive the drain.
   buildsThisDrain.clear();
   loopedThisDrain.clear();
+  passedOverThisDrain.clear();
 }
 
-/** A `@catchError` whose answer had the same component throw again and again — see `errorHandler`. */
+/**
+ * A `@catchError` answered an error with another render. Those are counted on their own, in both builds alike — see
+ * `errorHandler` — so what they rebuild is not taken for a loop here, where a production build would go on.
+ */
+export function allowMoreBuilds(): void {
+  buildsThisDrain.clear();
+}
+
+/** A `@catchError` whose answers never ended what throws — see `errorHandler`. */
 export function reportHandlerPassedOver(catcher: BaseComponent, from: MaybeComponent, times: number): void {
-  if (loopedThisDrain.has(catcher)) return;
-  loopedThisDrain.add(catcher);
+  if (passedOverThisDrain.has(catcher)) return;
+  passedOverThisDrain.add(catcher);
   const name = displayName(catcher);
   diagnose(
     "RMD009",
     name,
-    `<${name} /> was told ${times} times in a single update of an error from ${from && from !== catcher ? `<${displayName(from)} />` : "what it renders"}, which threw again after each. ` +
-      `The error now goes to the next handler above it, or is thrown.`,
+    `The \`@catchError\` of <${name} /> rendered again ${times} times in a single update, and something threw again after each` +
+      `${from && from !== catcher ? `, <${displayName(from)} /> last` : ""}. The error now goes to the next handler above it, or is thrown.`,
   );
 }
 

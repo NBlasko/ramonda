@@ -1,7 +1,7 @@
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
-import { errorHandler, forgetWhatWasTold, startBuild } from "./errorHandler";
+import { errorHandler, forgetTheAnswers, noteQueued } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
 import { runWatchProps } from "../helpers/watchProps";
@@ -47,6 +47,7 @@ export function addTaskToQueue(component: BaseComponent<unknown>) {
 
   if (componentRuntime.inBuildQueue) return;
   componentRuntime.inBuildQueue = true;
+  noteQueued();
 
   const oldLength = insertTaskInQueue(component);
 
@@ -360,7 +361,7 @@ function processTask() {
       processing = false;
       // Not while something waits: an error that left through a throw has the rest of its update run in the drain
       // after this one, and counted from nothing there, two that throw would keep each other going without end.
-      if (!hasWork()) forgetWhatWasTold();
+      if (!hasWork()) forgetTheAnswers();
     }
     if (__DEV__) {
       endCommit();
@@ -402,7 +403,6 @@ function processTask() {
           );
         }
 
-        startBuild();
         let isPrepared = false;
         try {
           /**
