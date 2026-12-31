@@ -2,7 +2,6 @@ import { GLOBAL_RUNTIME, COMPONENT_RUNTIME } from "../core/runtime";
 import { attach, detach } from "../helpers/constants";
 import type { BaseComponent } from "../types/vdom";
 import type { State } from "./State";
-import { renderForAnother } from "./renderReads";
 import { reactivityScope } from "./tracker";
 import { queuePostCommit } from "../core/commit";
 
@@ -116,8 +115,6 @@ export function runComponentEffects(component: BaseComponent<unknown>) {
           id: eff.id,
           onChange: () => {
             eff.shouldRebuild = true;
-            // Effects run after a render of their component, and a signal of another one starts none.
-            renderForAnother(component[GLOBAL_RUNTIME]);
           },
         });
       }

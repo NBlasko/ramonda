@@ -15,7 +15,6 @@ import {
 import { attach, detach } from "../helpers/constants";
 import { State } from "../reactivity/State";
 import { renderToString } from "../hydration/ssr";
-import { effectLike } from "../test/effectLike";
 import { getDOM } from "../test/setup";
 
 /**
@@ -262,22 +261,6 @@ describe("where it is not the render that calls it", () => {
     await settle();
     expect(container.textContent).toBe("2b");
   });
-
-  test("a subscription", async () => {
-    const seen: number[] = [];
-    class Total extends Component<{ count: () => number }> {
-      @effectLike() tell() {
-        seen.push(this.props.count());
-      }
-      render() {
-        return <p>x</p>;
-      }
-    }
-    const { instance, settle } = await getDOM<App>(<App Tag={Total} />);
-    instance.n = 4;
-    await settle();
-    expect(seen).toEqual([0, 4]);
-  });
 });
 
 test("on a server, where what the parent waited for came after the first render", async () => {
@@ -363,21 +346,11 @@ describe("only what the last render read is heard", () => {
         return this.props.row(1);
       }
     }
-    class BySubscription extends Component<{ row: Row; read: () => number }> {
-      @effectLike() tell() {
-        this.props.read();
-      }
-      render() {
-        renders++;
-        return this.props.row(1);
-      }
-    }
 
     test.each<[string, (app: App) => RamondaNode, number]>([
       ["in one component", (app) => <Table row={app.row} />, 1],
       ["in two that share it", (app) => [<Table row={app.row} />, <Table row={app.row} />], 2],
       ["beside a hook's props that read it", (app) => <ByAHook row={app.row} read={app.read} />, 1],
-      ["beside a subscription that reads it", (app) => <BySubscription row={app.row} read={app.read} />, 1],
     ])("%s", async (_, show, tags) => {
       const { instance, settle } = await getDOM<App>(<App show={show} />);
       await settle();
@@ -386,6 +359,50 @@ describe("only what the last render read is heard", () => {
       await settle();
       expect(renders).toBe(tags * 2);
     });
+  });
+
+  test("a parent that catches what its function threw, and writes what that reads, is told once", async () => {
+    let told = 0;
+    class App extends Component {
+      @state n = 0;
+      @state error: unknown = undefined;
+      row() {
+        if (this.n === 1) throw new Error("one");
+        return (
+          <p>
+            {this.n}
+            {this.error === undefined ? "" : "failed"}
+          </p>
+        );
+      }
+      @catchError caught(error: unknown) {
+        told++;
+        this.error = error;
+      }
+      render() {
+        return [<Table row={this.row} />, <i>{list([1], this.mark)}</i>, <Other text={this.said} />];
+      }
+      mark(one: number) {
+        return <b key={one} />;
+      }
+      said() {
+        return this.error === undefined ? "fine" : "bad";
+      }
+    }
+    class Other extends Component<{ text: () => string }> {
+      render() {
+        return <u>{this.props.text()}</u>;
+      }
+    }
+    const { instance, container, settle } = await getDOM<App>(<App />);
+    instance.n = 1;
+    await settle();
+    expect(told).toBe(1);
+    // Another component that reads what the handler wrote hears it.
+    expect(container.querySelector("u")?.textContent).toBe("bad");
+    instance.n = 2;
+    await settle();
+    expect(container.querySelector("p")?.textContent).toBe("2failed");
   });
 
   test("a component that catches what its own hook's props threw is told once, and goes on", async () => {

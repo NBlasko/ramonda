@@ -18,9 +18,12 @@ export const reactivityScope: {
  */
 export const rendering: {
   by: ComponentRuntime | null;
+  /** The one whose update threw, while a `@catchError` is told of it. */
+  failed: ComponentRuntime | null;
   reads: Set<State<unknown>> | undefined;
 } = {
   by: null,
+  failed: null,
   reads: undefined,
 };
 

@@ -1,3 +1,4 @@
+import { rendering } from "../reactivity/tracker";
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
@@ -414,9 +415,12 @@ function processTask() {
             updateBuild(component);
           }
         } catch (e) {
+          const { failed } = rendering;
+          rendering.failed = component[COMPONENT_RUNTIME];
           try {
             errorHandler(e, component);
           } finally {
+            rendering.failed = failed;
             // Still marked as queued while a `@catchError` of its own is told, or what that writes would run what threw
             // again, without end. And not after: a component that stays marked is never queued again.
             if (!isPrepared) component[COMPONENT_RUNTIME].inBuildQueue = false;

@@ -24,10 +24,11 @@ export class RenderReads {
  * Renders a component for a change of a signal that is not its own.
  *
  * Not for a write that a render makes, which is a mistake reported as RMD001. Through a function that writes what it
- * reads, given to two components, each render would have the other one render, without end.
+ * reads, given to two components, each render would have the other one render, without end. Nor for what a
+ * `@catchError` writes about the update of this one that threw, which would throw again, and be written again.
  */
 export function renderForAnother(runtime: Runtime): void {
-  if (rendering.by === null) runtime.reBuild();
+  if (rendering.by === null && rendering.failed !== runtime) runtime.reBuild();
 }
 
 /**
