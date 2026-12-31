@@ -4,9 +4,10 @@ import { allowMoreBuilds, reportHandlerPassedOver } from "../debug/updateRules";
 
 /**
  * How many times in one update a `@catchError` may answer an error with another render. Far more than a handler that
- * gets somewhere needs, and little enough that one that does not is over before anybody notices.
+ * gets somewhere needs, as one that takes out every broken row of a long list, one after another; and little enough
+ * that one that gets nowhere is soon over.
  */
-const ANSWERS_AT_MOST = 100;
+const ANSWERS_AT_MOST = 1_000;
 
 /** How many times each catcher has, in the update that is running. */
 let answers = new WeakMap<object, number>();
@@ -74,8 +75,10 @@ function tellOf(e: unknown, placeholderComponent: MaybeComponent): MaybeComponen
       // what threw is one way. Counted by that and by nothing else — one that writes nothing can go round nothing,
       // and thirty errors of one render are answered with one more.
       if (queued !== before) {
-        answers.set(errorCatcherComponent, (answers.get(errorCatcherComponent) ?? 0) + 1);
-        if (__DEV__) allowMoreBuilds();
+        const times = (answers.get(errorCatcherComponent) ?? 0) + 1;
+        answers.set(errorCatcherComponent, times);
+        // Not for the first: a loop of another kind may have a boundary made in each round, which answers once.
+        if (__DEV__ && times > 1) allowMoreBuilds();
       }
       if (isMine) {
         isErrorHandled = true;

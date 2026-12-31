@@ -73,7 +73,7 @@ that caught its own failure would swallow the very error it exists to show.
 ## When what it does has the same component throw again
 
 A handler that hands the error down to what threw has it render again, and throw again. So one handler may answer an
-error with another render **a hundred times in one update** at most. After that the error goes on to the next handler
+error with another render **a thousand times in one update** at most. After that the error goes on to the next handler
 above, or out if there is none, and a development build says which handler was passed over
 ([`RMD009`](/reference/diagnostics/rmd009)). A handler that writes no state, one that only logs, is always told.
 

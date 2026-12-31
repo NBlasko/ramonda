@@ -111,7 +111,7 @@ export function startDrain(): void {
 }
 
 /**
- * A `@catchError` answered an error with another render. Those are counted on their own, in both builds alike — see
+ * A `@catchError` answered an error with another render, and not for the first time. Those are counted on their own, in both builds alike — see
  * `errorHandler` — so what they rebuild is not taken for a loop here, where a production build would go on.
  */
 export function allowMoreBuilds(): void {

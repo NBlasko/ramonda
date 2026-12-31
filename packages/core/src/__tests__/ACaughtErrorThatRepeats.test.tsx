@@ -5,9 +5,9 @@ import { flushSync } from "../testing";
 
 /**
  * A `@catchError` whose answer has the same component throw again: it hands the error down, and what threw is
- * rendered with it. It answers a hundred times in one update, and then the error goes to the next handler above, or out.
+ * rendered with it. It answers a thousand times in one update, and then the error goes to the next handler above, or out.
  */
-const ANSWERS_AT_MOST = 100;
+const ANSWERS_AT_MOST = 1_000;
 
 abstract class Caught extends Component {
   @state n = 0;
@@ -95,7 +95,7 @@ describe("a caught error that repeats", () => {
     }
   }
 
-  test("is told a hundred times, and then thrown", () => {
+  test("is told a thousand times, and then thrown", () => {
     expect(run(HandsItDown)).toBe("broken");
     expect(held.told).toBe(ANSWERS_AT_MOST);
   });
@@ -402,7 +402,7 @@ describe("a caught error that repeats", () => {
     expect(page.textContent).toBe("12");
   });
 
-  test("a handler that takes out each card that fails gets through sixty of them", () => {
+  test("a handler that takes out each card that fails gets through a hundred and fifty of them", () => {
     const out = new Set<number>();
     class Fails extends Component<{ id: number }> {
       @state n = 0;
@@ -423,14 +423,14 @@ describe("a caught error that repeats", () => {
       }
       render() {
         return (
-          <div>{Array.from({ length: 60 }, (_, i) => (out.has(i) ? <b key={i}>x</b> : <Fails key={i} id={i} />))}</div>
+          <div>{Array.from({ length: 150 }, (_, i) => (out.has(i) ? <b key={i}>x</b> : <Fails key={i} id={i} />))}</div>
         );
       }
     }
     bootstrap(<Page />, page);
     for (const card of cards) card.n = 1;
     flushSync();
-    expect(page.textContent).toBe("x".repeat(60));
+    expect(page.textContent).toBe("x".repeat(150));
     expect(said.filter((line) => line.includes("RMD009"))).toEqual([]);
   });
 
@@ -487,6 +487,28 @@ describe("a caught error that repeats", () => {
     }
     expect(run(Above)).toBe("broken");
     expect([held.told, above]).toEqual([ANSWERS_AT_MOST, ANSWERS_AT_MOST]);
+  });
+
+  test("a loop of another kind is still named, where each round has a boundary of its own", () => {
+    let rounds = 0;
+    class Loops extends Component {
+      @state n = 0;
+      @updated again() {
+        rounds++;
+        if (rounds < 500) this.n++;
+      }
+      render() {
+        held = this as unknown as Caught;
+        return (
+          <ErrorBoundary key={this.n} fallback={() => <b>sorry</b>}>
+            <BreaksOnceShown n={this.n === 0 ? 0 : 1} />
+          </ErrorBoundary>
+        );
+      }
+    }
+    expect(run(Loops)).toBe("nothing");
+    expect(rounds).toBeLessThan(60);
+    expect(said.filter((line) => line.includes("RMD009") && line.includes("<Loops />"))).toHaveLength(1);
   });
 
   test("the next update starts from nothing", () => {
