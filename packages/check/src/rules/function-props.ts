@@ -116,8 +116,6 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
       resolve,
       from: [from],
       visit(node, through, insideTheClass) {
-        // What has a `this` of its own is not this component's.
-        if (ts.isClassLike(node) || ts.isFunctionDeclaration(node)) return "skip";
         // `onclick={debounce(() => this.props.save())}`: a walk for a fault of the component's own takes that for
         // now, and here it would be told of another component, which is right.
         if (isHandedToACall(node) && !callsItNow(node.parent, resolve)) return "skip";
@@ -163,7 +161,7 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
   };
 }
 
-/** Whether this body, the base's, names a member that is another one in this class. */
+/** Whether this body, the base's, reaches a member that is another one in this class. */
 function callsAnOverride(
   body: ts.Node,
   cls: ts.ClassLikeDeclaration,
@@ -172,11 +170,16 @@ function callsAnOverride(
 ): boolean {
   const ofClass = [cls, ...heritage(cls, resolve)];
   const ofBase = [base, ...heritage(base, resolve)];
-  const look = (node: ts.Node): boolean =>
-    (ts.isPropertyAccessExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ThisKeyword &&
-      nearest(ofClass, node.name.text) !== nearest(ofBase, node.name.text)) ||
-    (ts.forEachChild(node, (child) => look(child) || undefined) ?? false);
+  const seen = new Set<ts.Node>();
+  const look = (node: ts.Node): boolean => {
+    if (seen.has(node)) return false;
+    seen.add(node);
+    if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
+      const member = nearest(ofBase, node.name.text);
+      if (member !== nearest(ofClass, node.name.text) || (member !== undefined && look(member))) return true;
+    }
+    return ts.forEachChild(node, (child) => look(child) || undefined) ?? false;
+  };
   return look(body);
 }
 
@@ -236,8 +239,11 @@ function valuesOf(value: ts.Expression, resolve: Resolver): ts.Expression[] {
       look(held.whenTrue);
       look(held.whenFalse);
     } else if (ts.isBinaryExpression(held)) {
-      look(held.left);
-      look(held.right);
+      const operator = held.operatorToken.kind;
+      const isEither = operator === ts.SyntaxKind.QuestionQuestionToken || operator === ts.SyntaxKind.BarBarToken;
+      if (isEither) look(held.left);
+      // The left of an `&&` comes through only where it is no function.
+      if (isEither || operator === ts.SyntaxKind.AmpersandAmpersandToken) look(held.right);
     } else {
       const constant = ts.isIdentifier(held) ? constantOf(resolve(held)?.declarations?.[0]) : undefined;
       if (constant === undefined) found.push(held);
@@ -344,6 +350,8 @@ function functionsIn(
       if (ts.isPropertyAccessExpression(read)) {
         // `this.row.bind(this)`
         if (isCalled && read.name.text === "bind") {
+          if (seen.has(one)) continue;
+          seen.add(one);
           look(read.expression, name, isOwn);
         } else if (read.expression.kind === ts.SyntaxKind.ThisKeyword) {
           if (isOwn) ofMember(nearest(own, read.name.text), read.name.text, true, isCalled);

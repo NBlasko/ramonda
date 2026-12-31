@@ -168,7 +168,100 @@ export class OwnCell extends WithACell {
   }
 }
 
+/** The override is two calls away from what the base hands over. */
+export class WithALeaf extends Component {
+  leaf(): number {
+    return 1;
+  }
+  cell() {
+    return this.leaf();
+  }
+  row() {
+    return <p>{this.cell()}</p>;
+  }
+  render(): RamondaNode {
+    return <Table row={this.row} />;
+  }
+}
+export class OwnLeaf extends WithALeaf {
+  override leaf() {
+    return Math.random();
+  }
+}
+
+/** An object's own method and getter, which the render does run. */
+export class OnTheSpot extends Component {
+  render() {
+    const clock = {
+      stamp() {
+        return Date.now();
+      },
+      get now() {
+        return performance.now();
+      },
+    };
+    return (
+      <p>
+        {clock.stamp()}
+        {clock.now}
+      </p>
+    );
+  }
+}
+
 /* ── correct code ── */
+
+/** Bound from its own name, which the compiler refuses and the checker has to survive. */
+export class FromItself extends Component {
+  render() {
+    // @ts-expect-error
+    const row = row.bind(this);
+    return <Table row={row} />;
+  }
+}
+
+/** What is asked about is not what is handed over. */
+class Picker extends Component<{ pick?: () => void }> {
+  row(id: number) {
+    return <p onclick={this.props.pick}>{id}</p>;
+  }
+  render() {
+    return <Table row={(this.props.pick && this.row) as Row} />;
+  }
+}
+export class ToAPicker extends Component {
+  @state n = 0;
+  pick() {
+    this.n = 1;
+  }
+  save() {
+    this.n = 2;
+  }
+  plain(id: number) {
+    return <p>{id}</p>;
+  }
+  render() {
+    return (
+      <div>
+        <Picker pick={this.pick} />
+        <Table row={(this.save && this.plain) as Row} />
+      </div>
+    );
+  }
+}
+
+/** A function written where it is handed to a click. */
+export class Declared extends Component {
+  row(id: number) {
+    function press() {
+      console.log(Date.now());
+    }
+    return <p onclick={press}>{id}</p>;
+  }
+  render() {
+    return <Table row={this.row} />;
+  }
+}
 
 declare class Chart extends Component<{ options: object }> {}
 class Charted extends Component<{ done: () => void }> {

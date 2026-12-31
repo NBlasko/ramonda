@@ -369,6 +369,8 @@ function isStaticMember(node: ts.Node): boolean {
  */
 export function walkRenders(cls: ts.ClassLikeDeclaration, reach: RenderReach): void {
   const seen = new Set<ts.Node>();
+  /** The methods and getters of the objects met on the way, by name. */
+  const ofObjects = new Map<string, (ts.MethodDeclaration | ts.AccessorDeclaration)[]>();
   const runs = reach.runs ?? runsNow;
   /** This class first, then what it extends — a method is looked for in that order. */
   const own: ts.ClassLikeDeclaration[] = [cls, ...heritage(cls, reach.resolve)];
@@ -383,9 +385,24 @@ export function walkRenders(cls: ts.ClassLikeDeclaration, reach: RenderReach): v
       // is exactly where writing state is correct.
       if ((ts.isArrowFunction(current) || ts.isFunctionExpression(current)) && !runs(current)) return;
 
-      // `{ onClick() { … } }`: a method of an object, which somebody calls later, and whose `this` is the object.
-      const isOfAnObject = current.parent !== undefined && ts.isObjectLiteralExpression(current.parent);
-      if (isOfAnObject && (ts.isMethodDeclaration(current) || ts.isAccessor(current))) return;
+      // Written here and run by whoever calls it, with a `this` of its own: `function press() { … }` handed to a
+      // click, the methods of a class, and `{ onClick() { … } }`. One that is called here is followed from there.
+      if (ts.isFunctionDeclaration(current) || ts.isClassLike(current)) return;
+      if ((ts.isMethodDeclaration(current) || ts.isAccessor(current)) && ts.isObjectLiteralExpression(current.parent)) {
+        const name =
+          ts.isIdentifier(current.name) || ts.isStringLiteralLike(current.name) ? current.name.text : undefined;
+        if (name !== undefined) ofObjects.set(name, [...(ofObjects.get(name) ?? []), current]);
+        return;
+      }
+      if (ts.isPropertyAccessExpression(current) && ofObjects.has(current.name.text)) {
+        const name = current.name.text;
+        const read = ofObjects.get(name)?.find((one) => reach.resolve(current)?.declarations?.includes(one));
+        const isRun =
+          read !== undefined &&
+          (ts.isGetAccessorDeclaration(read) ||
+            (ts.isCallExpression(current.parent) && current.parent.expression === current));
+        if (isRun && read.body !== undefined) walk(read.body, [...through, name], false, depth + 1);
+      }
 
       if (reach.visit(current, through, insideTheClass) === "skip") return;
 
