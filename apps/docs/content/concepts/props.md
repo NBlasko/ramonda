@@ -149,8 +149,14 @@ class Page extends Component {
 ```
 
 After an error that a `@catchError` took, this stops until the child renders for a reason of its own: new props, or
-its own `@state`. To show what went wrong in the child, hand the error down as a prop, or put an `ErrorBoundary`
-around it.
+its own `@state`. To show what went wrong, put an `ErrorBoundary` around the child, or have the parent render
+something else in its place. A child that is handed the error and calls the same function again throws again.
+
+```tsx
+render() {
+  return this.error === undefined ? <Table row={this.row} /> : <p>The table could not be shown.</p>;
+}
+```
 
 A plain field is not a signal, and no component hears of a change to one.
 

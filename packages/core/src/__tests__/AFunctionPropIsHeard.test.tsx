@@ -362,6 +362,60 @@ describe("only what the last render read is heard", () => {
     });
   });
 
+  describe("a function that writes what it reads, where two call it, does not have each render the other", () => {
+    class Id extends Hook<{ id: unknown }> {
+      get id() {
+        return this.props.id;
+      }
+    }
+    let built = 0;
+    class InHookProps extends Component<{ row: Row }> {
+      hook = this.use(Id, () => ({ id: this.props.row(1) }));
+      render() {
+        built++;
+        return <b>{this.hook.id as string}</b>;
+      }
+    }
+    class InARow extends Component<{ row: Row }> {
+      render() {
+        built++;
+        return (
+          <ul>
+            {list([{ id: 1 }], (one) => (
+              <li key={one.id}>{this.props.row(one.id)}</li>
+            ))}
+          </ul>
+        );
+      }
+    }
+    class InRender extends Component<{ row: Row }> {
+      render() {
+        built++;
+        return <b>{this.props.row(1)}</b>;
+      }
+    }
+
+    test.each<[string, any, any]>([
+      ["both in a hook's props", InHookProps, InHookProps],
+      ["in a render and in a row", InRender, InARow],
+      ["in a hook's props and in a row", InHookProps, InARow],
+    ])("%s", async (_, First, Second) => {
+      built = 0;
+      class App extends Component {
+        @state n = 0;
+        next() {
+          return built > 30 ? 0 : ++this.n;
+        }
+        render() {
+          return [<First row={this.next} />, <Second row={this.next} />];
+        }
+      }
+      const { settle } = await getDOM<App>(<App />);
+      for (let again = 0; again < 5; again++) await settle();
+      expect(built).toBeLessThanOrEqual(6);
+    });
+  });
+
   describe("a parent that catches an error, and writes what its function reads", () => {
     let told = 0;
     let updated: (() => void) | undefined;

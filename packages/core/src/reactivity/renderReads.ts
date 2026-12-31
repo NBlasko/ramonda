@@ -2,7 +2,7 @@ import type { ComponentRuntime } from "../core/runtime";
 import { createId } from "../helpers/createId";
 import { attach, detach, isHeardBy } from "../helpers/constants";
 import type { State } from "./State";
-import { rendering } from "./tracker";
+import { rendering, trackerContainer } from "./tracker";
 
 /**
  * The signals of other components that a component's last render read, and what listens to them for it.
@@ -23,15 +23,17 @@ export class RenderReads {
 /**
  * Renders a component for a change of a signal that is not its own.
  *
- * Not for a write that a render makes, which is a mistake reported as RMD001. Through a function that writes what it
- * reads, given to two components, each render would have the other one render, without end.
+ * Not for a write made in a render, a row of a list, a hook's props or anything else that only reads, which is a
+ * mistake, reported as RMD001 in a render. Through a function that writes what it reads, given to two components,
+ * each would have the other one render, without end.
  *
  * And not after an error came from it that a `@catchError` was told of, until it renders for a reason of its own: new
  * props, or its own state. The handler writes what went wrong, and one that reads that would throw again, be told of
  * again, and so on without end.
  */
 export function renderForAnother(runtime: ComponentRuntime): void {
-  if (rendering.by === null && !runtime.isErrorTold) runtime.reBuild();
+  if (rendering.by !== null || trackerContainer.current !== null || runtime.isErrorTold) return;
+  runtime.reBuild();
 }
 
 /**
