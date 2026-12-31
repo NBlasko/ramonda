@@ -145,7 +145,7 @@ import { Component, Listener, mounted } from "@ramonda/core";
 
 export class Dialog extends Component<{ onClose: () => void }> {
   private escape = this.use(Listener, () => ({
-    on: "document" as const,
+    on: "document",
     type: "keydown",
     run: (e) => {
       if ((e as KeyboardEvent).key === "Escape") this.props.onClose();
@@ -166,9 +166,7 @@ export class Dialog extends Component<{ onClose: () => void }> {
 }
 ```
 
-`as const` on the target is needed because `on` takes one of two words, and an object literal widens
-a string unless it is told not to. The cast on the event is the honest spelling here and not an
-oversight. The decorators type the event from the
+The cast on the event is the honest spelling here and not an oversight. The decorators type the event from the
 NAME because the name is written in their signature; on the hook it is a prop, so the type cannot
 follow it. Three ways round that were tried and each fails — the details are on `ListenerProps.run`
 if you are about to try a fourth.

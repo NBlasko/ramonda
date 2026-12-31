@@ -2,7 +2,7 @@ import { diagnose } from "./diagnostics";
 import { displayName } from "../helpers/utils";
 import { COMPONENT_RUNTIME } from "../core/runtime";
 import { firstNodeOf } from "../core/DiffAndMerge";
-import type { BaseComponent } from "../types/vdom";
+import type { BaseComponent, MaybeComponent } from "../types/vdom";
 
 /**
  * DEV-only rules about the update queue: who is allowed to schedule a render,
@@ -105,6 +105,19 @@ export function startDrain(): void {
   // These hold components strongly, so they must not outlive the drain.
   buildsThisDrain.clear();
   loopedThisDrain.clear();
+}
+
+/** A `@catchError` whose answer had the same component throw again and again — see `errorHandler`. */
+export function reportHandlerPassedOver(catcher: BaseComponent, from: MaybeComponent, times: number): void {
+  if (loopedThisDrain.has(catcher)) return;
+  loopedThisDrain.add(catcher);
+  const name = displayName(catcher);
+  diagnose(
+    "RMD009",
+    name,
+    `<${name} /> was told ${times} times in a single update of an error from ${from && from !== catcher ? `<${displayName(from)} />` : "what it renders"}, which threw again after each. ` +
+      `The error now goes to the next handler above it, or is thrown.`,
+  );
 }
 
 /**

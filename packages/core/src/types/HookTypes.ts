@@ -88,6 +88,23 @@ export const HOOK_META = Symbol.for("ramonda.hook.meta");
 export type PropsFactory<Q, S = never> = (self: S) => Q;
 
 /**
+ * A hook's props, asked for in a way that keeps a literal a literal: `size: "s"` for a prop of type `"s" | "m"`.
+ *
+ * TypeScript widens `"s"` to `string` where nothing says that the literal matters, and it decides that before it
+ * compares the callback with the hook. `V` is what says so: a type parameter that a string, a number or a boolean
+ * may be is where a literal is kept. It takes nothing away — a prop is still what the hook declares, `Q[K]`.
+ *
+ * An inferred array stays an array. A `const` type parameter keeps the literal too, and makes a readonly tuple of
+ * `children: [<A />, <B />]`, which is no `RamondaNode[]`; and `NoInfer<Q>` on the callback keeps nothing.
+ */
+export type LiteralProps<Q, V> = { [K in keyof Q]: Q[K] | V | Literals<V> };
+
+/** The same for what is in an object of a prop: `defaultValues: { size: "s" }`. */
+interface Literals<V> {
+  [name: string]: V | Literals<V>;
+}
+
+/**
  * A type-only carrier for a hook's props type.
  *
  * `Hook.props` is `protected`, which makes it invisible to a conditional type — so

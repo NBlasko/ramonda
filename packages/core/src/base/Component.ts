@@ -1,7 +1,7 @@
 import type { Context, HookClassKind, DefaultProps, RenderableProps } from "../types/commonTypes";
 import { displayName } from "../helpers/utils";
 import type { BaseComponent, ComponentProps, RamondaNode } from "../types/vdom";
-import type { BaseHook, HookMeta, HookProps, PropsFactory } from "../types/HookTypes";
+import type { BaseHook, HookMeta, HookProps, LiteralProps, PropsFactory } from "../types/HookTypes";
 
 import { useCommon } from "../helpers/common";
 import { recordDefinition } from "../debug/sourceLocation";
@@ -167,11 +167,12 @@ export abstract class Component<P extends ComponentProps = DefaultProps> impleme
     props?: undefined,
     meta?: HookMeta,
   ): T;
-  protected use<T extends BaseHook<Q>, Q extends HookProps, S extends this = this>(
-    hook: HookClassKind<T, Q>,
-    props: PropsFactory<Q, S>,
-    meta?: HookMeta,
-  ): T;
+  protected use<
+    T extends BaseHook<Q>,
+    Q extends LiteralProps<Q, V>,
+    V extends string | number | boolean,
+    S extends this = this,
+  >(hook: HookClassKind<T, Q>, props: PropsFactory<Q, S>, meta?: HookMeta): T;
   protected use<T extends BaseHook<Q>, Q extends HookProps>(
     hook: HookClassKind<T, Q>,
     props?: PropsFactory<Q, never>,

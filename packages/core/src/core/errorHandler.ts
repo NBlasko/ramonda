@@ -1,5 +1,48 @@
 import type { MaybeComponent } from "../types/vdom";
 import { COMPONENT_RUNTIME } from "./runtime";
+import { reportHandlerPassedOver } from "../debug/updateRules";
+
+/** How many times one `@catchError` is told, in one update, of an error from the same component. */
+const TOLD_AT_MOST = 10;
+
+/** One catcher's count for one component: how many builds of the update it was told of one in, and the last of them. */
+type Told = { times: number; build: number };
+
+/** What each catcher was told in the update that is running, by what threw. */
+let told = new WeakMap<object, Map<object, Told>>();
+let build = 0;
+
+/** A component is about to be rebuilt: what throws from here on is another answer to what the handler wrote. */
+export function startBuild(): void {
+  build++;
+}
+
+/** The update is over, and the next one counts from nothing. */
+export function forgetWhatWasTold(): void {
+  told = new WeakMap();
+}
+
+/**
+ * Whether what a catcher does about this component's errors has not helped: it was told of one in ten builds of this
+ * update. Its handler writes what went wrong, what threw is rendered with it and throws again, without end — so the
+ * error goes to the next handler above, or out.
+ *
+ * Counted by the build and not by the error: thirty children of one parent that throw in one build are thirty errors
+ * and no loop. One that has not rendered yet is counted by its class, as each build makes another instance of it.
+ */
+function isPastHelping(catcher: object, from: MaybeComponent): boolean {
+  if (!from) return false;
+  let counts = told.get(catcher);
+  if (counts === undefined) told.set(catcher, (counts = new Map()));
+  const what = from[COMPONENT_RUNTIME].isInitialized ? from : from.constructor;
+  const count = counts.get(what);
+  if (count === undefined) counts.set(what, { times: 1, build });
+  else if (count.build !== build) {
+    count.times++;
+    count.build = build;
+  }
+  return count !== undefined && count.times > TOLD_AT_MOST;
+}
 
 /**
  * Walks up for a boundary that will take this error, and answers with the one that did.
@@ -27,7 +70,9 @@ function tellOf(e: unknown, placeholderComponent: MaybeComponent): MaybeComponen
 
   while (errorCatcherComponent) {
     const catchError = errorCatcherComponent[COMPONENT_RUNTIME].catchError;
-    if (catchError) {
+    if (catchError && isPastHelping(errorCatcherComponent, placeholderComponent)) {
+      if (__DEV__) reportHandlerPassedOver(errorCatcherComponent, placeholderComponent, TOLD_AT_MOST);
+    } else if (catchError) {
       // Before it writes anything — see `renderForAnother`.
       if (placeholderComponent) placeholderComponent[COMPONENT_RUNTIME].isErrorTold = true;
       /**

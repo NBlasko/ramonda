@@ -1,0 +1,229 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { resetDiagnostics } from "../debug/diagnostics";
+import { Component, ErrorBoundary, bootstrap, catchError, mounted, state, unmount, updated } from "../index";
+import { flushSync } from "../testing";
+
+/**
+ * A `@catchError` whose answer has the same component throw again: it hands the error down, and what threw is
+ * rendered with it. It is told ten times in one update, and then the error goes to the next handler above, or out.
+ */
+const TOLD_AT_MOST = 10;
+
+abstract class Caught extends Component {
+  @state n = 0;
+  @state failed: unknown[] = [];
+  told = 0;
+  @catchError whenItBreaks(e: unknown) {
+    this.told++;
+    this.failed = [...this.failed, e];
+  }
+}
+
+class Breaks extends Component<{ n: number; failed?: unknown }> {
+  render() {
+    if (this.props.n === 1) throw new Error("broken");
+    return <i>fine</i>;
+  }
+}
+
+class BreaksOnceShown extends Component<{ n: number; failed?: unknown }> {
+  @mounted shown() {
+    this.check();
+  }
+  @updated changed() {
+    this.check();
+  }
+  private check() {
+    if (this.props.n === 1) throw new Error("broken");
+  }
+  render() {
+    return <i>fine</i>;
+  }
+}
+
+let held: Caught;
+let said: string[];
+const page = document.createElement("div");
+
+/** Mounts what is given and moves `n` to 1; answers with what came out of the update. */
+function run(App: new (...args: ConstructorParameters<typeof Component>) => Component): string {
+  bootstrap(<App />, page);
+  try {
+    held.n = 1;
+    flushSync();
+    return "nothing";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+describe("a caught error that repeats", () => {
+  beforeEach(() => {
+    resetDiagnostics();
+    said = [];
+    const record = (...args: unknown[]) => void said.push(args.map(String).join(" "));
+    vi.spyOn(console, "error").mockImplementation(record);
+    vi.spyOn(console, "warn").mockImplementation(record);
+    vi.spyOn(console, "log").mockImplementation(record);
+    document.body.appendChild(page);
+  });
+  afterEach(() => {
+    unmount(page);
+    vi.restoreAllMocks();
+  });
+
+  class HandsItDown extends Caught {
+    render() {
+      held = this;
+      return <Breaks n={this.n} failed={this.failed} />;
+    }
+  }
+
+  test("is told ten times, and then thrown", () => {
+    expect(run(HandsItDown)).toBe("broken");
+    expect(held.told).toBe(TOLD_AT_MOST);
+  });
+
+  test("goes to a boundary above, which shows its fallback", () => {
+    class App extends Component {
+      render() {
+        return (
+          <ErrorBoundary fallback={() => <b>sorry</b>}>
+            <HandsItDown />
+          </ErrorBoundary>
+        );
+      }
+    }
+    expect(run(App)).toBe("nothing");
+    expect(held.told).toBe(TOLD_AT_MOST);
+    expect(page.textContent).toBe("sorry");
+  });
+
+  test("the same where what threw is made anew each time", () => {
+    class MakesItAnew extends Caught {
+      render() {
+        held = this;
+        return <div>{this.n === 1 ? <Breaks key={this.failed.length} n={1} /> : null}</div>;
+      }
+    }
+    expect(run(MakesItAnew)).toBe("broken");
+    expect(held.told).toBe(TOLD_AT_MOST);
+  });
+
+  test("the same where it throws once shown", () => {
+    class Shows extends Caught {
+      render() {
+        held = this;
+        return <BreaksOnceShown n={this.n} failed={this.failed} />;
+      }
+    }
+    expect(run(Shows)).toBe("broken");
+    expect(held.told).toBe(TOLD_AT_MOST);
+  });
+
+  test("a handler that tries again a few times is not in the way of it", () => {
+    class TriesAgain extends Caught {
+      render() {
+        held = this;
+        return <Breaks n={this.n === 1 && this.failed.length < 5 ? 1 : 2} failed={this.failed} />;
+      }
+    }
+    expect(run(TriesAgain)).toBe("nothing");
+    expect(held.told).toBe(5);
+    expect(page.textContent).toBe("fine");
+  });
+
+  test("thirty that each throw once are each told of, one build after another", () => {
+    class Logs extends Caught {
+      render() {
+        held = this;
+        return (
+          <div title={String(this.failed.length)}>
+            {Array.from({ length: 30 }, (_, i) => (
+              <Breaks key={i} n={this.n} />
+            ))}
+          </div>
+        );
+      }
+    }
+    expect(run(Logs)).toBe("nothing");
+    expect(held.told).toBe(30);
+  });
+
+  test("a handler that takes out each new one that throws gets to the end of them", () => {
+    class Named extends Component<{ id: number }> {
+      render(): never {
+        throw this.props.id;
+      }
+    }
+    class TakesOut extends Caught {
+      render() {
+        held = this;
+        const ids = this.n === 0 ? [] : Array.from({ length: 30 }, (_, i) => i);
+        return (
+          <div>{ids.map((id) => (this.failed.includes(id) ? <i key={id}>.</i> : <Named key={id} id={id} />))}</div>
+        );
+      }
+    }
+    expect(run(TakesOut)).toBe("nothing");
+    expect(held.told).toBe(30);
+    expect(page.textContent).toBe(".".repeat(30));
+  });
+
+  test("thirty components that each throw on a state of their own are each told of", () => {
+    const them: Alone[] = [];
+    class Alone extends Component {
+      @state n = 0;
+      constructor(...args: ConstructorParameters<typeof Component>) {
+        super(...args);
+        them.push(this);
+      }
+      render() {
+        if (this.n === 1) throw new Error("alone");
+        return <i>fine</i>;
+      }
+    }
+    class Holds extends Caught {
+      render() {
+        held = this;
+        return (
+          <div title={String(this.failed.length)}>
+            {Array.from({ length: 30 }, (_, i) => (
+              <Alone key={i} />
+            ))}
+          </div>
+        );
+      }
+    }
+    bootstrap(<Holds />, page);
+    for (const one of them) one.n = 1;
+    flushSync();
+    expect(held.told).toBe(30);
+  });
+
+  test("the next update starts from nothing", () => {
+    class Logs extends Caught {
+      @catchError override whenItBreaks() {
+        this.told++;
+      }
+      render() {
+        held = this;
+        return <Breaks n={this.n > 0 ? 1 : 0} failed={this.n} />;
+      }
+    }
+    expect(run(Logs)).toBe("nothing");
+    for (let n = 2; n <= 25; n++) {
+      held.n = n;
+      flushSync();
+    }
+    expect(held.told).toBe(25);
+  });
+
+  test("says which handler was passed over, and why", () => {
+    run(HandsItDown);
+    const report = said.filter((line) => line.includes("RMD009"));
+    expect(report).toHaveLength(1);
+    expect(report[0]).toContain("<HandsItDown />");
+    expect(report[0]).toContain("<Breaks />");
+  });
+});

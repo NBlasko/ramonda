@@ -1,7 +1,7 @@
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
-import { errorHandler } from "./errorHandler";
+import { errorHandler, forgetWhatWasTold, startBuild } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
 import { runWatchProps } from "../helpers/watchProps";
@@ -353,7 +353,10 @@ function processTask() {
     // `endCommit` because a profiler left mid-commit reports nonsense forever
     // after. `processing` first: a DEV hook that throws below must not leave every
     // field believing a drain is running.
-    if (outer) processing = false;
+    if (outer) {
+      processing = false;
+      forgetWhatWasTold();
+    }
     if (__DEV__) {
       endCommit();
       // Cheap, gated ping — no-op unless the devtools is actively watching.
@@ -394,6 +397,7 @@ function processTask() {
           );
         }
 
+        startBuild();
         let isPrepared = false;
         try {
           /**
