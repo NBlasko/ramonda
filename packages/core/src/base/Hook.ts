@@ -1,4 +1,4 @@
-import type { BaseHook, HookMeta, HookProps, PropsFactory } from "../types/HookTypes";
+import type { BaseHook, HookMeta, HookProps, LiteralProps, PropsFactory } from "../types/HookTypes";
 import { displayName } from "../helpers/utils";
 import type { PROPS_TYPE } from "../types/HookTypes";
 import { useCommon } from "../helpers/common";
@@ -100,11 +100,12 @@ export abstract class Hook<R extends HookProps = undefined> implements BaseHook<
     props?: undefined,
     meta?: HookMeta,
   ): T;
-  protected use<T extends BaseHook<Q>, Q extends HookProps, S extends this = this>(
-    hook: HookClassKind<T, Q>,
-    props: PropsFactory<Q, S>,
-    meta?: HookMeta,
-  ): T;
+  protected use<
+    T extends BaseHook<Q>,
+    Q extends LiteralProps<Q, V>,
+    S extends this = this,
+    V extends string | number | boolean = string | number | boolean,
+  >(hook: HookClassKind<T, Q>, props: PropsFactory<Q, S>, meta?: HookMeta): T;
   protected use<T extends BaseHook<Q>, Q extends HookProps>(
     hook: HookClassKind<T, Q>,
     props?: PropsFactory<Q, never>,

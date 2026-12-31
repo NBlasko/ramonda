@@ -40,10 +40,10 @@ const EXPECTED: Record<string, string> = {
     "errors 1 | after 1:0,2:0,3:1 | next 1:0,2:0,3:1 | fixed 1:10,2:10,3:11,4:10 | heard 0",
   "new, a new row after none": "errors 1 | after 1:0,2:0,3:0 | next 1:0,2:0,3:1 | fixed 1:10,2:10,3:11,4:10 | heard 0",
   // A list whose first build throws is not kept: each render of its owner builds a new one, which throws again —
-  // this owner gives up at its 61st error — and an owner whose first render threw renders no more.
-  "first callback boundary": "errors 63 | after  | next  | fixed  | heard 0",
+  // this owner gives up at its 61st error, and each of the three updates after is one more, told and thrown — and an owner whose first render threw renders no more.
+  "first callback boundary": "errors 66 | after  | next  | fixed  | heard 0",
   "first callback none": "errors 1 | after  | next  | fixed  | heard 0",
-  "first after boundary": "errors 63 | after  | next  | fixed  | heard 0",
+  "first after boundary": "errors 66 | after  | next  | fixed  | heard 0",
   "first after none": "errors 1 | after  | next  | fixed  | heard 0",
 };
 

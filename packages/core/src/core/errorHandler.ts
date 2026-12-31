@@ -1,5 +1,36 @@
 import type { MaybeComponent } from "../types/vdom";
 import { COMPONENT_RUNTIME } from "./runtime";
+import { allowMoreBuilds, reportHandlerPassedOver } from "../debug/updateRules";
+
+/**
+ * How many times in one update a `@catchError` may answer an error with another render. Far more than a handler that
+ * gets somewhere needs, as one that takes out every broken row of a long list, one after another; and little enough
+ * that one that gets nowhere is soon over.
+ *
+ * Of each catcher on its own: where one that goes round without end is made anew by another's answer, the counts
+ * multiply, and what ends the two is the limit on the builds of an update — see `MAX_BUILDS_PER_DRAIN`.
+ */
+const ANSWERS_AT_MOST = 1_000;
+
+/** How many times each catcher has, in the update that is running, and in which build the last time. */
+let answers = new WeakMap<object, { times: number; build: number }>();
+let queued = 0;
+let build = 0;
+
+/** A component is to render again, whether or not it waited for that already. */
+export function noteQueued(): void {
+  queued++;
+}
+
+/** A component is about to render again. */
+export function noteBuild(): void {
+  build++;
+}
+
+/** The update is over, and the next one counts from nothing. */
+export function forgetTheAnswers(): void {
+  answers = new WeakMap();
+}
 
 /**
  * Walks up for a boundary that will take this error, and answers with the one that did.
@@ -27,7 +58,9 @@ function tellOf(e: unknown, placeholderComponent: MaybeComponent): MaybeComponen
 
   while (errorCatcherComponent) {
     const catchError = errorCatcherComponent[COMPONENT_RUNTIME].catchError;
-    if (catchError) {
+    if (catchError && (answers.get(errorCatcherComponent)?.times ?? 0) >= ANSWERS_AT_MOST) {
+      if (__DEV__) reportHandlerPassedOver(errorCatcherComponent, placeholderComponent, ANSWERS_AT_MOST);
+    } else if (catchError) {
       // Before it writes anything — see `renderForAnother`.
       if (placeholderComponent) placeholderComponent[COMPONENT_RUNTIME].isErrorTold = true;
       /**
@@ -45,7 +78,19 @@ function tellOf(e: unknown, placeholderComponent: MaybeComponent): MaybeComponen
        * just sets state and returns nothing is the ordinary case, and declining
        * has to be written on purpose.
        */
-      if (catchError(e) !== false) {
+      const before = queued;
+      const isMine = catchError(e) !== false;
+      // What it wrote has something render again, which may throw again, without end: `render` handing the error to
+      // what threw is one way. Counted by that and by nothing else — one that writes nothing can go round nothing,
+      // and thirty errors of one render are answered with one more.
+      const last = answers.get(errorCatcherComponent);
+      if (queued !== before && last?.build !== build) {
+        const times = (last?.times ?? 0) + 1;
+        answers.set(errorCatcherComponent, { times, build });
+        // Not for the first: a loop of another kind may have a boundary made in each round, which answers once.
+        if (__DEV__ && times > 1) allowMoreBuilds(errorCatcherComponent);
+      }
+      if (isMine) {
         isErrorHandled = true;
         break;
       }

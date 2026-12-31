@@ -2,7 +2,7 @@ import { diagnose } from "./diagnostics";
 import { displayName } from "../helpers/utils";
 import { COMPONENT_RUNTIME } from "../core/runtime";
 import { firstNodeOf } from "../core/DiffAndMerge";
-import type { BaseComponent } from "../types/vdom";
+import type { BaseComponent, MaybeComponent } from "../types/vdom";
 
 /**
  * DEV-only rules about the update queue: who is allowed to schedule a render,
@@ -100,11 +100,41 @@ const MAX_BUILDS_PER_DRAIN = 50;
 const buildsThisDrain = new Map<BaseComponent, number>();
 /** Components already reported in this drain, so one loop reports once. */
 const loopedThisDrain = new Set<BaseComponent>();
+/** And handlers reported as passed over, which is no reason to stop rendering them. */
+const passedOverThisDrain = new Set<BaseComponent>();
 
 export function startDrain(): void {
   // These hold components strongly, so they must not outlive the drain.
   buildsThisDrain.clear();
   loopedThisDrain.clear();
+  passedOverThisDrain.clear();
+}
+
+/**
+ * A `@catchError` answered an error with another render, and not for the first time. Those are counted on their own,
+ * in both builds alike — see `errorHandler` — so what they rebuild, the catcher and what is below it, is not taken for
+ * a loop here, where a production build would go on. What is above keeps its count: a loop there may make another
+ * catcher in each round.
+ */
+export function allowMoreBuilds(catcher: BaseComponent): void {
+  for (const component of buildsThisDrain.keys()) {
+    let at: MaybeComponent = component;
+    while (at && at !== catcher) at = at[COMPONENT_RUNTIME].parent;
+    if (at) buildsThisDrain.delete(component);
+  }
+}
+
+/** A `@catchError` whose answers never ended what throws — see `errorHandler`. */
+export function reportHandlerPassedOver(catcher: BaseComponent, from: MaybeComponent, times: number): void {
+  if (passedOverThisDrain.has(catcher)) return;
+  passedOverThisDrain.add(catcher);
+  const name = displayName(catcher);
+  diagnose(
+    "RMD009",
+    name,
+    `The \`@catchError\` of <${name} /> rendered again ${times} times in a single update, and something threw again after each` +
+      `${from && from !== catcher ? `, <${displayName(from)} /> last` : ""}. The error now goes to the next handler above it, or is thrown.`,
+  );
 }
 
 /**

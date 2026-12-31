@@ -70,6 +70,16 @@ e instanceof Error ? e.message : String(e)
 That is how `ErrorBoundary` steps aside when the thing that threw was its own fallback: a boundary
 that caught its own failure would swallow the very error it exists to show.
 
+## When what it does has the same component throw again
+
+A handler that hands the error down to what threw has it render again, and throw again. So one handler may answer an
+error with another render **a thousand times in one update** at most. After that the error goes on to the next handler
+above, or out if there is none, and a development build says which handler was passed over
+([`RMD009`](/reference/diagnostics/rmd009)). A handler that writes no state, one that only logs, is always told.
+
+Trying again a few times is fine. Once a component has failed for good, render something else in its place, as
+`Panel` does above.
+
 ## Which handler runs
 
 The walk takes the **first ancestor that has one**, so nesting works the way it does in the DOM: an
