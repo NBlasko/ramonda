@@ -347,6 +347,15 @@ export function bodyOf(declaration: ts.Declaration | undefined): ts.Node | undef
   return undefined;
 }
 
+/** A method or an accessor written in an object: `{ stamp() { … }, get now() { … } }`. */
+function isOfAnObject(node: ts.Node): boolean {
+  return (
+    (ts.isMethodDeclaration(node) || ts.isAccessor(node)) &&
+    node.parent !== undefined &&
+    ts.isObjectLiteralExpression(node.parent)
+  );
+}
+
 /** Whether this is an arrow in a local of one of these classes' methods, where `this` is still the component. */
 export function keepsThis(declared: ts.Node | undefined, own: readonly ts.ClassLikeDeclaration[]): boolean {
   if (declared === undefined || !ts.isVariableDeclaration(declared)) return false;
@@ -369,8 +378,8 @@ function isStaticMember(node: ts.Node): boolean {
  */
 export function walkRenders(cls: ts.ClassLikeDeclaration, reach: RenderReach): void {
   const seen = new Set<ts.Node>();
-  /** The methods and getters of the objects met on the way, by name. */
-  const ofObjects = new Map<string, (ts.MethodDeclaration | ts.AccessorDeclaration)[]>();
+  /** The names of the getters that the objects met on the way have, so that no other read is resolved. */
+  const getters = new Set<string>();
   const runs = reach.runs ?? runsNow;
   /** This class first, then what it extends — a method is looked for in that order. */
   const own: ts.ClassLikeDeclaration[] = [cls, ...heritage(cls, reach.resolve)];
@@ -378,6 +387,15 @@ export function walkRenders(cls: ts.ClassLikeDeclaration, reach: RenderReach): v
   const walk = (node: ts.Node, through: readonly string[], insideTheClass: boolean, depth: number): void => {
     if (depth > MAX_DEPTH || seen.has(node)) return;
     seen.add(node);
+
+    /** `clock.stamp()`, `list(rows, cells.row)`: a method written in an object. */
+    const followObject = (named: ts.Expression): void => {
+      if (!ts.isPropertyAccessExpression(named) || named.expression.kind === ts.SyntaxKind.ThisKeyword) return;
+      const declared = reach.resolve(named)?.declarations?.[0];
+      if (declared === undefined || !isOfAnObject(declared)) return;
+      const body = bodyOf(declared);
+      if (body) walk(body, [...through, named.name.text], false, depth + 1);
+    };
 
     const step = (current: ts.Node): void => {
       // A nested function is walked only when it is invoked HERE — see `runsNow`. Anything
@@ -388,20 +406,9 @@ export function walkRenders(cls: ts.ClassLikeDeclaration, reach: RenderReach): v
       // Written here and run by whoever calls it, with a `this` of its own: `function press() { … }` handed to a
       // click, the methods of a class, and `{ onClick() { … } }`. One that is called here is followed from there.
       if (ts.isFunctionDeclaration(current) || ts.isClassLike(current)) return;
-      if ((ts.isMethodDeclaration(current) || ts.isAccessor(current)) && ts.isObjectLiteralExpression(current.parent)) {
-        const name =
-          ts.isIdentifier(current.name) || ts.isStringLiteralLike(current.name) ? current.name.text : undefined;
-        if (name !== undefined) ofObjects.set(name, [...(ofObjects.get(name) ?? []), current]);
+      if (isOfAnObject(current)) {
+        if (ts.isGetAccessorDeclaration(current)) getters.add(current.name.getText());
         return;
-      }
-      if (ts.isPropertyAccessExpression(current) && ofObjects.has(current.name.text)) {
-        const name = current.name.text;
-        const read = ofObjects.get(name)?.find((one) => reach.resolve(current)?.declarations?.includes(one));
-        const isRun =
-          read !== undefined &&
-          (ts.isGetAccessorDeclaration(read) ||
-            (ts.isCallExpression(current.parent) && current.parent.expression === current));
-        if (isRun && read.body !== undefined) walk(read.body, [...through, name], false, depth + 1);
       }
 
       if (reach.visit(current, through, insideTheClass) === "skip") return;
@@ -490,6 +497,8 @@ export function walkRenders(cls: ts.ClassLikeDeclaration, reach: RenderReach): v
           }
         }
 
+        followObject(callee);
+
         // `list(rows, this.row)`, `rows.map(rowOf)` — run here as the same function written in the call is.
         // The documented way to write a row, and nothing under it was read.
         for (const handed of reach.runs === undefined && callsItNow(current, reach.resolve) ? current.arguments : []) {
@@ -500,6 +509,8 @@ export function walkRenders(cls: ts.ClassLikeDeclaration, reach: RenderReach): v
           ) {
             const body = memberBody(nearest(own, handed.name.text));
             if (body) walk(body, [...through, handed.name.text], true, depth + 1);
+          } else if (ts.isPropertyAccessExpression(handed)) {
+            followObject(handed);
           } else if (ts.isIdentifier(handed)) {
             const declared = reach.resolve(handed)?.declarations?.[0];
             const body = bodyOf(declared);
@@ -517,6 +528,14 @@ export function walkRenders(cls: ts.ClassLikeDeclaration, reach: RenderReach): v
       }
 
       ts.forEachChild(current, step);
+
+      // `clock.now`, where the object has a getter. After what is under it, which may be where the object is made.
+      if (ts.isPropertyAccessExpression(current) && getters.has(current.name.text)) {
+        const read = reach.resolve(current)?.declarations?.find(ts.isGetAccessorDeclaration);
+        if (read?.body !== undefined && isOfAnObject(read)) {
+          walk(read.body, [...through, current.name.text], false, depth + 1);
+        }
+      }
     };
 
     step(node);

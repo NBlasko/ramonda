@@ -1,4 +1,4 @@
-import { Component, compute, memoized, state, type RamondaNode } from "@ramonda/core";
+import { Component, compute, list, memoized, state, type RamondaNode } from "@ramonda/core";
 import { Table } from "./table";
 
 type Row = (id: number) => RamondaNode;
@@ -206,6 +206,53 @@ export class OnTheSpot extends Component {
         {clock.now}
       </p>
     );
+  }
+}
+
+/** The object is made by a method, and its row is handed to a list. */
+export class Elsewhere extends Component<{ ids: number[] }> {
+  clock() {
+    return {
+      stamp() {
+        return Date.now();
+      },
+      get now() {
+        return performance.now();
+      },
+    };
+  }
+  render() {
+    const cells = {
+      row(id: number) {
+        return <li key={id}>{Math.random()}</li>;
+      },
+    };
+    return (
+      <ul>
+        {this.clock().stamp()}
+        {this.clock().now}
+        {list(this.props.ids, cells.row)}
+      </ul>
+    );
+  }
+}
+
+/** The base takes the getter apart, and a subclass has its own. */
+export class TakesApart extends Component {
+  get size(): number {
+    return 1;
+  }
+  row() {
+    const { size } = this;
+    return <p>{size}</p>;
+  }
+  render(): RamondaNode {
+    return <Table row={this.row} />;
+  }
+}
+export class OwnSize extends TakesApart {
+  override get size() {
+    return Date.now();
   }
 }
 

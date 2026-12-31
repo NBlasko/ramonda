@@ -23,7 +23,7 @@ import type { Resolver } from "./rule";
  * ## What it says nothing about
  *
  * An installed component, whose source is not here, but for the two of core's that call theirs. A prop a spread
- * written after it may replace. A hook that calls what it is handed. Markup kept in a field. A callback given to a
+ * written after it may replace. A prop a component reads by a getter or a method of its own. A hook that calls what it is handed. Markup kept in a field. A callback given to a
  * function that may keep it: `this.when(() => this.props.row())`.
  */
 export interface FunctionProps {
@@ -177,6 +177,11 @@ function callsAnOverride(
     if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
       const member = nearest(ofBase, node.name.text);
       if (member !== nearest(ofClass, node.name.text) || (member !== undefined && look(member))) return true;
+    }
+    // `const { size } = this`
+    if (ts.isBindingElement(node) && isTakenFromThis(node.parent.parent)) {
+      const name = (node.propertyName ?? node.name).getText();
+      if (nearest(ofBase, name) !== nearest(ofClass, name)) return true;
     }
     return ts.forEachChild(node, (child) => look(child) || undefined) ?? false;
   };
