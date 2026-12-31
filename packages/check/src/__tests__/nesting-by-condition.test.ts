@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { stepsSoFar } from "../rules/steps";
 import { project } from "./projectInAFolder";
 
 /**
@@ -169,19 +170,16 @@ describe("a link that shows when data of the component's own says so", () => {
   });
 });
 
-test("a class whose methods ask about each other's fields is read in no time", () => {
-  const names = Array.from({ length: 14 }, (_, at) => `f${at}`);
-  const box = `${names.map((name) => `@state ${name} = false;`).join(" ")}
-    ${names
-      .map((name, at) => {
-        const others = [1, 3, 5].map((by) => `this.${names[(at + by) % names.length]}`);
-        return `async go_${name}() { if (this.${name} || ${others.join(" || ")}) return; this.${name} = true; await this.go_${names[(at + 1) % 14]}(); }`;
-      })
-      .join("\n")}
-    render() { return this.f0 ? <a /> : <p />; }`;
-  const start = performance.now();
+test("a class whose methods call each other many times is read in few steps", () => {
+  const depth = 14;
+  const box = `@state user: any;
+    ${Array.from({ length: depth }, (_, at) => `is${at}(): boolean { return this.is${at + 1}() || !this.is${at + 1}(); }`).join("\n")}
+    is${depth}(): boolean { return this.user === 1; }
+    render() { return <>{this.props.on && this.is0() ? "yes" : "no"}{this.user ? <a /> : <p />}</>; }`;
+  const before = stepsSoFar();
   expect(inALink(box)).toEqual(LINK);
-  expect(performance.now() - start).toBeLessThan(5_000);
+  // 21, and 32773 where what a method does is not kept.
+  expect(stepsSoFar() - before).toBeLessThan(100);
 });
 
 /** The app has a word in each of these that is not on the tag as a test, so it may well have made it right. */
@@ -692,9 +690,9 @@ test("a tag it gives twice under two props is reported once", () => {
   expect(run.findings["tag-needs-its-parent"]).toHaveLength(1);
 });
 
-test("a page that gives its own fields to many components is read in no time", () => {
+test("a page that gives its own fields to many components is read in few steps", () => {
   const fields = Array.from({ length: 40 }, (_, at) => at);
-  const start = performance.now();
+  const before = stepsSoFar();
   const run = project({
     "app.tsx": `${HEAD}
       class Many extends Component<Props> { render() { return <>${fields
@@ -715,7 +713,8 @@ test("a page that gives its own fields to many components is read in no time", (
       bootstrap(<App />, null);`,
   });
   expect(run.findings["interactive-inside-interactive"]).toHaveLength(40);
-  expect(performance.now() - start).toBeLessThan(5_000);
+  // 82, and 722 where each class is read again for each tag.
+  expect(stepsSoFar() - before).toBeLessThan(200);
 });
 
 describe("components that show their children in more than one place", () => {
@@ -749,14 +748,15 @@ describe("components that show their children in more than one place", () => {
     expect(one.A?.shows).toEqual([{ tags: ["div"] }, { tags: ["p"] }]);
   });
 
-  test("and one nested in itself many times is read in no time", () => {
+  test("and one nested in itself many times is read in few steps", () => {
     const nested = `${"<W>".repeat(40)}<span />${"</W>".repeat(40)}`;
-    const start = performance.now();
+    const before = stepsSoFar();
     const { Page } = graphOf(`export class W extends Component<Props> { @state k = 0; render() {
         if (this.k === 1) return <a>{this.props.children}</a>; if (this.k === 2) return <p>{this.props.children}</p>;
         if (this.k === 3) return <ul>{this.props.children}</ul>; return <label>{this.props.children}</label>; } }
       export class Page extends Component<Props> { render() { return ${nested}; } }`);
-    expect(performance.now() - start).toBeLessThan(5_000);
+    // 2442, and 9562 where equal places are not one.
+    expect(stepsSoFar() - before).toBeLessThan(4_000);
     expect(Page?.sometimes).toContainEqual({ tag: "a", inside: true });
   });
 });

@@ -4,6 +4,7 @@ import { classNamed } from "./first-render";
 import { unwrap } from "./follow-value";
 import { hasDecorator, heritage } from "./render-reach";
 import type { Resolver } from "./rule";
+import { countStep } from "./steps";
 
 /**
  * Whether a value is data of the component's own, which may come to be anything at any moment: `this.user`, filled by
@@ -53,6 +54,7 @@ function masterOf(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
 type Use = "harmless" | "harmful";
 
 function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
+  countStep();
   const chain = ownChain(cls, resolve);
   const members = (chain ?? []).flatMap((one) => one.members.filter((member) => !isStatic(member)));
   const named = new Map<string, ts.ClassElement[]>();
@@ -107,6 +109,7 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
     if (node === undefined) return false;
     const before = acting.get(node);
     if (before !== undefined) return before;
+    countStep();
     // One that calls itself does what the rest of it does.
     acting.set(node, false);
     let isActing = false;

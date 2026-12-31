@@ -12,6 +12,7 @@ import { propsCallbackOf } from "./props-callback";
 import { heritage } from "./render-reach";
 import type { JsxElementLike, Resolver } from "./rule";
 import { leavesSomewhere } from "./own-data";
+import { countStep } from "./steps";
 import { ALWAYS, UNSAID, type When, conditionsIn, join, mayMeet, mayPass, mayShow, ofProps, or } from "./when";
 
 /**
@@ -598,6 +599,7 @@ export function markupReader(resolve: Resolver): {
       for (const place of places) {
         const when = opening === undefined ? ALWAYS : conditions.atTag(place.when ?? [], opening);
         for (const way of above.ways) {
+          countStep();
           const all = join(way.when, when);
           if (typeof all === "string" || ways.size >= MOST_NOTES) continue;
           const one = { tags: asAPlace([...way.tags, ...place.tags]), when: all };
