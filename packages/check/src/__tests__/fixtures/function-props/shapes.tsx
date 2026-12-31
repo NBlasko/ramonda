@@ -1,0 +1,174 @@
+import { Component, compute, memoized, state, type RamondaNode } from "@ramonda/core";
+import { Table } from "./table";
+
+type Row = (id: number) => RamondaNode;
+
+function plain(id: number) {
+  return <p>{id}</p>;
+}
+
+/* ── how a component calls what it was given ── */
+
+export class Inside extends Component<{ cell: Row }> {
+  row() {
+    return <Table row={this.props.cell} />;
+  }
+  render() {
+    return <Table row={this.row} />;
+  }
+}
+export class FromLength extends Component<{ cell: Row }> {
+  render() {
+    return <p>{Array.from({ length: 3 }, (_, at) => this.props.cell(at))}</p>;
+  }
+}
+export class FromMap extends Component<{ cell: Row; held: Map<string, number> }> {
+  render() {
+    const out: RamondaNode[] = [];
+    this.props.held.forEach((id) => out.push(this.props.cell(id)));
+    return <p>{out}</p>;
+  }
+}
+export class OrPlain extends Component<{ cell?: Row }> {
+  render() {
+    const cell = this.props.cell ?? plain;
+    return <p>{cell(1)}</p>;
+  }
+}
+export class OrPlainOn extends Component<{ cell?: Row }> {
+  render() {
+    return <Table row={this.props.cell ?? plain} />;
+  }
+}
+export class FromThis extends Component<{ cell: Row }> {
+  render() {
+    const { props } = this;
+    return <p>{props.cell(1)}</p>;
+  }
+}
+export class FromThisDeep extends Component<{ cell: Row }> {
+  render() {
+    const {
+      props: { cell },
+    } = this;
+    return <p>{cell(1)}</p>;
+  }
+}
+export class CalledEachWay extends Component {
+  render() {
+    return (
+      <div>
+        <Inside cell={(id) => <p>{id + Date.now()}</p>} />
+        <FromLength cell={(id) => <p>{id + Date.now()}</p>} />
+        <FromMap cell={(id) => <p>{id + Date.now()}</p>} held={new Map()} />
+        <OrPlain cell={(id) => <p>{id + Date.now()}</p>} />
+        <OrPlainOn cell={(id) => <p>{id + Date.now()}</p>} />
+        <FromThis cell={(id) => <p>{id + Date.now()}</p>} />
+        <FromThisDeep cell={(id) => <p>{id + Date.now()}</p>} />
+      </div>
+    );
+  }
+}
+
+/* ── how a function is handed over ── */
+
+export class Static extends Component {
+  static row(id: number) {
+    return <p>{id + Date.now()}</p>;
+  }
+  render() {
+    return <Table row={Static.row} />;
+  }
+}
+export class Built extends Component {
+  @memoized rowOf(from: number) {
+    return (id: number) => <p>{from + id + Date.now()}</p>;
+  }
+  render() {
+    return <Table row={this.rowOf(1)} />;
+  }
+}
+export class ByGetter extends Component {
+  get row() {
+    return (id: number) => <p>{id + Date.now()}</p>;
+  }
+  render() {
+    return <Table row={this.row} />;
+  }
+}
+export class Taken extends Component {
+  row(id: number) {
+    return <p>{id + Date.now()}</p>;
+  }
+  render() {
+    const { row } = this;
+    return <Table row={row} />;
+  }
+}
+
+/* ── correct code ── */
+
+/** The tag is in a method nothing calls. */
+export class Unused extends Component {
+  @state n = 0;
+  row(id: number) {
+    this.n = id;
+    return <p>{id}</p>;
+  }
+  unused() {
+    return <Table row={this.row} />;
+  }
+  render() {
+    return <button type="button" onclick={() => this.row(1)} />;
+  }
+}
+
+abstract class Totals extends Component<{ cell: Row }> {
+  @compute get sum(): unknown {
+    return this.props.cell(1);
+  }
+  render(): RamondaNode {
+    return <p>{String(this.sum)}</p>;
+  }
+}
+export class NoTotals extends Totals {
+  override get sum(): unknown {
+    return 1;
+  }
+}
+export class Overrides extends Component {
+  row(id: number) {
+    return <p>{id + Date.now()}</p>;
+  }
+  render() {
+    return <NoTotals cell={this.row} />;
+  }
+}
+
+/** The inner class has a `row` of its own. */
+export class Outer extends Component {
+  @state n = 0;
+  row() {
+    this.n = 1;
+  }
+  make() {
+    class Inner extends Component {
+      row(id: number) {
+        return <p>{id}</p>;
+      }
+      render() {
+        return <Table row={this.row} />;
+      }
+    }
+    return Inner;
+  }
+  render() {
+    const Inner = this.make();
+    return (
+      <div>
+        <Inner />
+        <button type="button" onclick={this.row} />
+      </div>
+    );
+  }
+}

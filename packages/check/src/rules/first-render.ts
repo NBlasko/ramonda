@@ -379,6 +379,17 @@ export function isOwnProps(node: ts.Expression, resolve: Resolver): boolean {
   let held = unwrap(heldIn(unwrap(node), resolve));
   // A constant may hold another constant.
   for (let hop = 0; ts.isIdentifier(held) && hop < 8; hop++) held = unwrap(heldIn(held, resolve));
+  if (ts.isIdentifier(held)) {
+    // `const { props } = this`
+    const taken = resolve(held)?.declarations?.[0];
+    if (taken === undefined || !ts.isBindingElement(taken) || taken.dotDotDotToken !== undefined) return false;
+    const from = taken.parent.parent;
+    return (
+      (taken.propertyName ?? taken.name).getText() === "props" &&
+      ts.isVariableDeclaration(from) &&
+      from.initializer?.kind === ts.SyntaxKind.ThisKeyword
+    );
+  }
   return isOwnMember(held) && ts.isPropertyAccessExpression(held) && held.name.text === "props";
 }
 

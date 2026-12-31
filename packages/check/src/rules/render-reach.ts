@@ -281,9 +281,13 @@ const CALLS_NOW: ReadonlySet<string> = new Set([
 export function callsItNow(call: ts.CallExpression, resolve: Resolver): boolean {
   const callee = call.expression;
   if (ts.isPropertyAccessExpression(callee) && CALLS_NOW.has(callee.name.text)) {
+    // A `Map` and a `Set` have one too, and nothing keeps what a `forEach` is handed.
+    if (callee.name.text === "forEach") return true;
     // An object's own `filter(handler)` may only keep what it is handed.
     return resolve.isArray(callee.expression) !== false;
   }
+  if (ts.isPropertyAccessExpression(callee) && callee.name.text === "from")
+    return callee.expression.getText() === "Array";
   return resolve.coreName(callee) === "list";
 }
 

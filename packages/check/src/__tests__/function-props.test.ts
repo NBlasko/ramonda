@@ -2,11 +2,16 @@ import { describe, expect, test } from "vitest";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeProject } from "../analyze";
+import { stepsSoFar } from "../rules/steps";
+import { project } from "./projectInAFolder";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { findings } = analyzeProject(join(here, "fixtures", "function-props", "tsconfig.json"));
-const said = (found: readonly { component: string; through: readonly string[] }[]) =>
-  found.map((issue) => `${issue.component}: ${issue.through.join(" → ")}`).sort();
+const said = (found: readonly { component: string; file: string; through: readonly string[] }[], file = "app.tsx") =>
+  found
+    .filter((issue) => issue.file.endsWith(file))
+    .map((issue) => `${issue.component}: ${issue.through.join(" → ")}`)
+    .sort();
 
 /**
  * `<Table row={this.row} />`, where `Table` calls `this.props.row(1)` in its own render: `row` runs while a component
@@ -39,5 +44,51 @@ describe("a function handed as a prop, which the component given it calls while 
 
   test("a ref built in it", () => {
     expect(said(findings["ref-built-where-it-cannot-be-kept"])).toEqual(["Listed: Rows.render → foot"]);
+  });
+
+  test("however it is called, and however it is handed over", () => {
+    expect(said(findings["clock-read-while-rendering"], "shapes.tsx")).toEqual([
+      "Built: Table.render → rowOf",
+      "ByGetter: Table.render → row",
+      "CalledEachWay: FromLength.render → cell",
+      "CalledEachWay: FromMap.render → cell",
+      "CalledEachWay: FromThis.render → cell",
+      "CalledEachWay: FromThisDeep.render → cell",
+      "CalledEachWay: OrPlain.render → cell",
+      "CalledEachWay: OrPlainOn.render → Table.render → cell",
+      "CalledEachWay: Table.render → row → Table.render → cell",
+      "Static: Table.render → row",
+      "Taken: Table.render → row",
+    ]);
+  });
+
+  test("correct code is left alone", () => {
+    expect(said(findings["state-written-while-rendering"], "shapes.tsx")).toEqual([]);
+  });
+
+  /**
+   * Three functions handed down thirty components, and twelve that all hand one to each other. Asked again on every
+   * way to it, the first took three times as long for each component more: 6 s for twelve of them.
+   */
+  test("each function is read once, however many ways lead to it", () => {
+    const component = (name: string, markup: string) => `
+      export class ${name} extends Component<{ a?: () => unknown; b?: () => unknown; c?: () => unknown }> {
+        x() { return this.props.a?.(); }
+        y() { return this.props.b?.(); }
+        z() { return Date.now(); }
+        render() { return <div>${markup}</div>; }
+      }`;
+    const down = Array.from({ length: 30 }, (_, at) =>
+      component(`L${at}`, at === 29 ? "{this.props.a?.()}" : `<L${at + 1} a={this.x} b={this.y} c={this.z} />`),
+    );
+    const names = Array.from({ length: 12 }, (_, at) => `M${at}`);
+    const round = names.map((name) => component(name, names.map((one) => `<${one} a={this.x} />`).join("")));
+    const before = stepsSoFar();
+    const { findings: found } = project({
+      "app.tsx": `import { Component } from "@ramonda/core";\n${[...down, ...round].join("\n")}`,
+    });
+    // A render each, and `x` of each of the thirty but the last.
+    expect(stepsSoFar() - before).toBeLessThan(100);
+    expect(found["clock-read-while-rendering"]).toEqual([]);
   });
 });

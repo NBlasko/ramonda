@@ -824,7 +824,7 @@ export function analyzeProgram(
     hookOptions: (hook: ts.Expression) => hookOptions(checker.getTypeAtLocation(hook), checker),
     rendersOnServer: () => serverRendering.found,
     firstRender: () => (firstRender ??= firstRenderOf(sources, resolver)),
-    functionProps: () => (functionProps ??= functionPropsOf(resolver)),
+    functionProps: () => (functionProps ??= functionPropsOf(sources, resolver)),
     isArray: (expression: ts.Expression) => {
       const type = checker.getNonNullableType(checker.getTypeAtLocation(expression));
       const members = type.isUnion() ? type.types : [type];
