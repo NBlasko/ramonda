@@ -232,6 +232,67 @@ describe("a caught error that repeats", () => {
     expect(held.told).toBeLessThanOrEqual(2 * TOLD_AT_MOST);
   });
 
+  test("the same where a component around it is made anew, and where it throws once shown", () => {
+    class Around extends Component<{ children: unknown }> {
+      render() {
+        return <p>{this.props.children as null}</p>;
+      }
+    }
+    class Wraps extends Caught {
+      render() {
+        held = this;
+        return (
+          <div>
+            {this.n === 1 ? (
+              <Around key={this.failed.length}>
+                <Breaks n={1} />
+              </Around>
+            ) : null}
+          </div>
+        );
+      }
+    }
+    expect(run(Wraps)).toBe("broken");
+    // And once of the first, which was not made after an error.
+    expect(held.told).toBe(ANEW_AT_MOST + 1);
+    unmount(page);
+
+    class ShowsAnew extends Caught {
+      render() {
+        held = this;
+        return <div>{this.n === 1 ? <BreaksOnceShown key={this.failed.length} n={1} /> : null}</div>;
+      }
+    }
+    expect(run(ShowsAnew)).toBe("broken");
+    expect(held.told).toBe(ANEW_AT_MOST + 1);
+  });
+
+  test("an error of its own is told of, however many sources it went through", () => {
+    let isOwnThrown = false;
+    class Source extends Component<{ at: number }> {
+      render() {
+        if (this.props.at < 12) throw new Error("no such source");
+        return <i>{this.props.at}</i>;
+      }
+    }
+    class Player extends Caught {
+      @updated play() {
+        if (this.failed.length === 12 && !isOwnThrown) {
+          isOwnThrown = true;
+          throw new Error("cannot play");
+        }
+      }
+      render() {
+        held = this;
+        const at = Math.min(this.failed.length, 12);
+        return <div>{this.n === 1 ? <Source key={at} at={at} /> : null}</div>;
+      }
+    }
+    expect(run(Player)).toBe("nothing");
+    expect(isOwnThrown).toBe(true);
+    expect(held.told).toBe(13);
+  });
+
   test("a handler that goes on to the next source gets to the one that works", () => {
     class Source extends Component<{ at: number }> {
       render() {

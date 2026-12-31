@@ -20,7 +20,7 @@ import type {
   RecordEntry,
 } from "../types/vdom";
 import { addTaskToQueue } from "./Task";
-import { errorHandler, MADE_ANEW_AT_MOST } from "./errorHandler";
+import { errorHandler } from "./errorHandler";
 import { arePropsBagsEqual } from "../helpers/arePropsBagsEqual";
 import {
   DONE,
@@ -503,7 +503,7 @@ function buildDetachedNode(
     if (__DEV__) checkNesting(parent, diff);
     return diff;
   } catch (e) {
-    errorHandler(e, placeholderComponent, false, MADE_ANEW_AT_MOST);
+    errorHandler(e, placeholderComponent, false, true);
   }
 }
 
@@ -1766,7 +1766,7 @@ export function reconcileEntries(
                 disposeRegions([before]);
                 changed = true;
               }
-              errorHandler(e, placeholderComponent, false, MADE_ANEW_AT_MOST);
+              errorHandler(e, placeholderComponent, false, true);
               continue;
             }
           }
