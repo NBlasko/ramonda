@@ -6,6 +6,9 @@ import { allowMoreBuilds, reportHandlerPassedOver } from "../debug/updateRules";
  * How many times in one update a `@catchError` may answer an error with another render. Far more than a handler that
  * gets somewhere needs, as one that takes out every broken row of a long list, one after another; and little enough
  * that one that gets nowhere is soon over.
+ *
+ * Of each catcher on its own: where one that goes round without end is made anew by another's answer, the counts
+ * multiply, and what ends the two is the limit on the builds of an update — see `MAX_BUILDS_PER_DRAIN`.
  */
 const ANSWERS_AT_MOST = 1_000;
 
