@@ -2,6 +2,7 @@ import ts from "typescript";
 import { invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
 import { browserRead } from "./browser-read-in-the-first-render";
 import { type FirstRender, isOwnProps, onABranch, onTheServer, walkFirstRender } from "./first-render";
+import { givenTo } from "./function-props";
 import { runOnTheServer } from "./lifecycle-env";
 import { heritage } from "./render-reach";
 import type { Resolver } from "./rule";
@@ -36,7 +37,9 @@ export interface ShownValues {
   failsLater(node: ts.Node, fails: (use: ts.Node) => boolean): boolean;
   /** Whether an error here surely goes no further than a `catch`, in this function or around every call to it. */
   isCaught(node: ts.Node): boolean;
-  /** Whether the first render surely calls what this prop was given, in no `try`. */
+  /** The props the first render reads. */
+  propsRead(): string[];
+  /** Whether the first render surely calls what this prop was given, and nothing catches what goes wrong in it. */
   callsProp(name: string): boolean;
   /** Whether it shows what that answers, or what is at `path` in it. */
   showsAnswerOf(name: string, path: Path): boolean;
@@ -90,13 +93,15 @@ export function shownValuesOf(
   const members = new Map<string, ts.Node[]>();
   const props = new Map<string, ts.Node[]>();
   const statics = new Map<string, ts.Node[]>();
+  /** The props read before the page is made: not in a `@mounted`, which runs once it is. */
+  const inTime = new Set<ts.Node>();
   const chain: readonly ts.ClassLikeDeclaration[] = [cls, ...heritage(cls, resolve)];
   /** The declaration that gives each field its value: the nearest one, as the walk goes base-last. */
   const fields = new Map<string, ts.PropertyDeclaration>();
 
   const lifecycles: readonly ts.Node[] = runOnTheServer(chain, ["created", "mounted"], { resolve });
 
-  const collect = (node: ts.Node): void => {
+  const collect = (node: ts.Node, isLate = false): void => {
     if (ts.isIdentifier(node)) {
       add(names, node.text, node);
       return;
@@ -104,19 +109,21 @@ export function shownValuesOf(
     const taken = takenFrom(node);
     if (taken === undefined) return;
     if (isThis(taken.owner)) add(members, taken.name, node);
-    else if (isOwnProps(taken.owner, resolve)) add(props, taken.name, node);
-    else if (ts.isIdentifier(taken.owner) && isOwnClass(taken.owner)) add(statics, taken.name, node);
+    else if (isOwnProps(taken.owner, resolve)) {
+      add(props, taken.name, node);
+      if (!isLate) inTime.add(node);
+    } else if (ts.isIdentifier(taken.owner) && isOwnClass(taken.owner)) add(statics, taken.name, node);
   };
   const isOwnClass = (name: ts.Identifier): boolean => {
     const declared: ts.Node | undefined = resolve(name)?.declarations?.[0];
     return declared !== undefined && chain.some((one) => one === declared);
   };
-  walkFirstRender(cls, "render", resolve, collect);
+  walkFirstRender(cls, "render", resolve, (node) => collect(node));
   walkFirstRender(cls, "field", resolve, (node, _through, { field }) => {
     if (field !== undefined) fields.set(memberName(field) ?? "", field);
     collect(node);
   });
-  walkFirstRender(cls, "lifecycle", resolve, collect);
+  walkFirstRender(cls, "lifecycle", resolve, (node, _through, { isBefore }) => collect(node, isBefore !== true));
 
   const memberNamed = (name: string, among = chain): ts.ClassElement | undefined => {
     for (const one of among) {
@@ -217,15 +224,16 @@ export function shownValuesOf(
       return calls === undefined || calls.some((call) => shows(call, path)) || first.showsHanded(cls, fn, path);
     });
 
-  /** Where the first render calls what this prop was given, and where it hands it on. */
-  const usesOfProp = (name: string): { calls: ts.CallExpression[]; passes: ts.JsxAttribute[] } => {
+  /** Where the first render calls what this prop was given, uncaught, and where it hands it on. */
+  const usesOfProp = (name: string, isShown = false): { calls: ts.CallExpression[]; passes: ts.JsxAttribute[] } => {
     const found: { calls: ts.CallExpression[]; passes: ts.JsxAttribute[] } = { calls: [], passes: [] };
     const seen = new Set<ts.Node>();
     const follow = (use: ts.Node): void => {
       if (seen.has(use)) return;
       seen.add(use);
       if (ts.isBindingElement(use)) {
-        usesOf(use).forEach(follow);
+        const isKept = ts.isIdentifier(use.name) && !isWrittenAfter(use.name, use.end, resolve);
+        if (isKept) usesOf(use).forEach(follow);
         return;
       }
       let at = use;
@@ -243,13 +251,17 @@ export function shownValuesOf(
         at = at.parent;
       }
       const parent = at.parent;
-      if (ts.isCallExpression(parent) && parent.expression === at) found.calls.push(parent);
-      else if (ts.isJsxAttribute(parent)) found.passes.push(parent);
-      else if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
+      if (ts.isCallExpression(parent) && parent.expression === at) {
+        // What is handed over may be `async` or not, and each fails its own way.
+        if (!isCallCaught(parent, false) && !isCallCaught(parent, true)) found.calls.push(parent);
+      } else if (ts.isJsxAttribute(parent)) {
+        const isGiven = givenTo(parent.parent.parent).some((given) => given.as === parent.name.getText());
+        if (isGiven) found.passes.push(parent);
+      } else if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
         if (!isWrittenAfter(parent.name, parent.end, resolve)) usesOf(parent).forEach(follow);
       }
     };
-    (props.get(name) ?? []).forEach(follow);
+    (props.get(name) ?? []).filter((use) => !isShown || inTime.has(use)).forEach(follow);
     return found;
   };
   const showsTagOf = (attribute: ts.JsxAttribute): boolean => {
@@ -401,18 +413,20 @@ export function shownValuesOf(
       return once(fn, "caught", () => {
         // Core calls a lifecycle itself, whoever else does.
         if (lifecycles.includes(fn)) return false;
+        // And a component it is handed to calls it in no `try`.
+        if (first.handedIn(cls).some(({ body }) => body === (fn as ts.FunctionLikeDeclaration).body)) return false;
         const calls = callsOf(fn);
-        return calls !== undefined && calls.length > 0 && calls.every((call) => isCallCaught(call, fn));
+        return calls !== undefined && calls.length > 0 && calls.every((call) => isCallCaught(call, isAsync(fn)));
       });
     }
     return false;
   };
 
   /** An `async` function fails in its promise: past a `try` nobody awaits in, and into a `.catch`. */
-  const isCallCaught = (call: ts.Node, fn: ts.Node): boolean => {
-    const isAsync =
-      ts.isFunctionLike(fn) && (ts.getCombinedModifierFlags(fn as ts.Declaration) & ts.ModifierFlags.Async) !== 0;
-    if (!isAsync) return isCaught(call);
+  const isAsync = (fn: ts.Node): boolean =>
+    ts.isFunctionLike(fn) && (ts.getCombinedModifierFlags(fn as ts.Declaration) & ts.ModifierFlags.Async) !== 0;
+  const isCallCaught = (call: ts.Node, ofAsync: boolean): boolean => {
+    if (!ofAsync) return isCaught(call);
     let at = call;
     while (ts.isPropertyAccessExpression(at.parent) && ts.isCallExpression(at.parent.parent)) {
       const { name, parent } = at.parent;
@@ -451,6 +465,7 @@ export function shownValuesOf(
     shows,
     isCaught,
     failsLater,
+    propsRead: () => [...props.keys()].sort(),
     showsField: (name) => {
       const field = fields.get(name);
       return field !== undefined && !crosses(field) && (members.get(name) ?? []).some((use) => shows(use));
@@ -459,22 +474,24 @@ export function shownValuesOf(
       once(cls, `call of ${name}`, () => {
         const { calls, passes } = usesOfProp(name);
         return (
-          calls.some((call) => !isCaught(call)) ||
+          calls.length > 0 ||
           passes.some((one) => first.callsProp(one.parent.parent.tagName, one.name.getText()) && showsTagOf(one))
         );
       }),
     showsAnswerOf: (name, path) =>
       once(cls, ["answer of", name, ...path].join("."), () => {
-        const { calls, passes } = usesOfProp(name);
+        const { calls, passes } = usesOfProp(name, true);
         return (
-          calls.some((call) => !isCaught(call) && shows(call, path)) ||
+          calls.some((call) => shows(call, path)) ||
           passes.some(
             (one) => first.showsAnswerOf(one.parent.parent.tagName, one.name.getText(), path) && showsTagOf(one),
           )
         );
       }),
     showsProp: (name, path) =>
-      once(cls, [`props.${name}`, ...path].join("."), () => (props.get(name) ?? []).some((use) => shows(use, path))),
+      once(cls, [`props.${name}`, ...path].join("."), () =>
+        (props.get(name) ?? []).some((use) => inTime.has(use) && shows(use, path)),
+      ),
   };
 }
 

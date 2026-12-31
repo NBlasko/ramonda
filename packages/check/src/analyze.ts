@@ -4416,10 +4416,7 @@ export function analyzeProgram(
   /** The props the first render of this class surely calls, and the ones whose answer it shows. */
   function surelyCalled(cls: ts.ClassDeclaration): Pick<NodeFirstRender, "calls" | "showsAnswerOf"> {
     const shown = resolver.firstRender().shownIn(cls);
-    const calls = resolver
-      .functionProps()
-      .calledBy(cls)
-      .filter((prop) => shown.callsProp(prop));
+    const calls = shown.propsRead().filter((prop) => shown.callsProp(prop));
     const answers = calls.filter((prop) => shown.showsAnswerOf(prop, []));
     return {
       ...(calls.length > 0 ? { calls } : {}),

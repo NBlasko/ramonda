@@ -23,3 +23,12 @@ export declare class Perhaps extends Component<{
 export declare class Press extends Component<{ press: () => void }> {
   render(): RamondaNode;
 }
+export declare class Eager extends Component<{ measure: () => unknown }> {
+  render(): RamondaNode;
+}
+export declare class Sized extends Component<{ size: () => { a: number; b: number } }> {
+  render(): RamondaNode;
+}
+export declare class Loader extends Component<{ load: () => Promise<unknown> }> {
+  render(): RamondaNode;
+}

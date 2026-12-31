@@ -1,4 +1,4 @@
-import { Component, list, state, type RamondaNode } from "@ramonda/core";
+import { Component, created, list, state, type RamondaNode } from "@ramonda/core";
 
 type Row = (id: number) => RamondaNode;
 
@@ -72,5 +72,31 @@ export class Press extends Component<{ press: () => void }> {
         press
       </button>
     );
+  }
+}
+
+/** Calls it before the render, in a field. */
+export class Eager extends Component<{ measure: () => unknown }> {
+  size = this.props.measure();
+  render() {
+    return <p>{this.size}</p>;
+  }
+}
+
+/** Shows one thing of what is answered. */
+export class Sized extends Component<{ size: () => { a: number; b: number } }> {
+  render() {
+    const { a } = this.props.size();
+    return <p>{a}</p>;
+  }
+}
+
+/** What goes wrong in it goes no further. */
+export class Loader extends Component<{ load: () => Promise<unknown> }> {
+  @created start() {
+    this.props.load().catch(() => {});
+  }
+  render() {
+    return <p>loader</p>;
   }
 }

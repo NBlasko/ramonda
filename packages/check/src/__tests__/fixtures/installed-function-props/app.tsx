@@ -1,5 +1,6 @@
 import { Component, ErrorBoundary, list, renderPage, state, type RamondaNode } from "@ramonda/core";
 import { Between, Framed, Grid, Perhaps, Press } from "@acme/grid";
+import { Receivers } from "./receivers";
 
 /**
  * Functions handed to components that call them, of an installed package and of the app. `CLOCK`, `WRITE` and
@@ -177,4 +178,9 @@ export class Unused extends Component {
   }
 }
 
-export const answer = renderPage(<Page />);
+export const answer = renderPage(
+  <div>
+    <Page />
+    <Receivers />
+  </div>,
+);

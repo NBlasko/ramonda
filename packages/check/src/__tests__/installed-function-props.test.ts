@@ -19,6 +19,9 @@ describe("what a package's component calls of what it is handed, written in its 
       Grid: ["row"],
       Perhaps: ["each", "later", "measure", "safe"],
       Press: undefined,
+      Eager: undefined,
+      Sized: ["size"],
+      Loader: undefined,
     });
   });
 
@@ -31,6 +34,8 @@ describe("what a package's component calls of what it is handed, written in its 
     });
     expect(nodes.Perhaps?.firstRender).toEqual({ calls: ["measure"] });
     expect(nodes.Press?.firstRender).toEqual({});
+    expect(nodes.Eager?.firstRender).toEqual({ calls: ["measure"], showsAnswerOf: ["measure"] });
+    expect(nodes.Loader?.firstRender).toEqual({});
   });
 
   test("and the graph it published is the one this run writes", () => {
@@ -41,10 +46,18 @@ describe("what a package's component calls of what it is handed, written in its 
 
 describe("an app that hands it functions", () => {
   const { findings, notes } = run("installed-function-props");
-  const source = readFileSync(join(fixtures, "installed-function-props/app.tsx"), "utf8").split("\n");
-  // The three stand in the text above as well.
-  const marked = (mark: string) => source.flatMap((line, at) => (at > 8 && line.includes(mark) ? [at + 1] : []));
-  const lines = (found: readonly { line: number }[]) => found.map((one) => one.line).sort((a, b) => a - b);
+  const marked = (mark: string) =>
+    ["app.tsx", "receivers.tsx"].flatMap((name) => {
+      const source = readFileSync(join(fixtures, "installed-function-props", name), "utf8").split("\n");
+      // The three stand in the text above as well.
+      return source.flatMap((line, at) => (at > 9 && line.includes(mark) ? [`${name}:${at + 1}`] : []));
+    });
+  const lines = (found: readonly { file: string; line: number }[]) => {
+    const places = found.map(({ file, line }) => ({ name: file.slice(file.lastIndexOf("/") + 1), line }));
+    return places
+      .sort((a, b) => a.name.localeCompare(b.name) || a.line - b.line)
+      .map(({ name, line }) => `${name}:${line}`);
+  };
 
   test("is told of a clock and of a write in one", () => {
     expect(lines(findings["clock-read-while-rendering"])).toEqual(marked("CLOCK"));

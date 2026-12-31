@@ -5,10 +5,10 @@
     "name": "@acme/grid",
     "version": "1.0.0"
   },
-  "hash": "sha256:ed29f921a2a16d5a4f6765930c33f4584f3d50dfbdfbaa34676f5477278f2a82",
+  "hash": "sha256:90a1b1b1eb9bc8d6725b944791411f4c7feed29fe3d3a87f3dc4269a33af5794",
   "describes": {
     "file": "published/index.d.ts",
-    "hash": "sha256:e5662a3de371d637fbcd86e31bafe0cc27d80cc2c046b38bdbf922ae9bf01d1c"
+    "hash": "sha256:19703365ac9d423dd70810fabb514dad5167ba097d459be19b3ed2a123c431ba"
   },
   "nodes": [
     {
@@ -26,6 +26,20 @@
         "outermost": ["div"]
       },
       "calls": ["cell"]
+    },
+    {
+      "id": "@acme/grid/src/index.tsx#Eager",
+      "kind": "component",
+      "name": "Eager",
+      "at": "@acme/grid/src/index.tsx:79:1",
+      "exported": true,
+      "firstRender": {
+        "calls": ["measure"],
+        "showsAnswerOf": ["measure"]
+      },
+      "markup": {
+        "outermost": ["p"]
+      }
     },
     {
       "id": "@acme/grid/src/index.tsx#Framed",
@@ -59,6 +73,17 @@
       "calls": ["row"]
     },
     {
+      "id": "@acme/grid/src/index.tsx#Loader",
+      "kind": "component",
+      "name": "Loader",
+      "at": "@acme/grid/src/index.tsx:95:1",
+      "exported": true,
+      "firstRender": {},
+      "markup": {
+        "outermost": ["p"]
+      }
+    },
+    {
       "id": "@acme/grid/src/index.tsx#Perhaps",
       "kind": "component",
       "name": "Perhaps",
@@ -83,6 +108,21 @@
         "outermost": ["button"],
         "inside": ["button"]
       }
+    },
+    {
+      "id": "@acme/grid/src/index.tsx#Sized",
+      "kind": "component",
+      "name": "Sized",
+      "at": "@acme/grid/src/index.tsx:87:1",
+      "exported": true,
+      "firstRender": {
+        "calls": ["size"],
+        "showsAnswerOf": ["size"]
+      },
+      "markup": {
+        "outermost": ["p"]
+      },
+      "calls": ["size"]
     }
   ],
   "edges": [

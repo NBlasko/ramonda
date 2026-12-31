@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { isStatic } from "../syntax";
-import { classNamed, isOwnProps } from "./first-render";
+import { classNamed, isOwnProps, onABranch } from "./first-render";
 import { unwrap } from "./follow-value";
 import { bodyOf, callsItNow, entryPoints, heritage, keepsThis, memberBody, nearest, walkRenders } from "./render-reach";
 import type { Resolver } from "./rule";
@@ -22,9 +22,9 @@ import type { Resolver } from "./rule";
  *
  * ## What it says nothing about
  *
- * An installed component whose package's graph does not say what it calls. A prop a spread
- * written after it may replace. A prop a component reads by a getter or a method of its own. A hook that calls what it is handed. Markup kept in a field. A callback given to a
- * function that may keep it: `this.when(() => this.props.row())`.
+ * An installed component whose package's graph does not say what it calls. A prop a spread written after it may
+ * replace. A prop a component reads by a getter or a method of its own. A hook that calls what it is handed. Markup
+ * kept in a field. A callback given to a function that may keep it: `this.when(() => this.props.row())`.
  */
 export interface FunctionProps {
   /** Every function of this class that a component calls while it renders, and the way to it. */
@@ -274,28 +274,30 @@ function valuesOf(value: ts.Expression, resolve: Resolver): ts.Expression[] {
   return found;
 }
 
-/** The one value this surely is, or `undefined` where a condition chooses it. */
-function theValueOf(value: ts.Expression, resolve: Resolver): ts.Expression | undefined {
+/** Whether a condition chooses what this is. */
+function isOneOfSome(value: ts.Expression, resolve: Resolver): boolean {
   const seen = new Set<ts.Node>();
   for (let held = unwrap(value); ; ) {
-    if (seen.has(held) || ts.isConditionalExpression(held) || ts.isBinaryExpression(held)) return undefined;
+    if (seen.has(held) || ts.isConditionalExpression(held) || ts.isBinaryExpression(held)) return true;
     seen.add(held);
     const constant = ts.isIdentifier(held) ? constantOf(resolve(held)?.declarations?.[0]) : undefined;
-    if (constant === undefined) return held;
+    if (constant === undefined) return false;
     held = constant;
   }
 }
 
-/** The one function a prop is surely given. */
+/** The one function a prop is surely given: chosen by no condition, in the tag or in what it is answered by. */
 export function theFunctionIn(
   given: Given,
   own: readonly ts.ClassLikeDeclaration[],
   insideTheClass: boolean,
   resolve: Resolver,
 ): Fn | undefined {
-  const value = theValueOf(given.value, resolve);
-  const [fn, another] = value === undefined ? [] : functionsIn({ ...given, value }, own, insideTheClass, resolve);
-  return another === undefined ? fn : undefined;
+  let isChosen = false;
+  const [fn] = functionsIn(given, own, insideTheClass, resolve, () => {
+    isChosen = true;
+  });
+  return isChosen ? undefined : fn;
 }
 
 /** What a `const` holds, a function apart: that is known by the name of the constant. */
@@ -345,13 +347,14 @@ function isTakenFromThis(from: ts.Node): boolean {
 
 /**
  * The functions a prop is given, on any branch. `insideTheClass` is whether `this` where the tag is written is the
- * component.
+ * component. `chosen` is told where a condition has a say in which it is.
  */
 function functionsIn(
   { as, value }: Given,
   own: readonly ts.ClassLikeDeclaration[],
   insideTheClass: boolean,
   resolve: Resolver,
+  chosen: () => void = () => {},
 ): Fn[] {
   const found: Fn[] = [];
   const seen = new Set<ts.Node>();
@@ -377,6 +380,7 @@ function functionsIn(
     }
     const step = (node: ts.Node): void => {
       if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+      if (onABranch(node) && returnsIn(node)) chosen();
       if (ts.isReturnStatement(node) && node.expression !== undefined) look(node.expression, name, isOwn);
       ts.forEachChild(node, step);
     };
@@ -384,6 +388,7 @@ function functionsIn(
   };
 
   const look = (expression: ts.Expression, name: string, isOwn: boolean): void => {
+    if (isOneOfSome(expression, resolve)) chosen();
     for (const one of valuesOf(expression, resolve)) {
       if (ts.isArrowFunction(one) || ts.isFunctionExpression(one)) {
         add(name, one.body, isOwn && ts.isArrowFunction(one));
@@ -425,6 +430,12 @@ function functionsIn(
 
   look(value, as, insideTheClass);
   return found;
+}
+
+function returnsIn(node: ts.Node): boolean {
+  if (ts.isReturnStatement(node)) return true;
+  if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+  return ts.forEachChild(node, (child) => returnsIn(child) || undefined) ?? false;
 }
 
 /** Not a method of some object, whose `this` and whose overrides are not known. */

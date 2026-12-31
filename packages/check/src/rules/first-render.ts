@@ -260,6 +260,8 @@ export interface Start {
   through?: readonly string[];
   /** Whether `this` is the component. It is, but for a function that is not one of the class. */
   isOwn?: boolean;
+  /** Whether what a component calls here is on the page: not where it calls it and drops the answer. */
+  isShown?: () => boolean;
 }
 
 /** The nearest `render`, which is the one that runs. */
@@ -448,8 +450,8 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     // Answered before it is read, for a wrapper that wraps itself.
     showsChildren.set(cls, false);
     let found = false;
-    walkFirstRender(cls, "render", resolve, (node) => {
-      if (isPutAway(node) || keptByAComponent(node)) return "skip";
+    walkFirstRender(cls, "render", resolve, (node, _through, { isShown }) => {
+      if (isShown?.() === false || isPutAway(node) || keptByAComponent(node)) return "skip";
       if (isChildren(node, resolve) && inPlace(node)) found = true;
     });
     showsChildren.set(cls, found);
@@ -513,8 +515,8 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
         build(hookNamed(node.arguments[0]), node, into);
       }
     });
-    walkFirstRender(cls, "render", resolve, (node) => {
-      if (isPutAway(node)) return "skip";
+    walkFirstRender(cls, "render", resolve, (node, _through, { isShown }) => {
+      if (isShown?.() === false || isPutAway(node)) return "skip";
       return show(node, into);
     });
     return into;
@@ -563,7 +565,8 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     // Answered before it is read, for two components that hand each other to themselves.
     handed.set(cls, found);
     const own = [cls, ...heritage(cls, resolve)];
-    const toRead = renderIn(own);
+    // A set is walked in the order it was added to, with what is added on the way.
+    const toRead = new Set(renderIn(own));
     for (const start of toRead) {
       walkFrom(cls, start, resolve, (node, _through, insideTheClass) => {
         if (isPutAway(node) || keptByAComponent(node)) return "skip";
@@ -571,21 +574,28 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
         for (const given of givenTo(node)) {
           const fn = theFunctionIn(given, own, insideTheClass, resolve);
           if (fn === undefined || !first.callsProp(given.tag, given.as)) continue;
-          const to = found.to.get(fn.body);
-          if (to !== undefined) {
-            to.push(given);
-            continue;
+          let one = found.starts.find(({ body }) => body === fn.body);
+          if (one === undefined) {
+            const name = resolve.installed(given.tag)?.node.name ?? classNamed(given.tag, resolve)?.name?.text;
+            one = {
+              ...fn,
+              through: [`${name ?? "?"}.render`, fn.name],
+              isShown: () => isHandedToBeShown(cls, fn.body, []),
+            };
+            found.starts.push(one);
+            found.to.set(fn.body, []);
           }
-          found.to.set(fn.body, [given]);
-          const name = resolve.installed(given.tag)?.node.name ?? classNamed(given.tag, resolve)?.name?.text;
-          const one = { body: fn.body, name: fn.name, through: [`${name ?? "?"}.render`, fn.name], isOwn: fn.isOwn };
-          found.starts.push(one);
-          toRead.push(one);
+          found.to.get(fn.body)?.push(given);
+          // The markup of one nobody shows builds nothing, so it hands nothing over either.
+          if (first.showsAnswerOf(given.tag, given.as, [])) toRead.add(one);
         }
       });
     }
     return found;
   };
+
+  const isHandedToBeShown = (cls: ts.ClassDeclaration, body: ts.Node, path: readonly string[]): boolean =>
+    (handedOf(cls).to.get(body) ?? []).some(({ tag, as }) => first.showsAnswerOf(tag, as, path));
 
   const once = askedOnce();
   const shownValues = new Map<ts.ClassDeclaration, ShownValues>();
@@ -621,15 +631,16 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
     },
     showsAnswerOf(tag, name, path) {
       const installed = resolve.installed(tag);
-      if (installed !== undefined) return installed.node.firstRender?.showsAnswerOf?.includes(name) === true;
+      if (installed !== undefined) {
+        // Which part of an answer it shows the graph does not say.
+        return path.length === 0 && installed.node.firstRender?.showsAnswerOf?.includes(name) === true;
+      }
       const cls = resolve.coreName(tag) === undefined ? classNamed(tag, resolve) : undefined;
       return cls !== undefined && first.shownIn(cls).showsAnswerOf(name, path);
     },
     handedIn: (cls) => handedOf(cls).starts,
     showsHanded: (cls, fn, path) =>
-      ts.isFunctionLike(fn) &&
-      "body" in fn &&
-      (handedOf(cls).to.get(fn.body as ts.Node) ?? []).some(({ tag, as }) => first.showsAnswerOf(tag, as, path)),
+      ts.isFunctionLike(fn) && "body" in fn && isHandedToBeShown(cls, fn.body as ts.Node, path),
     reported: new Set(),
   };
   return first;
