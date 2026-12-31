@@ -202,46 +202,49 @@ export function shownValuesOf(
     [path.join("."), ...[...entered.values()].map((call) => `${call.getSourceFile().fileName}:${call.pos}`)].join("|");
 
   /** Whether what is put under this name is shown. `from`: where it is put there, for one written more than once. */
-  const showsLocal = (name: ts.BindingName, path: Path, from: number, isWrite = false): boolean => {
+  const showsLocal = (name: ts.BindingName, path: Path, from: number, inMarkup: boolean, write?: ts.Node): boolean => {
     if (!ts.isIdentifier(name)) {
       return name.elements.some((element, index) => {
         if (!ts.isBindingElement(element)) return false;
         const left = afterTaking(element, index, path);
-        return left !== undefined && showsLocal(element.name, left, from, isWrite);
+        return left !== undefined && showsLocal(element.name, left, from, inMarkup, write);
       });
     }
     const declared = name.parent as ts.VariableDeclaration | ts.BindingElement | ts.ParameterDeclaration;
     if (isWrittenAfter(name, from, resolve)) return false;
-    const place = isWrite ? `${placeOf(path)}@${from}` : placeOf(path);
-    return once(declared, place, () =>
-      usesOf(declared).some((use) => !(isWrite && isBefore(use, from, declared)) && shows(use, path)),
-    );
+    const place = `${placeOf(path)}${write === undefined ? "" : `@${from}`}${inMarkup ? MARKUP : ""}`;
+    const isAfter = (use: ts.Node): boolean =>
+      write === undefined || (!isBefore(use, from, declared) && isInTurn(use, write));
+    return once(declared, place, () => usesOf(declared).some((use) => isAfter(use) && shows(use, path, inMarkup)));
   };
 
-  const showsMember = (name: string, path: Path, write?: ts.Node): boolean => {
+  const showsMember = (name: string, path: Path, inMarkup: boolean, write?: ts.Node): boolean => {
     const field = fields.get(name);
     if (field === undefined || crosses(field)) return false;
-    const place = write === undefined ? placeOf(path) : `${placeOf(path)}@${write.end}`;
+    const place = `${placeOf(path)}${write === undefined ? "" : `@${write.end}`}${inMarkup ? MARKUP : ""}`;
+    const isAfter = (use: ts.Node): boolean =>
+      write === undefined || (!isBefore(use, write.end, write) && isInTurn(use, write));
     return once(field, place, () =>
-      (members.get(name) ?? []).some((use) => (write === undefined || isReadAfter(use, write)) && shows(use, path)),
+      (members.get(name) ?? []).some((use) => isAfter(use) && shows(use, path, inMarkup)),
     );
   };
 
-  const isReadAfter = (use: ts.Node, write: ts.Node): boolean =>
-    !isBefore(use, write.end, write) &&
-    // A function handed over runs after the render, so what it writes is only in what it answers itself.
-    (!isHandedOver(functionAround(write)) || functionAround(use) === functionAround(write));
+  /** A function handed over runs after the render, so what it writes is only in what it answers itself. */
+  const isInTurn = (use: ts.Node, write: ts.Node): boolean =>
+    !isHandedOver(functionAround(write)) || functionAround(use) === functionAround(write);
 
   /** `x = value`: whoever reads `x` next has it. */
-  const showsTarget = (target: ts.Expression, path: Path, from: number): boolean => {
+  const showsTarget = (target: ts.Expression, path: Path, from: number, inMarkup: boolean): boolean => {
     if (ts.isIdentifier(target)) {
       const declared = resolve(target)?.declarations?.[0];
       return (
-        declared !== undefined && ts.isVariableDeclaration(declared) && showsLocal(declared.name, path, from, true)
+        declared !== undefined &&
+        ts.isVariableDeclaration(declared) &&
+        showsLocal(declared.name, path, from, inMarkup, target)
       );
     }
     const taken = takenFrom(target);
-    return taken !== undefined && isThis(taken.owner) && showsMember(taken.name, path, target);
+    return taken !== undefined && isThis(taken.owner) && showsMember(taken.name, path, inMarkup, target);
   };
 
   /** `inMarkup`: the value stands in markup this answers, which another component may only ask about. */
@@ -328,7 +331,7 @@ export function shownValuesOf(
         ts.isBinaryExpression(node) &&
         isAssignment(node.operatorToken.kind) &&
         // From the end of the whole: an `else` that writes the same local is the other half of the choice.
-        showsTarget(node.left, WHOLE, statement.end)
+        showsTarget(node.left, WHOLE, statement.end, false)
       ) {
         return true;
       }
@@ -354,7 +357,7 @@ export function shownValuesOf(
 
   function shows(node: ts.Node, inside: Path = WHOLE, inMarkup = isMarkup(node)): boolean {
     // `const { innerWidth } = window`: the read is the name it is bound to.
-    if (ts.isBindingElement(node)) return showsLocal(node.name, inside, node.end);
+    if (ts.isBindingElement(node)) return showsLocal(node.name, inside, node.end, inMarkup);
 
     let path = inside;
     let isInMarkup = inMarkup;
@@ -368,18 +371,18 @@ export function shownValuesOf(
           if (taken.name === path[0]) path = path.slice(1);
           else if (/^\d+$/.test(path[0] ?? "") && !/^\d+$/.test(taken.name)) {
             // `cells.length` is not the markup in there.
-            if (isAsMarkup(path) && !ts.isCallExpression(parent.parent)) return false;
+            if (isAsMarkup(path) && !keepsAll(parent.parent)) return false;
             path = allOf(path);
             // `cells.filter(Boolean).slice(0, 3)`
-          } else if (path[0] !== MARKUP || !ts.isCallExpression(parent.parent)) return false;
+          } else if (path[0] !== MARKUP || !keepsAll(parent.parent)) return false;
           at = parent;
           continue;
         }
       }
-      if (ts.isVariableDeclaration(parent)) return showsLocal(parent.name, path, parent.end);
+      if (ts.isVariableDeclaration(parent)) return showsLocal(parent.name, path, parent.end, isInMarkup);
       if (ts.isPropertyDeclaration(parent)) {
         const name = memberName(parent) ?? "";
-        return fields.get(name) === parent && !isHook(parent) && showsMember(name, path);
+        return fields.get(name) === parent && !isHook(parent) && showsMember(name, path, isInMarkup);
       }
       if (ts.isReturnStatement(parent)) return showsReturn(parent, path, isInMarkup);
       if (ts.isArrowFunction(parent)) {
@@ -393,7 +396,7 @@ export function shownValuesOf(
       }
       if (ts.isStatement(parent)) return false;
       if (ts.isBinaryExpression(parent) && isAssignment(parent.operatorToken.kind)) {
-        return at === parent.right && showsTarget(parent.left, path, parent.end);
+        return at === parent.right && showsTarget(parent.left, path, parent.end, isInMarkup);
       }
       // `window.innerWidth > 900 && this.isClient`: both sides may answer the right half's `false`. Only
       // something written there to be shown, or another read of the browser, makes the left half the choice.
@@ -411,7 +414,7 @@ export function shownValuesOf(
           const parameter = fn.parameters[position];
           if (parameter === undefined || entered.has(fn)) return false;
           entered.set(fn, parent);
-          const said = showsLocal(parameter.name, path, parameter.end);
+          const said = showsLocal(parameter.name, path, parameter.end, isInMarkup);
           entered.delete(fn);
           return said;
         }
@@ -433,10 +436,8 @@ export function shownValuesOf(
         // Where either is markup, there is some whichever it is.
         isInMarkup ||= isOnlyMarkup(parent.whenTrue) && isOnlyMarkup(parent.whenFalse);
       } else if (!holdsWhole(parent, at)) {
-        // What a call not read here makes of markup is taken to be markup too.
-        const isHandedOn = ts.isCallExpression(parent) || ts.isSpreadElement(parent);
-        const isOneOfThem = ts.isElementAccessExpression(parent) && at === parent.expression;
-        if (isAsMarkup(path) && !isHandedOn && !isOneOfThem) return false;
+        // One taken out of a list, `panels[this.active]`, may be another one.
+        if (isAsMarkup(path) && !keepsAll(parent) && !ts.isSpreadElement(parent)) return false;
         path = allOf(path);
       }
       at = parent;
@@ -647,7 +648,7 @@ function afterTaking(element: ts.BindingElement, index: number, path: Path): Pat
   if (outermost === undefined) return path;
   if (ts.isArrayBindingPattern(element.parent)) {
     // Which one of what a call made of it is not known.
-    if (outermost === MARKUP) return path;
+    if (outermost === MARKUP) return element.dotDotDotToken === undefined ? undefined : path;
     if (element.dotDotDotToken !== undefined) return Number(outermost) >= index ? allOf(path) : undefined;
     return outermost === String(index) ? rest : undefined;
   }
@@ -838,9 +839,26 @@ function isShownWhereThere(node: ts.Node, asked: ts.Node): boolean {
   return isAnd(node) && asked === node.left && saysAgain(node.right, asked);
 }
 
+/** Whether the same is written in there again, to be shown: on no branch, and not as the name of a tag or in a prop. */
 function saysAgain(node: ts.Node, asked: ts.Node): boolean {
   if (node.kind === asked.kind && node.getText() === asked.getText()) return true;
-  return ts.forEachChild(node, (child) => saysAgain(child, asked) || undefined) ?? false;
+  return (
+    ts.forEachChild(node, (child) => {
+      if (ts.isFunctionLike(child) || ts.isJsxOpeningLikeElement(child) || ts.isJsxClosingElement(child))
+        return undefined;
+      if (onABranch(child) || (ts.isPropertyAccessExpression(node) && child === node.name)) return undefined;
+      return saysAgain(child, asked) || undefined;
+    }) ?? false
+  );
+}
+
+/** A call that answers a list with all in it that was in the one it is made of. */
+function keepsAll(node: ts.Node): boolean {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
+  const { name } = node.expression;
+  // `cells.filter(Boolean)`: a condition of any other kind may leave it out. Few write `slice(0, 3)` to do that.
+  if (name.text === "filter") return node.arguments[0]?.getText() === "Boolean";
+  return ["concat", "reverse", "toReversed", "flat", "slice"].includes(name.text);
 }
 
 /** An object with the value in it, handed on as it is. */

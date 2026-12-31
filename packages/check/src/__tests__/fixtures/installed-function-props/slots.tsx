@@ -71,6 +71,38 @@ class Shown extends Component {
   }
 }
 
+/** One at a time. */
+class Tabs extends Component<{ panels: () => RamondaNode[] }> {
+  active = 0;
+  render() {
+    const [, second] = this.props.panels();
+    return (
+      <div>
+        {this.props.panels()[this.active]}
+        {this.props.panels().at(this.active)}
+        {this.props.panels().filter((_, at) => at === this.active)}
+        {second}
+      </div>
+    );
+  }
+}
+/** Its tag has the same name, and it is there once it is open. */
+class Drawer extends Component<{ footer: () => RamondaNode }> {
+  @state isOpen = false;
+  render() {
+    const footer = this.props.footer();
+    return <div>{footer && <footer>{this.isOpen ? footer : null}</footer>}</div>;
+  }
+}
+class Shut extends Component<{ footer: () => RamondaNode }> {
+  @state isOpen = false;
+  render() {
+    const footer = this.props.footer();
+    if (footer) return <footer onclick={() => footer}>{this.isOpen ? footer : null}</footer>;
+    return <p>none</p>;
+  }
+}
+
 /** Each catches it, further on. */
 class Catches extends Component<{ load: Load }> {
   @created go() {
@@ -131,15 +163,34 @@ export class Slots extends Component {
         return <p>2</p>;
     }
   }
+  panels() {
+    return [<p>first</p>, <Never />];
+  }
+  kept() {
+    const cell = <p>{window.innerWidth}</p>;
+    return cell;
+  }
   async load() {
     return localStorage.getItem("a").length;
   }
 
   render() {
+    let widest = 0;
     return (
       <section class={this.isWide ? "wide" : "narrow"}>
         <Card header={<b>{window.outerWidth /* BROWSER */}</b>} />
         <Card footer={<b>{window.scrollX /* BROWSER */}</b>} />
+        <Tabs panels={this.panels} />
+        <Drawer footer={this.never} />
+        <Shut footer={this.never} />
+        <Asks footer={this.kept} />
+        <Table
+          row={() => {
+            widest = window.innerWidth;
+            return <p>row</p>;
+          }}
+        />
+        <i>{widest}</i>
         <Slot row={this.shown} />
         <Early row={this.shown} />
         <Counts row={this.never} />
