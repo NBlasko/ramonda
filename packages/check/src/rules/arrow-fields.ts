@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { positionOf } from "../syntax";
+import { isAssignment, positionOf } from "../syntax";
 import type { Rule, RuleContext, TextEdit } from "./rule";
 
 /**
@@ -126,13 +126,7 @@ function mayOnlyThrow(body: ts.Block): boolean {
 function isWrittenOver(file: ts.SourceFile, name: string): boolean {
   let written = false;
   (function look(node: ts.Node): void {
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-      ts.isPropertyAccessExpression(node.left) &&
-      node.left.name.text === name
-    ) {
+    if (isAssignment(node) && ts.isPropertyAccessExpression(node.left) && node.left.name.text === name) {
       written = true;
     }
     if (!written) ts.forEachChild(node, look);

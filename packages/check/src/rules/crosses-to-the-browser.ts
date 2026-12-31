@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { memberName, writesUnder } from "../syntax";
+import { isThisOrSuper, memberName, writesUnder } from "../syntax";
 import { browserRead, unwrapped } from "./browser-read-in-the-first-render";
 import { onTheServer } from "./first-render";
 import { guardedBy } from "./guard-walk";
@@ -66,7 +66,7 @@ function mayWrite(
       if (ts.isCallExpression(node) && !isForTheBrowser(node, member)) {
         if (node.arguments.some((argument) => argument.kind === ts.SyntaxKind.ThisKeyword)) return true;
         const callee = node.expression;
-        if (ts.isPropertyAccessExpression(callee) && isThis(callee.expression)) {
+        if (ts.isPropertyAccessExpression(callee) && isThisOrSuper(callee.expression)) {
           const called = chain.flatMap((one) => one.members.filter((each) => memberName(each) === callee.name.text));
           if (called.length === 0 || called.some((each) => mayWrite(each, field, chain, seen))) return true;
         }
@@ -128,10 +128,6 @@ function sideAsked(condition: ts.Expression, env: string): string | undefined {
   if (at.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) return side;
   if (at.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return undefined;
   return side === "client" ? "server" : "client";
-}
-
-function isThis(node: ts.Node): boolean {
-  return node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword;
 }
 
 /** The field a write lands in: `w` for `this.w = 1` and for `this.w.inner = 1`. */

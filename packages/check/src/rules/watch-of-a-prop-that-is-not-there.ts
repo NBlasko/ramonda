@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { coreDecoratorName } from "./core-import";
-import { argumentsOf, memberName, positionOf } from "../syntax";
+import { propsTypeNode, isConst, argumentsOf, memberName, positionOf } from "../syntax";
 import type { Rule, RuleContext } from "./rule";
 
 /**
@@ -56,15 +56,6 @@ export interface WatchOfAPropThatIsNotThereIssue {
 
 /** `key` is added to every component's props by the framework, whatever `P` says. */
 const ALWAYS_THERE: ReadonlySet<string> = new Set(["key"]);
-
-/** The type argument on `extends Component<P>` — the props type, as written. */
-function propsTypeNode(cls: ts.ClassDeclaration): ts.TypeNode | undefined {
-  for (const clause of cls.heritageClauses ?? []) {
-    if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
-    return clause.types[0]?.typeArguments?.[0];
-  }
-  return undefined;
-}
 
 /**
  * The prop names a type node declares, or `undefined` when they cannot all be known.
@@ -138,8 +129,7 @@ function propReadBy(selector: ts.Expression, resolve: RuleContext["resolve"], de
     if (depth > 4) return undefined;
     const declaration = resolve(selector)?.declarations?.[0];
     if (declaration === undefined || !ts.isVariableDeclaration(declaration)) return undefined;
-    const list = declaration.parent;
-    if (!ts.isVariableDeclarationList(list) || (list.flags & ts.NodeFlags.Const) === 0) return undefined;
+    if (!isConst(declaration)) return undefined;
     return declaration.initializer === undefined ? undefined : propReadBy(declaration.initializer, resolve, depth + 1);
   }
 

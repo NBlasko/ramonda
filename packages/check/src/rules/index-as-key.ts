@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { positionOf } from "../syntax";
+import { isConst, positionOf } from "../syntax";
 import { openingOf } from "./element";
 import { rowCallbackFor } from "./row-callback";
 import type { ElementContext, ElementRule, JsxElementLike } from "./rule";
@@ -106,8 +106,7 @@ function localConstBehind(name: ts.Identifier, resolve: ElementContext["resolve"
   const declaration = resolve(name)?.declarations?.[0];
   if (declaration === undefined || !ts.isVariableDeclaration(declaration)) return undefined;
 
-  const list = declaration.parent;
-  if (!ts.isVariableDeclarationList(list) || (list.flags & ts.NodeFlags.Const) === 0) return undefined;
+  if (!isConst(declaration)) return undefined;
 
   // Inside a function, because that is the only place the index parameter exists.
   for (let at: ts.Node | undefined = declaration.parent; at !== undefined; at = at.parent) {

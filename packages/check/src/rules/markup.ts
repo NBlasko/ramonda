@@ -1,7 +1,16 @@
 import ts from "typescript";
 import type { NodeMarkup, PropTest, SometimesGiven, SometimesShown } from "../graph";
 import { isTopLevelVariable } from "../installed";
-import { argumentsOf, isStatic, isThisUse, memberName, thisMemberWritten, writesUnder } from "../syntax";
+import {
+  isAssignment,
+  isConst,
+  argumentsOf,
+  isStatic,
+  isThisUse,
+  memberName,
+  thisMemberWritten,
+  writesUnder,
+} from "../syntax";
 import { coreElementTag } from "./coreElements";
 import { isNothing, openingOf, tagOf } from "./element";
 import { classNamed, isChildren, isOwnProps } from "./first-render";
@@ -490,12 +499,9 @@ export function markupReader(resolve: Resolver): {
       }
       if (ts.isIdentifier(node)) {
         const declared = resolve(node)?.declarations?.[0];
-        const isConst =
-          declared !== undefined &&
-          ts.isVariableDeclaration(declared) &&
-          (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0;
+        const isHeld = declared !== undefined && ts.isVariableDeclaration(declared) && isConst(declared);
         followed.add(node);
-        if (!isConst || declared.initializer === undefined || open.has(declared)) return UNKNOWN;
+        if (!isHeld || declared.initializer === undefined || open.has(declared)) return UNKNOWN;
         open.add(declared);
         const [given, shown] = [sometimes.length, shows.length];
         const is = place(declared.initializer, above, when);
@@ -702,7 +708,7 @@ export function markupReader(resolve: Resolver): {
       return parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.left === at;
     }
     if (!ts.isVariableDeclaration(parent)) return isBesideChildren(parent);
-    if (ts.isIdentifier(parent.name)) return (ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const) !== 0;
+    if (ts.isIdentifier(parent.name)) return isConst(parent);
     const elements = ts.isObjectBindingPattern(parent.name) ? parent.name.elements : [];
     // `const { "children": kids } = this.props`, and any key that is not a plain name.
     if (elements.some((one) => one.propertyName !== undefined && !ts.isIdentifier(one.propertyName))) return false;
@@ -779,12 +785,6 @@ function leavesAsItIs(node: ts.Node): boolean {
     ts.isPrefixUnaryExpression(parent) ||
     ts.isIfStatement(parent)
   );
-}
-
-function isAssignment(node: ts.Node): boolean {
-  if (!ts.isBinaryExpression(node)) return false;
-  const { kind } = node.operatorToken;
-  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 }
 
 function holdsAnArray(node: ts.Node | undefined): boolean {

@@ -1,7 +1,7 @@
 import ts from "typescript";
 import type { RouteView, ComponentNode, ParamsOffRouteIssue, UnsuppliedKeyIssue, Reference } from "./types";
 import { openingOf, jsxTagName, exits } from "./shapes";
-import { positionOf, isThisUse } from "../syntax";
+import { isConst, positionOf, isThisUse } from "../syntax";
 
 /**
  * What `Object.prototype` gives every object, so a read of one names no param.
@@ -148,8 +148,7 @@ export function routeReader({
 
     const declaration = resolve(node)?.declarations?.[0];
     if (declaration === undefined || !ts.isVariableDeclaration(declaration)) return undefined;
-    if (!ts.isVariableDeclarationList(declaration.parent)) return undefined;
-    if ((declaration.parent.flags & ts.NodeFlags.Const) === 0) return undefined;
+    if (!isConst(declaration)) return undefined;
 
     const written = declaration.initializer;
     return written !== undefined && (ts.isStringLiteral(written) || ts.isNoSubstitutionTemplateLiteral(written))
@@ -211,14 +210,11 @@ export function routeReader({
         // `const isAdmin = features.admin` and `if (isAdmin)` are one condition. Found reviewing the
         // rule's design: compared as text, a guard written through a name was told it was missing.
         const declaration = resolve(at)?.declarations?.[0];
-        const list = declaration?.parent;
         if (
           declaration === undefined ||
           !ts.isVariableDeclaration(declaration) ||
           declaration.initializer === undefined ||
-          list === undefined ||
-          !ts.isVariableDeclarationList(list) ||
-          (list.flags & ts.NodeFlags.Const) === 0
+          !isConst(declaration)
         )
           break;
         at = declaration.initializer;
@@ -536,8 +532,7 @@ export function routeReader({
 
     const declaration = resolve(receiver)?.declarations?.[0];
     if (declaration === undefined || !ts.isVariableDeclaration(declaration)) return undefined;
-    if (!ts.isVariableDeclarationList(declaration.parent)) return undefined;
-    if ((declaration.parent.flags & ts.NodeFlags.Const) === 0) return undefined;
+    if (!isConst(declaration)) return undefined;
 
     const written = declaration.initializer;
     return written === undefined ? undefined : navigatorMemberOf(written, cls, hop + 1);

@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { unwrap } from "./follow-value";
-import { hookNamed, invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
+import { isConst, hookNamed, invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
 import { propsCallbackOf } from "./props-callback";
 import { runOnTheServer } from "./lifecycle-env";
 import { heritage, walkRenders } from "./render-reach";
@@ -351,7 +351,7 @@ export function classNamed(name: ts.Node, resolve: Resolver): ts.ClassDeclaratio
 
 /** The class a constant only gives another type or name: `const Link = LinkImpl as unknown as Typed`. */
 export function givenOut(declared: ts.Node): ts.Identifier | undefined {
-  if (!ts.isVariableDeclaration(declared) || (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0) return;
+  if (!ts.isVariableDeclaration(declared) || !isConst(declared)) return;
   const held = declared.initializer && unwrap(declared.initializer);
   return held !== undefined && ts.isIdentifier(held) ? held : undefined;
 }
@@ -678,7 +678,7 @@ function heldIn(expression: ts.Expression, resolve: Resolver): ts.Expression {
   return declared !== undefined &&
     ts.isVariableDeclaration(declared) &&
     declared.initializer !== undefined &&
-    (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0
+    isConst(declared)
     ? declared.initializer
     : expression;
 }

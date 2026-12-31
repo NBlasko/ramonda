@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { isTheGlobal } from "./globals";
-import { positionOf } from "../syntax";
+import { isAssignment, isConst, positionOf } from "../syntax";
 import type { Resolver, Rule } from "./rule";
 
 /**
@@ -137,8 +137,7 @@ function holderOf(element: ts.BindingElement): ts.Expression | undefined {
   let at: ts.Node = element.parent;
   while (ts.isObjectBindingPattern(at) || ts.isArrayBindingPattern(at) || ts.isBindingElement(at)) at = at.parent;
   if (!ts.isVariableDeclaration(at)) return undefined;
-  const list = at.parent;
-  if (!ts.isVariableDeclarationList(list) || (list.flags & ts.NodeFlags.Const) === 0) return undefined;
+  if (!isConst(at)) return undefined;
   return at.initializer;
 }
 
@@ -199,11 +198,7 @@ export const domWrites = {
        * the very case it exists for — measured, it reported nothing while the plain assignment on
        * the next line was reported.
        */
-      if (
-        ts.isBinaryExpression(node) &&
-        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-      ) {
+      if (isAssignment(node)) {
         // `style.overflow = …` and `style["overflow"] = …` are the same write through two
         // spellings, and a computed key is how a CSS custom property is usually reached.
         const left = node.left;

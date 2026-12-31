@@ -1,6 +1,6 @@
 import { UNEDITED_INPUT_TYPES } from "@ramonda/dom-facts";
 import ts from "typescript";
-import { memberName, positionOf } from "../syntax";
+import { isConst, memberName, positionOf } from "../syntax";
 import { coreElementTag } from "./coreElements";
 import { holdsNothing as holdsNothingIn, openingOf, says, tagOf, trueAttr } from "./element";
 import { unwrap } from "./follow-value";
@@ -155,7 +155,7 @@ export function literalsOf(expression: ts.Expression | undefined, resolve: Resol
       declared === undefined ||
       !ts.isVariableDeclaration(declared) ||
       declared.initializer === undefined ||
-      (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0
+      !isConst(declared)
     ) {
       return undefined;
     }

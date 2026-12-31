@@ -1,8 +1,8 @@
 import { dirname, resolve as resolvePath, sep } from "node:path";
-import ts from "typescript";
 import type { AnalyzeResult } from "./analyze";
 import type { GraphNode } from "./graph";
 import { type ReachedRead, installedPackages, readsReached } from "./installed";
+import { packageRootOf as rootAbove } from "./fragment";
 
 /**
  * What a package can and cannot claim about its own graph.
@@ -88,13 +88,7 @@ export interface Against {
  * have carried somebody else's excuse.
  */
 export function packageRootOf(tsconfigPath: string): string | undefined {
-  let dir = dirname(resolvePath(tsconfigPath));
-  for (;;) {
-    if (ts.sys.fileExists(`${dir}/package.json`)) return dir;
-    const up = dirname(dir);
-    if (up === dir) return undefined;
-    dir = up;
-  }
+  return rootAbove(resolvePath(tsconfigPath));
 }
 
 /**

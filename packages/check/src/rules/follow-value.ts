@@ -2,6 +2,7 @@ import ts from "typescript";
 import { inAnotherPackage } from "./package-boundary";
 import { hasDecorator } from "./render-reach";
 import type { ElementContext } from "./rule";
+import { isConst } from "../syntax";
 
 /**
  * Following a value back to where it was BUILT.
@@ -532,10 +533,4 @@ function insideAFunction(node: ts.Node): boolean {
     if (ts.isSourceFile(at)) return false;
   }
   return false;
-}
-
-/** Whether a declaration is one nothing can write to again. */
-function isConst(declaration: ts.VariableDeclaration): boolean {
-  const list = declaration.parent;
-  return ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) !== 0;
 }

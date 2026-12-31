@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { positionOf } from "../syntax";
+import { isConst, positionOf } from "../syntax";
 import { classChain } from "./formTable";
 import { isThePlatforms } from "./globals";
 import { hasDecorator } from "./render-reach";
@@ -233,8 +233,6 @@ export const instanceCopied = {
       }
       return false;
     };
-    const isConst = (declaration: ts.VariableDeclaration) =>
-      ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
 
     // The class a hook field holds an instance of — `form = this.use(Form)` holds a `Form` — when the name resolves to
     // a class declaration, or a `const` holding a class expression.

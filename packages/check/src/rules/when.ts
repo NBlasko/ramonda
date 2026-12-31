@@ -1,6 +1,6 @@
 import ts from "typescript";
 import type { PropTest } from "../graph";
-import { contains, memberName } from "../syntax";
+import { isConst, contains, memberName } from "../syntax";
 import { unwrap } from "./follow-value";
 import { isOwnProps } from "./first-render";
 import { leaves } from "./guard-walk";
@@ -301,8 +301,7 @@ export function conditionsIn(
     if (!ts.isIdentifier(written)) return undefined;
     const declared = resolve(written)?.declarations?.[0];
     if (declared === undefined || !ts.isVariableDeclaration(declared)) return undefined;
-    const isConst = (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0;
-    return isConst && !contains(declared, written) ? declared.initializer : undefined;
+    return isConst(declared) && !contains(declared, written) ? declared.initializer : undefined;
   };
 
   const isCase: Conditions["isCase"] = (subject, among, isDefault, written) => {
@@ -378,7 +377,7 @@ export function conditionsIn(
     // A `let` may have been given another on the way.
     const declared = ts.isIdentifier(expression) ? resolve(expression)?.declarations?.[0] : undefined;
     const isLet = declared !== undefined && ts.isVariableDeclaration(declared);
-    if (!isList && isLet && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0) return true;
+    if (!isList && isLet && !isConst(declared)) return true;
     const held = constantOf(expression);
     if (held === undefined || followed.has(held)) return false;
     followed.add(held);
@@ -614,8 +613,7 @@ function propRead(node: ts.Expression, resolve: Resolver): string | undefined {
     return undefined;
   }
   // A `let` may hold another by then.
-  const isConst = (ts.getCombinedNodeFlags(from) & ts.NodeFlags.Const) !== 0;
-  return isConst && isOwnProps(from.initializer, resolve) ? key.text : undefined;
+  return isConst(from) && isOwnProps(from.initializer, resolve) ? key.text : undefined;
 }
 
 type Written = { literal?: { value: Literal; isNull?: boolean }; expression?: ts.Expression };

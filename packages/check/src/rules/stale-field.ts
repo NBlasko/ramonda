@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { contains, isStatic, memberName, thisMemberWritten, writesUnder } from "../syntax";
+import { isAssignment, contains, isStatic, memberName, thisMemberWritten, writesUnder } from "../syntax";
 import { hasDecorator, heritage } from "./render-reach";
 import type { Resolver } from "./rule";
 
@@ -185,10 +185,7 @@ function afterAnAwait(target: ts.Expression, fn: ts.Node): boolean {
 
 /** Whether this node is what writes: an assignment, a `++`/`--`, or a `for … of` / `for … in` loop. */
 function isAWrite(node: ts.Node): boolean {
-  if (ts.isBinaryExpression(node)) {
-    const kind = node.operatorToken.kind;
-    return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
-  }
+  if (isAssignment(node)) return true;
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
     return node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken;
   }

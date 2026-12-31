@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { unwrapAs, SLOT_DEPTH } from "./shapes";
 import { baseExpression } from "./classes";
+import { propsTypeNode } from "../syntax";
 
 /** The type that says "a component goes here". */
 const SLOT_MARKERS = new Set(["ComponentClassKind", "ComponentKind"]);
@@ -108,7 +109,7 @@ export function slotReader({ resolve }: { resolve: (id: ts.Node) => ts.Symbol | 
    * already wrote, not a slot the caller fills.
    */
   function slotsOf(cls: ts.ClassDeclaration): string[] {
-    const props = baseExpression(cls) ? heritageTypeArgument(cls) : undefined;
+    const props = baseExpression(cls) ? propsTypeNode(cls) : undefined;
     if (!props) return [];
     const found: string[] = [];
     /**
@@ -165,15 +166,6 @@ export function slotReader({ resolve }: { resolve: (id: ts.Node) => ts.Symbol | 
 
     dig(props, "", 0);
     return [...new Set(found)].sort();
-  }
-
-  /** `class Grid extends Component<GridProps>` — the props type, when one is written. */
-  function heritageTypeArgument(cls: ts.ClassDeclaration): ts.TypeNode | undefined {
-    for (const clause of cls.heritageClauses ?? []) {
-      if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
-      return clause.types[0]?.typeArguments?.[0];
-    }
-    return undefined;
   }
 
   return { slotFromParameter, slotsOf, slotPathOf };

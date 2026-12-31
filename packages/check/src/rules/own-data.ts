@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { contains, hookNamed, isStatic, isThisUse, memberName, writesUnder } from "../syntax";
+import { isAssignment, isConst, contains, hookNamed, isStatic, isThisUse, memberName, writesUnder } from "../syntax";
 import { classNamed } from "./first-render";
 import { unwrap } from "./follow-value";
 import { hasDecorator, heritage } from "./render-reach";
@@ -162,8 +162,7 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
         continue;
       }
       if (ts.isBinaryExpression(parent)) {
-        const { kind } = parent.operatorToken;
-        if (kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment) return "harmful";
+        if (isAssignment(parent)) return "harmful";
         if (at === parent.left && acts(parent.right)) return "harmful";
         continue;
       }
@@ -197,7 +196,7 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
         return !isShown && acts(whole) ? "harmful" : "harmless";
       }
       if (ts.isVariableDeclaration(parent)) {
-        if ((ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const) === 0) return "harmful";
+        if (!isConst(parent)) return "harmful";
         nameEach(parent.name);
         return isGiven && acts(tryAround(parent)) ? "harmful" : "harmless";
       }
@@ -403,8 +402,7 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
         return;
       }
       if (!ts.isVariableDeclaration(at) || !isLocal(at)) return;
-      const isConst = (ts.getCombinedNodeFlags(at) & ts.NodeFlags.Const) !== 0;
-      if (!isConst || at.initializer === undefined) isTheirs = true;
+      if (!isConst(at) || at.initializer === undefined) isTheirs = true;
       else if (at.initializer.kind === ts.SyntaxKind.ThisKeyword && keys[0] !== undefined) lookAtMember(keys[0]);
       else look(at.initializer);
     };

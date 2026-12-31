@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { unwrap } from "../rules/follow-value";
 
 /**
  * What a class is, by what it extends: a component, a hook, or neither.
@@ -98,25 +99,12 @@ export function directSubclasses(
   return map;
 }
 
-export function stripParens(node: ts.Expression): ts.Expression {
-  let at = node;
-  while (
-    ts.isParenthesizedExpression(at) ||
-    ts.isAsExpression(at) ||
-    ts.isSatisfiesExpression(at) ||
-    ts.isNonNullExpression(at) ||
-    ts.isTypeAssertionExpression(at)
-  )
-    at = at.expression;
-  return at;
-}
-
 /** The class a base expression names: through casts, and through `const`s holding one, an alias too. */
 export function classBehind(
   expression: ts.Expression,
   resolve: (id: ts.Node) => ts.Symbol | undefined,
 ): ts.ClassLikeDeclaration | undefined {
-  let at = stripParens(expression);
+  let at = unwrap(expression);
   for (let hops = 0; hops < 20; hops++) {
     if (ts.isClassLike(at)) return at;
     const declarations = resolve(at)?.declarations ?? [];
@@ -126,7 +114,7 @@ export function classBehind(
       (one): one is ts.VariableDeclaration => ts.isVariableDeclaration(one) && one.initializer !== undefined,
     );
     if (held?.initializer === undefined) return undefined;
-    at = stripParens(held.initializer);
+    at = unwrap(held.initializer);
   }
   return undefined;
 }

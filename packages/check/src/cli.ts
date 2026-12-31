@@ -16,6 +16,7 @@ import { docs, explain } from "./docsCommand";
 import { type AnyGraphReport, GRAPH_REPORTS } from "./graphReports";
 import { printJson } from "./jsonReport";
 import { reportOf } from "./report";
+import { editDistance } from "./editDistance";
 
 /**
  * `ramonda-check [tsconfig]`
@@ -114,19 +115,6 @@ if ((argv[0] === "explain" || argv[0] === "docs") && !projectNamed(argv[0])) {
     console.error(`${TAG} unknown option ${word}.${meant === undefined ? "" : ` Did you mean ${meant}?`} See --help.`);
     process.exit(2);
   }
-}
-
-/** Levenshtein distance — enough to name the option a slip was meant to be. */
-function editDistance(a: string, b: string): number {
-  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++) {
-      row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    }
-    previous = row;
-  }
-  return previous[b.length];
 }
 
 /** The value after a flag, so it is never mistaken for the tsconfig argument. */

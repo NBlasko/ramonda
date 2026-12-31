@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { importedFromCore } from "./core-import";
 import type { RuleContext } from "./rule";
+import { isConst } from "../syntax";
 
 /**
  * Which `createContext` pair a name belongs to, and which half of it.
@@ -68,9 +69,8 @@ export function contextHalfOf(name: ts.Expression, context: RuleContext): Contex
    */
   let at: ts.Node | undefined = context.resolve(name)?.declarations?.[0];
   for (let hop = 0; hop < 4 && at !== undefined && ts.isVariableDeclaration(at); hop++) {
-    const list = at.parent;
     const held = at.initializer;
-    if (!ts.isVariableDeclarationList(list) || (list.flags & ts.NodeFlags.Const) === 0) return undefined;
+    if (!isConst(at)) return undefined;
     if (held === undefined || !ts.isIdentifier(held)) return undefined;
     at = context.resolve(held)?.declarations?.[0];
   }

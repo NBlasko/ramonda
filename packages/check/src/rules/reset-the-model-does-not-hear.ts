@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { positionOf } from "../syntax";
+import { isWrittenOnly, isConst, positionOf } from "../syntax";
 import { coreElementTag } from "./coreElements";
 import { holdsNothing, openingOf, says, tagOf } from "./element";
 import { unwrap } from "./follow-value";
@@ -237,14 +237,6 @@ function underAnAssertion(node: ts.Node): boolean {
   return ts.isAsExpression(above) || ts.isTypeAssertionExpression(above);
 }
 
-/** Whether a member is only written — `x.reset = clear`, `x[key] = helper` — and so not taken. */
-function writtenTo(access: ts.Expression): boolean {
-  const parent = access.parent;
-  return (
-    ts.isBinaryExpression(parent) && parent.left === access && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
-  );
-}
-
 /** The value a destructuring takes its members from: `const { reset } = form` → `form`. */
 function initializerOf(pattern: ts.ObjectBindingPattern): ts.Expression | undefined {
   return ts.isVariableDeclaration(pattern.parent) ? pattern.parent.initializer : undefined;
@@ -263,7 +255,7 @@ function rootedInAHook(receiver: ts.Expression, resolve: Resolver, file: ts.Sour
   if (!ts.isIdentifier(at)) return false;
   const declared = resolve(at)?.declarations?.[0];
   if (declared === undefined || !ts.isVariableDeclaration(declared) || declared.initializer === undefined) return false;
-  if ((ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) === 0) return false;
+  if (!isConst(declared)) return false;
   return rootedInAHook(declared.initializer, resolve, declared.getSourceFile(), depth + 1);
 }
 
@@ -358,7 +350,7 @@ export const resetTheModelDoesNotHear = {
         }
       }
       if (
-        ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !writtenTo(node)) ||
+        ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !isWrittenOnly(node)) ||
         (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent))
       ) {
         const reached = resolve.formReset(node);
