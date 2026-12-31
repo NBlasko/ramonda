@@ -23,6 +23,7 @@ import type { FormType, FormValue, Resolver, Silencer } from "./rules/rule";
 import { domStub } from "./domStub";
 import { readsInTheFirstRender } from "./rules/browser-read-in-the-first-render";
 import { markupReader } from "./rules/markup";
+import { type FunctionProps, functionPropsOf } from "./rules/function-props";
 import { type FirstRender, classNamed, givenOut, SERVER_ENTRIES, firstRenderOf } from "./rules/first-render";
 import { DOM_STUB_FILE, isTheDomLib } from "./rules/platform";
 import { unwrap } from "./rules/follow-value";
@@ -787,6 +788,8 @@ export function analyzeProgram(
   const packages = installedPackages(notes);
   /** What a server render surely runs; built on the first `firstRender()`. */
   let firstRender: FirstRender | undefined;
+  /** What components call of what they are handed; built on the first `functionProps()`. */
+  let functionProps: FunctionProps | undefined;
   /** base → the classes that extend it directly; built on the first `subclassesOf`. */
   let subclassMap: Map<ts.ClassLikeDeclaration, ts.ClassLikeDeclaration[]> | undefined;
   const resolver: Resolver = Object.assign(resolve, {
@@ -821,6 +824,7 @@ export function analyzeProgram(
     hookOptions: (hook: ts.Expression) => hookOptions(checker.getTypeAtLocation(hook), checker),
     rendersOnServer: () => serverRendering.found,
     firstRender: () => (firstRender ??= firstRenderOf(sources, resolver)),
+    functionProps: () => (functionProps ??= functionPropsOf(sources, resolver)),
     isArray: (expression: ts.Expression) => {
       const type = checker.getNonNullableType(checker.getTypeAtLocation(expression));
       const members = type.isUnion() ? type.types : [type];

@@ -62,7 +62,7 @@ export const stateWrittenWhileRendering = {
     severity: "error",
     reportedWhen:
       "a state write is reached from `render()` or a `@compute` — directly, through a " +
-      "helper it calls, or three files away",
+      "helper it calls, three files away, or in a function handed as a prop to a component that calls it in its own",
     // `RMD018` is the same fault inside a `@compute`, which this walk reaches from as well.
     alsoReportedAs: ["RMD001", "RMD018"],
     heading: (found) => `${found.length} state write(s) reached from a render:`,
@@ -79,7 +79,9 @@ export const stateWrittenWhileRendering = {
       "`@watchProp` if it follows a prop. If the value is derived from state you already have, it is\n" +
       "a `@compute` and does not need to be written at all.\n\n" +
       "A function written as a JSX attribute is NOT reported: `onclick={() => this.n++}` is a\n" +
-      "handler, and that is exactly where writing state is right.\n\n",
+      "handler, and that is exactly where writing state is right.\n\n" +
+      "`Table.render → row` is a function handed over as a prop, `<Table row={this.row} />`, which\n" +
+      "`Table` calls while it renders.\n\n",
   },
 
   read(cls, { self, resolve }) {

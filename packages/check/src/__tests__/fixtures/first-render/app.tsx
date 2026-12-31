@@ -64,6 +64,11 @@ class Page extends Component {
   }
 
   render() {
+    const saved = {
+      get theme() {
+        return localStorage.getItem("theme");
+      },
+    };
     function later() {
       return window.outerWidth; // quiet: only defined
     }
@@ -74,6 +79,7 @@ class Page extends Component {
       <main onclick={() => localStorage.clear()}>
         {window.innerWidth > 700 ? <Wide /> : null /* REPORT the condition */}
         {this.isClient ? window.innerWidth : 0 /* quiet: the documented pattern */}
+        {this.isClient ? saved.theme : null /* quiet, and so is the getter */}
         {this.isClient && this.chart() /* quiet */}
         {typeof window !== "undefined" && window["devicePixelRatio"] /* REPORT */}
         {this.wide ? 1 : 2}

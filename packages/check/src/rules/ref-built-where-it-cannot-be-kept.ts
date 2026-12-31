@@ -100,7 +100,7 @@ export const refBuiltWhereItCannotBeKept = {
      */
     severity: "error",
     reportedWhen:
-      "`createRef()` is called from a render, a `@compute`, a `@memoized` member a render calls, or a hook's props callback — so it answers a new identity every pass, the child re-renders for a `ref` that only looks changed, and nothing can read `current`",
+      "`createRef()` is called from a render, a `@compute`, a `@memoized` member a render calls, a function handed as a prop to a component that calls it in its render, or a hook's props callback — so it answers a new identity every pass, the child re-renders for a `ref` that only looks changed, and nothing can read `current`",
     alsoReportedAs: "RMD061",
     heading: (found) => `${found.length} ref(s) built where the identity cannot be kept:`,
     lines: (issue) => [
