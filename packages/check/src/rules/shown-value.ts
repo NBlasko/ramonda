@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
 import { browserRead } from "./browser-read-in-the-first-render";
-import { type FirstRender, isOwnProps, onABranch, onTheServer, walkFirstRender } from "./first-render";
+import { type FirstRender, isMarkup, isOwnProps, onABranch, onTheServer, walkFirstRender } from "./first-render";
 import { givenTo } from "./function-props";
 import { runOnTheServer } from "./lifecycle-env";
 import { heritage } from "./render-reach";
@@ -57,6 +57,10 @@ const MARKUP = "<>";
 export const AS_MARKUP: Path = [MARKUP];
 export function isAsMarkup(path: Path): boolean {
   return path.at(-1) === MARKUP;
+}
+/** Somewhere in what the value was put in, where it is not known where. */
+function allOf(path: Path): Path {
+  return isAsMarkup(path) ? AS_MARKUP : WHOLE;
 }
 /** Deeper than an object is written by hand. A value put inside itself has a longer place every time round. */
 const DEEPEST = 6;
@@ -210,11 +214,14 @@ export function shownValuesOf(
     if (field === undefined || crosses(field)) return false;
     const place = write === undefined ? placeOf(path) : `${placeOf(path)}@${write.end}`;
     return once(field, place, () =>
-      (members.get(name) ?? []).some(
-        (use) => !(write !== undefined && isBefore(use, write.end, write)) && shows(use, path),
-      ),
+      (members.get(name) ?? []).some((use) => (write === undefined || isReadAfter(use, write)) && shows(use, path)),
     );
   };
+
+  const isReadAfter = (use: ts.Node, write: ts.Node): boolean =>
+    !isBefore(use, write.end, write) &&
+    // A function handed over runs after the render, so what it writes is only in what it answers itself.
+    (inTime.has(write) || functionAround(use) === functionAround(write));
 
   /** `x = value`: whoever reads `x` next has it. */
   const showsTarget = (target: ts.Expression, path: Path, from: number): boolean => {
@@ -225,8 +232,7 @@ export function shownValuesOf(
       );
     }
     const taken = takenFrom(target);
-    // What is written after the render is not in what it made.
-    return taken !== undefined && isThis(taken.owner) && inTime.has(target) && showsMember(taken.name, path, target);
+    return taken !== undefined && isThis(taken.owner) && isInTime(target) && showsMember(taken.name, path, target);
   };
 
   const showsAnswerOf = (fn: ts.Node, path: Path): boolean =>
@@ -303,7 +309,10 @@ export function shownValuesOf(
       // `if (narrow) { if (this.open) return … }`: the inner question may keep both sides out.
       const isOwnArm = node.parent === statement || ts.isCaseOrDefaultClause(node.parent);
       if (!isOwnArm && onABranch(node)) return undefined;
-      if (ts.isReturnStatement(node) && node.expression !== undefined && showsReturn(node, WHOLE)) return true;
+      if (ts.isReturnStatement(node) && node.expression !== undefined) {
+        // Where every answer is markup, there is some whichever it is.
+        if (showsReturn(node, answersOnlyMarkup(functionAround(node)) ? AS_MARKUP : WHOLE)) return true;
+      }
       if (
         ts.isBinaryExpression(node) &&
         isAssignment(node.operatorToken.kind) &&
@@ -345,7 +354,7 @@ export function shownValuesOf(
         if (taken !== undefined && taken.owner === at) {
           // `sizes.map(…)` is the whole array still, and `layout.columns` is not `layout.width`.
           if (taken.name === path[0]) path = path.slice(1);
-          else if (/^\d+$/.test(path[0] ?? "") && !/^\d+$/.test(taken.name)) path = WHOLE;
+          else if (/^\d+$/.test(path[0] ?? "") && !/^\d+$/.test(taken.name)) path = allOf(path);
           else return false;
           at = parent;
           continue;
@@ -395,12 +404,19 @@ export function shownValuesOf(
         path = deeper(keyOf(parent.name), path);
       } else if (ts.isArrayLiteralExpression(parent)) {
         const index = parent.elements.findIndex((element) => element === at);
-        path = parent.elements.slice(0, index + 1).some(ts.isSpreadElement) ? WHOLE : deeper(String(index), path);
+        path = parent.elements.slice(0, index + 1).some(ts.isSpreadElement) ? allOf(path) : deeper(String(index), path);
       } else if (ts.isJsxElement(parent) || ts.isJsxFragment(parent)) {
         path = AS_MARKUP;
-      } else if (!holdsWhole(parent, at)) {
+      } else if (ts.isConditionalExpression(parent) && at === parent.condition) {
         if (isAsMarkup(path)) return false;
-        path = WHOLE;
+        path =
+          isMarkup(withoutParentheses(parent.whenTrue)) && isMarkup(withoutParentheses(parent.whenFalse))
+            ? AS_MARKUP
+            : WHOLE;
+      } else if (!holdsWhole(parent, at)) {
+        // What a call not read here makes of markup is taken to be markup too.
+        if (isAsMarkup(path) && !ts.isCallExpression(parent)) return false;
+        path = allOf(path);
       }
       at = parent;
     }
@@ -457,12 +473,31 @@ export function shownValuesOf(
       return calls !== undefined && calls.length > 0 && calls.every((call) => isCallCaught(call, ofPromise));
     });
 
+  /** What this is put in by a declaration or a write, and where that is used after. */
+  const keptAs = (value: ts.Node): { by: ts.Node; uses: readonly ts.Node[] } | undefined => {
+    const holder = value.parent;
+    if (ts.isVariableDeclaration(holder)) return { by: holder, uses: usesOf(holder) };
+    if (ts.isPropertyDeclaration(holder)) return { by: holder, uses: members.get(memberName(holder) ?? "") ?? [] };
+    if (!ts.isBinaryExpression(holder) || holder.right !== value) return undefined;
+    if (holder.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return undefined;
+    const target = holder.left;
+    const taken = takenFrom(target);
+    const by = ts.isIdentifier(target) ? resolve(target)?.declarations?.[0] : undefined;
+    const uses =
+      by !== undefined && ts.isVariableDeclaration(by)
+        ? usesOf(by)
+        : taken !== undefined && isThis(taken.owner)
+          ? (members.get(taken.name) ?? [])
+          : undefined;
+    return uses && { by: by ?? holder, uses: uses.filter((use) => use !== target) };
+  };
+
   /**
    * An `async` function fails in its promise: past a `try` nobody awaits in, and into a `.catch`. One that is
-   * returned fails there. One kept in a local, or handed to a function, may be caught where that is, so it is taken
-   * to be.
+   * returned fails there, and one kept in a local or a field where that is used. One handed to a function may be
+   * caught in there, so it is taken to be.
    */
-  const isCallCaught = (call: ts.Node, ofAsync: boolean): boolean => {
+  const isCallCaught = (call: ts.Node, ofAsync: boolean, seen = new Set<ts.Node>()): boolean => {
     if (!ofAsync) return isCaught(call);
     let at = call;
     for (;;) {
@@ -477,6 +512,12 @@ export function shownValuesOf(
     }
     if (ts.isExpressionStatement(at.parent) || ts.isVoidExpression(at.parent)) return false;
     if (ts.isAwaitExpression(at.parent)) return isCaught(at);
+    const kept = keptAs(at);
+    if (kept !== undefined) {
+      if (seen.has(kept.by)) return true;
+      seen.add(kept.by);
+      return kept.uses.length > 0 && kept.uses.every((use) => isCallCaught(use, true, seen));
+    }
     const answersIt = ts.isReturnStatement(at.parent) ? functionAround(at) : ts.isArrowFunction(at.parent) && at.parent;
     return !answersIt || isCalledHere(answersIt) || isFailureCaught(answersIt, true);
   };
@@ -703,6 +744,16 @@ function functionAround(node: ts.Node): ts.Node | undefined {
   let at: ts.Node | undefined = node.parent;
   while (at !== undefined && !ts.isFunctionLike(at)) at = at.parent;
   return at;
+}
+
+function answersOnlyMarkup(fn: ts.Node | undefined): boolean {
+  const answers: (ts.Expression | undefined)[] = [];
+  const look = (node: ts.Node): void => {
+    if (ts.isReturnStatement(node)) answers.push(node.expression && withoutParentheses(node.expression));
+    if (!ts.isFunctionLike(node)) ts.forEachChild(node, look);
+  };
+  if (fn !== undefined) ts.forEachChild(fn, look);
+  return answers.every((one) => one !== undefined && isMarkup(one));
 }
 
 /** An object with the value in it, handed on as it is. */

@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { isStatic, writesUnder } from "../syntax";
-import { classNamed, isOwnProps, onABranch } from "./first-render";
+import { classNamed, installedAs, isOwnProps, onABranch } from "./first-render";
 import { unwrap } from "./follow-value";
 import { bodyOf, callsItNow, entryPoints, heritage, keepsThis, memberBody, nearest, walkRenders } from "./render-reach";
 import type { Resolver } from "./rule";
@@ -105,7 +105,7 @@ export function functionPropsOf(sources: readonly ts.SourceFile[], resolve: Reso
       if (CORE_CALLS.get(core)?.includes(as)) tell([`${core}.render`]);
       return;
     }
-    const installed = resolve.installed(tag);
+    const installed = installedAs(tag, resolve);
     if (installed !== undefined) {
       if (installed.node.calls?.includes(as)) tell([`${installed.node.name ?? tag.getText()}.render`]);
       return;
@@ -362,7 +362,7 @@ function functionsIn(
   /** What this member is, or answers with: a getter is read here, and what is called here is not called later. */
   const ofMember = (member: ts.ClassElement | undefined, name: string, isOwn: boolean, isCalled: boolean): void => {
     if (member === undefined) return;
-    if (ts.isPropertyDeclaration(member) && isFieldWrittenIn(name, own)) chosen();
+    if (ts.isPropertyDeclaration(member) && isFieldWrittenIn(name, own, resolve)) chosen();
     const answers = isCalled ? memberBody(member) : ts.isGetAccessorDeclaration(member) ? member.body : undefined;
     if (answers !== undefined) answeredBy(answers, name, isOwn);
     else if (!isCalled) add(name, memberBody(member), isOwn);
@@ -445,12 +445,18 @@ function isWrittenAgain(declared: ts.Node, resolve: Resolver): boolean {
 }
 
 /** `this.row = …` anywhere in the class, whatever name the component goes by there: `self["row"] = …`. */
-function isFieldWrittenIn(name: string, own: readonly ts.ClassLikeDeclaration[]): boolean {
+function isFieldWrittenIn(name: string, own: readonly ts.ClassLikeDeclaration[], resolve: Resolver): boolean {
+  const isTheComponent = (owner: ts.Expression): boolean => {
+    if (owner.kind === ts.SyntaxKind.ThisKeyword) return true;
+    const declared = ts.isIdentifier(owner) ? resolve(owner)?.declarations?.[0] : undefined;
+    return declared !== undefined && isTakenFromThis(declared);
+  };
   return own.some((one) =>
     isWrittenIn(one, (target) =>
       ts.isPropertyAccessExpression(target)
-        ? target.name.text === name
+        ? target.name.text === name && isTheComponent(target.expression)
         : ts.isElementAccessExpression(target) &&
+          isTheComponent(target.expression) &&
           (!ts.isStringLiteralLike(target.argumentExpression) || target.argumentExpression.text === name),
     ),
   );

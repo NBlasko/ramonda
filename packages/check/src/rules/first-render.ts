@@ -320,6 +320,15 @@ function installedBase(cls: ts.ClassDeclaration, resolve: Resolver): ts.Expressi
     : base;
 }
 
+/** The installed component a tag names, or one this program only gives another name: `class MyGrid extends Grid {}`. */
+export function installedAs(tag: ts.Node, resolve: Resolver): Installed | undefined {
+  const installed = resolve.installed(tag);
+  if (installed !== undefined) return installed;
+  const cls = classNamed(tag, resolve);
+  const base = cls && installedBase(cls, resolve);
+  return base && resolve.installed(base);
+}
+
 /** The class a tag or a `this.use` names, when there is source to read it from. */
 export function classNamed(name: ts.Node, resolve: Resolver): ts.ClassDeclaration | undefined {
   const seen = new Set<ts.Node>();
@@ -368,7 +377,7 @@ function inPlace(node: ts.Node): boolean {
   }
 }
 
-function isMarkup(node: ts.Node): node is ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment {
+export function isMarkup(node: ts.Node): node is ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment {
   return ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node);
 }
 
@@ -579,7 +588,7 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
           if (fn === undefined || !first.callsProp(given.tag, given.as, isAsyncBody(fn.body))) continue;
           let one = found.starts.find(({ body }) => body === fn.body);
           if (one === undefined) {
-            const name = resolve.installed(given.tag)?.node.name ?? classNamed(given.tag, resolve)?.name?.text;
+            const name = installedAs(given.tag, resolve)?.node.name ?? classNamed(given.tag, resolve)?.name?.text;
             one = {
               ...fn,
               through: [`${name ?? "?"}.render`, fn.name],
@@ -627,14 +636,14 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
       return cls !== undefined && first.shownIn(cls).showsProp(name, path);
     },
     callsProp(tag, name, isAsync) {
-      const installed = resolve.installed(tag);
+      const installed = installedAs(tag, resolve);
       // What a package does with a promise its graph does not say.
       if (installed !== undefined) return !isAsync && installed.node.firstRender?.calls?.includes(name) === true;
       const cls = resolve.coreName(tag) === undefined ? classNamed(tag, resolve) : undefined;
       return cls !== undefined && first.shownIn(cls).callsProp(name, isAsync);
     },
     showsAnswerOf(tag, name, path) {
-      const installed = resolve.installed(tag);
+      const installed = installedAs(tag, resolve);
       if (installed !== undefined) {
         const { showsAnswerOf, placesAnswerOf } = installed.node.firstRender ?? {};
         // Which part of an answer it shows the graph does not say.

@@ -53,7 +53,7 @@ describe("what a package's component calls of what it is handed, written in its 
 describe("an app that hands it functions", () => {
   const { findings, notes } = run("installed-function-props");
   const marked = (mark: string) =>
-    ["app.tsx", "receivers.tsx"].flatMap((name) => {
+    ["app.tsx", "receivers.tsx", "round.tsx"].flatMap((name) => {
       const source = readFileSync(join(fixtures, "installed-function-props", name), "utf8").split("\n");
       // The three stand in the text above as well.
       return source.flatMap((line, at) => (at > 9 && line.includes(mark) ? [`${name}:${at + 1}`] : []));
