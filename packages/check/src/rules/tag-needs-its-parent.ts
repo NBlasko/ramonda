@@ -1,9 +1,8 @@
 import { positionOf } from "../syntax";
 import { openingOf } from "./element";
 import { NEEDS_PARENT } from "./html";
-import { givenHere, surroundingsOf } from "./markup";
+import { givenHere, mayStandIn, surroundingsOf } from "./markup";
 import type { ElementRule } from "./rule";
-import { mayMeet } from "./when";
 
 /**
  * A tag that only means anything inside a particular parent, written somewhere else.
@@ -114,8 +113,7 @@ export const tagNeedsItsParent = {
       const isMovedByTheParser = (found: string): boolean =>
         one === "tr" && found === "table" && isSure && resolve.firstRender().sends(element);
       const wrong = around.nearest.find(
-        ({ tag: found, when: isThere }) =>
-          (!wants.includes(found) || isMovedByTheParser(found)) && mayMeet(when, isThere),
+        (at) => (!wants.includes(at.tag) || isMovedByTheParser(at.tag)) && mayStandIn(when, at),
       );
       if (wrong === undefined) return [];
       reported.add(one);

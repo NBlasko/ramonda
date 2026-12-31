@@ -1,9 +1,7 @@
 import ts from "typescript";
 import { positionOf } from "../syntax";
 import { openingOf, tagOf } from "./element";
-import { givenHere, placesOfChildren } from "./markup";
-import type { PropTest } from "../graph";
-import { mayMeet } from "./when";
+import { type Around, givenHere, mayStandIn, placesOfChildren } from "./markup";
 import type { ElementContext, ElementRule, Resolver } from "./rule";
 
 /**
@@ -157,7 +155,7 @@ export const parentWithAForeignChild = {
       const parent = tags.at(-1);
       const allowed = parent === undefined ? undefined : TAKES_ONLY.get(parent);
       if (parent === undefined || allowed === undefined) continue;
-      judge(children, allowed, when, resolve, (child, at, givenBy) => {
+      judge(children, allowed, { when, passed: [] }, resolve, (child, at, givenBy) => {
         if (found.has(at)) return;
         const given = givenBy === undefined ? {} : { givenBy };
         found.set(at, { parent, ...parentBy, child, ...given, takes: takesWhat(parent), ...positionOf(at) });
@@ -171,7 +169,7 @@ export const parentWithAForeignChild = {
 function judge(
   all: readonly ts.JsxChild[],
   allowed: ReadonlySet<string>,
-  when: readonly PropTest[],
+  around: Pick<Around, "when" | "passed">,
   resolve: Resolver,
   report: (child: string, at: ts.Node, givenBy?: string) => void,
 ): void {
@@ -193,11 +191,12 @@ function judge(
 
     const inner = openingOf(child);
     for (const one of givenHere(inner, resolve)) {
-      const isWrong = !one.inside && !allowed.has(one.tag) && mayMeet(one.when, when);
+      const isWrong = !one.inside && !allowed.has(one.tag) && mayStandIn(one.when, around);
       if (isWrong) report(one.tag, inner, inner.tagName.getText());
     }
     if (!ts.isJsxElement(child)) continue;
-    const bare = placesOfChildren(inner, resolve).find((one) => one.tags.length === 0 && mayMeet(one.when, when));
-    if (bare !== undefined) judge(child.children, allowed, [...when, ...bare.when], resolve, report);
+    const bare = placesOfChildren(inner, resolve).find((one) => one.tags.length === 0 && mayStandIn(one.when, around));
+    if (bare === undefined) continue;
+    judge(child.children, allowed, { ...around, passed: [...around.passed, ...bare.when] }, resolve, report);
   }
 }

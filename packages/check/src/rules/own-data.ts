@@ -71,6 +71,36 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
     added.push(one);
   };
 
+  /**
+   * The member a value is a part of: `rows` of `this.rows[0].name`, and of `row` where `const row = this.rows[0]`,
+   * `const { rows: [row] } = this` or `for (const row of this.rows)`.
+   */
+  const rootOf = (target: ts.Expression, seen = new Set<ts.Node>()): string | undefined => {
+    let at = unwrap(target);
+    while (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at) || ts.isCallExpression(at)) {
+      if (ts.isPropertyAccessExpression(at) && isTheComponent(at.expression)) return at.name.text;
+      at = unwrap(at.expression);
+    }
+    const declared = ts.isIdentifier(at) ? resolve(at)?.declarations?.[0] : undefined;
+    if (declared === undefined || seen.has(declared)) return undefined;
+    seen.add(declared);
+    let from: ts.Node = declared;
+    let key: string | undefined;
+    for (; ts.isBindingElement(from); from = from.parent.parent) key = (from.propertyName ?? from.name).getText();
+    if (!ts.isVariableDeclaration(from) || !isLocal(from)) return undefined;
+    const loop = from.parent.parent;
+    const held = ts.isForOfStatement(loop) ? loop.expression : from.initializer;
+    if (held === undefined) return undefined;
+    return isTheComponent(unwrap(held)) ? key : rootOf(held, seen);
+  };
+  const isMember = (value: ts.Expression): boolean => {
+    const root = rootOf(value);
+    return root !== undefined && root !== "props";
+  };
+  /** A write to a local, `n += 1`, leaves what it was made of as it is. */
+  const isWritten = (target: ts.Expression): boolean =>
+    !ts.isIdentifier(unwrap(target)) && rootOf(target) !== undefined;
+
   /** Whether running this may change the component: it writes, or names a method that does. */
   const acting = new Map<ts.Node, boolean>();
   const acts = (node: ts.Node | undefined): boolean => {
@@ -81,20 +111,24 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
     acting.set(node, false);
     let isActing = false;
     writesUnder(node, false, (target) => {
-      if (rootOf(target) !== undefined) isActing = true;
+      if (isWritten(target)) isActing = true;
     });
     const look = (at: ts.Node): void => {
       if (isActing) return;
+      if (ts.isDeleteExpression(at) && isWritten(at.expression)) isActing = true;
       if (ts.isAwaitExpression(at) || (at.kind === ts.SyntaxKind.ThisKeyword && !isReadOff(at))) isActing = true;
       if (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression)) {
         // `this.rows.push(row)`, and `this.session.open()`, which may do anything.
         const { name, expression } = at.expression;
-        const root = rootOf(expression);
-        if (root !== undefined && root !== "props" && !ONLY_READS.has(name.text)) isActing = true;
+        if (isMember(expression) && !ONLY_READS.has(name.text)) isActing = true;
       }
-      if (ts.isPropertyAccessExpression(at) && at.expression.kind === ts.SyntaxKind.ThisKeyword) {
-        for (const one of named.get(at.name.text) ?? [])
-          if (functionOf(one) !== undefined && acts(one)) isActing = true;
+      // `this.show`, and `show` of `const { show } = this`.
+      const isRead = ts.isPropertyAccessExpression(at)
+        ? isTheComponent(at.expression)
+        : ts.isIdentifier(at) && !isAName(at);
+      const root = isRead ? rootOf(at as ts.Expression) : undefined;
+      for (const one of root === undefined ? [] : (named.get(root) ?? [])) {
+        if (functionOf(one) !== undefined && acts(one)) isActing = true;
       }
       const local = ts.isIdentifier(at) && !isAName(at) ? resolve(at)?.declarations?.[0] : undefined;
       if (local !== undefined && ts.isVariableDeclaration(local) && isLocal(local) && !contains(node, local)) {
@@ -112,6 +146,8 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
    * decide what is shown, and where a name is given to it, which is then asked about in its turn.
    */
   const judge = (read: ts.Node): Use => {
+    /** Whether a call was given it, and not one of the app's own. */
+    let isGiven = false;
     for (let at = read; ; at = at.parent) {
       const { parent } = at;
       if (isOnlyPassedOn(parent) || isPlainOperator(parent)) {
@@ -130,7 +166,8 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
       }
       if (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) {
         const isAskedWith = ASKED_WITH.has(parent.name.getText()) && isOfAQuery(parent);
-        if (isAskedWith) return "harmless";
+        // A server is asked WITH it. Where it is what asks, `fetch: this.props.load`, the answer is the app's.
+        if (isAskedWith) return isGiven || parent.name.getText() === "key" ? "harmless" : "harmful";
         continue;
       }
       if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) {
@@ -140,8 +177,8 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
         }
         const others = (parent.arguments ?? []).filter((one) => one !== at);
         if (ts.isCallExpression(parent) && isThisUse(parent)) continue;
-        const isOnItself = rootOf(parent.expression) !== undefined && rootOf(parent.expression) !== "props";
-        if (isOnItself ? actsWhenCalled(parent.expression) : acts(parent.expression)) return "harmful";
+        isGiven ||= rootOf(parent.expression) !== "props";
+        if (isMember(parent.expression) ? actsWhenCalled(parent.expression) : acts(parent.expression)) return "harmful";
         if (others.some(acts)) return "harmful";
         if (ts.isCallExpression(parent) && isAsked(parent)) return "harmless";
         continue;
@@ -152,7 +189,7 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
       }
       if (ts.isJsxAttribute(parent) || ts.isJsxSpreadAttribute(parent)) {
         const opening = parent.parent.parent;
-        const isShown = ts.isJsxAttribute(parent) && isATag(opening.tagName) && !TURNS_OFF.has(parent.name.getText());
+        const isShown = ts.isJsxAttribute(parent) && isATag(opening.tagName) && ONLY_SHOWN.test(parent.name.getText());
         const whole = ts.isJsxOpeningElement(opening) ? opening.parent : opening;
         return !isShown && acts(whole) ? "harmful" : "harmless";
       }
@@ -188,9 +225,19 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
         for (const one of parent.initializer.declarations) nameEach(one.name);
         return "harmless";
       }
-      // A call for what it does, `console.log(this.props.id)`: were the component given to it, that is asked too.
-      return ts.isExpressionStatement(parent) ? "harmless" : "harmful";
+      if (!ts.isExpressionStatement(parent)) return "harmful";
+      // A call for what it does: `console.log(this.props.id)` does nothing here, `Object.assign(this.m, this.props.m)`
+      // does.
+      return isGiven && holdsAMember(parent) ? "harmful" : "harmless";
     }
+  };
+
+  /** Whether a field stands in it on its own, and not only a method, which is asked what it does. */
+  const holdsAMember = (node: ts.Node): boolean => {
+    const isRead = ts.isPropertyAccessExpression(node) || (ts.isIdentifier(node) && !isAName(node));
+    const root = isRead ? rootOf(node) : undefined;
+    const isField = root !== undefined && root !== "props" && !(named.get(root) ?? []).some(functionOf);
+    return isField || ts.forEachChild(node, (child) => holdsAMember(child) || undefined) === true;
   };
 
   /** A member that answers with it is the app's as well, and what a render gives is only shown. */
@@ -283,11 +330,12 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
         ts.isPropertyAccessExpression(node.expression) &&
         MUTATES.has(node.expression.name.text) &&
         rootOf(node.expression.expression) === name) ||
+      (ts.isDeleteExpression(node) && isWritten(node.expression) && rootOf(node.expression) === name) ||
       ts.forEachChild(node, (child) => isIt(child) || undefined) === true;
     let is = fields.some((one) => hasDecorator(one, "state", resolve) || hasDecorator(one, "persist", resolve));
     for (const one of members) {
       writesUnder(one, false, (target) => {
-        if (rootOf(target) === name) is = true;
+        if (isWritten(target) && rootOf(target) === name) is = true;
       });
       is ||= isIt(one);
     }
@@ -364,8 +412,9 @@ function readMaster(cls: ts.ClassLikeDeclaration, resolve: Resolver): Master {
   /** `this.set(…)` does what the method does, and `this.session.open(…)` may do anything. */
   function actsWhenCalled(callee: ts.Expression): boolean {
     const at = unwrap(callee);
+    if (ts.isIdentifier(at)) return acts(at) || !named.has(rootOf(at) ?? "");
     if (!ts.isPropertyAccessExpression(at)) return true;
-    if (at.expression.kind === ts.SyntaxKind.ThisKeyword) return acts(at) || !named.has(at.name.text);
+    if (isTheComponent(at.expression)) return acts(at) || !named.has(at.name.text);
     return !ONLY_READS.has(at.name.text);
   }
 
@@ -448,16 +497,6 @@ const ONLY_READS: ReadonlySet<string> = new Set(
   ).split(" "),
 );
 
-/** `rows` of `this.rows[0].name`. */
-function rootOf(target: ts.Expression): string | undefined {
-  let at = unwrap(target);
-  while (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at) || ts.isCallExpression(at)) {
-    if (ts.isPropertyAccessExpression(at) && at.expression.kind === ts.SyntaxKind.ThisKeyword) return at.name.text;
-    at = unwrap(at.expression);
-  }
-  return undefined;
-}
-
 /** `this.name`, and `const { name } = this`. Anything else done with the component may do anything. */
 function isReadOff(node: ts.Node): boolean {
   const { parent } = node;
@@ -517,8 +556,9 @@ function partsOf(node: ts.Node): readonly ts.Node[] {
   return ts.isArrayLiteralExpression(node) ? node.elements : [];
 }
 
-/** The attributes of a tag that say whether anybody can press what is in it. */
-const TURNS_OFF: ReadonlySet<string> = new Set(["disabled", "hidden", "inert", "open"]);
+/** The attributes that leave a tag as easy to press or to type in: `hidden`, `readonly` and `style` do not. */
+const ONLY_SHOWN =
+  /^(class|className|id|key|title|alt|src|href|placeholder|name|for|htmlFor|label|role|lang|aria-.*|data-.*)$/;
 
 function isPlainOperator(node: ts.Node): boolean {
   if (ts.isTypeOfExpression(node) || ts.isVoidExpression(node)) return true;

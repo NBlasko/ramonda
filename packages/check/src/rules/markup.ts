@@ -12,7 +12,7 @@ import { propsCallbackOf } from "./props-callback";
 import { heritage } from "./render-reach";
 import type { JsxElementLike, Resolver } from "./rule";
 import { leavesSomewhere } from "./own-data";
-import { ALWAYS, UNSAID, type When, conditionsIn, join, mayMeet, mayShow, ofProps, or } from "./when";
+import { ALWAYS, UNSAID, type When, conditionsIn, join, mayMeet, mayPass, mayShow, ofProps, or } from "./when";
 
 /**
  * What a component's markup is to the markup around it: the tags it surely gives, and the ones its children stand
@@ -526,24 +526,37 @@ export function markupReader(resolve: Resolver): {
     };
 
     /**
-     * One of several parts of a list, `items.filter(isLink)` beside `items.filter(isText)`: it is made to show some of
-     * the rows, and which it has is not said.
+     * One of several parts of a list with a row each, `items.filter(isLink).map(link)` beside
+     * `items.filter(isText).map(text)`: it is made to show some of the rows, and which it has is not said.
      */
     const isParted = (each: ts.Expression): boolean => {
       const listOf = (node: ts.Node): string | undefined => {
-        const isFilter = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression);
-        if (!isFilter) return undefined;
-        const { name, expression } = node.expression as ts.PropertyAccessExpression;
+        if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+        const { name, expression } = node.expression;
         return name.text === "filter" ? expression.getText() : undefined;
       };
       const list = listOf(each);
       if (list === undefined) return false;
-      let parts = 0;
+      const parts = new Set<string>();
+      const all = new Set<string>();
       (function look(node: ts.Node): void {
-        if (listOf(node) === list) parts++;
+        if (ts.isCallExpression(node)) {
+          const { expression } = node;
+          const isMap = ts.isPropertyAccessExpression(expression) && expression.name.text === "map";
+          const part = isMap ? expression.expression : node.arguments[0];
+          const row = isMap
+            ? node.arguments[0]
+            : resolve.coreName(expression) === "list"
+              ? node.arguments[1]
+              : undefined;
+          if (part !== undefined && row !== undefined && listOf(part) === list) {
+            parts.add(part.getText());
+            all.add(row.getText());
+          }
+        }
         ts.forEachChild(node, look);
       })(cls);
-      return parts > 1;
+      return parts.size > 1 && all.size > 1;
     };
 
     /** `this.head()`, `rows.map(row)` or `list(rows, row)`. */
@@ -609,7 +622,7 @@ export function markupReader(resolve: Resolver): {
       for (const one of givenBy(markup)) {
         note(one.tag, above, join(when, conditions.atTag(one.when ?? [], opening)), one.inside === true);
       }
-      const shown = around === undefined ? (markup?.shows ?? []) : [{ tags: around }];
+      const shown = markup?.shows ?? (around === undefined ? [] : [{ tags: around }]);
       const inside = standingIn(above, around, shown, opening);
       const inner = both(children.map((child) => place(child, inside, when)));
       const isShown = children.length > 0 && !resolve.firstRender().keepsToItself(children[0]!);
@@ -619,6 +632,8 @@ export function markupReader(resolve: Resolver): {
         mayBeNothing: markup?.mayBeNothing === true,
       };
       if (!isShown || around === undefined) return own;
+      // What rests on something of the tag's is noted above, with what that is.
+      if (shown.length > 0 && markup?.shows !== undefined) return own;
       const isAllThereIs = around.length === 0 && own.outermost.size === 0;
       // It may show words beside them, and then a part that may be nothing is the app's to ask for.
       const { outermost, mayBeNothing } = isAllThereIs && !inner.mayBeNothing ? inner : own;
@@ -645,7 +660,8 @@ export function markupReader(resolve: Resolver): {
     const shown = distinct(shows);
     // One place, and shown whatever the app writes, is what `around` says already.
     const isSaid = around !== undefined && shown.length === 1 && shown[0]?.when === undefined;
-    const isShown = shown.length > 0 && !isSaid;
+    // Where it always stands in one place, and shows on what is not read, that is said by none.
+    const isShown = isSaid ? false : shown.length > 0 || (around !== undefined && places.length > 0);
     if (outermost.size + inside.size + given.length === 0 && around === undefined && !isShown) return undefined;
     return {
       ...(outermost.size > 0 ? { outermost: [...outermost].sort() } : {}),
@@ -803,6 +819,13 @@ export interface Around {
   by?: string;
   /** What it rests on that it is there. */
   when: readonly PropTest[];
+  /** What the components between it and the element asked about rest on. */
+  passed: readonly PropTest[];
+}
+
+/** Whether what a tag rests on may hold together with a tag it stands in. */
+export function mayStandIn(when: readonly PropTest[], around: Pick<Around, "when" | "passed">): boolean {
+  return mayMeet(when, around.when) && mayPass(around.passed, when);
 }
 
 /** A tag a component gives where it is written, for the rules on what may stand in what. */
@@ -847,9 +870,9 @@ export function placesOfChildren(
   child?: ts.Node,
 ): readonly Place[] {
   const markup = resolve.markupOf(opening.tagName);
-  const { around, shows = [] } = markup ?? {};
-  if (around !== undefined && shows.length === 0) return [{ tags: around, when: [] }];
-  const places = shows.flatMap(({ tags, when }) => {
+  const { around, shows } = markup ?? {};
+  if (around !== undefined && shows === undefined) return [{ tags: around, when: [] }];
+  const places = (shows ?? []).flatMap(({ tags, when }) => {
     const isThere = mayShow(when, opening, resolve, child);
     return isThere === undefined ? [] : [{ tags, when: isThere }];
   });
@@ -884,8 +907,7 @@ export function surroundingsOf(element: JsxElementLike, resolve: Resolver): Surr
     const before = passed;
     for (const { tags, when: own } of places) {
       if (!mayMeet(before, own)) continue;
-      const when = [...before, ...own];
-      const inOrder = [...tags].reverse().map((one) => ({ tag: one, ...by, when }));
+      const inOrder = [...tags].reverse().map((one) => ({ tag: one, ...by, when: own, passed: before }));
       all.push(...inOrder);
       const [first] = inOrder;
       if (isBare && first !== undefined) nearest.set(JSON.stringify(first), first);

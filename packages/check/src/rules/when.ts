@@ -69,6 +69,19 @@ export function mayMeet(one: readonly PropTest[], other: readonly PropTest[]): b
   return says(one, other) || says(other, one);
 }
 
+/**
+ * Whether what a tag rests on may hold where these do: `<Show on={this.on}>` between it and the tag around. They need
+ * not say the same, as the two are not what is wrong. They may only not be about one thing.
+ */
+export function mayPass(passed: readonly PropTest[], when: readonly PropTest[]): boolean {
+  if (join(passed, when) === "never") return false;
+  const names = (test: PropTest): string[] =>
+    isOfOwnData(test) ? (test.prop.match(/this\.[\w$]+|\S+:\d+/g) ?? []) : [`props.${test.prop}`];
+  return !passed.some((test) =>
+    when.some((other) => !isSame(test, other) && names(test).some((name) => names(other).includes(name))),
+  );
+}
+
 /** Something that has to hold, and is not known: it is like no other. */
 export const UNSAID: readonly PropTest[] = [{ prop: `${OWN}?`, set: undefined }];
 
@@ -217,6 +230,12 @@ export function conditionsIn(
       const { name, expression } = list.expression;
       if (name.text === "concat") return anyFilled([expression, ...list.arguments]);
       if (PARTS.has(name.text)) return isFilled(expression);
+      if (name.text === "filter" || name.text === "slice") {
+        const from = isFilled(expression);
+        // One the app hands over is meant to show, and of any other the part taken out may be none of it.
+        const isOfAProp = typeof from !== "string" && from.length > 0 && ofProps(from).length === from.length;
+        return isOfAProp ? from : whenData(list, { set: true });
+      }
     }
     const held = constantOf(list);
     if (held !== undefined && !followed.has(held)) {
@@ -336,18 +355,8 @@ export function conditionsIn(
   return { holds, isGiven, isFilled, isCase, atTag };
 }
 
-/** What gives a part of a list. */
-const PARTS: ReadonlySet<string> = new Set([
-  "filter",
-  "slice",
-  "toSorted",
-  "toReversed",
-  "sort",
-  "reverse",
-  "flat",
-  "flatMap",
-  "map",
-]);
+/** What gives a list with something in it for one that has. */
+const PARTS: ReadonlySet<string> = new Set(["toSorted", "toReversed", "sort", "reverse", "flat", "flatMap", "map"]);
 
 /**
  * What has to hold for what stands under these tests to show where this tag is written, or `undefined` where it may
@@ -370,14 +379,15 @@ export function mayShow(
   const left = conditions.atTag(when, opening);
   if (typeof left === "string" || !ofProps(left).every(isPresence)) return undefined;
 
-  const asked = when.flatMap((test) => {
-    const given = attributeOf(opening, test.prop);
-    return given === "unread" || given.expression === undefined ? [] : [...namesIn(given.expression, resolve)];
+  const given = when.flatMap((test) => {
+    const written = attributeOf(opening, test.prop);
+    return written === "unread" || written.expression === undefined ? [] : [written.expression];
   });
+  const asked = given.flatMap((one) => [...namesIn(one, resolve)]);
   for (const { condition, wanted } of conditionsAround(shown)) {
     if (wanted !== undefined && join(left, conditions.holds(condition, wanted)) === "never") return undefined;
     // `this.user && <Box href={this.user.url} />` asks for the same thing the tag needs.
-    const isForIt = wanted === true && isAName(unwrap(condition));
+    const isForIt = wanted === true && isAName(condition) && given.some((one) => isNamedIn(one, condition.getText()));
     const names = namesIn(condition, resolve);
     if (!isForIt && asked.some((name) => names.has(name))) return undefined;
   }
@@ -391,6 +401,11 @@ function isThis(node: ts.Node | undefined): boolean {
 function isAName(node: ts.Expression): boolean {
   if (ts.isPropertyAccessExpression(node)) return isAName(node.expression);
   return ts.isIdentifier(node) || node.kind === ts.SyntaxKind.ThisKeyword;
+}
+
+/** Whether this is written in there, on its own or as the start of a longer name. */
+function isNamedIn(node: ts.Node, text: string): boolean {
+  return node.getText() === text || ts.forEachChild(node, (child) => isNamedIn(child, text) || undefined) === true;
 }
 
 /** One an element stands under. Without `wanted` it has a say, and which one is not read. */

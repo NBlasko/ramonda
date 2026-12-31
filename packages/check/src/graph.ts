@@ -110,7 +110,10 @@ export interface NodeMarkup {
   around?: string[];
   /** What it gives in some of its uses only, each with what has to hold of its props. */
   sometimes?: SometimesGiven[];
-  /** The places its children may stand in, where there is more than one or it does not always show them. */
+  /**
+   * The places its children may stand in, where there is more than one or it does not always show them. An empty list
+   * beside `around`: they stand there, and on what it rests that they show was not read.
+   */
   shows?: SometimesShown[];
 }
 

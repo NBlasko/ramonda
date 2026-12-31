@@ -1,9 +1,8 @@
 import { positionOf } from "../syntax";
 import { openingOf } from "./element";
 import { NOT_INSIDE_ITSELF } from "./html";
-import { givenHere, surroundingsOf } from "./markup";
+import { givenHere, mayStandIn, surroundingsOf } from "./markup";
 import type { ElementRule } from "./rule";
-import { mayMeet } from "./when";
 
 /**
  * A link inside a link, a button inside a button, a form inside a form, a label inside a label.
@@ -71,7 +70,7 @@ export const interactiveInsideInteractive = {
     const around = surroundingsOf(element, resolve).all;
     return [...new Set(nested.map((one) => one.tag))].flatMap((one) => {
       const ways = nested.filter((way) => way.tag === one);
-      const outer = around.find((at) => at.tag === one && ways.some((way) => mayMeet(way.when, at.when)));
+      const outer = around.find((at) => at.tag === one && ways.some((way) => mayStandIn(way.when, at)));
       if (outer === undefined) return [];
       return [
         {
