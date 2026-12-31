@@ -1,10 +1,9 @@
 import ts from "typescript";
-import { isStatic } from "../syntax";
+import { isStatic, writesUnder } from "../syntax";
 import { classNamed, isOwnProps, onABranch } from "./first-render";
 import { unwrap } from "./follow-value";
 import { bodyOf, callsItNow, entryPoints, heritage, keepsThis, memberBody, nearest, walkRenders } from "./render-reach";
 import type { Resolver } from "./rule";
-import { isWrittenAfter } from "./shown-value";
 
 /**
  * What of a class runs while ANOTHER component renders, because it was handed over as a prop:
@@ -436,23 +435,33 @@ function functionsIn(
   return found;
 }
 
-/** `let row = …`, given another further down. */
+/** `let row = …`, given another anywhere in the function it is in. */
 function isWrittenAgain(declared: ts.Node, resolve: Resolver): boolean {
   if (!ts.isVariableDeclaration(declared) && !ts.isBindingElement(declared)) return false;
-  return ts.isIdentifier(declared.name) && isWrittenAfter(declared.name, declared.end, resolve, true);
+  if ((ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0) return false;
+  let scope: ts.Node = declared;
+  while (scope.parent !== undefined && !ts.isFunctionLike(scope)) scope = scope.parent;
+  return isWrittenIn(scope, (target) => ts.isIdentifier(target) && resolve(target)?.declarations?.[0] === declared);
 }
 
-/** `this.row = …`, anywhere in the class. */
+/** `this.row = …` anywhere in the class, whatever name the component goes by there: `self["row"] = …`. */
 function isFieldWrittenIn(name: string, own: readonly ts.ClassLikeDeclaration[]): boolean {
-  const look = (node: ts.Node): boolean =>
-    (ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-      ts.isPropertyAccessExpression(node.left) &&
-      node.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
-      node.left.name.text === name) ||
-    (ts.forEachChild(node, (child) => look(child) || undefined) ?? false);
-  return own.some(look);
+  return own.some((one) =>
+    isWrittenIn(one, (target) =>
+      ts.isPropertyAccessExpression(target)
+        ? target.name.text === name
+        : ts.isElementAccessExpression(target) &&
+          (!ts.isStringLiteralLike(target.argumentExpression) || target.argumentExpression.text === name),
+    ),
+  );
+}
+
+function isWrittenIn(scope: ts.Node, isIt: (target: ts.Expression) => boolean): boolean {
+  let isWritten = false;
+  writesUnder(scope, false, (target) => {
+    isWritten ||= isIt(target);
+  });
+  return isWritten;
 }
 
 function returnsIn(node: ts.Node): boolean {

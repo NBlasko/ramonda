@@ -103,37 +103,44 @@ export function shownValuesOf(
   const members = new Map<string, ts.Node[]>();
   const props = new Map<string, ts.Node[]>();
   const statics = new Map<string, ts.Node[]>();
-  /** The props read before the page is made: not in a `@mounted`, which runs once it is. */
+  /** The props and the members named before the page is made: not in a `@mounted`, which runs once it is. */
   const inTime = new Set<ts.Node>();
+  /** The ones a component it is handed to runs, whose turn comes after this one's own render. */
+  const handedOver = new Set<ts.Node>();
   const chain: readonly ts.ClassLikeDeclaration[] = [cls, ...heritage(cls, resolve)];
   /** The declaration that gives each field its value: the nearest one, as the walk goes base-last. */
   const fields = new Map<string, ts.PropertyDeclaration>();
 
   const lifecycles: readonly ts.Node[] = runOnTheServer(chain, ["created", "mounted"], { resolve });
 
-  const collect = (node: ts.Node, isLate = false): void => {
+  const collect = (node: ts.Node, runs: Set<ts.Node> | undefined): void => {
     if (ts.isIdentifier(node)) {
       add(names, node.text, node);
       return;
     }
     const taken = takenFrom(node);
     if (taken === undefined) return;
+    runs?.add(node);
     if (isThis(taken.owner)) add(members, taken.name, node);
-    else if (isOwnProps(taken.owner, resolve)) {
-      add(props, taken.name, node);
-      if (!isLate) inTime.add(node);
-    } else if (ts.isIdentifier(taken.owner) && isOwnClass(taken.owner)) add(statics, taken.name, node);
+    else if (isOwnProps(taken.owner, resolve)) add(props, taken.name, node);
+    else if (ts.isIdentifier(taken.owner) && isOwnClass(taken.owner)) add(statics, taken.name, node);
   };
   const isOwnClass = (name: ts.Identifier): boolean => {
     const declared: ts.Node | undefined = resolve(name)?.declarations?.[0];
     return declared !== undefined && chain.some((one) => one === declared);
   };
-  walkFirstRender(cls, "render", resolve, (node) => collect(node));
+  walkFirstRender(cls, "render", resolve, (node, _through, { isShown }) =>
+    collect(node, isShown === undefined ? inTime : handedOver),
+  );
   walkFirstRender(cls, "field", resolve, (node, _through, { field }) => {
     if (field !== undefined) fields.set(memberName(field) ?? "", field);
-    collect(node);
+    collect(node, inTime);
   });
-  walkFirstRender(cls, "lifecycle", resolve, (node, _through, { isBefore }) => collect(node, isBefore !== true));
+  walkFirstRender(cls, "lifecycle", resolve, (node, _through, { isBefore }) =>
+    collect(node, isBefore === true ? inTime : undefined),
+  );
+
+  const isInTime = (use: ts.Node): boolean => inTime.has(use) || handedOver.has(use);
 
   const memberNamed = (name: string, among = chain): ts.ClassElement | undefined => {
     for (const one of among) {
@@ -218,7 +225,8 @@ export function shownValuesOf(
       );
     }
     const taken = takenFrom(target);
-    return taken !== undefined && isThis(taken.owner) && showsMember(taken.name, path, target);
+    // What is written after the render is not in what it made.
+    return taken !== undefined && isThis(taken.owner) && inTime.has(target) && showsMember(taken.name, path, target);
   };
 
   const showsAnswerOf = (fn: ts.Node, path: Path): boolean =>
@@ -274,12 +282,13 @@ export function shownValuesOf(
         if (!isWrittenAfter(parent.name, parent.end, resolve)) usesOf(parent).forEach(follow);
       }
     };
-    (props.get(name) ?? []).filter((use) => !isShown || inTime.has(use)).forEach(follow);
+    (props.get(name) ?? []).filter((use) => !isShown || isInTime(use)).forEach(follow);
     return found;
   };
-  const showsTagOf = (attribute: ts.JsxAttribute | ts.JsxSpreadAttribute, path: Path = WHOLE): boolean => {
+  /** A component is built, and an attribute shown, only where the tag it is on is put on the page. */
+  const showsTagOf = (attribute: ts.JsxAttribute | ts.JsxSpreadAttribute): boolean => {
     const tag = attribute.parent.parent;
-    return shows(ts.isJsxSelfClosingElement(tag) ? tag : tag.parent, isAsMarkup(path) ? AS_MARKUP : WHOLE);
+    return shows(ts.isJsxSelfClosingElement(tag) ? tag : tag.parent, AS_MARKUP);
   };
 
   const showsReturn = (statement: ts.ReturnStatement, path: Path): boolean => {
@@ -388,7 +397,7 @@ export function shownValuesOf(
         const index = parent.elements.findIndex((element) => element === at);
         path = parent.elements.slice(0, index + 1).some(ts.isSpreadElement) ? WHOLE : deeper(String(index), path);
       } else if (ts.isJsxElement(parent) || ts.isJsxFragment(parent)) {
-        path = isAsMarkup(path) ? AS_MARKUP : WHOLE;
+        path = AS_MARKUP;
       } else if (!holdsWhole(parent, at)) {
         if (isAsMarkup(path)) return false;
         path = WHOLE;
@@ -405,7 +414,7 @@ export function shownValuesOf(
     const isInTheHtml = isHost
       ? !isAsMarkup(path) && !/^(on|ref$|key$)/.test(name ?? path[0] ?? "")
       : name !== undefined && first.showsProp(tag.tagName, name, path);
-    return isInTheHtml && showsTagOf(attribute, path);
+    return isInTheHtml && showsTagOf(attribute);
   };
 
   /** A question whose answer in the first render is not known here: `this.isClient`, `!this.loading`, `x > 0`. */
@@ -430,32 +439,46 @@ export function shownValuesOf(
       }
       if (!ts.isFunctionLike(at) || isCalledHere(at)) continue;
       const fn = at;
-      return once(fn, "caught", () => {
-        // Core calls a lifecycle itself, whoever else does.
-        if (lifecycles.includes(fn)) return false;
-        // And a component it is handed to calls it in no `try`.
-        if (first.handedIn(cls).some(({ body }) => body === (fn as ts.FunctionLikeDeclaration).body)) return false;
-        const calls = callsOf(fn);
-        return calls !== undefined && calls.length > 0 && calls.every((call) => isCallCaught(call, isAsync(fn)));
-      });
+      return isFailureCaught(fn, isAsync(fn));
     }
     return false;
   };
 
+  /** Whether what goes wrong in this function is caught by whoever calls it. `ofPromise`: in what it answers. */
+  const isFailureCaught = (fn: ts.Node, ofPromise: boolean): boolean =>
+    once(fn, ofPromise ? "caught, in a promise" : "caught", () => {
+      // Core calls a lifecycle itself, whoever else does.
+      if (lifecycles.includes(fn)) return false;
+      const calls = callsOf(fn);
+      // And a component it is handed to calls it in no `try`. What that does with a promise is asked for `async` alone.
+      if (first.handedIn(cls).some(({ body }) => body === (fn as ts.FunctionLikeDeclaration).body)) {
+        return ofPromise && !isAsync(fn);
+      }
+      return calls !== undefined && calls.length > 0 && calls.every((call) => isCallCaught(call, ofPromise));
+    });
+
   /**
-   * An `async` function fails in its promise: past a `try` nobody awaits in, and into a `.catch`. One that is kept
-   * or handed on, `Promise.all([this.load()])`, may be caught where that is, so it is taken to be.
+   * An `async` function fails in its promise: past a `try` nobody awaits in, and into a `.catch`. One that is
+   * returned fails there. One kept in a local, or handed to a function, may be caught where that is, so it is taken
+   * to be.
    */
   const isCallCaught = (call: ts.Node, ofAsync: boolean): boolean => {
     if (!ofAsync) return isCaught(call);
     let at = call;
-    while (ts.isPropertyAccessExpression(at.parent) && ts.isCallExpression(at.parent.parent)) {
-      const { name, parent } = at.parent;
-      if (name.text === "catch" || (name.text === "then" && at.parent.parent.arguments.length > 1)) return true;
-      at = parent;
+    for (;;) {
+      const parent = at.parent;
+      if (ts.isPropertyAccessExpression(parent) && ts.isCallExpression(parent.parent)) {
+        const { name } = parent;
+        if (name.text === "catch" || (name.text === "then" && parent.parent.arguments.length > 1)) return true;
+        at = parent.parent;
+      } else if (ts.isArrayLiteralExpression(parent) && failsAsOne(parent.parent)) at = parent.parent;
+      else if (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent)) at = parent;
+      else break;
     }
     if (ts.isExpressionStatement(at.parent) || ts.isVoidExpression(at.parent)) return false;
-    return !ts.isAwaitExpression(at.parent) || isCaught(at);
+    if (ts.isAwaitExpression(at.parent)) return isCaught(at);
+    const answersIt = ts.isReturnStatement(at.parent) ? functionAround(at) : ts.isArrowFunction(at.parent) && at.parent;
+    return !answersIt || isCalledHere(answersIt) || isFailureCaught(answersIt, true);
   };
 
   const failsLater = (node: ts.Node, fails: (use: ts.Node) => boolean): boolean => {
@@ -508,13 +531,13 @@ export function shownValuesOf(
         return (
           calls.some((call) => shows(call, path)) ||
           passes.some(
-            (one) => first.showsAnswerOf(one.parent.parent.tagName, one.name.getText(), path) && showsTagOf(one, path),
+            (one) => first.showsAnswerOf(one.parent.parent.tagName, one.name.getText(), path) && showsTagOf(one),
           )
         );
       }),
     showsProp: (name, path) =>
       once(cls, [`props.${name}`, ...path].join("."), () =>
-        (props.get(name) ?? []).some((use) => inTime.has(use) && shows(use, path)),
+        (props.get(name) ?? []).some((use) => isInTime(use) && shows(use, path)),
       ),
   };
 }
@@ -569,7 +592,7 @@ function afterTaking(element: ts.BindingElement, index: number, path: Path): Pat
  * Whether a `let` is given another value further down, on a branch or not. `ifMissing`: counting a write for a
  * value that is not there, `if (!store) store = memory`, which gives only the server another.
  */
-export function isWrittenAfter(name: ts.Identifier, from: number, resolve: Resolver, ifMissing = false): boolean {
+function isWrittenAfter(name: ts.Identifier, from: number, resolve: Resolver, ifMissing = false): boolean {
   const declared = name.parent;
   if (ts.isVariableDeclaration(declared) && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0)
     return false;
@@ -632,6 +655,11 @@ function isTheOtherHalf(write: ts.Node, from: number): boolean {
     if (answer !== undefined && answer !== (at === then)) return true;
   }
   return false;
+}
+
+/** `Promise.all([…])`, which fails where one in it does. */
+function failsAsOne(node: ts.Node): boolean {
+  return ts.isCallExpression(node) && /^Promise\.(all|race)$/.test(node.expression.getText());
 }
 
 export function isAsync(fn: ts.Node): boolean {

@@ -56,6 +56,33 @@ class Boxed extends Component<{ content: RamondaNode }> {
     return <div>{this.props.content}</div>;
   }
 }
+/** Tells it once the page is made. */
+class Tells extends Component<{ ready: () => void }> {
+  @mounted go() {
+    this.props.ready();
+  }
+  render() {
+    return <p>tells</p>;
+  }
+}
+class TellsAtOnce extends Component<{ ready: () => unknown }> {
+  render() {
+    this.props.ready();
+    return <p>tells</p>;
+  }
+}
+/** `Panel` asks whether there is a table, and builds none. */
+class InPanel extends Component<{ row: Row }> {
+  render() {
+    return <Asked footer={<Table row={this.props.row} />} />;
+  }
+}
+class Asked extends Component<{ footer: RamondaNode }> {
+  @state isOpen = false;
+  render() {
+    return <div class={this.props.footer ? "with" : "without"}>{this.isOpen ? this.props.footer : null}</div>;
+  }
+}
 /** Its children stand in what `Hidden` keeps. */
 class Probe extends Component<{ children?: unknown }> {
   probe() {
@@ -123,6 +150,18 @@ class All extends Component<{ load: () => Promise<unknown> }> {
     return <p>all</p>;
   }
 }
+/** Handed on, and caught by nothing. */
+class Returned extends Component<{ load: () => Promise<unknown> }> {
+  @created start() {
+    return this.again();
+  }
+  again() {
+    return Promise.all([this.props.load()]);
+  }
+  render() {
+    return <p>returned</p>;
+  }
+}
 class Uncaught extends Component<{ load: () => Promise<unknown> }> {
   @created async start() {
     await this.props.load();
@@ -178,6 +217,25 @@ export class Receivers extends Component {
     if (!this.isClient) return;
     return this.clientRow;
   }
+  measured = 0;
+  measure() {
+    this.measured = window.innerWidth;
+  }
+  sized() {
+    return <p>{window.innerWidth}</p>;
+  }
+  async returned() {
+    return localStorage.getItem("c").length; // BROWSER
+  }
+  byKey = () => <p>{window.innerWidth}</p>;
+  byAnother = () => <p>{window.innerWidth}</p>;
+  taken = () => <p>{window.innerWidth}</p>;
+  @created swap() {
+    this["byKey"] = () => <p>loading</p>;
+    const self = this;
+    self.byAnother = () => <p>loading</p>;
+    ({ taken: this.taken } = { taken: () => <p>loading</p> });
+  }
   replacedField = () => <p>{window.innerWidth}</p>;
   @created choose() {
     this.replacedField = () => <p>loading</p>;
@@ -210,6 +268,16 @@ export class Receivers extends Component {
     return (
       <main>
         <Table row={row} />
+        <i>{this.measured}</i>
+        <Tells ready={this.measure} />
+        <TellsAtOnce ready={this.measure} />
+        <Panel footer={this.sized} />
+        <Footed footer={this.sized} />
+        <InPanel row={this.sized} />
+        <Returned load={this.returned} />
+        <Table row={this.byKey} />
+        <Table row={this.byAnother} />
+        <Table row={this.taken} />
         <Table row={this.replacedField} />
         <Panel footer={this.browser} />
         <Footed footer={this.browser} />
