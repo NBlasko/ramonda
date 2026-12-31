@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeProject } from "../analyze";
+import { project } from "./projectInAFolder";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const run = (name: string) => analyzeProject(join(fixtures, name, "tsconfig.json"));
@@ -22,6 +23,7 @@ describe("what a package's component calls of what it is handed, written in its 
       Eager: undefined,
       Sized: ["size"],
       Loader: undefined,
+      Listed: ["cells"],
       Footed: ["footer"],
     });
   });
@@ -40,6 +42,7 @@ describe("what a package's component calls of what it is handed, written in its 
       showsAnswerOf: ["measure"],
       placesAnswerOf: ["measure"],
     });
+    expect(nodes.Listed?.firstRender).toMatchObject({ placesAnswerOf: ["cells"] });
     expect(nodes.Loader?.firstRender).toEqual({ calls: ["load"] });
     expect(nodes.Footed?.firstRender).toEqual({ calls: ["footer"], showsAnswerOf: ["footer"] });
   });
@@ -48,6 +51,26 @@ describe("what a package's component calls of what it is handed, written in its 
     const published = JSON.parse(readFileSync(join(fixtures, "vendor-grid/published/ramonda-graph.json"), "utf8"));
     expect(published).toEqual(JSON.parse(JSON.stringify(vendor.graph)));
   });
+});
+
+/** `class MyGrid extends Grid {}` in a library, with `Grid` of another: its own graph has to say it. */
+test("a component by another name says what the one under it calls", () => {
+  const { graph } = project({
+    "tsconfig.json": JSON.stringify({
+      extends: join(fixtures, "tsconfig.base.json"),
+      compilerOptions: {
+        paths: {
+          "@acme/grid": [join(fixtures, "vendor-grid/published/index.d.ts")],
+          "@ramonda/core": [join(fixtures, "framework.ts")],
+        },
+      },
+      files: ["index.tsx", join(fixtures, "framework.ts"), join(fixtures, "jsx-runtime.ts")],
+    }),
+    "index.tsx": `import { Grid } from "@acme/grid";\nexport class MyGrid extends Grid {}\n`,
+  });
+  const own = graph.nodes.find((node) => node.name === "MyGrid");
+  expect(own?.calls).toEqual(["row"]);
+  expect(own?.firstRender).toMatchObject({ calls: ["row"], showsAnswerOf: ["row"], placesAnswerOf: ["row"] });
 });
 
 describe("an app that hands it functions", () => {

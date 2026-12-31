@@ -24,7 +24,14 @@ import { domStub } from "./domStub";
 import { readsInTheFirstRender } from "./rules/browser-read-in-the-first-render";
 import { markupReader } from "./rules/markup";
 import { type FunctionProps, functionPropsOf } from "./rules/function-props";
-import { type FirstRender, classNamed, givenOut, SERVER_ENTRIES, firstRenderOf } from "./rules/first-render";
+import {
+  type FirstRender,
+  classNamed,
+  givenOut,
+  SERVER_ENTRIES,
+  firstRenderOf,
+  installedUnder,
+} from "./rules/first-render";
 import { AS_MARKUP } from "./rules/shown-value";
 import { DOM_STUB_FILE, isTheDomLib } from "./rules/platform";
 import { unwrap } from "./rules/follow-value";
@@ -4416,6 +4423,15 @@ export function analyzeProgram(
 
   /** The props the first render of this class surely calls, and the ones whose answer it shows. */
   function surelyCalled(cls: ts.ClassDeclaration): Pick<NodeFirstRender, "calls" | "showsAnswerOf" | "placesAnswerOf"> {
+    const under = installedUnder(cls, resolver)?.node.firstRender;
+    if (under !== undefined) {
+      const { calls, showsAnswerOf, placesAnswerOf } = under;
+      return {
+        ...(calls && { calls }),
+        ...(showsAnswerOf && { showsAnswerOf }),
+        ...(placesAnswerOf && { placesAnswerOf }),
+      };
+    }
     const shown = resolver.firstRender().shownIn(cls);
     const calls = shown.propsRead().filter((prop) => shown.callsProp(prop, false));
     const answers = calls.filter((prop) => shown.showsAnswerOf(prop, []));
@@ -4576,7 +4592,7 @@ export function analyzeProgram(
         if (node === undefined || !owned(id)) continue;
         const said = markup.ofClass(cls);
         if (said !== undefined) node.markup = said;
-        const calls = resolver.functionProps().calledBy(cls);
+        const calls = installedUnder(cls, resolver)?.node.calls ?? resolver.functionProps().calledBy(cls);
         if (calls.length > 0) node.calls = calls;
         const names = given.get(cls);
         if (names !== undefined) node.givenAs = names;

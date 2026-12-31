@@ -66,7 +66,7 @@ function allOf(path: Path): Path {
 const DEEPEST = 6;
 
 function deeper(name: string, path: Path): Path {
-  return path.length < DEEPEST ? [name, ...path] : WHOLE;
+  return path.length < DEEPEST ? [name, ...path] : allOf(path);
 }
 
 /**
@@ -355,7 +355,8 @@ export function shownValuesOf(
           // `sizes.map(…)` is the whole array still, and `layout.columns` is not `layout.width`.
           if (taken.name === path[0]) path = path.slice(1);
           else if (/^\d+$/.test(path[0] ?? "") && !/^\d+$/.test(taken.name)) path = allOf(path);
-          else return false;
+          // `cells.filter(Boolean).slice(0, 3)`
+          else if (path[0] !== MARKUP || !ts.isCallExpression(parent.parent)) return false;
           at = parent;
           continue;
         }
@@ -415,7 +416,7 @@ export function shownValuesOf(
             : WHOLE;
       } else if (!holdsWhole(parent, at)) {
         // What a call not read here makes of markup is taken to be markup too.
-        if (isAsMarkup(path) && !ts.isCallExpression(parent)) return false;
+        if (isAsMarkup(path) && !ts.isCallExpression(parent) && !ts.isSpreadElement(parent)) return false;
         path = allOf(path);
       }
       at = parent;
@@ -473,53 +474,60 @@ export function shownValuesOf(
       return calls !== undefined && calls.length > 0 && calls.every((call) => isCallCaught(call, ofPromise));
     });
 
-  /** What this is put in by a declaration or a write, and where that is used after. */
-  const keptAs = (value: ts.Node): { by: ts.Node; uses: readonly ts.Node[] } | undefined => {
-    const holder = value.parent;
-    if (ts.isVariableDeclaration(holder)) return { by: holder, uses: usesOf(holder) };
-    if (ts.isPropertyDeclaration(holder)) return { by: holder, uses: members.get(memberName(holder) ?? "") ?? [] };
-    if (!ts.isBinaryExpression(holder) || holder.right !== value) return undefined;
-    if (holder.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return undefined;
-    const target = holder.left;
-    const taken = takenFrom(target);
-    const by = ts.isIdentifier(target) ? resolve(target)?.declarations?.[0] : undefined;
-    const uses =
-      by !== undefined && ts.isVariableDeclaration(by)
-        ? usesOf(by)
-        : taken !== undefined && isThis(taken.owner)
-          ? (members.get(taken.name) ?? [])
-          : undefined;
-    return uses && { by: by ?? holder, uses: uses.filter((use) => use !== target) };
-  };
-
   /**
    * An `async` function fails in its promise: past a `try` nobody awaits in, and into a `.catch`. One that is
-   * returned fails there, and one kept in a local or a field where that is used. One handed to a function may be
-   * caught in there, so it is taken to be.
+   * returned fails there. Where it is kept, `const loading = this.load()`, anything that catches it further on will do.
    */
-  const isCallCaught = (call: ts.Node, ofAsync: boolean, seen = new Set<ts.Node>()): boolean => {
+  const isCallCaught = (call: ts.Node, ofAsync: boolean): boolean => {
     if (!ofAsync) return isCaught(call);
-    let at = call;
-    for (;;) {
-      const parent = at.parent;
-      if (ts.isPropertyAccessExpression(parent) && ts.isCallExpression(parent.parent)) {
-        const { name } = parent;
-        if (name.text === "catch" || (name.text === "then" && parent.parent.arguments.length > 1)) return true;
-        at = parent.parent;
-      } else if (ts.isArrayLiteralExpression(parent) && failsAsOne(parent.parent)) at = parent.parent;
-      else if (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent)) at = parent;
-      else break;
+    const { at, isHandled } = promiseOf(call);
+    if (isHandled) return true;
+    const parent = at.parent;
+    if (ts.isExpressionStatement(parent) || ts.isVoidExpression(parent)) return false;
+    const answersIt = ts.isReturnStatement(parent) ? functionAround(at) : ts.isArrowFunction(parent) && parent;
+    if (answersIt) {
+      if (!isCalledHere(answersIt)) return isFailureCaught(answersIt, true);
+      let written = answersIt;
+      while (!ts.isCallExpression(written)) written = written.parent;
+      return isCallCaught(written, true);
     }
-    if (ts.isExpressionStatement(at.parent) || ts.isVoidExpression(at.parent)) return false;
-    if (ts.isAwaitExpression(at.parent)) return isCaught(at);
-    const kept = keptAs(at);
-    if (kept !== undefined) {
-      if (seen.has(kept.by)) return true;
-      seen.add(kept.by);
-      return kept.uses.length > 0 && kept.uses.every((use) => isCallCaught(use, true, seen));
+    return isCaught(at) || (!ts.isAwaitExpression(parent) && isCaughtWhereKept(at));
+  };
+
+  /** Whether what this is put in, a local or a field, has a `.catch` anywhere, or is awaited in a `try`. */
+  const isCaughtWhereKept = (at: ts.Node): boolean => {
+    let holder = at;
+    while (!ts.isStatement(holder) && !ts.isVariableDeclaration(holder) && !ts.isPropertyDeclaration(holder)) {
+      if (ts.isBinaryExpression(holder) && holder.operatorToken.kind === ts.SyntaxKind.EqualsToken) break;
+      holder = holder.parent;
     }
-    const answersIt = ts.isReturnStatement(at.parent) ? functionAround(at) : ts.isArrowFunction(at.parent) && at.parent;
-    return !answersIt || isCalledHere(answersIt) || isFailureCaught(answersIt, true);
+    const target = ts.isBinaryExpression(holder) ? holder.left : undefined;
+    const written = target && takenFrom(target);
+    const field = ts.isPropertyDeclaration(holder)
+      ? memberName(holder)
+      : written !== undefined && isThis(written.owner)
+        ? written.name
+        : undefined;
+    const local = ts.isVariableDeclaration(holder)
+      ? holder
+      : target !== undefined && ts.isIdentifier(target)
+        ? resolve(target)?.declarations?.[0]
+        : undefined;
+    if (field === undefined && local === undefined) return false;
+    const isIt = (node: ts.Node): boolean => {
+      if (local !== undefined) return ts.isIdentifier(node) && resolve(node)?.declarations?.[0] === local;
+      const taken = takenFrom(node);
+      return taken !== undefined && isThis(taken.owner) && taken.name === field;
+    };
+    // Every place it is written, and not only what the first render surely comes to.
+    const isCaughtIn = (node: ts.Node): boolean => {
+      if (isIt(node)) {
+        const use = promiseOf(node);
+        if (use.isHandled || (ts.isAwaitExpression(use.at.parent) && isInATry(use.at))) return true;
+      }
+      return ts.forEachChild(node, (child) => isCaughtIn(child) || undefined) ?? false;
+    };
+    return local === undefined ? chain.some(isCaughtIn) : isCaughtIn(functionAround(local) ?? local.getSourceFile());
   };
 
   const failsLater = (node: ts.Node, fails: (use: ts.Node) => boolean): boolean => {
@@ -617,7 +625,9 @@ function afterTaking(element: ts.BindingElement, index: number, path: Path): Pat
   const [outermost, ...rest] = path;
   if (outermost === undefined) return path;
   if (ts.isArrayBindingPattern(element.parent)) {
-    if (element.dotDotDotToken !== undefined) return Number(outermost) >= index ? WHOLE : undefined;
+    // Which one of what a call made of it is not known.
+    if (outermost === MARKUP) return path;
+    if (element.dotDotDotToken !== undefined) return Number(outermost) >= index ? allOf(path) : undefined;
     return outermost === String(index) ? rest : undefined;
   }
   if (element.dotDotDotToken === undefined) {
@@ -698,9 +708,33 @@ function isTheOtherHalf(write: ts.Node, from: number): boolean {
   return false;
 }
 
-/** `Promise.all([…])`, which fails where one in it does. */
-function failsAsOne(node: ts.Node): boolean {
-  return ts.isCallExpression(node) && /^Promise\.(all|race)$/.test(node.expression.getText());
+/** The promise this ends up in where it is written: `.then(…)` of it, or `Promise.all([…])` with it. */
+function promiseOf(call: ts.Node): { at: ts.Node; isHandled: boolean } {
+  let at = call;
+  for (;;) {
+    const parent = at.parent;
+    if (ts.isPropertyAccessExpression(parent) && ts.isCallExpression(parent.parent)) {
+      const isTold = parent.name.text === "then" && parent.parent.arguments.length > 1;
+      if (parent.name.text === "catch" || isTold) return { at, isHandled: true };
+      at = parent.parent;
+      continue;
+    }
+    const all = ts.isArrayLiteralExpression(parent) ? parent.parent : parent;
+    const how = ts.isCallExpression(all) && at !== all.expression ? all.expression.getText() : "";
+    if (how === "Promise.allSettled") return { at, isHandled: true };
+    if (how === "Promise.all" || how === "Promise.race") at = all;
+    else if (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent)) at = parent;
+    else return { at, isHandled: false };
+  }
+}
+
+function isInATry(node: ts.Node): boolean {
+  for (let at = node; at.parent !== undefined && !ts.isFunctionLike(at); at = at.parent) {
+    if (!ts.isTryStatement(at.parent) || at !== at.parent.tryBlock) continue;
+    const caught = at.parent.catchClause;
+    if (caught !== undefined && !throwsAgain(caught.block)) return true;
+  }
+  return false;
 }
 
 export function isAsync(fn: ts.Node): boolean {
@@ -753,7 +787,16 @@ function answersOnlyMarkup(fn: ts.Node | undefined): boolean {
     if (!ts.isFunctionLike(node)) ts.forEachChild(node, look);
   };
   if (fn !== undefined) ts.forEachChild(fn, look);
-  return answers.every((one) => one !== undefined && isMarkup(one));
+  const body = fn !== undefined && ts.isFunctionLike(fn) && "body" in fn ? (fn.body as ts.Node) : undefined;
+  return body !== undefined && alwaysAnswers(body) && answers.every((one) => one !== undefined && isMarkup(one));
+}
+
+/** Whether this never runs to its end: `if (wide) return <b />;` answers nothing where it does. */
+function alwaysAnswers(node: ts.Node | undefined): boolean {
+  if (node === undefined) return false;
+  if (ts.isBlock(node)) return alwaysAnswers(node.statements.at(-1));
+  if (ts.isIfStatement(node)) return alwaysAnswers(node.thenStatement) && alwaysAnswers(node.elseStatement);
+  return ts.isReturnStatement(node) || ts.isThrowStatement(node);
 }
 
 /** An object with the value in it, handed on as it is. */

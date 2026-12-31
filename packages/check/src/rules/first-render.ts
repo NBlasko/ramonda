@@ -325,7 +325,12 @@ export function installedAs(tag: ts.Node, resolve: Resolver): Installed | undefi
   const installed = resolve.installed(tag);
   if (installed !== undefined) return installed;
   const cls = classNamed(tag, resolve);
-  const base = cls && installedBase(cls, resolve);
+  return cls && installedUnder(cls, resolve);
+}
+
+/** The installed component this class only gives another name. */
+export function installedUnder(cls: ts.ClassDeclaration, resolve: Resolver): Installed | undefined {
+  const base = installedBase(cls, resolve);
   return base && resolve.installed(base);
 }
 
@@ -646,9 +651,10 @@ export function firstRenderOf(sources: readonly ts.SourceFile[], resolve: Resolv
       const installed = installedAs(tag, resolve);
       if (installed !== undefined) {
         const { showsAnswerOf, placesAnswerOf } = installed.node.firstRender ?? {};
-        // Which part of an answer it shows the graph does not say.
-        if (path.length > 1 || (path.length === 1 && !isAsMarkup(path))) return false;
-        return (path.length === 0 ? showsAnswerOf : placesAnswerOf)?.includes(name) === true;
+        if (path.length === 0) return showsAnswerOf?.includes(name) === true;
+        // Put there as it is, a list is there with all that is in it. Which part of an object is the graph does not say.
+        const isOfTheWhole = path.every((one, at) => /^\d+$/.test(one) || (at === path.length - 1 && isAsMarkup(path)));
+        return isOfTheWhole && placesAnswerOf?.includes(name) === true;
       }
       const cls = resolve.coreName(tag) === undefined ? classNamed(tag, resolve) : undefined;
       return cls !== undefined && first.shownIn(cls).showsAnswerOf(name, path);

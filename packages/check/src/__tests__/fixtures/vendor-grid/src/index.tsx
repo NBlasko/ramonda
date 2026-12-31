@@ -9,6 +9,13 @@ export class Grid extends Component<{ row: Row }> {
   }
 }
 
+/** Through a list. */
+export class Listed extends Component<{ cells: () => RamondaNode[] }> {
+  render() {
+    return <ul>{[...this.props.cells().filter(Boolean).slice(0, 3), <li>last</li>]}</ul>;
+  }
+}
+
 /** By way of a local, a `??` and the component above. */
 export class Framed extends Component<{ cell?: Row; head: Row; foot: () => string }> {
   render() {

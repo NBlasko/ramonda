@@ -5,17 +5,17 @@
     "name": "@acme/grid",
     "version": "1.0.0"
   },
-  "hash": "sha256:78221a41c3bfe83b3e0f22312be96f256204b26d81648bd39ade4bdd5d35d24b",
+  "hash": "sha256:23e06aabd3fee1c3788f7b2d3c404b90b8ceb0ecf920edd25fe96dbdfd180d3e",
   "describes": {
     "file": "published/index.d.ts",
-    "hash": "sha256:620290aa76ca7d3826647baecdcb24f72970cadd9825dd09a718e49e2865efd4"
+    "hash": "sha256:9ecf732ae91340e16ff5e96b3e66f7e11d25a333c29bdaa7c5fecf214d77c141"
   },
   "nodes": [
     {
       "id": "@acme/grid/src/index.tsx#Between",
       "kind": "component",
       "name": "Between",
-      "at": "@acme/grid/src/index.tsx:27:1",
+      "at": "@acme/grid/src/index.tsx:34:1",
       "exported": true,
       "firstRender": {
         "builds": ["@acme/grid/src/index.tsx#Grid"],
@@ -32,7 +32,7 @@
       "id": "@acme/grid/src/index.tsx#Eager",
       "kind": "component",
       "name": "Eager",
-      "at": "@acme/grid/src/index.tsx:79:1",
+      "at": "@acme/grid/src/index.tsx:86:1",
       "exported": true,
       "firstRender": {
         "calls": ["measure"],
@@ -47,7 +47,7 @@
       "id": "@acme/grid/src/index.tsx#Footed",
       "kind": "component",
       "name": "Footed",
-      "at": "@acme/grid/src/index.tsx:95:1",
+      "at": "@acme/grid/src/index.tsx:102:1",
       "exported": true,
       "firstRender": {
         "calls": ["footer"],
@@ -62,7 +62,7 @@
       "id": "@acme/grid/src/index.tsx#Framed",
       "kind": "component",
       "name": "Framed",
-      "at": "@acme/grid/src/index.tsx:13:1",
+      "at": "@acme/grid/src/index.tsx:20:1",
       "exported": true,
       "firstRender": {
         "builds": ["@acme/grid/src/index.tsx#Grid"],
@@ -92,10 +92,26 @@
       "calls": ["row"]
     },
     {
+      "id": "@acme/grid/src/index.tsx#Listed",
+      "kind": "component",
+      "name": "Listed",
+      "at": "@acme/grid/src/index.tsx:13:1",
+      "exported": true,
+      "firstRender": {
+        "calls": ["cells"],
+        "showsAnswerOf": ["cells"],
+        "placesAnswerOf": ["cells"]
+      },
+      "markup": {
+        "outermost": ["ul"]
+      },
+      "calls": ["cells"]
+    },
+    {
       "id": "@acme/grid/src/index.tsx#Loader",
       "kind": "component",
       "name": "Loader",
-      "at": "@acme/grid/src/index.tsx:104:1",
+      "at": "@acme/grid/src/index.tsx:111:1",
       "exported": true,
       "firstRender": {
         "calls": ["load"]
@@ -108,7 +124,7 @@
       "id": "@acme/grid/src/index.tsx#Perhaps",
       "kind": "component",
       "name": "Perhaps",
-      "at": "@acme/grid/src/index.tsx:37:1",
+      "at": "@acme/grid/src/index.tsx:44:1",
       "exported": true,
       "firstRender": {
         "calls": ["measure"]
@@ -122,7 +138,7 @@
       "id": "@acme/grid/src/index.tsx#Press",
       "kind": "component",
       "name": "Press",
-      "at": "@acme/grid/src/index.tsx:68:1",
+      "at": "@acme/grid/src/index.tsx:75:1",
       "exported": true,
       "firstRender": {},
       "markup": {
@@ -134,7 +150,7 @@
       "id": "@acme/grid/src/index.tsx#Sized",
       "kind": "component",
       "name": "Sized",
-      "at": "@acme/grid/src/index.tsx:87:1",
+      "at": "@acme/grid/src/index.tsx:94:1",
       "exported": true,
       "firstRender": {
         "calls": ["size"],
@@ -152,7 +168,7 @@
       "to": "@acme/grid/src/index.tsx#Grid",
       "kind": "renders",
       "via": "tag",
-      "at": "@acme/grid/src/index.tsx:32:12",
+      "at": "@acme/grid/src/index.tsx:39:12",
       "always": true
     },
     {
@@ -160,7 +176,7 @@
       "to": "@acme/grid/src/index.tsx#Grid",
       "kind": "renders",
       "via": "tag",
-      "at": "@acme/grid/src/index.tsx:19:9",
+      "at": "@acme/grid/src/index.tsx:26:9",
       "always": true
     }
   ]

@@ -21,7 +21,7 @@ class Cells extends Component<{ row: Row }> {
   @state isOpen = false;
   render() {
     const cells = [this.props.row(1)];
-    const more = [...[], this.props.row(2)];
+    const [, ...more] = [<b>1</b>, ...cells, this.props.row(2)];
     return (
       <ul class={cells.length > 0 && more.length > 0 ? "some" : "none"}>
         {this.isOpen ? cells : null}
@@ -65,6 +65,44 @@ class Loads extends Component {
     const loading = this.inALocal();
     await loading;
   }
+  async returnedOnTheSpot() {
+    return localStorage.getItem("f").length; // BROWSER
+  }
+  async inAList() {
+    return localStorage.getItem("g").length; // BROWSER
+  }
+  async afterALeave() {
+    return localStorage.getItem("h").length;
+  }
+  async triedLater() {
+    return localStorage.getItem("i").length;
+  }
+  async settled() {
+    return localStorage.getItem("j").length;
+  }
+  @created onTheSpot() {
+    (async () => {
+      return this.returnedOnTheSpot();
+    })();
+  }
+  @created async inOne() {
+    const jobs = [this.inAList()];
+    await Promise.all(jobs);
+  }
+  @created async leaves() {
+    try {
+      const loading = this.afterALeave();
+      if (this.pending) return;
+      await loading;
+    } catch {}
+  }
+  @created async tries() {
+    const loading = this.triedLater();
+    try {
+      await loading;
+    } catch {}
+    await Promise.allSettled([this.settled()]);
+  }
   @created safely() {
     const loading = this.caught();
     loading.catch(() => {});
@@ -96,6 +134,13 @@ export class Round extends Component {
   never() {
     return <Never />;
   }
+  several() {
+    return [<p>{window.pageYOffset /* BROWSER */}</p>];
+  }
+  /** Or nothing, as it ends there. */
+  side() {
+    if (window.innerHeight > 900) return <b>wide</b>; // BROWSER
+  }
   /** Written and shown in one go. */
   both() {
     this.width = window.outerWidth; // BROWSER
@@ -114,8 +159,15 @@ export class Round extends Component {
   }
 
   render() {
+    const items = [<li>{window.screen /* BROWSER */}</li>];
+    const [one] = [<li>{window.visualViewport /* BROWSER */}</li>].concat(<li>x</li>);
     return (
       <section>
+        {[...items, <li>x</li>]}
+        {one}
+        {[<li>{window.matchMedia /* BROWSER */}</li>].concat(<li>x</li>).reverse()}
+        <Grid row={this.several} />
+        <Panel footer={this.side} />
         <Loads />
         <Table row={this.arrow} />
         <MyGrid row={this.mine} />

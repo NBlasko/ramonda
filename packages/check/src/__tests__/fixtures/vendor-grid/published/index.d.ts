@@ -35,3 +35,6 @@ export declare class Loader extends Component<{ load: () => Promise<unknown> }> 
 export declare class Footed extends Component<{ footer: () => RamondaNode }> {
   render(): RamondaNode;
 }
+export declare class Listed extends Component<{ cells: () => RamondaNode[] }> {
+  render(): RamondaNode;
+}
