@@ -360,7 +360,7 @@ export function givenOut(declared: ts.Node): ts.Identifier | undefined {
  * Whether what this expression answers goes on the page where it stands: handed back, or a child of an
  * element. Not when it is put in a variable or a prop, handed to a call, or only asked about.
  */
-function inPlace(node: ts.Node): boolean {
+export function inPlace(node: ts.Node): boolean {
   let at = node;
   for (;;) {
     const parent = at.parent;

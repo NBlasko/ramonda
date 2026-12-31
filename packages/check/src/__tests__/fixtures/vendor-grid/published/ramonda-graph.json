@@ -5,7 +5,7 @@
     "name": "@acme/grid",
     "version": "1.0.0"
   },
-  "hash": "sha256:23e06aabd3fee1c3788f7b2d3c404b90b8ceb0ecf920edd25fe96dbdfd180d3e",
+  "hash": "sha256:93983496bb24fcc4f74dea0d00b555c2d2770cb563829478ceac920b9d565be2",
   "describes": {
     "file": "published/index.d.ts",
     "hash": "sha256:9ecf732ae91340e16ff5e96b3e66f7e11d25a333c29bdaa7c5fecf214d77c141"

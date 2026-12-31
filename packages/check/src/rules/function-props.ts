@@ -25,6 +25,10 @@ import type { Resolver } from "./rule";
  * An installed component whose package's graph does not say what it calls. A prop a spread written after it may
  * replace. A prop a component reads by a getter or a method of its own. A hook that calls what it is handed. Markup
  * kept in a field. A callback given to a function that may keep it: `this.when(() => this.props.row())`.
+ *
+ * ## What it takes for the function handed over that is not
+ *
+ * A field replaced by `Object.assign(this, { row })` before the render, or a static replaced in another file.
  */
 export interface FunctionProps {
   /** Every function of this class that a component calls while it renders, and the way to it. */

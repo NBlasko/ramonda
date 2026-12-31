@@ -1,7 +1,15 @@
 import ts from "typescript";
 import { invokedOnTheSpot, isStatic, isThisUse, memberName } from "../syntax";
 import { browserRead } from "./browser-read-in-the-first-render";
-import { type FirstRender, isMarkup, isOwnProps, onABranch, onTheServer, walkFirstRender } from "./first-render";
+import {
+  type FirstRender,
+  inPlace,
+  isMarkup,
+  isOwnProps,
+  onABranch,
+  onTheServer,
+  walkFirstRender,
+} from "./first-render";
 import { givenTo } from "./function-props";
 import { runOnTheServer } from "./lifecycle-env";
 import { heritage } from "./render-reach";
@@ -24,7 +32,11 @@ import type { Resolver } from "./rule";
  * ## Where it still calls a value shown that is not
  *
  * One written over by anything but `name = …`: `sizes.width = 800`, `[width] = [800]`, a later key of the
- * same literal, `this.width = 800` in the render itself, or a lifecycle writing through `const self = this`.
+ * same literal, `this.width = 800` in the render itself or in a function handed to a component, or a lifecycle
+ * writing through `const self = this`.
+ *
+ * And a choice between two pieces of markup that are not both written where it is made, `wide ? this.a() : this.b()`,
+ * handed to a component that only asks whether there is any.
  */
 export interface ShownValues {
   /** Whether what this expression answers is surely part of what the first render shows. */
@@ -841,7 +853,7 @@ function isShownWhereThere(node: ts.Node, asked: ts.Node): boolean {
 
 /** Whether the same is written in there again, to be shown: on no branch, and not as the name of a tag or in a prop. */
 function saysAgain(node: ts.Node, asked: ts.Node): boolean {
-  if (node.kind === asked.kind && node.getText() === asked.getText()) return true;
+  if (node.kind === asked.kind && node.getText() === asked.getText()) return inPlace(node);
   return (
     ts.forEachChild(node, (child) => {
       if (ts.isFunctionLike(child) || ts.isJsxOpeningLikeElement(child) || ts.isJsxClosingElement(child))
@@ -856,9 +868,9 @@ function saysAgain(node: ts.Node, asked: ts.Node): boolean {
 function keepsAll(node: ts.Node): boolean {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
   const { name } = node.expression;
-  // `cells.filter(Boolean)`: a condition of any other kind may leave it out. Few write `slice(0, 3)` to do that.
+  // A condition of any other kind may leave it out, and so may `slice(0, 3)`.
   if (name.text === "filter") return node.arguments[0]?.getText() === "Boolean";
-  return ["concat", "reverse", "toReversed", "flat", "slice"].includes(name.text);
+  return ["concat", "reverse", "toReversed", "flat"].includes(name.text);
 }
 
 /** An object with the value in it, handed on as it is. */

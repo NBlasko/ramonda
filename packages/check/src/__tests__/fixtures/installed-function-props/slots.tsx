@@ -103,6 +103,25 @@ class Shut extends Component<{ footer: () => RamondaNode }> {
   }
 }
 
+/** Says how many there are, and shows the first alone. */
+class CountOf extends Component<{ cells: () => RamondaNode[] }> {
+  render() {
+    const cells = this.props.cells();
+    if (cells) console.log(cells);
+    return (
+      <div>
+        {cells && <b>{cells.length}</b>}
+        {cells ? <b>{typeof cells}</b> : null}
+      </div>
+    );
+  }
+}
+class First extends Component<{ cells: () => RamondaNode[] }> {
+  render() {
+    return <div>{this.props.cells().slice(0, 1)}</div>;
+  }
+}
+
 /** Each catches it, further on. */
 class Catches extends Component<{ load: Load }> {
   @created go() {
@@ -181,6 +200,8 @@ export class Slots extends Component {
         <Card header={<b>{window.outerWidth /* BROWSER */}</b>} />
         <Card footer={<b>{window.scrollX /* BROWSER */}</b>} />
         <Tabs panels={this.panels} />
+        <CountOf cells={this.panels} />
+        <First cells={this.panels} />
         <Drawer footer={this.never} />
         <Shut footer={this.never} />
         <Asks footer={this.kept} />
