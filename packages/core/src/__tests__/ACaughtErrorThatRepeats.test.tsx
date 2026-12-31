@@ -511,6 +511,42 @@ describe("a caught error that repeats", () => {
     expect(said.filter((line) => line.includes("RMD009") && line.includes("<Loops />"))).toHaveLength(1);
   });
 
+  test("and where the handler in each round tries a few times first", () => {
+    let rounds = 0;
+    class Failed extends Component<{ onFail: () => void }> {
+      @mounted shown() {
+        this.props.onFail();
+      }
+      render() {
+        return <b>failed</b>;
+      }
+    }
+    class Retry extends Component<{ onFail: () => void }> {
+      @state tries = 0;
+      @catchError again() {
+        this.tries++;
+      }
+      render() {
+        return (
+          <p>{this.tries < 3 ? <BreaksOnceShown key={this.tries} n={1} /> : <Failed onFail={this.props.onFail} />}</p>
+        );
+      }
+    }
+    class Loops extends Component {
+      @state n = 0;
+      retry() {
+        if (++rounds < 500) this.n++;
+      }
+      render() {
+        held = this as unknown as Caught;
+        return <div>{this.n > 0 ? <Retry key={this.n} onFail={this.retry} /> : null}</div>;
+      }
+    }
+    expect(run(Loops)).toBe("nothing");
+    expect(rounds).toBeLessThan(60);
+    expect(said.filter((line) => line.includes("RMD009") && line.includes("<Loops />"))).toHaveLength(1);
+  });
+
   test("a loop below a handler ends as well, once the handler is no longer asked", async () => {
     let rounds = 0;
     class Loops extends Caught {

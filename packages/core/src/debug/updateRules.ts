@@ -111,11 +111,17 @@ export function startDrain(): void {
 }
 
 /**
- * A `@catchError` answered an error with another render, and not for the first time. Those are counted on their own, in both builds alike — see
- * `errorHandler` — so what they rebuild is not taken for a loop here, where a production build would go on.
+ * A `@catchError` answered an error with another render, and not for the first time. Those are counted on their own,
+ * in both builds alike — see `errorHandler` — so what they rebuild, the catcher and what is below it, is not taken for
+ * a loop here, where a production build would go on. What is above keeps its count: a loop there may make another
+ * catcher in each round.
  */
-export function allowMoreBuilds(): void {
-  buildsThisDrain.clear();
+export function allowMoreBuilds(catcher: BaseComponent): void {
+  for (const component of buildsThisDrain.keys()) {
+    let at: MaybeComponent = component;
+    while (at && at !== catcher) at = at[COMPONENT_RUNTIME].parent;
+    if (at) buildsThisDrain.delete(component);
+  }
 }
 
 /** A `@catchError` whose answers never ended what throws — see `errorHandler`. */

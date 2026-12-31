@@ -85,7 +85,7 @@ function tellOf(e: unknown, placeholderComponent: MaybeComponent): MaybeComponen
         const times = (last?.times ?? 0) + 1;
         answers.set(errorCatcherComponent, { times, build });
         // Not for the first: a loop of another kind may have a boundary made in each round, which answers once.
-        if (__DEV__ && times > 1) allowMoreBuilds();
+        if (__DEV__ && times > 1) allowMoreBuilds(errorCatcherComponent);
       }
       if (isMine) {
         isErrorHandled = true;
