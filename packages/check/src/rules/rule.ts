@@ -30,7 +30,7 @@ import type { FunctionProps } from "./function-props";
  * **Ask for a type — but one.** A rule asks the compiler where a symbol was DECLARED, never what
  * type anything is: `resolve` below is that question. The exceptions are `formValue`, `typeLiterals`,
  * `formCast` and `formReset`, the questions about a type, which is why the program carries the language's
- * lib and the DOM's names as stand-ins — see `createProgram` in `analyze.ts`. So a platform name — `location`, `Boolean` —
+ * lib and the DOM's names as stand-ins — see `createProgram` in `analyze/program.ts`. So a platform name — `location`, `Boolean` —
  * resolves to a lib declaration or a stand-in, and to nothing in a program a caller of
  * `analyzeProgram` built with no lib: ask `namesThePlatform`, never "does it resolve?".
  */
@@ -638,7 +638,7 @@ export interface Resolver {
   ): "reset" | "maybe" | "fits" | undefined;
 }
 
-/** What a value is, as far as the browser's form goes — see `formTypeOf` in `analyze.ts`. */
+/** What a value is, as far as the browser's form goes — see `formTypeOf` in `analyze/forms.ts`. */
 export type FormType = "form" | "unread" | "other";
 
 /** What a form shows in a control's `value` — see `Resolver.formValue`. */

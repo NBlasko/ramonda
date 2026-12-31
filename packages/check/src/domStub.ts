@@ -4,7 +4,7 @@ import ts from "typescript";
 
 /**
  * The DOM's names, each as a stand-in, for a program that reads types — see `createProgram` in
- * `analyze.ts`.
+ * `analyze/program.ts`.
  *
  * Why stand-ins: the rules that ask a TYPE (`form-value-in-the-wrong-control`, the form's reset in
  * `reset-the-model-does-not-hear`, a `type` read off its type) ask it through core's and the form's
