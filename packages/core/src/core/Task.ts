@@ -1,7 +1,7 @@
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
-import { errorHandler, forgetTheAnswers, noteQueued } from "./errorHandler";
+import { errorHandler, forgetTheAnswers, noteBuild, noteQueued } from "./errorHandler";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
 import { runWatchProps } from "../helpers/watchProps";
@@ -45,9 +45,9 @@ export function addTaskToQueue(component: BaseComponent<unknown>) {
   // Resuming renders from current state, so nothing here is lost by waiting.
   if (componentRuntime.hydrationPending) return;
 
+  noteQueued();
   if (componentRuntime.inBuildQueue) return;
   componentRuntime.inBuildQueue = true;
-  noteQueued();
 
   const oldLength = insertTaskInQueue(component);
 
@@ -320,9 +320,17 @@ export function drainingNow(): boolean {
   return processing || inACommit();
 }
 
+/**
+ * Whether the drain before left through a throw with work still waiting, which the next one goes on with. It is the
+ * same update, so what is counted in it is not begun again: a loop that throws in each round would never be stopped.
+ */
+let isUnfinished = false;
+
+/** The builds of the update that is running. */
+let builds = 0;
+
 function processTask() {
   const outer = !processing;
-  let builds = 0;
   // One drain covers builds AND the post-commit work they queue, alternating
   // until neither has anything left.
   //
@@ -338,7 +346,10 @@ function processTask() {
     // Inside the `try`, so the `finally` that clears it runs whatever throws — a DEV hook included —
     // and a drain that failed to start does not leave every field believing one is running.
     processing = true;
-    if (__DEV__) startDrain();
+    if (!isUnfinished) {
+      if (outer) builds = 0;
+      if (__DEV__) startDrain();
+    }
     // One drain is one commit: what the app actually waited for. Timing builds alone would leave out
     // the diff, the DOM and the post-commit flush, which is the part that hurts.
     if (__DEV__) beginCommit();
@@ -359,9 +370,8 @@ function processTask() {
     // field believing a drain is running.
     if (outer) {
       processing = false;
-      // Not while something waits: an error that left through a throw has the rest of its update run in the drain
-      // after this one, and counted from nothing there, two that throw would keep each other going without end.
-      if (!hasWork()) forgetTheAnswers();
+      isUnfinished = hasWork();
+      if (!isUnfinished) forgetTheAnswers();
     }
     if (__DEV__) {
       endCommit();
@@ -403,6 +413,7 @@ function processTask() {
           );
         }
 
+        noteBuild();
         let isPrepared = false;
         try {
           /**

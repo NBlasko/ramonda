@@ -511,6 +511,84 @@ describe("a caught error that repeats", () => {
     expect(said.filter((line) => line.includes("RMD009") && line.includes("<Loops />"))).toHaveLength(1);
   });
 
+  test("a loop below a handler ends as well, once the handler is no longer asked", async () => {
+    let rounds = 0;
+    class Loops extends Caught {
+      @updated again() {
+        // The cap is for the test alone: nothing may get near it.
+        if (++rounds < 20_000) this.n++;
+      }
+      render() {
+        held = this;
+        return <div>{this.n > 0 ? <Breaks n={1} failed={this.n} /> : null}</div>;
+      }
+    }
+    expect(await runToTheEnd(Loops)).toBe("broken");
+    expect(rounds).toBeLessThan(2 * ANSWERS_AT_MOST);
+    // Named by the handler that was passed over; a code is said once for a component.
+    expect(said.filter((line) => line.includes("RMD009") && line.includes("<Loops />"))).toHaveLength(1);
+  });
+
+  test("an answer counts where the handler's component waits for a render already", () => {
+    class Tries extends Component<{ n: number; failed: unknown; onTry: () => void }> {
+      @updated changed() {
+        if (this.props.n !== 1) return;
+        this.props.onTry();
+        throw new Error("broken");
+      }
+      render() {
+        return <i>fine</i>;
+      }
+    }
+    class Asks extends Caught {
+      @state tries = 0;
+      tried() {
+        this.tries++;
+      }
+      render() {
+        held = this;
+        return <Tries n={this.n} failed={this.failed} onTry={this.tried} />;
+      }
+    }
+    class App extends Component {
+      render() {
+        return (
+          <ErrorBoundary fallback={() => <b>sorry</b>}>
+            <Asks />
+          </ErrorBoundary>
+        );
+      }
+    }
+    expect(run(App)).toBe("nothing");
+    expect(page.textContent).toBe("sorry");
+    expect(held.told).toBe(ANSWERS_AT_MOST);
+  });
+
+  test("more than a thousand that throw in one render are each told of", () => {
+    let noted = 0;
+    class Many extends Component {
+      @state n = 0;
+      @state failed = 0;
+      @catchError whenItBreaks() {
+        noted++;
+        this.failed++;
+      }
+      render() {
+        held = this as unknown as Caught;
+        return (
+          <div>
+            {this.n === 1 && this.failed === 0
+              ? Array.from({ length: 1_200 }, (_, i) => <BreaksOnceShown key={i} n={1} />)
+              : "calm"}
+          </div>
+        );
+      }
+    }
+    expect(run(Many)).toBe("nothing");
+    expect(noted).toBe(1_200);
+    expect(page.textContent).toBe("calm");
+  });
+
   test("the next update starts from nothing", () => {
     class Logs extends Caught {
       @catchError override whenItBreaks() {
