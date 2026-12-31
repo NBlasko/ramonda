@@ -28,43 +28,31 @@ export class RenderReads {
  */
 export function renderForAnother(runtime: Runtime): void {
   if (rendering.by !== null) return;
-  if (rendering.failed === runtime) rendering.isFailedAsked = true;
-  else runtime.reBuild();
+  if (rendering.failed === null) runtime.reBuild();
+  else if (rendering.failed === runtime) rendering.isFailedAsked = true;
+  else if (mayTryAgain(runtime)) runtime.reBuild();
 }
 
-/** Those rendered again after an error in this drain — see `whileItIsTold`. */
-const triedAgain = new Set<Runtime>();
+/** How often an error came from each component since the queue was last empty. */
+let failures: WeakMap<Runtime, number> | undefined;
+
+export function countFailure(runtime: Runtime): void {
+  failures ??= new WeakMap();
+  failures.set(runtime, (failures.get(runtime) ?? 0) + 1);
+}
 
 /**
- * Tells a `@catchError` of an error that came from this component, and renders the component again if it reads what
- * was written then: `this.error ? <p>failed</p> : this.table()`. Once in a drain, for it may throw again, and be
- * told of again.
- *
- * `isMarked` is for one that threw before its render and is marked as queued still. It stays so while its own
- * `@catchError` is told, or what that writes would run what threw again, without end. And not after: a component
- * that stays marked is never queued again.
+ * Whether what a `@catchError` wrote may render this component. One that reads it may show what it shows instead,
+ * `this.error ? <p>failed</p> : this.table()`, or throw again and be told of again, so one that keeps throwing is
+ * left as it is until something else changes. Twice, for a render and an `@updated` of one component may both throw.
  */
-export function whileItIsTold<T>(runtime: ComponentRuntime, isMarked: boolean, tell: () => T): T {
-  const { failed, isFailedAsked } = rendering;
-  rendering.failed = runtime;
-  rendering.isFailedAsked = false;
-  try {
-    return tell();
-  } finally {
-    const isAsked = rendering.isFailedAsked;
-    rendering.failed = failed;
-    rendering.isFailedAsked = isFailedAsked;
-    if (isMarked) runtime.inBuildQueue = false;
-    if (isAsked && !triedAgain.has(runtime)) {
-      triedAgain.add(runtime);
-      runtime.reBuild();
-    }
-  }
+export function mayTryAgain(runtime: Runtime): boolean {
+  return (failures?.get(runtime) ?? 0) <= 2;
 }
 
-/** The drain is over, and the next error is a new one. */
-export function forgetTriedAgain(): void {
-  triedAgain.clear();
+/** Nothing is left to render, and the next error is a new one. */
+export function forgetFailures(): void {
+  failures = undefined;
 }
 
 /**

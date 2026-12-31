@@ -1,5 +1,7 @@
 import type { MaybeComponent } from "../types/vdom";
-import { whileItIsTold } from "../reactivity/renderReads";
+import { countFailure, mayTryAgain } from "../reactivity/renderReads";
+import { rendering } from "../reactivity/tracker";
+import { queuePostCommit } from "./commit";
 import { COMPONENT_RUNTIME } from "./runtime";
 
 /**
@@ -10,11 +12,35 @@ import { COMPONENT_RUNTIME } from "./runtime";
  * nothing, and it has to be queued once the walk that is adopting it has finished. The build path
  * ignores the answer, because there the boundary is live and its own state write is the whole of it.
  *
- * `isMarked`: see `whileItIsTold`.
+ * The component the error came from renders again if it reads what the handler wrote — see `mayTryAgain`.
+ *
+ * `isMarked` is for one that threw before its render and is marked as queued still. It stays so while its own
+ * `@catchError` is told, or what that writes would run what threw again, without end. And not after: a component
+ * that stays marked is never queued again.
  */
 export function errorHandler(e: unknown, placeholderComponent: MaybeComponent, isMarked = false): MaybeComponent {
   if (!placeholderComponent) throw e;
-  return whileItIsTold(placeholderComponent[COMPONENT_RUNTIME], isMarked, () => tellOf(e, placeholderComponent));
+  const runtime = placeholderComponent[COMPONENT_RUNTIME];
+  const { failed, isFailedAsked } = rendering;
+  countFailure(runtime);
+  rendering.failed = runtime;
+  rendering.isFailedAsked = false;
+  let isAsked = false;
+  let handler: MaybeComponent;
+  try {
+    handler = tellOf(e, placeholderComponent);
+    isAsked = rendering.isFailedAsked;
+  } finally {
+    rendering.failed = failed;
+    rendering.isFailedAsked = isFailedAsked;
+    if (isMarked) runtime.inBuildQueue = false;
+  }
+  if (isAsked && mayTryAgain(runtime)) {
+    if (runtime.isInitialized) runtime.reBuild();
+    // One the page is being adopted for, or built for, takes a render once that is done.
+    else queuePostCommit(placeholderComponent, () => runtime.reBuild());
+  }
+  return handler;
 }
 
 function tellOf(e: unknown, placeholderComponent: MaybeComponent): MaybeComponent {

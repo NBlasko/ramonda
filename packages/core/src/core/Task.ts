@@ -1,4 +1,4 @@
-import { forgetTriedAgain } from "../reactivity/renderReads";
+import { forgetFailures } from "../reactivity/renderReads";
 import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
@@ -277,7 +277,10 @@ function abandonQueue(): void {
  * throws costs one microtask each and then the queue is empty.
  */
 function resumeIfWorkRemains(): void {
-  if (taskQueue.length === 0 && !hasPendingPostCommit() && !hasPendingUpdated()) return;
+  if (taskQueue.length === 0 && !hasPendingPostCommit() && !hasPendingUpdated()) {
+    if (!processing) forgetFailures();
+    return;
+  }
   queueMicrotask(processTask);
 }
 
@@ -354,10 +357,7 @@ function processTask() {
     // `endCommit` because a profiler left mid-commit reports nonsense forever
     // after. `processing` first: a DEV hook that throws below must not leave every
     // field believing a drain is running.
-    if (outer) {
-      processing = false;
-      forgetTriedAgain();
-    }
+    if (outer) processing = false;
     if (__DEV__) {
       endCommit();
       // Cheap, gated ping — no-op unless the devtools is actively watching.

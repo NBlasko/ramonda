@@ -6,6 +6,7 @@ import {
   catchError,
   compute,
   createContext,
+  hydrateRoot,
   list,
   memoized,
   mounted,
@@ -16,6 +17,7 @@ import {
 import { attach, detach } from "../helpers/constants";
 import { State } from "../reactivity/State";
 import { renderToString } from "../hydration/ssr";
+import { flushSync } from "../testing";
 import { getDOM } from "../test/setup";
 
 /**
@@ -401,7 +403,7 @@ describe("only what the last render read is heard", () => {
         this.error = error;
       }
       abstract row(): RamondaNode;
-      render() {
+      render(): RamondaNode {
         const Tag = this.props.Tag ?? Table;
         return <Tag row={this.row} />;
       }
@@ -436,7 +438,7 @@ describe("only what the last render read is heard", () => {
       expect(container.textContent).toBe("failed");
     });
 
-    test("one that throws again is tried once more and no further, until something else changes", async () => {
+    test("one that throws again is tried twice more and no further, until something else changes", async () => {
       class App extends Catches {
         row() {
           if (this.n === 1) throw new Error("one");
@@ -451,13 +453,13 @@ describe("only what the last render read is heard", () => {
       const { instance, container, settle } = await getDOM<App>(<App />);
       instance.n = 1;
       await settle();
-      expect(told).toBe(2);
+      expect(told).toBe(3);
       instance.n = 2;
       await settle();
       expect(container.textContent).toBe("2failed");
       instance.n = 1;
       await settle();
-      expect(told).toBe(4);
+      expect(told).toBe(6);
     });
 
     test("nor is one whose child cannot be built, or whose @updated throws", async () => {
@@ -474,13 +476,91 @@ describe("only what the last render read is heard", () => {
       const { instance, settle } = await getDOM<App>(<App Tag={Watched} />);
       instance.n = 1;
       await settle();
-      expect(told).toBe(2);
+      expect(told).toBe(3);
       updated = () => {
         throw new Error("after");
       };
       instance.n = 2;
       await settle();
-      expect(told).toBe(4);
+      expect(told).toBe(6);
+    });
+
+    test("two that share a function that throws do not have each other try without end, and a third is right", async () => {
+      class Third extends Component<{ row: Row }> {
+        render() {
+          return <u>{this.props.row(1)}</u>;
+        }
+      }
+      let thrown = 0;
+      class App extends Catches {
+        row() {
+          const said = String(this.error);
+          if (this.n === 1) throw new Error(`${said.length} ${++thrown}`);
+          return said;
+        }
+        said() {
+          return (this.error as Error | undefined)?.message;
+        }
+        override render() {
+          return [<Table row={this.row} />, <Table row={this.row} />, <Third row={this.said} />];
+        }
+      }
+      const { instance, container, settle } = await getDOM<App>(<App />);
+      instance.n = 1;
+      await settle();
+      expect(told).toBeLessThanOrEqual(6);
+      expect(container.querySelector("u")?.textContent).toBe((instance.error as Error).message);
+    });
+
+    test("one whose error is noted and passed on to nobody is not tried for ever", async () => {
+      class App extends Component {
+        @state n = 0;
+        @state error: unknown = undefined;
+        @catchError caught(error: unknown) {
+          told++;
+          if (told > 20) return true;
+          this.error = error;
+          return false;
+        }
+        row() {
+          if (this.n === 1) throw new Error(`one ${typeof this.error}`);
+          return <p>{this.n}</p>;
+        }
+        render() {
+          return [<Table row={this.row} />, <Table row={this.row} />];
+        }
+      }
+      const { instance, settle } = await getDOM<App>(<App />);
+      instance.n = 1;
+      for (let again = 0; again < 30; again++) {
+        try {
+          await settle();
+        } catch {
+          // Nobody took it: it is thrown to whoever drains.
+        }
+      }
+      expect(told).toBeLessThanOrEqual(6);
+    });
+
+    test("on a page a server made, what is shown instead is there as well", async () => {
+      let isServer = true;
+      class OnlyThere extends Component {
+        render() {
+          if (!isServer) throw new Error("broken");
+          return <b>there</b>;
+        }
+      }
+      class App extends Catches {
+        row() {
+          return this.error === undefined ? <OnlyThere /> : <p>failed</p>;
+        }
+      }
+      const container = document.createElement("div");
+      container.innerHTML = await renderToString(<App />);
+      isServer = false;
+      hydrateRoot(<App />, container);
+      flushSync();
+      expect(container.textContent).toBe("failed");
     });
   });
 
