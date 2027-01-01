@@ -23,6 +23,7 @@ export class TracedProvider extends QueryClientProvider {}
 export class QueryRoot extends Component { c = this.use(QueryClientProvider); render() { return <div>{this.props.children}</div>; } }
 export class Query extends Hook { context = this.use(ClientConsumer); params = this.use(ParamsConsumer); }
 export class Pages extends Hook { query = this.use(Query); }
+export { QueryRoot as Root, QueryClientProvider as default };
 `;
 const DECLARED = `
 import { Component, Hook } from "@ramonda/core";
@@ -31,6 +32,7 @@ export declare class TracedProvider extends QueryClientProvider {}
 export declare class QueryRoot extends Component { render(): unknown; }
 export declare class Query extends Hook {}
 export declare class Pages extends Hook {}
+export { QueryRoot as Root, QueryClientProvider as default };
 `;
 const config = (...files: string[]) =>
   JSON.stringify({
@@ -127,6 +129,12 @@ describe("not reported, where the provider may be there", () => {
       "under another name",
       `import { QueryClientProvider as Q } from "@acme/query"; ${app("<Page />", "c = this.use(Q);")}`,
     ],
+    ["the default export", `import Whatever from "@acme/query"; ${app("<Page />", "c = this.use(Whatever);")}`],
+    ["a name its export gives it", `import { Root } from "@acme/query"; ${app("<Root><Page /></Root>")}`],
+    [
+      "that name, handed on as a value",
+      `import { Root } from "@acme/query"; declare function show(...all: unknown[]): unknown; ${app("<div>{show(Root, <Page />)}</div>")}`,
+    ],
     [
       "through a namespace",
       `import * as q from "@acme/query"; ${app("<Page />", "c = this.use(q.QueryClientProvider);")}`,
@@ -160,6 +168,16 @@ describe("not reported, where the provider may be there", () => {
     ],
   ])("%s", (_what, source) => {
     expect(missing(source)).toEqual([]);
+  });
+
+  test("a package that an installed package depends on uses it", () => {
+    const source = `import { wrap } from "kit"; ${app("<div>{wrap(<Page />)}</div>")}`;
+    const core = { name: "kit-core", version: "1.0.0", dependencies: { "@acme/query": "^1.0.0" } };
+    const kit = {
+      ...KIT({ dependencies: { "kit-core": "1.0.0" } }),
+      "node_modules/kit-core/package.json": JSON.stringify(core),
+    };
+    expect(missing(source, kit, { kit: "1.0.0" })).toEqual([]);
   });
 
   test("another installed package uses the one it comes from", () => {

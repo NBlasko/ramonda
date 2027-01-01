@@ -29,6 +29,9 @@ interface Held {
 /** The latest install, which is what every read outside a render gets. */
 let latest: Installed = new Map();
 
+/** The render the latest install was made in the context of, if any. */
+let installedIn: Held | undefined;
+
 /**
  * Each render's own copy, carried across its `await`s.
  *
@@ -74,7 +77,9 @@ interface Hold {
 
 function holdWindow(storage: Storage): Hold {
   const around = storage.getStore();
-  if (around !== undefined && !around.over) {
+  // One that installed its own DOM is another request, not a part of the page: a callback of a connection that
+  // a page opened runs in that page's context, whoever it answers. It waits its turn.
+  if (around !== undefined && !around.over && installedIn !== around) {
     throw new Error(
       "[ramonda] A page was asked for from inside another page's server render. Pages render one at a time, so " +
         "one that waits for the other would never end. Render the inner one first and hand its html to the page, or " +
@@ -154,6 +159,7 @@ export function installWindow(
 ): void {
   // A map of its own, so a render holding the last one keeps it. A name this DOM lacks stays as it was.
   latest = new Map(latest);
+  installedIn = rendering?.getStore();
   // Offered only where it can be kept.
   if (rendering) (globalThis as Record<symbol, unknown>)[HOLD_WINDOW] = () => holdWindow(rendering);
 

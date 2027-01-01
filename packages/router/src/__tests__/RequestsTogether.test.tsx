@@ -180,6 +180,33 @@ describe("requests that arrive together", () => {
     expect((await live("bob")).title).toBe("to bob");
   });
 
+  test("a request that goes on in the context of a page still waiting is not taken for a part of it", async () => {
+    // A connection a page opened calls back in that page's context, whoever it answers.
+    let inThatPage: (work: () => void) => void = () => {};
+    let finish = () => {};
+    class Opens extends Component {
+      @mounted load() {
+        const { AsyncResource } = process.getBuiltinModule("node:async_hooks");
+        inThatPage = AsyncResource.bind((work: () => void) => work());
+        return new Promise<void>((done) => {
+          finish = done;
+        });
+      }
+      render() {
+        return <p>opens</p>;
+      }
+    }
+    installDom(url("ana").href);
+    const first = renderPage(<Opens />);
+    await wait(5);
+    const second = new Promise<Awaited<ReturnType<typeof live>>>((done, fail) =>
+      inThatPage(() => void live("bob").then(done, fail)),
+    );
+    finish();
+    await first;
+    expect((await second).title).toBe("to bob");
+  });
+
   test("a runtime with no AsyncLocalStorage answers a page asked for from inside another one", async () => {
     // Nothing there can see that it is inside, so waiting for the outer one's turn would never end.
     const key = Symbol.for("@ramonda/server:hold-window");

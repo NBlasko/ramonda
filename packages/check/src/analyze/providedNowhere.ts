@@ -17,6 +17,7 @@ import type { ComponentNode, ContextFact, ContextIssue } from "./types";
  */
 export function providedNowhere({
   reached,
+  written,
   pathTo,
   contexts,
   edges,
@@ -26,6 +27,8 @@ export function providedNowhere({
   projectRoot,
 }: {
   reached: ReadonlySet<ComponentNode>;
+  /** Every component, hook and helper of the app, mounted or not. */
+  written: readonly ComponentNode[];
   pathTo: ReadonlyMap<ComponentNode, string[]>;
   contexts: ReadonlyMap<string, ContextFact>;
   edges: readonly GraphEdge[];
@@ -47,9 +50,14 @@ export function providedNowhere({
     const own = [...roots].filter((root) => packageOf(root).name === name);
     const graph = own.length === 1 && own[0] !== home ? packages.at(own[0])?.graph : undefined;
     let answer = false;
+    // Followed from the import, so it holds under any name: a default export has none of its own.
+    if (written.some((node) => node.provides.has(fact.id))) {
+      answers.set(fact.id, false);
+      return false;
+    }
     if (graph !== undefined && ![...roots].some((root) => root !== home && externals(root).has(name))) {
       named ??= namesIn(sources);
-      const publishers = publishersOf(fact, graph, declaredUnder(program, own[0]));
+      const publishers = publishersOf(fact, graph, filesUnder(program, own[0]));
       answer = publishers !== undefined && ![...publishers].some((one) => named?.has(one));
     }
     answers.set(fact.id, answer);
@@ -92,7 +100,7 @@ function readBy(hook: ComponentNode): Set<string> {
   return read;
 }
 
-/** Where each package the program reads from, or this one depends on, is installed. */
+/** Where each package the program reads from is installed, and each that one of those depends on, however deep. */
 function packageRoots(program: ts.Program, home: string): Set<string> {
   const roots = new Set([home]);
   const folders = new Set(program.getSourceFiles().map((file) => dirname(file.fileName)));
@@ -100,9 +108,12 @@ function packageRoots(program: ts.Program, home: string): Set<string> {
     const root = packageRootOf(`${folder}/index.ts`);
     if (root !== undefined) roots.add(root);
   }
-  for (const installedAs of externals(home).values()) {
-    const root = installedNear(installedAs, home);
-    if (root !== undefined) roots.add(root);
+  // A set grows while it is walked.
+  for (const from of roots) {
+    for (const installedAs of externals(from).values()) {
+      const root = installedNear(installedAs, from);
+      if (root !== undefined) roots.add(root);
+    }
   }
   return roots;
 }
@@ -115,9 +126,14 @@ function packageRoots(program: ts.Program, home: string): Set<string> {
 function publishersOf(
   fact: ContextFact,
   graph: ComponentGraph,
-  classes: readonly ts.ClassDeclaration[],
+  files: readonly ts.SourceFile[],
 ): Set<string> | undefined {
   if (graph.nodes.some((node) => node.opaque)) return undefined;
+  const classes = files.flatMap((file) => file.statements.filter(ts.isClassDeclaration));
+  // `export { QueryClientProvider as ClientProvider }`
+  const renamed = files
+    .flatMap((file) => file.statements.filter(ts.isExportDeclaration))
+    .flatMap(({ exportClause }) => (exportClause && ts.isNamedExports(exportClause) ? [...exportClause.elements] : []));
   const ids = new Set([fact.id]);
   const names = new Set(fact.provider === undefined ? [] : [fact.provider]);
   for (let before = -1; before !== ids.size + names.size; ) {
@@ -130,6 +146,8 @@ function publishersOf(
       ids.add(node.id);
       for (const name of [node.name, ...(node.givenAs ?? [])]) if (name !== undefined) names.add(name);
     }
+    for (const { propertyName, name } of renamed)
+      if (propertyName && names.has(propertyName.text)) names.add(name.text);
     for (const declared of classes) {
       const base = declared.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword);
       if (declared.name && base?.types.some((type) => names.has(type.expression.getText())))
@@ -139,11 +157,8 @@ function publishersOf(
   return names;
 }
 
-function declaredUnder(program: ts.Program, root: string): ts.ClassDeclaration[] {
-  return program
-    .getSourceFiles()
-    .filter((file) => packageRootOf(file.fileName) === root)
-    .flatMap((file) => file.statements.filter(ts.isClassDeclaration));
+function filesUnder(program: ts.Program, root: string): ts.SourceFile[] {
+  return program.getSourceFiles().filter((file) => packageRootOf(file.fileName) === root);
 }
 
 /** Every name an app writes, and every string, since `<AsyncLoad namedExport="…">` names a class in one. */

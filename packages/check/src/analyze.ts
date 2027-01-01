@@ -597,7 +597,17 @@ export function analyzeProgram(
   });
   const verdicts = judge();
   verdicts.issues.push(
-    ...providedNowhere({ reached, pathTo, contexts, edges, packages, program, sources, projectRoot }),
+    ...providedNowhere({
+      reached,
+      written: [...components.values(), ...helpers.values()],
+      pathTo,
+      contexts,
+      edges,
+      packages,
+      program,
+      sources,
+      projectRoot,
+    }),
   );
   // Last: every report has asked for its directive by now, the graph's unresolved tags included.
   // Judged over the same files every rule is: a test may import whatever it needs to render. Before
