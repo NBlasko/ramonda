@@ -41,6 +41,11 @@ export function providedNowhere({
   let named: ReadonlySet<string> | undefined;
   const answers = new Map<string, boolean>();
 
+  // A hook that could not be followed may be any provider.
+  const ids = new Set(written.map((node) => node.id));
+  if (written.some((node) => node.opaque)) return [];
+  if (edges.some((edge) => edge.kind === "unresolved" && edge.via === "use" && ids.has(edge.from))) return [];
+
   /** Whether the app has no way to publish this. */
   const isNowhere = (fact: ContextFact): boolean => {
     const known = answers.get(fact.id);
@@ -51,7 +56,7 @@ export function providedNowhere({
     const graph = own.length === 1 && own[0] !== home ? packages.at(own[0])?.graph : undefined;
     let answer = false;
     // Followed from the import, so it holds under any name: a default export has none of its own.
-    if (written.some((node) => node.provides.has(fact.id))) {
+    if ([...written, ...reached].some((node) => node.provides.has(fact.id))) {
       answers.set(fact.id, false);
       return false;
     }

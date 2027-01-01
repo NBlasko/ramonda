@@ -70,6 +70,8 @@ function installed(): Installed {
 const HOLD_WINDOW = Symbol.for("@ramonda/server:hold-window");
 
 interface Hold {
+  /** Set when it was asked for in another render's context: what to say if that one never ends. */
+  nested?: Error;
   /** Runs work that sees this render's DOM. */
   run<T>(work: () => T): T;
   end(): void;
@@ -77,18 +79,21 @@ interface Hold {
 
 function holdWindow(storage: Storage): Hold {
   const around = storage.getStore();
-  // One that installed its own DOM is another request, not a part of the page: a callback of a connection that
-  // a page opened runs in that page's context, whoever it answers. It waits its turn.
-  if (around !== undefined && !around.over && installedIn !== around) {
-    throw new Error(
+  let nested: Error | undefined;
+  if (around !== undefined && !around.over) {
+    nested = new Error(
       "[ramonda] A page was asked for from inside another page's server render. Pages render one at a time, so " +
         "one that waits for the other would never end. Render the inner one first and hand its html to the page, or " +
         "start it once this page is sent.",
     );
+    // One that installed its own DOM may be another request: a callback of a connection that a page opened runs in
+    // that page's context, whoever it answers. It waits, and core refuses it if its turn does not come.
+    if (installedIn !== around) throw nested;
   }
   // The latest install, and not what is read here: this may run in an earlier render's context.
   const held: Held = { names: latest, over: false };
   return {
+    nested,
     run: (work) => storage.run(held, work),
     end: () => {
       held.over = true;

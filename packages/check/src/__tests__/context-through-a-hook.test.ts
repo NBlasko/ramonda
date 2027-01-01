@@ -32,6 +32,7 @@ export declare class TracedProvider extends QueryClientProvider {}
 export declare class QueryRoot extends Component { render(): unknown; }
 export declare class Query extends Hook {}
 export declare class Pages extends Hook {}
+export declare function traced(): typeof QueryClientProvider;
 export { QueryRoot as Root, QueryClientProvider as default };
 `;
 const config = (...files: string[]) =>
@@ -56,10 +57,13 @@ const own = folder({
   "src/index.tsx": PACKAGE,
   "tsconfig.json": config("src/index.tsx"),
 });
-const GRAPH = JSON.stringify({
-  ...analyzeProject(join(own, "tsconfig.json")).graph,
-  describes: { file: "index.d.ts", hash: `sha256:${createHash("sha256").update(DECLARED).digest("hex")}` },
-});
+const GRAPH_FILE = "node_modules/@acme/query/ramonda-graph.json";
+const graph = analyzeProject(join(own, "tsconfig.json")).graph;
+const graphFor = (declared: string) =>
+  JSON.stringify({
+    ...graph,
+    describes: { file: "index.d.ts", hash: `sha256:${createHash("sha256").update(declared).digest("hex")}` },
+  });
 
 function missing(
   source: string,
@@ -75,7 +79,7 @@ function missing(
       ramonda: { graph: "ramonda-graph.json" },
     }),
     "node_modules/@acme/query/index.d.ts": DECLARED,
-    "node_modules/@acme/query/ramonda-graph.json": GRAPH,
+    [GRAPH_FILE]: graphFor(DECLARED),
     "tsconfig.json": config("src/app.tsx"),
     "src/app.tsx": `
 import { AsyncLoad, bootstrap, Component, Hook } from "@ramonda/core";
@@ -130,6 +134,10 @@ describe("not reported, where the provider may be there", () => {
       `import { QueryClientProvider as Q } from "@acme/query"; ${app("<Page />", "c = this.use(Q);")}`,
     ],
     ["the default export", `import Whatever from "@acme/query"; ${app("<Page />", "c = this.use(Whatever);")}`],
+    [
+      "a hook made by a call to the package",
+      `import { traced } from "@acme/query"; const Client = traced(); ${app("<Page />", "c = this.use(Client);")}`,
+    ],
     ["a name its export gives it", `import { Root } from "@acme/query"; ${app("<Root><Page /></Root>")}`],
     [
       "that name, handed on as a value",
@@ -168,6 +176,13 @@ describe("not reported, where the provider may be there", () => {
     ],
   ])("%s", (_what, source) => {
     expect(missing(source)).toEqual([]);
+  });
+
+  test("a component of the package, as its default export", () => {
+    const shell = "node_modules/@acme/query/index.d.ts";
+    const source = `import Shell from "@acme/query"; ${app("<Shell><Page /></Shell>")}`;
+    const declared = DECLARED.replace("QueryClientProvider as default", "QueryRoot as default");
+    expect(missing(source, { [shell]: declared, [GRAPH_FILE]: graphFor(declared) })).toEqual([]);
   });
 
   test("a package that an installed package depends on uses it", () => {

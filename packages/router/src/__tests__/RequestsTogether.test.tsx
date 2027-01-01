@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Component, Head, mounted, renderPage, renderStatic, state } from "@ramonda/core";
 import { installDom } from "@ramonda/server";
 import { Navigator, Router, RouteOutlet } from "../Router";
@@ -177,6 +177,32 @@ describe("requests that arrive together", () => {
     installDom(url("ana").href);
     expect(text((await renderPage(<Preview />)).body)).toBe("outer");
     expect(said).toMatch(/from inside another page's server render/);
+    expect((await live("bob")).title).toBe("to bob");
+  });
+
+  test("one that installs its own DOM first is refused when its turn cannot come", async () => {
+    vi.useFakeTimers();
+    try {
+      let said = "";
+      class Preview extends Component {
+        @mounted async load() {
+          installDom(url("card").href);
+          await renderStatic(<p>card</p>, url("card")).catch((error) => {
+            said = String(error);
+          });
+        }
+        render() {
+          return <p>outer</p>;
+        }
+      }
+      installDom(url("ana").href);
+      const outer = renderPage(<Preview />);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(text((await outer).body)).toBe("outer");
+      expect(said).toMatch(/from inside another page's server render/);
+    } finally {
+      vi.useRealTimers();
+    }
     expect((await live("bob")).title).toBe("to bob");
   });
 

@@ -93,11 +93,12 @@ An `await` between the two lets another request install its own DOM first, and t
 request's address.
 
 A page cannot be rendered from inside the render of another one, awaited or not: the two could wait for each
-other for good, so it is refused with a message. Render it before the page, or after the page is sent.
+other for good, so it is refused with a message, after ten seconds when it installs a DOM of its own first. Render it
+before the page, or after the page is sent.
 
 This uses `AsyncLocalStorage`. Node has it. An edge runtime may need it switched on, as Cloudflare Workers do
-with the `nodejs_compat` flag. Without it, render one request at a time yourself, and no
-page from inside another one: nothing there can see it to refuse it.
+with the `nodejs_compat` flag. Without it, render one request at a time yourself, and no page from
+inside another one: nothing there can see it to refuse it.
 
 ### `installWindow(url, source, options?)`
 
