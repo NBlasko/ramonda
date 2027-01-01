@@ -190,6 +190,7 @@ export function ramonda(settings: RamondaOptions = {}): EsbuildPluginLike {
         // JSX to turn into templates, and `@state` fields to write — those are in `.ts` too.
         // A core with none of the helpers a `@state` field is written with: esbuild reports each, this says why.
         // Printed here, under them, since esbuild prints no error a plugin adds once the build has ended.
+        // A silent build prints nothing and finds it last in `errors`: esbuild fixes the order before asking.
         build.onEnd((result) => {
           const cause = causeIn(result.errors, options.absWorkingDir ?? process.cwd());
           if (cause === undefined) return undefined;
