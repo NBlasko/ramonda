@@ -25,6 +25,9 @@ export class Query extends Hook { context = this.use(ClientConsumer); params = t
 export class Pages extends Hook { query = this.use(Query); }
 class ReadsImpl extends Hook { query = this.use(Query); }
 export const Reads = ReadsImpl;
+export class TracedRoot extends Component { c = this.use(TracedProvider); render() { return <div>{this.props.children}</div>; } }
+class TracedImpl extends QueryClientProvider {}
+export const Traced = TracedImpl;
 class Internal extends Component { render() { return <p>x</p>; } }
 declare function clientOnly(of: unknown): typeof QueryRoot;
 const Holder = clientOnly(QueryRoot);
@@ -47,6 +50,10 @@ export declare class Mixed extends Mixed_base {}
 declare class Renamed$1 extends QueryClientProvider {}
 export { Renamed$1 as Renamed };
 export declare const Internal: typeof QueryRoot;
+export declare class TracedRoot extends Component { render(): unknown; }
+declare class TracedImpl extends QueryClientProvider {}
+export declare const Traced: typeof TracedImpl;
+export declare class QueryError extends Error {}
 export declare function open(page: unknown): void;
 export declare const LIMIT = 6;
 export declare const mark: unique symbol;
@@ -105,7 +112,7 @@ function missing(
     "node_modules/@acme/query/chunk.d.ts":
       "declare function defineThing(of: unknown): unknown;\nexport { defineThing as e, defineThing };",
     [GRAPH_FILE]: graphFor(DECLARED),
-    "src/kit.ts": 'export * from "@acme/query";',
+    "src/kit.ts": "export {};",
     "tsconfig.json": config("src/app.tsx", "src/kit.ts"),
     "src/app.tsx": `
 import { AsyncLoad, bootstrap, Component, Hook } from "@ramonda/core";
@@ -146,6 +153,11 @@ describe("reported, where the app names nothing that publishes it", () => {
 
   test.each([
     ["a constant of the package that its graph knows", `import { Reads } from "@acme/query";`, "r = this.use(Reads);"],
+    [
+      "an error of the package",
+      `import { QueryError } from "@acme/query";`,
+      "is = (e: unknown) => e instanceof QueryError;",
+    ],
     ["a plain value of the package", `import { LIMIT, mark } from "@acme/query";`, "all = [LIMIT, mark];"],
     ["a word that is a private name in the package", "", "attach() {}"],
     ["a letter its bundler gave an export of an inner file", "", "on = (e: unknown) => e;"],
@@ -204,7 +216,14 @@ describe("not reported, where the provider may be there", () => {
       "the default export, by name",
       `import { default as Q } from "@acme/query"; ${app("<Page />", "c = this.use(Q);")}`,
     ],
-    ["a file of the app that passes it on", `import { Root } from "./kit"; ${app("<Root><Page /></Root>")}`],
+    [
+      "its component that uses a class extending the provider",
+      `import { TracedRoot } from "@acme/query"; ${app("<TracedRoot><Page /></TracedRoot>")}`,
+    ],
+    [
+      "its constant for such a class",
+      `import { Traced } from "@acme/query"; ${app("<Page />", "c = this.use(Traced);")}`,
+    ],
     ["a name its export gives it", `import { Root } from "@acme/query"; ${app("<Root><Page /></Root>")}`],
     [
       "that name, handed on as a value",
@@ -258,6 +277,28 @@ describe("not reported, where the provider may be there", () => {
       "node_modules/query/package.json": '{"name":"@acme/query","version":"1.0.0","types":"index.d.ts"}',
     };
     expect(missing(source, { ...alias, "node_modules/query/index.d.ts": DECLARED })).toEqual([]);
+  });
+
+  test.each([
+    ["by name", 'export * from "@acme/query";', 'import { Root } from "./kit";', "<Root><Page /></Root>"],
+    ["whole", 'export * from "@acme/query";', 'import * as kit from "./kit";', "<div>{kit.withClient(<Page />)}</div>"],
+    [
+      "under a name",
+      'export * as q from "@acme/query";',
+      'import { q } from "./kit";',
+      "<div>{q.withClient(<Page />)}</div>",
+    ],
+  ])("a file of the app that passes the package on, %s", (_how, kit, imported, render) => {
+    expect(missing(`${imported} ${app(render)}`, { "src/kit.ts": kit })).toEqual([]);
+  });
+
+  test("a folder of the package with a package.json of its own", () => {
+    const source = `import { withSub } from "@acme/query/sub"; ${app("<div>{withSub(<Page />)}</div>")}`;
+    const sub = {
+      "node_modules/@acme/query/sub/package.json": '{"type":"module","types":"index.d.ts"}',
+      "node_modules/@acme/query/sub/index.d.ts": "export declare function withSub(page: unknown): unknown;",
+    };
+    expect(missing(source, sub)).toEqual([]);
   });
 
   test("a package that an installed package depends on uses it", () => {

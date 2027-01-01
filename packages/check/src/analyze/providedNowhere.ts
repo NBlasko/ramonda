@@ -63,7 +63,7 @@ export function providedNowhere({
     }
     if (graph !== undefined && ![...roots].some((root) => root !== home && externals(root).has(name))) {
       taken ??= takenIn(sources, program.getTypeChecker());
-      answer = !mayPublish(fact, graph, own[0], taken, packages, program.getTypeChecker());
+      answer = !mayPublish(fact, graph, own[0], taken, packages, program);
     }
     answers.set(fact.id, answer);
     return answer;
@@ -141,6 +141,14 @@ function takenIn(sources: readonly ts.SourceFile[], checker: ts.TypeChecker): Ta
   const visit = (node: ts.Node): void => {
     if (ts.isImportClause(node) && node.name) take(node.name);
     else if (ts.isImportSpecifier(node) || ts.isExportSpecifier(node) || ts.isNamespaceImport(node)) take(node.name);
+    // Passed on whole, by a file of the app that may itself be imported whole.
+    else if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      !(node.exportClause && ts.isNamedExports(node.exportClause))
+    )
+      take(node.moduleSpecifier);
+    else if (ts.isExternalModuleReference(node)) take(node.expression);
     // `import("…")`: what is read from it is not followed.
     else if (ts.isCallExpression(node) && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) {
       const module = checker.getSymbolAtLocation(node.arguments[0]);
@@ -159,39 +167,54 @@ function mayPublish(
   root: string,
   taken: Taken,
   packages: InstalledPackages,
-  checker: ts.TypeChecker,
+  program: ts.Program,
 ): boolean {
+  const checker = program.getTypeChecker();
   // A hook its own run could not read may be used by anything in it.
   if (graph.nodes.some((node) => node.opaque)) return true;
 
-  const isThere = (symbol: ts.Symbol): boolean => {
-    const file = symbol.declarations?.[0]?.getSourceFile();
-    return file !== undefined && packageRootOf(file.fileName) === root;
-  };
+  // By the path, since a folder of the package may have a package.json of its own.
+  const isInside = (file: ts.SourceFile | undefined): boolean =>
+    file !== undefined &&
+    file.fileName.startsWith(`${root}/`) &&
+    !file.fileName.slice(root.length).includes("/node_modules/");
+  const isThere = (symbol: ts.Symbol): boolean => isInside(symbol.declarations?.[0]?.getSourceFile());
   if ([...taken.whole].some(isThere)) return true;
+
+  /** What a class extends, or nothing when that is the framework's own or the language's. */
+  const baseOf = (declared: ts.ClassDeclaration): ts.Expression | undefined => {
+    const clause = declared.heritageClauses?.find((one) => one.token === ts.SyntaxKind.ExtendsKeyword);
+    const base = clause?.types[0]?.expression;
+    const named = base && checker.getSymbolAtLocation(base);
+    if (named === undefined) return base;
+    const above = named.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(named) : named;
+    const file = above.declarations?.[0]?.getSourceFile();
+    if (file !== undefined && program.isSourceFileDefaultLibrary(file)) return undefined;
+    return !isThere(above) && /^(Component|Hook)$/.test(declaredName(above)) ? undefined : base;
+  };
 
   // What leads to a provider inside the package, and what has a tag that its own run could not follow.
   const leads = new Set([fact.id]);
   for (const edge of graph.edges) if (edge.kind === "unresolved" && edge.via !== "slot") leads.add(edge.from);
+  // And what extends another class of its own: a graph does not say what a base class publishes.
+  for (const file of program.getSourceFiles().filter(isInside)) {
+    for (const declared of file.statements.filter(ts.isClassDeclaration)) {
+      const symbol = declared.name && checker.getSymbolAtLocation(declared.name);
+      if (symbol === undefined || baseOf(declared) === undefined) continue;
+      for (const node of graph.nodes) if (node.name === declaredName(symbol)) leads.add(node.id);
+    }
+  }
   for (const id of leads) {
     for (const edge of graph.edges) if (edge.to === id && edge.kind !== "consumes") leads.add(edge.from);
   }
 
-  /** Whether the graph says what this is, and that it leads to no provider. */
+  /** Whether it is known what this is, and that it leads to no provider. */
   const isHarmless = (symbol: ts.Symbol): boolean => {
     if (!(symbol.flags & ts.SymbolFlags.Value)) return true;
     const node = packages.named(symbol)?.node;
-    const isKnown = node !== undefined && graph.nodes.includes(node);
-    if (isKnown && leads.has(node.id)) return false;
+    if (node !== undefined && graph.nodes.includes(node)) return !leads.has(node.id);
     const declared = symbol.declarations?.find(ts.isClassDeclaration);
-    if (declared === undefined) return isKnown || isPlain(checker.getTypeOfSymbol(symbol));
-    const base = declared.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
-    if (base === undefined) return true;
-    // A graph does not say what a base class publishes.
-    const named = checker.getSymbolAtLocation(base.expression);
-    const above = named && named.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(named) : named;
-    if (!isKnown || above === undefined) return false;
-    return isThere(above) ? isHarmless(above) : /^(Component|Hook)$/.test(declaredName(above));
+    return declared === undefined ? isPlain(checker.getTypeOfSymbol(symbol)) : baseOf(declared) === undefined;
   };
   return [...taken.things].some((symbol) => isThere(symbol) && !isHarmless(symbol));
 }
