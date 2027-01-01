@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { build } from "esbuild";
-import { build as viteBuild } from "vite";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { type BuildOptions, type Plugin, build } from "esbuild";
+import { build as viteBuild, createServer } from "vite";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ramonda as forEsbuild } from "../esbuild";
 import { ramonda as forVite } from "../vite";
 
@@ -41,7 +41,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(app, { recursive: true, force: true }));
 
-const withEsbuild = (code: string, alias?: Record<string, string>) => {
+const withEsbuild = (code: string, alias?: Record<string, string>, more: Partial<BuildOptions> = {}) => {
   const file = join(app, "src", "deep", "Counter.ts");
   writeFileSync(file, code);
   return build({
@@ -51,10 +51,11 @@ const withEsbuild = (code: string, alias?: Record<string, string>) => {
     logLevel: "silent",
     alias,
     plugins: [forEsbuild()],
+    ...more,
   });
 };
 /** A real Vite build, so the resolver asked is Vite's. */
-const withVite = (code: string, alias?: Record<string, string>) => {
+const withVite = (code: string, alias?: Record<string, string>, external?: RegExp[]) => {
   const file = join(app, "src", "deep", "Counter.ts");
   writeFileSync(file, code);
   return viteBuild({
@@ -63,7 +64,7 @@ const withVite = (code: string, alias?: Record<string, string>) => {
     logLevel: "silent",
     resolve: { alias },
     plugins: [forVite()],
-    build: { write: false, lib: { entry: file, formats: ["es"] } },
+    build: { write: false, lib: { entry: file, formats: ["es"] }, rollupOptions: { external } },
   });
 };
 
@@ -106,6 +107,67 @@ describe("a core older than the `@state` this package writes", () => {
       "@ramonda/core": join(source, "index.ts"),
     };
     await expect(run(WITH_STATE, alias)).resolves.toBeDefined();
+  });
+
+  test("is printed by esbuild's half, under esbuild's own errors, unless the build is silent", async () => {
+    core(OLD);
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(withEsbuild(WITH_STATE)).rejects.toThrow(TOLD);
+      expect(printed).not.toHaveBeenCalled();
+      await expect(withEsbuild(WITH_STATE, undefined, { logLevel: "error" })).rejects.toThrow(TOLD);
+      expect(printed.mock.calls).toEqual([[expect.stringMatching(TOLD)]]);
+    } finally {
+      printed.mockRestore();
+    }
+  });
+
+  test("does not hide another error of the same build", async () => {
+    core(OLD);
+    const failed = await withEsbuild(`import "./gone";\n${WITH_STATE}`).catch((error) => error);
+    expect(failed.message).toMatch(/Could not resolve "\.\/gone"/);
+  });
+
+  /** Each leaves core for whoever loads the output, or takes it from a place only the bundler knows. */
+  test("is not asked in a build that does not load it", async () => {
+    core(OLD);
+    await expect(withEsbuild(WITH_STATE, undefined, { bundle: false })).resolves.toBeDefined();
+    await expect(withEsbuild(WITH_STATE, undefined, { packages: "external" })).resolves.toBeDefined();
+    await expect(withVite(WITH_STATE, undefined, [/node_modules/])).resolves.toBeDefined();
+  });
+
+  test("is not asked where an esbuild plugin points to another one", async () => {
+    core(OLD);
+    const other = join(app, "other.js");
+    writeFileSync(other, NEW);
+    const points: Plugin = {
+      name: "points",
+      setup: (b) => b.onResolve({ filter: /^@ramonda\/core/, namespace: "file" }, () => ({ path: other })),
+    };
+    await expect(withEsbuild(WITH_STATE, undefined, { plugins: [points, forEsbuild()] })).resolves.toBeDefined();
+  });
+
+  test.each([
+    ["old", OLD],
+    ["new", NEW],
+  ])("is judged by Vite's dev server on its first request, when %s", async (age, runtime) => {
+    core(runtime);
+    writeFileSync(join(app, "src", "deep", "Counter.ts"), WITH_STATE);
+    const server = await createServer({
+      root: app,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [forVite()],
+      server: { middlewareMode: true, ws: false },
+      appType: "custom",
+    });
+    try {
+      const asked = server.transformRequest("/src/deep/Counter.ts");
+      if (age === "old") await expect(asked).rejects.toThrow(TOLD);
+      else await expect(asked).resolves.not.toBeNull();
+    } finally {
+      await server.close();
+    }
   });
 
   test("is not asked where nothing can answer", async () => {

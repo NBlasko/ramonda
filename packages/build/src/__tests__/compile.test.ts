@@ -664,6 +664,7 @@ describe("the plugins", () => {
       onLoad: (_options, callback) => {
         load = callback;
       },
+      onEnd: () => undefined,
     });
     // A path that does not exist: a module the plugin set out to read would fail here.
     expect(await load?.({ path: "C:\\app\\node_modules\\lib\\view.tsx" })).toBeUndefined();
