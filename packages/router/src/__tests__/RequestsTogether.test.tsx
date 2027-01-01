@@ -131,8 +131,7 @@ describe("requests that arrive together", () => {
     expect((await answered).title).toBe("to bob");
   });
 
-  test("a state written from no render's context is shown on its own page", async () => {
-    // A pool opened at startup calls back in the context it was opened in.
+  test("a state written from a shared connection's callback is shown on its own page", async () => {
     const pool: (() => void)[] = [];
     const answers = setInterval(() => pool.splice(0).forEach((done) => done()), 3);
     class Rows extends Component {
@@ -160,33 +159,25 @@ describe("requests that arrive together", () => {
     }
   });
 
-  test("a page asked for from inside another one's render is refused, and the next page is served", async () => {
-    let said = "";
-    class Preview extends Component {
-      @mounted async load() {
-        try {
-          await renderStatic(<p>card</p>, url("card"));
-        } catch (error) {
-          said = String(error);
-        }
-      }
-      render() {
-        return <p>outer</p>;
-      }
-    }
+  test("the DOM in place is the rendering page's until it ends, and then the latest", async () => {
     installDom(url("ana").href);
-    expect(text((await renderPage(<Preview />)).body)).toBe("outer");
-    expect(said).toMatch(/from inside another page's server render/);
-    expect((await live("bob")).title).toBe("to bob");
+    const first = renderPage(<App />);
+    installDom(url("bob").href);
+    expect(location.pathname).toBe("/hello/ana");
+    await first;
+    expect(location.pathname).toBe("/hello/bob");
   });
 
-  test("one that installs its own DOM first is refused when its turn cannot come", async () => {
+  test.each([
+    ["on the DOM of the page around it", () => {}],
+    ["on a DOM it installs", () => void installDom(url("card").href)],
+  ])("a page asked for from inside another one's render, %s, is refused in the end", async (_which, before) => {
     vi.useFakeTimers();
     try {
       let said = "";
       class Preview extends Component {
         @mounted async load() {
-          installDom(url("card").href);
+          before();
           await renderStatic(<p>card</p>, url("card")).catch((error) => {
             said = String(error);
           });
@@ -197,94 +188,49 @@ describe("requests that arrive together", () => {
       }
       installDom(url("ana").href);
       const outer = renderPage(<Preview />);
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(30_000);
       expect(text((await outer).body)).toBe("outer");
-      expect(said).toMatch(/from inside another page's server render/);
+      expect(said).toMatch(/has to be rendered before it and not from inside it/);
     } finally {
       vi.useRealTimers();
     }
     expect((await live("bob")).title).toBe("to bob");
   });
 
-  /** A page that opened a connection, whose callbacks run in that page's context, whoever they answer. */
-  function opener() {
-    const page = { finish: () => {}, run: (_work: () => void) => {} };
-    class Opens extends Component {
-      @mounted load() {
-        const { AsyncResource } = process.getBuiltinModule("node:async_hooks");
-        page.run = AsyncResource.bind((work: () => void) => work());
-        return new Promise<void>((done) => {
-          page.finish = done;
-        });
-      }
-      render() {
-        return <p>opens</p>;
-      }
-    }
-    const answer = <T,>(work: () => Promise<T>) =>
-      new Promise<T>((done, fail) => page.run(() => void work().then(done, fail)));
-    return { page, Opens, answer };
-  }
-
-  test("a request that goes on in the context of a page still waiting is not taken for a part of it", async () => {
-    const { page, Opens, answer } = opener();
-    installDom(url("ana").href);
-    const first = renderPage(<Opens />);
-    await wait(5);
-    const second = answer(() => live("bob"));
-    page.finish();
-    await first;
-    expect((await second).title).toBe("to bob");
-  });
-
-  test("nor is it refused for a long wait behind others, once that page has ended", async () => {
+  test("a page that never ends refuses the ones behind it, and a slow one only holds them up", async () => {
     vi.useFakeTimers();
     try {
-      const { page, Opens, answer } = opener();
-      class Slow extends Component {
+      let finish = () => {};
+      class Slow extends Component<{ ms: number }> {
         @mounted load() {
-          return wait(15_000);
+          return new Promise<void>((done) => {
+            finish = done;
+            setTimeout(done, this.props.ms);
+          });
         }
         render() {
           return <p>slow</p>;
         }
       }
       installDom(url("ana").href);
-      const first = renderPage(<Opens />);
-      installDom(url("slow").href);
-      const slow = renderPage(<Slow />);
-      await vi.advanceTimersByTimeAsync(5);
-      const last = answer(() => live("bob"));
-      page.finish();
-      await vi.advanceTimersByTimeAsync(20_000);
-      await Promise.all([first, slow]);
-      expect((await last).title).toBe("to bob");
+      const slow = [20_000, 20_000].map((ms) => renderPage(<Slow ms={ms} />));
+      const behind = live("bob");
+      await vi.advanceTimersByTimeAsync(41_000);
+      await Promise.all(slow);
+      expect((await behind).title).toBe("to bob");
+
+      const stuck = renderPage(<Slow ms={1e9} />);
+      const waited = expect(live("cat")).rejects.toThrow("rendering for 30 seconds");
+      await vi.advanceTimersByTimeAsync(31_000);
+      await waited;
+      await expect(live("dan")).rejects.toThrow("rendering for 30 seconds");
+      finish();
+      await stuck;
+      const next = live("eva");
+      await vi.advanceTimersByTimeAsync(10);
+      expect((await next).title).toBe("to eva");
     } finally {
       vi.useRealTimers();
-    }
-  });
-
-  test("a runtime with no AsyncLocalStorage answers a page asked for from inside another one", async () => {
-    // Nothing there can see that it is inside, so waiting for the outer one's turn would never end.
-    const key = Symbol.for("@ramonda/server:hold-window");
-    const scope = globalThis as Record<symbol, unknown>;
-    installDom(url("ana").href);
-    const offered = scope[key];
-    delete scope[key];
-    let inner = "";
-    class Preview extends Component {
-      @mounted async load() {
-        inner = text((await renderStatic(<p>card</p>, url("card"))).html) ?? "";
-      }
-      render() {
-        return <p>outer</p>;
-      }
-    }
-    try {
-      await renderPage(<Preview />);
-      expect(inner).toBe("card");
-    } finally {
-      scope[key] = offered;
     }
   });
 

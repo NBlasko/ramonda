@@ -20,20 +20,6 @@ import { beginCommit, endCommit, isRecording, recordBuild } from "../debug/profi
 
 const taskQueue: BaseComponent<unknown>[] = [];
 
-/** Runs work on the DOM of the server render whose turn it is — see `inTurn` in `hydration/ssr.ts`. */
-export type RunHeld = <T>(work: () => T) => T;
-
-let runHeld: RunHeld | undefined;
-
-export function holdUpdates(run: RunHeld | undefined): void {
-  runHeld = run;
-}
-
-function processScheduled(): void {
-  if (runHeld === undefined) processTask();
-  else runHeld(processTask);
-}
-
 export function addTaskToQueue(component: BaseComponent<unknown>) {
   const componentRuntime = component[COMPONENT_RUNTIME];
   if (!componentRuntime.isInitialized) return;
@@ -67,7 +53,7 @@ export function addTaskToQueue(component: BaseComponent<unknown>) {
 
   if (oldLength) return;
 
-  queueMicrotask(processScheduled);
+  queueMicrotask(processTask);
 }
 
 /**
@@ -291,7 +277,7 @@ function abandonQueue(): void {
  * throws costs one microtask each and then the queue is empty.
  */
 function resumeIfWorkRemains(): void {
-  if (hasWork()) queueMicrotask(processScheduled);
+  if (hasWork()) queueMicrotask(processTask);
 }
 
 function hasWork(): boolean {

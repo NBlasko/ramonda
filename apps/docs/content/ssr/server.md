@@ -78,11 +78,9 @@ a DOM which *does* own one is a change to this package alone.
 
 ### Requests that arrive together
 
-Pages render one at a time, so a request may wait for the one before it. A fetch that never answers holds
-up every page after it, so give each one a time limit: `AbortSignal.timeout(5_000)`.
-
-`renderPage` keeps the DOM that is installed **when you call it**, through the wait and through every `await`
-of the render. So install the DOM and call `renderPage` with nothing awaited in between:
+Pages render one at a time. `installDom` prepares the DOM of your page, and `renderPage` puts it in place when
+the page's turn comes and keeps it there until the page is done. So call the two together, with nothing awaited
+in between:
 
 ```tsx
 import { renderPage } from "@ramonda/core";
@@ -98,14 +96,12 @@ async function answer(url: string, findUser: () => Promise<{ name: string }>) {
 An `await` between the two lets another request install its own DOM first, and this one would render that
 request's address.
 
-A page cannot be rendered from inside the render of another one, awaited or not: the two could wait for each
-other for good, so it is refused with a message, after ten seconds when it installs a DOM of its own first. Render it
-before the page, or after the page is sent. A page that fetches another page of its own server waits for it in the
-same way, and nothing can see that: call the function that reads the data, and not the address.
+A page that waits for data holds up the ones behind it, so give each fetch a time limit:
+`AbortSignal.timeout(5_000)`. Once a page has rendered for 30 seconds, the ones behind it are refused with an
+error, so that they do not wait for good.
 
-This uses `AsyncLocalStorage`. Node has it. An edge runtime may need it switched on, as Cloudflare Workers do
-with the `nodejs_compat` flag. Without it, render one request at a time yourself, and no page from
-inside another one: nothing there can see it to refuse it.
+Do not ask for a page from inside the render of another one, or fetch one from your own server there. Each would
+wait for the other. Render it before, or call the function that reads its data.
 
 ### `installWindow(url, source, options?)`
 

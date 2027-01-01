@@ -3,7 +3,7 @@ import type { ComponentRegion, EnhancedChildNode, RecordEntry } from "../types/v
 import { ServerRedirect } from "./serverRedirect";
 import { escapeText } from "./escape";
 import { setRenderEnv } from "../core/renderEnv";
-import { flushTaskQueue, holdUpdates, type RunHeld } from "../core/Task";
+import { flushTaskQueue } from "../core/Task";
 import { serializeComponentToBlob } from "./serialize";
 import { PORTAL_ATTR, REQUEST_ATTR, CHILD_RECORD } from "../helpers/constants";
 import { blockCloseOf } from "../core/DiffAndMerge";
@@ -411,9 +411,7 @@ export interface StaticRender {
  * path being baked (it stays readable — the URL is the page identity, not per-request data).
  */
 export function renderStatic(vnode: ComponentChild, url: URL): Promise<StaticRender> {
-  // Where nothing keeps its DOM for it, it runs at once. There is no telling there that it was asked for from
-  // inside another render either, and one that waited for that render's turn would wait for good.
-  return HOLD_WINDOW in globalThis ? inTurn(() => bake(vnode, url)) : bake(vnode, url);
+  return inTurn(() => bake(vnode, url));
 }
 
 async function bake(vnode: ComponentChild, url: URL): Promise<StaticRender> {
@@ -545,63 +543,59 @@ export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions
  * thread, so the calls were already taking turns for most of their length. What it does cost is a
  * render that AWAITS — server work, a fetch — while another request waits behind it.
  *
- * `renderStatic` takes its turn too, on a DOM from `@ramonda/server`: a server bakes its cached pages with it, between live requests, and its
+ * `renderStatic` takes its turn too: a server bakes its cached pages with it, between live requests, and its
  * request scope stays set across its whole render.
  *
- * A turn is not enough by itself: the server points `location` and `document` at the page BEFORE it asks for the
- * render, and the next request points them elsewhere while this one waits. {@link HOLD_WINDOW} is the other half.
+ * A turn is not enough by itself: a server points `location` and `document` at the page as the request arrives,
+ * which may be in the middle of another one's turn. {@link PAGE_DOM} is the other half.
  */
-/**
- * The step `@ramonda/server` offers: work that sees the DOM installed when it was asked for, whatever is
- * installed since. Absent where something else made the DOM — a test's jsdom, a build's one document.
- */
-const HOLD_WINDOW = Symbol.for("@ramonda/server:hold-window");
-type HoldWindow = () => { nested?: () => Error | undefined; run: RunHeld; end: () => void };
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  // Taken now and shown in the turn: what was installed last is this page's.
+  const dom = (globalThis as { [PAGE_DOM]?: PageDom })[PAGE_DOM]?.();
 
-/** How long a render asked for in another one's context waits for its turn before it is refused. */
-const NESTED_WAIT = 10_000;
-
-let renderTurn: Promise<unknown> = Promise.resolve();
-
-async function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  // Here and not in the turn: what is installed now is this page's. It refuses a render asked for from inside one.
-  const hold = (globalThis as { [HOLD_WINDOW]?: HoldWindow })[HOLD_WINDOW]?.();
-  let waiting: ReturnType<typeof setTimeout> | undefined;
-  let refused: Error | undefined;
-  const held =
-    hold === undefined
-      ? work
-      : async () => {
-          clearTimeout(waiting);
-          if (refused) throw refused;
-          // Its updates too: a state written from a callback of a pool opened at startup is written in no render.
-          holdUpdates(hold.run);
-          try {
-            return await hold.run(work);
-          } finally {
-            holdUpdates(undefined);
-            hold.end();
-          }
-        };
-  const mine = renderTurn.then(held, held);
-  // The chain continues whichever way this settled: a render that throws must not stop every later
-  // one, and an unhandled rejection on the tail is not a caller's to catch.
-  renderTurn = mine.then(
-    () => undefined,
-    () => undefined,
-  );
-  if (hold?.nested === undefined) return mine;
-  // It may be a part of the page whose turn this is, which then waits for it. Refused and never run, so no two
-  // renders meet.
   return new Promise<T>((done, fail) => {
-    waiting = setTimeout(() => {
-      // That page may have ended since, and then this one only waits behind others.
-      refused = hold.nested?.();
-      if (refused) fail(refused);
-    }, NESTED_WAIT);
-    mine.then(done, fail);
+    const start = async (): Promise<void> => {
+      turn = "taken";
+      const limit = setTimeout(() => {
+        turn = "overdue";
+        for (const each of waiting.splice(0)) each.refuse();
+      }, TURN_LIMIT);
+      dom?.show();
+      try {
+        done(await work());
+      } catch (error) {
+        fail(error);
+      } finally {
+        clearTimeout(limit);
+        dom?.release();
+        turn = "free";
+        void waiting.shift()?.start();
+      }
+    };
+    const refuse = () => fail(new Error(OVERDUE));
+
+    if (turn === "free") void start();
+    else if (turn === "taken") waiting.push({ start, refuse });
+    else refuse();
   });
 }
+
+/** What `@ramonda/server` offers: the DOM installed last, to be put in place for as long as its page renders. */
+const PAGE_DOM = Symbol.for("@ramonda/server:page-dom");
+type PageDom = () => { show(): void; release(): void };
+
+/**
+ * How long one page may render before those behind it are refused. The page itself goes on. It may be waiting for
+ * one of them, asked for from inside it, and that one's refusal is what lets it end.
+ */
+const TURN_LIMIT = 30_000;
+const OVERDUE =
+  `[ramonda] The page before this one has been rendering for ${TURN_LIMIT / 1000} seconds, and pages render one at a ` +
+  "time. Either it waits for a fetch that does not answer, which needs a time limit (`AbortSignal.timeout(5_000)`), " +
+  "or it waits for this page, which then has to be rendered before it and not from inside it.";
+
+let turn: "free" | "taken" | "overdue" = "free";
+const waiting: { start(): Promise<void>; refuse(): void }[] = [];
 
 /**
  * Reads back what the `Head`s of the render just finished put in the document.

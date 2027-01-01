@@ -18,88 +18,45 @@
 import { parseHTML } from "linkedom";
 
 /** What the DOM's global names stand for. */
-type Installed = Map<string, unknown>;
+type Names = ReadonlyMap<string, unknown>;
 
-/** One render's DOM. `over` once it ended: a timer it started, or an emitter, still runs in its context. */
-interface Held {
-  names: Installed;
-  over: boolean;
-}
+/** The latest install: the DOM of whichever page is asked for next. */
+let latest: Names = new Map();
 
-/** The latest install, which is what every read outside a render gets. */
-let latest: Installed = new Map();
+/** What `globalThis` holds now. */
+let shown: Names = latest;
 
-/** The render the latest install was made in the context of, if any. */
-let installedIn: Held | undefined;
+/** Whether a page is being rendered, whose DOM has to stay where it is. */
+let rendering = false;
 
 /**
- * Each render's own copy, carried across its `await`s.
+ * Where core takes the DOM a page is rendered on. `Symbol.for` and not an export, so core does not depend on
+ * this package. Core spells the same key, in `hydration/ssr.ts`.
  *
- * A server renders one page at a time, so a render may wait its turn, and then again for its data, while the
- * next request installs a DOM of its own. Measured on a scaffolded server with five requests together: 80 of
- * 100 answers were another address's page.
- *
- * Asked for and not imported: an edge runtime may have no such module. There a render reads the latest
- * install, as everything did before.
+ * Pages render one at a time, and a server installs each request's DOM as the request arrives. So an install
+ * made while a page renders is kept for its own page and not shown: measured on a scaffolded server with five
+ * requests together, 80 of 100 answers were another address's page when it was.
  */
-const rendering = storage();
+const PAGE_DOM = Symbol.for("@ramonda/server:page-dom");
 
-interface Storage {
-  getStore(): Held | undefined;
-  run<T>(store: Held, work: () => T): T;
-}
-
-function storage(): Storage | undefined {
-  const scope = globalThis as {
-    AsyncLocalStorage?: new () => Storage;
-    process?: { getBuiltinModule?: (id: string) => { AsyncLocalStorage: new () => Storage } | undefined };
-  };
-  const Kind = scope.process?.getBuiltinModule?.("node:async_hooks")?.AsyncLocalStorage ?? scope.AsyncLocalStorage;
-  return Kind && new Kind();
-}
-
-function installed(): Installed {
-  const held = rendering?.getStore();
-  return held === undefined || held.over ? latest : held.names;
-}
-
-/**
- * Where core finds the step that holds a render to the DOM installed when it was asked for. `Symbol.for` and
- * not an export, so core does not depend on this package. Core spells the same key, in `hydration/ssr.ts`.
- */
-const HOLD_WINDOW = Symbol.for("@ramonda/server:hold-window");
-
-interface Hold {
-  /** Set when it was asked for in another render's context: what to say while that one has not ended. */
-  nested?: () => Error | undefined;
-  /** Runs work that sees this render's DOM. */
-  run<T>(work: () => T): T;
-  end(): void;
-}
-
-function holdWindow(storage: Storage): Hold {
-  const around = storage.getStore();
-  let nested: Hold["nested"];
-  if (around !== undefined && !around.over) {
-    const refusal = new Error(
-      "[ramonda] A page was asked for from inside another page's server render. Pages render one at a time, so " +
-        "one that waits for the other would never end. Render the inner one first and hand its html to the page, or " +
-        "start it once this page is sent.",
-    );
-    // One that installed its own DOM may be another request: a callback of a connection that a page opened runs in
-    // that page's context, whoever it answers. It waits, and core refuses it if its turn does not come.
-    if (installedIn !== around) throw refusal;
-    nested = () => (around.over ? undefined : refusal);
-  }
-  // The latest install, and not what is read here: this may run in an earlier render's context.
-  const held: Held = { names: latest, over: false };
+function pageDom(): { show(): void; release(): void } {
+  const mine = latest;
   return {
-    nested,
-    run: (work) => storage.run(held, work),
-    end: () => {
-      held.over = true;
+    show() {
+      rendering = true;
+      show(mine);
+    },
+    release() {
+      rendering = false;
+      show(latest);
     },
   };
+}
+
+function show(names: Names): void {
+  if (names === shown) return;
+  shown = names;
+  for (const [name, value] of names) put(name, value);
 }
 
 /**
@@ -107,14 +64,7 @@ function holdWindow(storage: Storage): Hold {
  * so `globalThis.location = …` throws outright.
  */
 function put(name: string, value: unknown): void {
-  latest.set(name, value);
-  Object.defineProperty(globalThis, name, {
-    configurable: true,
-    get: () => installed().get(name),
-    set(next: unknown) {
-      installed().set(name, next);
-    },
-  });
+  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 }
 
 /** The names a rendering component may reach for. Copied across only when the DOM supplies them. */
@@ -165,14 +115,10 @@ export function installWindow(
   source: Record<string, unknown>,
   { navigation = "request" }: WindowOptions = {},
 ): void {
-  // A map of its own, so a render holding the last one keeps it. A name this DOM lacks stays as it was.
-  latest = new Map(latest);
-  installedIn = rendering?.getStore();
-  // Offered only where it can be kept.
-  if (rendering) (globalThis as Record<symbol, unknown>)[HOLD_WINDOW] = () => holdWindow(rendering);
-
+  // On top of the last one: a name this DOM lacks stays as it was.
+  const names = new Map(latest);
   for (const name of GLOBALS) {
-    if (source[name] !== undefined) put(name, source[name]);
+    if (source[name] !== undefined) names.set(name, source[name]);
   }
 
   /**
@@ -198,11 +144,11 @@ export function installWindow(
           "both; linkedom has neither). Drop the option to have them built from the url instead.",
       );
     }
-    put("location", source.location);
-    put("history", source.history);
+    names.set("location", source.location);
+    names.set("history", source.history);
   } else {
     const parsed = new URL(url);
-    put("location", {
+    names.set("location", {
       href: parsed.href,
       origin: parsed.origin,
       protocol: parsed.protocol,
@@ -217,7 +163,7 @@ export function installWindow(
     // A server has no session history, and an empty one is the honest answer rather than a gap: a
     // router that pushes mid-render is describing navigation nobody can perform, which is pointless
     // rather than fatal. The calls are accepted and discarded so the render does not throw.
-    put("history", {
+    names.set("history", {
       length: 1,
       state: null,
       pushState() {},
@@ -228,10 +174,14 @@ export function installWindow(
     });
   }
 
-  put("MouseEvent", source.MouseEvent ?? source.Event ?? Event);
-  put("getComputedStyle", source.getComputedStyle ?? (() => ({ getPropertyValue: () => "" })));
-  put("requestAnimationFrame", (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 0));
-  put("cancelAnimationFrame", (id: number) => clearTimeout(id));
+  names.set("MouseEvent", source.MouseEvent ?? source.Event ?? Event);
+  names.set("getComputedStyle", source.getComputedStyle ?? (() => ({ getPropertyValue: () => "" })));
+  names.set("requestAnimationFrame", (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 0));
+  names.set("cancelAnimationFrame", (id: number) => clearTimeout(id));
+
+  latest = names;
+  (globalThis as Record<symbol, unknown>)[PAGE_DOM] = pageDom;
+  if (!rendering) show(names);
 }
 
 /**
