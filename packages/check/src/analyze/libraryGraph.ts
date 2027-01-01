@@ -231,7 +231,7 @@ export function libraryGraph({
         at: `${pathOf(node.file)}:${node.line}:${node.column}`,
         ...(node.exported ? { exported: true } : {}),
         ...(node.opaque ? { opaque: true } : {}),
-        ...(node.unread ? { unread: true } : {}),
+        ...(readWhole(node) ? { whole: true } : {}),
         ...(node.slots.length > 0 ? { slots: node.slots } : {}),
         ...((node.stableProps?.length ?? 0) > 0 ? { stableProps: node.stableProps } : {}),
       });
@@ -269,7 +269,7 @@ export function libraryGraph({
         // emitter for a spliced node — so an opaque one was published as transparent. It can become
         // opaque here too, through the propagation whose `carriers` list includes `splicedNodes`.
         ...(node.opaque ? { opaque: true } : {}),
-        ...(node.unread ? { unread: true } : {}),
+        ...(readWhole(node) ? { whole: true } : {}),
         ...(node.slots.length > 0 ? { slots: node.slots } : {}),
         ...((node.stableProps?.length ?? 0) > 0 ? { stableProps: node.stableProps } : {}),
       });
@@ -350,4 +350,9 @@ export function libraryGraph({
   }
 
   return buildGraph();
+}
+
+/** Whether the edges a graph lists are all that this publishes. What a base class publishes is not among them. */
+function readWhole(node: ComponentNode): boolean {
+  return !node.opaque && !node.unread && (node.base === undefined || node.base.provides.size === 0);
 }

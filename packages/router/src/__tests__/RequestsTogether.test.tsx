@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { Component, Head, mounted, renderPage, renderStatic, state } from "@ramonda/core";
 import { installDom } from "@ramonda/server";
 import { Navigator, Router, RouteOutlet } from "../Router";
@@ -131,29 +131,32 @@ describe("requests that arrive together", () => {
     expect((await answered).title).toBe("to bob");
   });
 
-  test("a render whose data never comes does not hold up the others for good", async () => {
-    vi.useFakeTimers();
-    try {
-      class Hangs extends Component {
-        @mounted wait() {
-          return new Promise<void>(() => {});
-        }
-        render() {
-          return <p>hangs</p>;
-        }
+  test("a state written from no render's context is shown on its own page", async () => {
+    // A pool opened at startup calls back in the context it was opened in.
+    const pool: (() => void)[] = [];
+    const answers = setInterval(() => pool.splice(0).forEach((done) => done()), 3);
+    class Rows extends Component {
+      @state ready = false;
+      @mounted ask() {
+        return new Promise<void>((done) => {
+          pool.push(() => {
+            this.ready = true;
+            done();
+          });
+        });
       }
+      render() {
+        return <p>{this.ready ? <b>{window.location.pathname}</b> : null}</p>;
+      }
+    }
+    try {
       installDom(url("ana").href);
-      void renderStatic(<Hangs />, url("ana"));
-      const next = live("bob");
-      const settled = vi.fn();
-      void next.then(settled);
-      await vi.advanceTimersByTimeAsync(9_000);
-      expect(settled).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(settled).toHaveBeenCalled();
-      expect((await next).title).toBe("to bob");
+      const first = renderPage(<Rows />);
+      const second = live("bob");
+      expect(text((await first).body)).toBe("/hello/ana");
+      expect((await second).title).toBe("to bob");
     } finally {
-      vi.useRealTimers();
+      clearInterval(answers);
     }
   });
 

@@ -17,6 +17,7 @@
       "name": "Board",
       "at": "@acme/charts/src/index.tsx:22:1",
       "exported": true,
+      "whole": true,
       "firstRender": {
         "builds": ["@acme/charts/src/index.tsx#Frame"]
       },
@@ -30,6 +31,7 @@
       "name": "Card",
       "at": "@acme/charts/src/index.tsx:48:1",
       "exported": true,
+      "whole": true,
       "firstRender": {
         "builds": ["@acme/charts/src/index.tsx#Panel"],
         "showsChildren": true
@@ -45,6 +47,7 @@
       "name": "Chart",
       "at": "@acme/charts/src/index.tsx:4:1",
       "exported": true,
+      "whole": true,
       "firstRender": {
         "reads": [
           {
@@ -64,6 +67,7 @@
       "name": "Drawer",
       "at": "@acme/charts/src/index.tsx:55:1",
       "exported": true,
+      "whole": true,
       "firstRender": {},
       "markup": {
         "outermost": ["aside"],
@@ -75,6 +79,7 @@
       "kind": "component",
       "name": "Frame",
       "at": "@acme/charts/src/index.tsx:12:1",
+      "whole": true,
       "firstRender": {
         "builds": ["@acme/charts/src/index.tsx#Chart"]
       },
@@ -88,6 +93,7 @@
       "name": "Media",
       "at": "@acme/charts/src/index.tsx:63:1",
       "exported": true,
+      "whole": true,
       "firstRender": {
         "reads": [
           {
@@ -104,6 +110,7 @@
       "name": "Panel",
       "at": "@acme/charts/src/index.tsx:36:1",
       "exported": true,
+      "whole": true,
       "firstRender": {
         "showsChildren": true
       },
@@ -118,6 +125,7 @@
       "name": "SafeChart",
       "at": "@acme/charts/src/index.tsx:29:1",
       "exported": true,
+      "whole": true,
       "firstRender": {},
       "markup": {
         "outermost": ["p"]
@@ -129,6 +137,7 @@
       "name": "Themed",
       "at": "@acme/charts/src/index.tsx:68:1",
       "exported": true,
+      "whole": true,
       "firstRender": {
         "builds": ["@acme/charts/src/index.tsx#Media"]
       },

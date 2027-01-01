@@ -3,6 +3,7 @@ import type { GraphNode, Where, GraphEdge } from "../graph";
 import ts from "typescript";
 import { CORE_ROOTS, openingOf, unwrapAs, ALIAS_HOPS, jsxTagName } from "./shapes";
 import { positionOf, isThisUse, hookNamed } from "../syntax";
+import { baseExpression } from "./classes";
 
 /**
  * What each class provides, consumes and renders.
@@ -281,6 +282,12 @@ export function bodyReader({
   }
 
   function readClassBody(cls: ts.ClassDeclaration, self: ComponentNode): void {
+    const base = baseExpression(cls);
+    if (base !== undefined && !/^(?:\w+\.)?(?:Component|Hook)$/.test(base.getText())) {
+      const symbol = ts.isIdentifier(base) ? resolve(base) : undefined;
+      self.base = symbol && (components.get(symbol) ?? splicedComponent(symbol));
+      if (self.base === undefined) self.unread = true;
+    }
     ts.forEachChild(cls, function visit(node) {
       // this.use(X), and `this.use(X<T>)` — see `hookNamed`.
       if (ts.isCallExpression(node) && isThisUse(node)) {
@@ -453,6 +460,12 @@ export function bodyReader({
          * writes that shape; when something does, the fix is to carry the owner on the hole.
          */
         const slot = slotPathOf(opening.tagName);
+        const isElement = slot === undefined && ts.isIdentifier(opening.tagName) && namesAnElement(opening.tagName);
+        // Whatever it is handed stands below it, and it may publish anything there. The class and not the tags
+        // inside, since a child may be a call to a method that writes them: `<Kit>{this.page()}</Kit>`.
+        if (!isElement && (element !== undefined || opening.attributes.properties.some(isHandedOver))) {
+          self.unread = true;
+        }
         if (slot) {
           self.slotHoles.push({ slot });
           edges.push({
@@ -464,7 +477,7 @@ export function bodyReader({
             why: `\`${opening.tagName.getText()}\` is a prop, so only a caller can say what it mounts`,
           });
           readDirective(opening, "slot");
-        } else if (!(ts.isIdentifier(opening.tagName) && namesAnElement(opening.tagName))) {
+        } else if (!isElement) {
           // `<Heading>` with `Heading` a string — chosen between `"h1"` and `"h2"` — is an element,
           // the same answer the factory gives `__h(tag, …)`.
           unresolvedEdge(owner.id, via, opening, whyUnresolved(opening.tagName, "the tag"), opening.tagName);
@@ -524,7 +537,7 @@ export function bodyReader({
     for (let pass = 0; pass < 10; pass++) {
       let changed = false;
       for (const node of carriers) {
-        for (const used of node.uses) {
+        for (const used of node.base ? [...node.uses, node.base] : node.uses) {
           if (used.opaque && !node.opaque) {
             node.opaque = true;
             changed = true;
@@ -570,4 +583,11 @@ export function bodyReader({
     outletSiteNodes,
     rootNodes,
   };
+}
+
+/** An attribute that may hold what the tag shows: anything but a written-out string. */
+function isHandedOver(attribute: ts.JsxAttributeLike): boolean {
+  return (
+    !ts.isJsxAttribute(attribute) || (attribute.initializer !== undefined && ts.isJsxExpression(attribute.initializer))
+  );
 }

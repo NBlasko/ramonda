@@ -89,6 +89,34 @@ class UnderAKit extends Component {
   }
 }
 
+/** ✓ A tag nothing resolves, with what it shows written by a method. */
+declare const KitShell: (props: { children?: unknown }) => unknown;
+class InAShell extends Component {
+  page() {
+    return <Page />;
+  }
+  render() {
+    // ramonda-check-ignore the kit ships no graph
+    return <KitShell>{this.page()}</KitShell>;
+  }
+}
+
+/** ✗ A base class that publishes nothing hides nothing, as `Interval`'s in core. */
+abstract class Scheduled extends Hook {}
+class Interval extends Scheduled {}
+class Ticks extends Component {
+  every = this.use(Interval);
+  render() {
+    return <OnlyHere />;
+  }
+}
+class OnlyHere extends Component {
+  todos = this.use(Todos);
+  render() {
+    return <p>only here</p>;
+  }
+}
+
 class App extends Component {
   render() {
     return (
@@ -100,6 +128,8 @@ class App extends Component {
         <UnderItsOwn />
         <Picked provider={QueryClientProvider} />
         <UnderAKit />
+        <InAShell />
+        <Ticks />
       </main>
     );
   }

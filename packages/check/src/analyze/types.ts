@@ -516,11 +516,13 @@ export interface ComponentNode {
    */
   opaque: boolean;
   /**
-   * Set when this may publish a context nothing here can name: a class that extends one of the app's own, a hook
-   * from a package with no graph, a package's hook built on another package's. Weaker than {@link opaque}: it
+   * Set when this may publish a context nothing here can name: a base class that
+   * cannot be read, a hook from a package with no graph, children handed to a tag nothing resolves. Weaker than {@link opaque}: it
    * silences only what is read THROUGH a hook, see {@link throughHooks}.
    */
   unread?: boolean;
+  /** The class it extends, when that is one of ours or an installed one. What it publishes and reads, this does. */
+  base?: ComponentNode;
   /**
    * The contexts its hooks read, which the runtime looks for above it as it does its own. Judged only where
    * everything above was read whole: a provider is usually a hook too, and one that could not be read may be it.

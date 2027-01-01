@@ -86,6 +86,9 @@ export function splicer({
       return undefined;
     }
 
+    // Two packages that use each other: the second time round there is nothing to add.
+    splicedPackages.set(root, null);
+
     const here: SplicedPackage = {
       components: new Map(),
       givenOut: new Map(),
@@ -127,7 +130,9 @@ export function splicer({
           uses: new Set(),
           // Where the package stopped, this run stops too.
           opaque: node.opaque === true,
-          unread: node.unread === true,
+          // Said by the package, and not assumed: a graph an older ramonda-check wrote does not know that a
+          // base class publishes something.
+          unread: node.kind !== "helper" && node.whole !== true,
           usesChildren: true,
         };
         byId.set(node.id, made);
@@ -201,9 +206,13 @@ export function splicer({
         if (!from.consumes.has(each.to)) from.consumes.set(each.to, { line: at.line, column: at.column });
       } else if (each.kind === "uses" && target) {
         from.uses.add(target);
-      } else if (each.kind === "uses" || (each.kind === "unresolved" && each.via === "use")) {
-        // Another package's hook, or one its own run could not follow: whatever it publishes is not known here.
-        from.unread = true;
+      } else if (each.kind === "uses" && each.to) {
+        // Another package's hook: known when that package is installed with a graph.
+        const there = packages.withId(each.to, root);
+        const across = there && splice(there.root);
+        const hook = across?.components.get(there?.node.name ?? "");
+        if (hook) from.uses.add(hook);
+        else from.unread = true;
       } else if (each.kind === "calls" && target) {
         from.mounts.push({ target, binds: new Map(), always: each.always === true });
       } else if (each.kind === "unresolved" && each.via === "slot" && each.slot) {

@@ -563,6 +563,9 @@ export function arrangementJudge({
       const wholeBelow = whole && !node.unread && !node.opaque;
       for (const [contextId, where] of [...node.consumes, ...(wholeBelow ? (node.throughHooks ?? []) : [])]) {
         if (!judging || here.has(contextId)) continue;
+        // Asked here and not where a package is read in: the package that declares it may come later.
+        const declared = contexts.get(contextId);
+        if (declared?.optional || (declared === undefined && !node.consumes.has(contextId))) continue;
         const key = `${contextId}@${node.id}`;
         if (seen.has(key)) continue;
         seen.add(key);

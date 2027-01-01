@@ -66,15 +66,21 @@ function installed(): Installed {
  */
 const HOLD_WINDOW = Symbol.for("@ramonda/server:hold-window");
 
-function holdWindow<T>(work: () => Promise<T>): () => Promise<T> {
+interface Hold {
+  /** Runs work that sees this render's DOM. */
+  run<T>(work: () => T): T;
+  end(): void;
+}
+
+function holdWindow(storage: Storage): Hold {
   // The latest install, and not what is read here: this may run in an earlier render's context.
   const held: Held = { names: latest, over: false };
-  return () =>
-    rendering === undefined
-      ? work()
-      : rendering.run(held, work).finally(() => {
-          held.over = true;
-        });
+  return {
+    run: (work) => storage.run(held, work),
+    end: () => {
+      held.over = true;
+    },
+  };
 }
 
 /**
@@ -140,7 +146,8 @@ export function installWindow(
 ): void {
   // A map of its own, so a render holding the last one keeps it. A name this DOM lacks stays as it was.
   latest = new Map(latest);
-  (globalThis as Record<symbol, unknown>)[HOLD_WINDOW] = holdWindow;
+  // Offered only where it can be kept.
+  if (rendering) (globalThis as Record<symbol, unknown>)[HOLD_WINDOW] = () => holdWindow(rendering);
 
   for (const name of GLOBALS) {
     if (source[name] !== undefined) put(name, source[name]);

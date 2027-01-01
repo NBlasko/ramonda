@@ -65,8 +65,11 @@ export interface GraphNode {
    * may well have been providing for them.
    */
   opaque?: boolean;
-  /** It may publish a context its own run could not name, so what is read through a hook below it is not judged. */
-  unread?: boolean;
+  /**
+   * The edges here are every context it publishes. Absent from a node that may publish more, and from a graph an
+   * older version wrote: then what is read through a hook below it is not judged.
+   */
+  whole?: boolean;
   /**
    * Prop paths this component's type declares as taking a component — `view`,
    * `spec.columns[].cell`.

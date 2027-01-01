@@ -17,6 +17,7 @@
       "name": "Action",
       "at": "@acme/markup/src/index.tsx:30:1",
       "exported": true,
+      "whole": true,
       "firstRender": {},
       "markup": {
         "sometimes": [
@@ -66,6 +67,7 @@
       "kind": "component",
       "name": "Anchor",
       "at": "@acme/markup/src/index.tsx:6:1",
+      "whole": true,
       "firstRender": {
         "showsChildren": true
       },
@@ -82,6 +84,7 @@
       "name": "Beside",
       "at": "@acme/markup/src/index.tsx:140:1",
       "exported": true,
+      "whole": true,
       "firstRender": {},
       "markup": {
         "sometimes": [
@@ -103,6 +106,7 @@
       "name": "Bullets",
       "at": "@acme/markup/src/index.tsx:56:1",
       "exported": true,
+      "whole": true,
       "firstRender": {
         "showsChildren": true
       },
@@ -117,6 +121,7 @@
       "name": "Guarded",
       "at": "@acme/markup/src/index.tsx:152:1",
       "exported": true,
+      "whole": true,
       "firstRender": {},
       "markup": {
         "outermost": ["a"],
@@ -150,6 +155,7 @@
       "name": "Handed",
       "at": "@acme/markup/src/index.tsx:116:1",
       "exported": true,
+      "whole": true,
       "firstRender": {},
       "markup": {
         "sometimes": [
@@ -191,6 +197,7 @@
       "name": "Keep",
       "at": "@acme/markup/src/index.tsx:67:1",
       "exported": true,
+      "whole": true,
       "firstRender": {
         "showsChildren": true
       },
@@ -204,6 +211,7 @@
       "name": "Maybe",
       "at": "@acme/markup/src/index.tsx:109:1",
       "exported": true,
+      "whole": true,
       "firstRender": {},
       "markup": {
         "outermost": ["tr"],
@@ -227,6 +235,7 @@
       "name": "Parts",
       "at": "@acme/markup/src/index.tsx:89:1",
       "exported": true,
+      "whole": true,
       "firstRender": {},
       "markup": {
         "outermost": ["caption", "tbody", "thead"]
@@ -238,6 +247,7 @@
       "name": "Rest",
       "at": "@acme/markup/src/index.tsx:124:1",
       "exported": true,
+      "whole": true,
       "firstRender": {},
       "markup": {
         "sometimes": [
@@ -279,6 +289,7 @@
       "name": "Row",
       "at": "@acme/markup/src/index.tsx:38:1",
       "exported": true,
+      "whole": true,
       "firstRender": {},
       "markup": {
         "outermost": ["tr"],
@@ -291,6 +302,7 @@
       "name": "Rows",
       "at": "@acme/markup/src/index.tsx:47:1",
       "exported": true,
+      "whole": true,
       "firstRender": {},
       "markup": {
         "outermost": ["tr"],
@@ -315,6 +327,7 @@
       "name": "Styled",
       "at": "@acme/markup/src/index.tsx:133:1",
       "exported": true,
+      "whole": true,
       "firstRender": {
         "showsChildren": true
       },
@@ -330,6 +343,7 @@
       "name": "Teaser",
       "at": "@acme/markup/src/index.tsx:16:1",
       "exported": true,
+      "whole": true,
       "firstRender": {
         "builds": ["@acme/markup/src/index.tsx#Anchor"],
         "showsChildren": true
@@ -346,6 +360,7 @@
       "name": "Twice",
       "at": "@acme/markup/src/index.tsx:74:1",
       "exported": true,
+      "whole": true,
       "firstRender": {
         "showsChildren": true
       },

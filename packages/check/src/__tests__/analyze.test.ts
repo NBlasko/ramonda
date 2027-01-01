@@ -685,7 +685,10 @@ describe("a package's fragment", () => {
    */
   test("a context read through a hook needs its provider, however many hooks deep", () => {
     const { issues } = run("context-through-a-hook");
-    expect(issues.map((i) => [i.consumer, i.context, i.path])).toEqual([["Page", "Client", ["App", "Bare", "Page"]]]);
+    expect(issues.map((i) => [i.consumer, i.context, i.path])).toEqual([
+      ["Page", "Client", ["App", "Bare", "Page"]],
+      ["OnlyHere", "Client", ["App", "Ticks", "OnlyHere"]],
+    ]);
     // At the `this.use` in the page, which is the line its author can find.
     expect(issues[0]?.line).toBe(24);
   });

@@ -3,7 +3,7 @@ import type { ComponentRegion, EnhancedChildNode, RecordEntry } from "../types/v
 import { ServerRedirect } from "./serverRedirect";
 import { escapeText } from "./escape";
 import { setRenderEnv } from "../core/renderEnv";
-import { flushTaskQueue } from "../core/Task";
+import { flushTaskQueue, holdUpdates, type RunHeld } from "../core/Task";
 import { serializeComponentToBlob } from "./serialize";
 import { PORTAL_ATTR, REQUEST_ATTR, CHILD_RECORD } from "../helpers/constants";
 import { blockCloseOf } from "../core/DiffAndMerge";
@@ -554,39 +554,33 @@ export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions
  * installed since. Absent where something else made the DOM — a test's jsdom, a build's one document.
  */
 const HOLD_WINDOW = Symbol.for("@ramonda/server:hold-window");
-type HoldWindow = <T>(work: () => Promise<T>) => () => Promise<T>;
-
-/**
- * How long a render keeps the others waiting. A request to a server that never answers would otherwise stop
- * every page, a cached one being baked behind a visitor included. Past it the render goes on beside the next,
- * each on its own DOM, so only a render that HAS its own gives its turn up.
- */
-const TURN_LIMIT = 10_000;
+type HoldWindow = () => { run: RunHeld; end: () => void };
 
 let renderTurn: Promise<unknown> = Promise.resolve();
 
-function atMost(ms: number, ended: Promise<void>): Promise<void> {
-  return new Promise((next) => {
-    const limit = setTimeout(next, ms);
-    void ended.then(() => {
-      clearTimeout(limit);
-      next();
-    });
-  });
-}
-
 function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  const hold = (globalThis as { [HOLD_WINDOW]?: HoldWindow })[HOLD_WINDOW];
   // Here and not in the turn: what is installed now is this page's.
-  const held = hold === undefined ? work : hold(work);
+  const hold = (globalThis as { [HOLD_WINDOW]?: HoldWindow })[HOLD_WINDOW]?.();
+  const held =
+    hold === undefined
+      ? work
+      : async () => {
+          // Its updates too: a state written from a callback of a pool opened at startup is written in no render.
+          holdUpdates(hold.run);
+          try {
+            return await hold.run(work);
+          } finally {
+            holdUpdates(undefined);
+            hold.end();
+          }
+        };
   const mine = renderTurn.then(held, held);
   // The chain continues whichever way this settled: a render that throws must not stop every later
   // one, and an unhandled rejection on the tail is not a caller's to catch.
-  const ended = mine.then(
+  renderTurn = mine.then(
     () => undefined,
     () => undefined,
   );
-  renderTurn = hold === undefined ? ended : renderTurn.then(() => atMost(TURN_LIMIT, ended));
   return mine;
 }
 
