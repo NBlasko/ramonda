@@ -23,6 +23,9 @@ export class TracedProvider extends QueryClientProvider {}
 export class QueryRoot extends Component { c = this.use(QueryClientProvider); render() { return <div>{this.props.children}</div>; } }
 export class Query extends Hook { context = this.use(ClientConsumer); params = this.use(ParamsConsumer); }
 export class Pages extends Hook { query = this.use(Query); }
+declare function clientOnly(of: unknown): typeof QueryRoot;
+const Holder = clientOnly(QueryRoot);
+export class Shell extends Component { render() { return <Holder>{this.props.children}</Holder>; } }
 export { QueryRoot as Root, QueryClientProvider as default };
 `;
 const DECLARED = `
@@ -34,6 +37,10 @@ export declare class Query extends Hook {}
 export declare class Pages extends Hook {}
 export declare const Made: typeof QueryRoot;
 export declare const providers: { Client: typeof QueryRoot };
+export declare const shell: { wrap(page: unknown): unknown };
+export declare function withClient(page: unknown): unknown;
+export declare function hashKey(key: unknown): string;
+export declare class Shell extends Component { render(): unknown; }
 export declare function traced(): typeof QueryClientProvider;
 export { QueryRoot as Root, QueryClientProvider as default };
 `;
@@ -120,6 +127,11 @@ describe("reported, where the app names nothing that publishes it", () => {
     expect(missing(source)).toEqual([expected]);
   });
 
+  test("beside a function of the package that gives a plain value", () => {
+    const source = `import { hashKey } from "@acme/query"; ${app("<Page />", 'key = hashKey("a");')}`;
+    expect(missing(source)).toEqual(["App > Page: Client at 6"]);
+  });
+
   test("beside a package that does not use the one it comes from", () => {
     const source = `import { wrap } from "kit"; ${app("<div>{wrap(<Page />)}</div>")}`;
     expect(missing(source, KIT({}), { kit: "1.0.0" })).toEqual(["App > Page: Client at 6"]);
@@ -147,6 +159,12 @@ describe("not reported, where the provider may be there", () => {
     [
       "a member of its object",
       `import { providers } from "@acme/query"; ${app("<providers.Client><Page /></providers.Client>")}`,
+    ],
+    ["a method of its object", `import { shell } from "@acme/query"; ${app("<div>{shell.wrap(<Page />)}</div>")}`],
+    ["its function", `import { withClient } from "@acme/query"; ${app("<div>{withClient(<Page />)}</div>")}`],
+    [
+      "its component with a tag its own run could not follow",
+      `import { Shell } from "@acme/query"; ${app("<Shell><Page /></Shell>")}`,
     ],
     ["a name its export gives it", `import { Root } from "@acme/query"; ${app("<Root><Page /></Root>")}`],
     [

@@ -29,9 +29,10 @@ died on `ERR_MODULE_NOT_FOUND`.
 ```js
 import { fillDocument, installDom, mimeFor, parseCookies } from "@ramonda/server";
 
-const dom = installDom(`http://localhost:5173${req.url}`);
+const url = new URL(req.url, "http://localhost:5173");
+const dom = installDom(url.href);
 try {
-  const { html, title, head } = await render({ cookies: parseCookies(req.headers.cookie) });
+  const { html, title, head } = await render({ url, cookies: parseCookies(req.headers.cookie) });
   res.end(fillDocument({ template, html, title, head }));
 } finally {
   dom.close();

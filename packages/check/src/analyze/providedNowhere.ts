@@ -125,8 +125,9 @@ function packageRoots(program: ts.Program, home: string): Set<string> {
 
 /**
  * The names in a package that lead to a provider of this context, whatever the way: what publishes it, what
- * mounts or uses that, and what extends it, which a graph does not say. `undefined` when the package has
- * something its own run could not read.
+ * mounts or uses that, and what extends it, which a graph does not say. What the package could not say of itself
+ * counts too: a component with a tag its own run could not follow, and a function or an object it gives out, whose
+ * body is not installed. `undefined` when it has a hook of that kind, which may be used by anything.
  */
 function publishersOf(
   fact: ContextFact,
@@ -140,7 +141,9 @@ function publishersOf(
     .flatMap((file) => file.statements.filter(ts.isExportDeclaration))
     .flatMap(({ exportClause }) => (exportClause && ts.isNamedExports(exportClause) ? [...exportClause.elements] : []));
   const ids = new Set([fact.id]);
-  const names = new Set(fact.provider === undefined ? [] : [fact.provider]);
+  for (const edge of graph.edges) if (edge.kind === "unresolved" && edge.via !== "slot") ids.add(edge.from);
+  const names = new Set(files.flatMap((file) => file.statements.flatMap(unreadIn)));
+  if (fact.provider !== undefined) names.add(fact.provider);
   for (let before = -1; before !== ids.size + names.size; ) {
     before = ids.size + names.size;
     for (const edge of graph.edges) {
@@ -160,6 +163,18 @@ function publishersOf(
     }
   }
   return names;
+}
+
+/** The functions and constants a statement of a `.d.ts` declares, but for those that give a plain value. */
+function unreadIn(statement: ts.Statement): string[] {
+  const declared = ts.isFunctionDeclaration(statement)
+    ? [statement]
+    : ts.isVariableStatement(statement)
+      ? statement.declarationList.declarations
+      : [];
+  return declared.flatMap(({ name, type }) =>
+    name && ts.isIdentifier(name) && !/^(string|number|boolean|void)$/.test(type?.getText() ?? "") ? [name.text] : [],
+  );
 }
 
 function filesUnder(program: ts.Program, root: string): ts.SourceFile[] {

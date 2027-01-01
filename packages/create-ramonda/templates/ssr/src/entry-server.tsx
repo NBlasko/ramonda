@@ -64,17 +64,14 @@ export function plan() {
  *
  * A route guard can redirect: the render throws `ServerRedirect`, handed back as a plain result.
  */
-export async function render(request?: ServerRequestInit): Promise<RenderResult> {
-  const path = request?.url?.pathname ?? window.location.pathname;
-  const status = matchCompiled(path, routes).key === "*" ? 404 : 200;
+export async function render(request: ServerRequestInit): Promise<RenderResult> {
+  // From the request and not from `location`, which may be another page's until this one's turn comes.
+  const status = matchCompiled(request.url.pathname, routes).key === "*" ? 404 : 200;
   try {
     // `renderPage` hands back the title, the meta and the portal blocks beside the body. A page
     // whose title and description never reach the HTML is invisible to exactly the crawlers server
     // rendering exists for.
-    const { body, title, head, lang, dir, data, portals } = await renderPage(
-      <App />,
-      request ? { request } : undefined,
-    );
+    const { body, title, head, lang, dir, data, portals } = await renderPage(<App />, { request });
     return { html: body, title, head, lang, dir, data, portals, status };
   } catch (err) {
     if (err instanceof ServerRedirect) {
