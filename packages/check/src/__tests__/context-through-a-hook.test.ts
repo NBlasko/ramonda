@@ -25,6 +25,7 @@ export class Query extends Hook { context = this.use(ClientConsumer); params = t
 export class Pages extends Hook { query = this.use(Query); }
 class ReadsImpl extends Hook { query = this.use(Query); }
 export const Reads = ReadsImpl;
+export class Infinite extends Query {}
 export class TracedRoot extends Component { c = this.use(TracedProvider); render() { return <div>{this.props.children}</div>; } }
 class TracedImpl extends QueryClientProvider {}
 export const Traced = TracedImpl;
@@ -54,6 +55,7 @@ export declare class TracedRoot extends Component { render(): unknown; }
 declare class TracedImpl extends QueryClientProvider {}
 export declare const Traced: typeof TracedImpl;
 export declare class QueryError extends Error {}
+export declare class Infinite extends Query {}
 export declare function open(page: unknown): void;
 export declare const LIMIT = 6;
 export declare const mark: unique symbol;
@@ -158,6 +160,8 @@ describe("reported, where the app names nothing that publishes it", () => {
       `import { QueryError } from "@acme/query";`,
       "is = (e: unknown) => e instanceof QueryError;",
     ],
+    ["a hook that extends one that only reads", `import { Infinite } from "@acme/query";`, "i = Infinite;"],
+    ["its types, passed on", `export type * from "@acme/query";`, ""],
     ["a plain value of the package", `import { LIMIT, mark } from "@acme/query";`, "all = [LIMIT, mark];"],
     ["a word that is a private name in the package", "", "attach() {}"],
     ["a letter its bundler gave an export of an inner file", "", "on = (e: unknown) => e;"],
@@ -292,11 +296,17 @@ describe("not reported, where the provider may be there", () => {
     expect(missing(`${imported} ${app(render)}`, { "src/kit.ts": kit })).toEqual([]);
   });
 
-  test("a folder of the package with a package.json of its own", () => {
-    const source = `import { withSub } from "@acme/query/sub"; ${app("<div>{withSub(<Page />)}</div>")}`;
+  test.each([
+    ["a function", "export declare function Sub(page: unknown): unknown;"],
+    [
+      "a component its graph does not have",
+      'import { Component } from "@ramonda/core"; export declare class Sub extends Component { render(): unknown; }',
+    ],
+  ])("a second entry of the package, %s", (_what, declared) => {
+    const source = `import { Sub } from "@acme/query/sub"; declare const show: (...of: unknown[]) => unknown; ${app("<div>{show(Sub, <Page />)}</div>")}`;
     const sub = {
       "node_modules/@acme/query/sub/package.json": '{"type":"module","types":"index.d.ts"}',
-      "node_modules/@acme/query/sub/index.d.ts": "export declare function withSub(page: unknown): unknown;",
+      "node_modules/@acme/query/sub/index.d.ts": declared,
     };
     expect(missing(source, sub)).toEqual([]);
   });

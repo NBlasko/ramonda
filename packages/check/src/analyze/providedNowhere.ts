@@ -63,7 +63,7 @@ export function providedNowhere({
     }
     if (graph !== undefined && ![...roots].some((root) => root !== home && externals(root).has(name))) {
       taken ??= takenIn(sources, program.getTypeChecker());
-      answer = !mayPublish(fact, graph, own[0], taken, packages, program);
+      answer = !mayPublish(fact, graph, own[0], taken, packages, program, new Set(sources));
     }
     answers.set(fact.id, answer);
     return answer;
@@ -139,11 +139,13 @@ function takenIn(sources: readonly ts.SourceFile[], checker: ts.TypeChecker): Ta
     (end.flags & ts.SymbolFlags.Module ? whole : things).add(end);
   };
   const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) return;
     if (ts.isImportClause(node) && node.name) take(node.name);
     else if (ts.isImportSpecifier(node) || ts.isExportSpecifier(node) || ts.isNamespaceImport(node)) take(node.name);
     // Passed on whole, by a file of the app that may itself be imported whole.
     else if (
       ts.isExportDeclaration(node) &&
+      !node.isTypeOnly &&
       node.moduleSpecifier &&
       !(node.exportClause && ts.isNamedExports(node.exportClause))
     )
@@ -168,6 +170,7 @@ function mayPublish(
   taken: Taken,
   packages: InstalledPackages,
   program: ts.Program,
+  own: ReadonlySet<ts.SourceFile>,
 ): boolean {
   const checker = program.getTypeChecker();
   // A hook its own run could not read may be used by anything in it.
@@ -177,35 +180,44 @@ function mayPublish(
   const isInside = (file: ts.SourceFile | undefined): boolean =>
     file !== undefined &&
     file.fileName.startsWith(`${root}/`) &&
-    !file.fileName.slice(root.length).includes("/node_modules/");
+    !file.fileName.slice(root.length).includes("/node_modules/") &&
+    // An app may live in a folder of the package, as its example.
+    !own.has(file);
   const isThere = (symbol: ts.Symbol): boolean => isInside(symbol.declarations?.[0]?.getSourceFile());
   if ([...taken.whole].some(isThere)) return true;
 
-  /** What a class extends, or nothing when that is the framework's own or the language's. */
-  const baseOf = (declared: ts.ClassDeclaration): ts.Expression | undefined => {
-    const clause = declared.heritageClauses?.find((one) => one.token === ts.SyntaxKind.ExtendsKeyword);
-    const base = clause?.types[0]?.expression;
-    const named = base && checker.getSymbolAtLocation(base);
-    if (named === undefined) return base;
+  /** What a class extends: a class, `unknown`, or nothing, as when it is the language's own, `Error`. */
+  const baseOf = (declared: ts.ClassDeclaration): ts.Symbol | "unknown" | undefined => {
+    const base = declared.heritageClauses?.find((one) => one.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+    if (base === undefined) return undefined;
+    const named = checker.getSymbolAtLocation(base.expression);
+    if (named === undefined) return "unknown";
     const above = named.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(named) : named;
     const file = above.declarations?.[0]?.getSourceFile();
     if (file !== undefined && program.isSourceFileDefaultLibrary(file)) return undefined;
-    return !isThere(above) && /^(Component|Hook)$/.test(declaredName(above)) ? undefined : base;
+    return above.flags & ts.SymbolFlags.Class ? above : "unknown";
   };
+  const isFrameworks = (base: ts.Symbol): boolean => !isThere(base) && /^(Component|Hook)$/.test(declaredName(base));
 
   // What leads to a provider inside the package, and what has a tag that its own run could not follow.
   const leads = new Set([fact.id]);
   for (const edge of graph.edges) if (edge.kind === "unresolved" && edge.via !== "slot") leads.add(edge.from);
-  // And what extends another class of its own: a graph does not say what a base class publishes.
-  for (const file of program.getSourceFiles().filter(isInside)) {
-    for (const declared of file.statements.filter(ts.isClassDeclaration)) {
-      const symbol = declared.name && checker.getSymbolAtLocation(declared.name);
-      if (symbol === undefined || baseOf(declared) === undefined) continue;
-      for (const node of graph.nodes) if (node.name === declaredName(symbol)) leads.add(node.id);
+  // A graph does not say what a class extends, and a class publishes what its base does.
+  const nodesOf = (symbol: ts.Symbol) => graph.nodes.filter((node) => node.name === declaredName(symbol));
+  const inherits: { from: string; to: string }[] = [];
+  for (const declared of program.getSourceFiles().filter(isInside).flatMap(classesOf)) {
+    const symbol = declared.name && checker.getSymbolAtLocation(declared.name);
+    const base = baseOf(declared);
+    if (symbol === undefined || base === undefined || (base !== "unknown" && isFrameworks(base))) continue;
+    const above = base === "unknown" ? [] : nodesOf(base);
+    for (const { id } of nodesOf(symbol)) {
+      if (above.length === 0) leads.add(id);
+      for (const one of above) inherits.push({ from: id, to: one.id });
     }
   }
   for (const id of leads) {
     for (const edge of graph.edges) if (edge.to === id && edge.kind !== "consumes") leads.add(edge.from);
+    for (const edge of inherits) if (edge.to === id) leads.add(edge.from);
   }
 
   /** Whether it is known what this is, and that it leads to no provider. */
@@ -213,6 +225,7 @@ function mayPublish(
     if (!(symbol.flags & ts.SymbolFlags.Value)) return true;
     const node = packages.named(symbol)?.node;
     if (node !== undefined && graph.nodes.includes(node)) return !leads.has(node.id);
+    // A component the graph does not have, or has twice, may hold anything: one of a second entry, say.
     const declared = symbol.declarations?.find(ts.isClassDeclaration);
     return declared === undefined ? isPlain(checker.getTypeOfSymbol(symbol)) : baseOf(declared) === undefined;
   };
@@ -222,4 +235,14 @@ function mayPublish(
 function isPlain(type: ts.Type): boolean {
   const { StringLike, NumberLike, BooleanLike, ESSymbolLike } = ts.TypeFlags;
   return (type.flags & (StringLike | NumberLike | BooleanLike | ESSymbolLike)) !== 0;
+}
+
+/** The classes a file declares, those in a `declare module "…"` included. */
+function classesOf(file: ts.SourceFile): ts.ClassDeclaration[] {
+  const within = (statements: readonly ts.Statement[]): ts.ClassDeclaration[] =>
+    statements.flatMap((one) => {
+      if (ts.isClassDeclaration(one)) return [one];
+      return ts.isModuleDeclaration(one) && one.body && ts.isModuleBlock(one.body) ? within(one.body.statements) : [];
+    });
+  return within(file.statements);
 }
