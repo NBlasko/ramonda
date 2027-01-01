@@ -234,6 +234,23 @@ export const PAIRS = [
     hover: "#hovered",
   },
   {
+    // `all` sits in the weakest layer, so without a layer for the selector the base kept its padding.
+    // `display` is held inline: unset, the element would shrink away from under the mouse.
+    name: "`all` in a hover",
+    hand: `.a { background: #ddd; padding: 20px; border-left: 8px solid red; } .a:hover { all: unset; }`,
+    blocks: { a: "background: #ddd; padding: 20px; border-left: 8px solid red; &:hover { all: unset; }" },
+    markup: `<div class="a" id="hovered" style="${BOX} display: block;">hover me</div>`,
+    hover: "#hovered",
+  },
+  {
+    // A prefixed shorthand is never split, and its layer is below the pieces of the standard one.
+    name: "a prefixed shorthand in a hover",
+    hand: `.a { background: #9cf; border-radius: 20px; height: 40px; } .a:hover { -webkit-border-radius: 2px; }`,
+    blocks: { a: "background: #9cf; border-radius: 20px; height: 40px; &:hover { -webkit-border-radius: 2px; }" },
+    markup: `<div class="a" id="hovered" style="width: 160px;"></div>`,
+    hover: "#hovered",
+  },
+  {
     name: "a hover state",
     hand: `.a { background: #ddd; padding: 4px; } .a:hover { background: #9cf; padding-left: 20px; }`,
     blocks: { a: "background: #ddd; padding: 4px; &:hover { background: #9cf; padding-left: 20px; }" },
