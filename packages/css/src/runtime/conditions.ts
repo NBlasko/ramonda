@@ -25,8 +25,19 @@ function pixelsOf(text: string): number | undefined {
   return found[2].toLowerCase() === "px" ? value : value * 16;
 }
 
+/** The two measures a breakpoint may be about. */
+type Axis = "width" | "height";
+
+/** A container's `inline-size` is its width and `block-size` its height, in the writing mode of most pages. */
+const AXIS_OF: Readonly<Record<string, Axis | undefined>> = {
+  width: "width",
+  "inline-size": "width",
+  height: "height",
+  "block-size": "height",
+};
+
 /**
- * Every width a condition states, as a `min` or a `max`, in both spellings CSS has for one.
+ * Every width or height a condition states, as a `min` or a `max`, in both spellings CSS has for one.
  *
  * **The range syntax too**, and it is the spelling MDN now recommends: `(width >= 40rem)` rather
  * than `(min-width: 40rem)`. Read as no width, every range breakpoint lands in the unknown band
@@ -39,15 +50,18 @@ function pixelsOf(text: string): number | undefined {
  * one walk over the parts rather than a regex per shape, because the two-sided form is the same
  * question asked twice.
  *
- * `>` and `>=` land on the same width. They differ by the smallest length a browser can tell apart,
+ * `>` and `>=` land on the same number. They differ by the smallest length a browser can tell apart,
  * and the slot is a sort order rather than a measurement — two breakpoints that close a pixel apart
  * tie, which is honest, and the colon form already ties with itself the same way.
  */
-function* widthsStated(condition: string): Generator<{ which: "min" | "max"; pixels: number }> {
+function* sizesStated(condition: string): Generator<{ axis: Axis; which: "min" | "max"; pixels: number }> {
   // The colon form, which may name the feature `min-width` or `max-width`.
-  for (const [, which, text] of condition.matchAll(/\((min|max)-width\s*:([^)]*)\)/gi)) {
+  for (const [, which, name, text] of condition.matchAll(
+    /\((min|max)-(width|height|inline-size|block-size)\s*:([^)]*)\)/gi,
+  )) {
+    const axis = AXIS_OF[name.toLowerCase()];
     const pixels = pixelsOf(text);
-    if (pixels !== undefined) yield { which: which.toLowerCase() as "min" | "max", pixels };
+    if (axis !== undefined && pixels !== undefined) yield { axis, which: which.toLowerCase() as "min" | "max", pixels };
   }
 
   // The range form. Only a group that holds a comparison, so an ordinary condition is skipped.
@@ -55,9 +69,10 @@ function* widthsStated(condition: string): Generator<{ which: "min" | "max"; pix
   // spaces around each part are trimmed rather than matched, which was quadratic in a run of them.
   for (const [, inside] of condition.matchAll(/\(([^()<>]*[<>][^()]*)\)/g)) {
     const parts = inside.split(/(<=|>=|<|>)/).map((one) => one.trim());
-    const at = parts.findIndex((one) => one.trim().toLowerCase() === "width");
-    // `height`, `aspect-ratio`, `resolution` — a comparison, and not one about width.
+    const at = parts.findIndex((one) => Object.hasOwn(AXIS_OF, one.toLowerCase()));
+    // `aspect-ratio`, `resolution` — a comparison, and not one about a size.
     if (at === -1) continue;
+    const axis = AXIS_OF[parts[at].toLowerCase()] as Axis;
 
     for (const [value, operator, side] of [
       [parts[at - 2], parts[at - 1], "before"],
@@ -68,24 +83,25 @@ function* widthsStated(condition: string): Generator<{ which: "min" | "max"; pix
       if (pixels === undefined) continue;
       // `40rem <= width` bounds width from BELOW; `width <= 40rem` bounds it from above.
       const lower = side === "before" ? operator.startsWith("<") : operator.startsWith(">");
-      yield { which: lower ? "min" : "max", pixels };
+      yield { axis, which: lower ? "min" : "max", pixels };
     }
   }
 }
 
 /**
- * The widest `min-width` and the narrowest `max-width` across every condition around a rule — the
+ * The largest `min-` and the smallest `max-` of one axis across every condition around a rule — the
  * most restrictive of each, since a rule under two conditions applies only where both hold.
  *
- * A width in a unit this cannot resolve is simply not one of them, which leaves the rule with the
+ * A size in a unit this cannot resolve is simply not one of them, which leaves the rule with the
  * modes: no number, nothing to compare.
  */
-function widthsIn(conditions: readonly string[]): { min?: number; max?: number } {
+function boundsIn(conditions: readonly string[], axis: Axis): { min?: number; max?: number } {
   let min: number | undefined;
   let max: number | undefined;
 
   for (const condition of conditions) {
-    for (const { which, pixels } of widthsStated(condition)) {
+    for (const { axis: of, which, pixels } of sizesStated(condition)) {
+      if (of !== axis) continue;
       if (which === "min") min = min === undefined ? pixels : Math.max(min, pixels);
       else max = max === undefined ? pixels : Math.min(max, pixels);
     }
@@ -132,59 +148,21 @@ const NARROWEST_MAX = MODES.length + 1;
 const WIDEST_MIN = NARROWEST_MAX + WIDEST + 1;
 /** And where the modes that beat a breakpoint start. */
 const AFTER_WIDTHS = WIDEST_MIN + WIDEST + 1;
+/** A condition the table does not know. */
+const UNKNOWN = AFTER_WIDTHS + OVERRIDING_MODES.length;
+/** The heights come last of all, so that no other slot moved when they got theirs. */
+const SHORTEST_MAX = UNKNOWN + 1;
+const TALLEST_MIN = SHORTEST_MAX + WIDEST + 1;
 
 /**
- * How strongly a rule's conditions override, as a number that sorts — the sheet's major order.
+ * Whether two sets of conditions state one of `among` with two values, or two media TYPES: `print`
+ * against `screen`.
  *
- * **A narrower rule has to be emitted later.** `padding` under `@media (min-width: 40rem)` and
- * again under `@media (min-width: 64rem)` are both conditional and neither is a shorthand, so
- * without a width they rank the same, and the sheet falls back to the order the file happened to
- * write them in — which another file re-emitting one of the two then reverses. Measured in
- * Chromium: 280 of 750 load orders wrong.
- *
- * A breakpoint is a NUMBER, so this is what every atomic CSS framework does: order by the query
- * rather than by where it was written. The bands, ascending:
- *
- * | slot | what is in it |
- * |---|---|
- * | `0` | not conditional at all, so it is first |
- * | `1 … 3` | `prefers-reduced-motion`, then `prefers-color-scheme`, then the medium |
- * | `4 … 5003` | `max-width`, the narrowest last — which is desktop-first |
- * | `5004 … 10003` | `min-width`, the widest last — which is mobile-first |
- * | `10004 … 10007` | `@supports`, `orientation`, `prefers-contrast`, `forced-colors` |
- * | `10008` | a condition with no width this table knows |
- *
- * **`min-width` after `max-width`** when both match, which is the order the frameworks settled on.
- * A rule with BOTH is placed by its `min-width`: a band is narrower than the open range it starts
- * from, and no single number orders two bands that overlap only partly.
- *
- * The order of the modes around the breakpoints is {@link MODES}. A width in a unit this cannot
- * resolve — `50ch`, a `calc()` — and a condition the table does not know both land in the last
- * slot, where they tie with each other. Two of THOSE against each other is what is still open; see
- * *Still open* in `DESIGN.md`.
+ * Only what has one value at a time may be in `among`, or a wrong *yes* hides a page whose look depends
+ * on which file the build read first. `@supports` asks what the browser CAN do, not what is true now,
+ * so two of them are almost always both true.
  */
-/**
- * Whether two sets of conditions can BOTH hold for one element.
- *
- * Asked where two rules tie in the bands below: a tie is settled by the sheet's position, which is
- * the order the build happened to meet them, and that is what the bands exist to stop. Where only
- * one of the two can ever apply the tie has never mattered and must stay silent — a colour scheme,
- * an orientation and a medium are most of what anybody writes.
- *
- * Exclusive means the same media FEATURE stated with different values (`prefers-color-scheme: dark`
- * against `light`), or two different media TYPES (`print` against `screen`). Everything else may
- * hold at once, `@supports` above all: it asks what the browser CAN do, not what is true now, so
- * two of them are almost always both true.
- *
- * Conservative on purpose. Saying two conditions exclude each other when they do not would leave a
- * page whose appearance depends on which file the build read first — the fault this answers.
- */
-export function exclusive(
-  a: readonly string[],
-  b: readonly string[],
-  /** The only features whose two values are taken to exclude each other. All of them, when left out. */
-  among?: RegExp,
-): boolean {
+function exclusive(a: readonly string[], b: readonly string[], among: RegExp): boolean {
   const one = a.join(" ");
   const other = b.join(" ");
   // `@supports` asks about capability, so two of them hold together however they are written.
@@ -209,7 +187,7 @@ export function exclusive(
   const theirs = featuresOf(other);
   for (const [name, value] of mine) {
     const against = theirs.get(name);
-    if (against !== undefined && against !== value && among?.test(name) !== false) return true;
+    if (against !== undefined && against !== value && among.test(name)) return true;
   }
   return false;
 }
@@ -217,9 +195,9 @@ export function exclusive(
 /**
  * Whether two sets of conditions can never hold together, asked where a wrong *yes* hides a fault.
  *
- * {@link exclusive} calls `min-width: 40rem` and `min-width: 20rem` exclusive, being one feature with
- * two values, and a wide screen is under both. So only a feature with {@link ONE_VALUE} is asked
- * that question, and a {@link MEASURED} one is answered by its number: a `min-` above the other's `max-`.
+ * `min-width: 40rem` and `min-width: 20rem` are one feature with two values, and a wide screen is under
+ * both. So only a feature with {@link ONE_VALUE} is asked by its value, and a {@link MEASURED} one is
+ * answered by its number: a `min-` above the other's `max-`.
  *
  * Like is compared with like: the viewport with the viewport, a container with the one of its name.
  * A condition with a comma, an `or` or a `not` holds in more places than its text names, and says
@@ -306,7 +284,7 @@ function partsOf(written: string): string[] {
 const MEASURED =
   /^(?:(?:device-)?(?:width|height|aspect-ratio)|inline-size|block-size|resolution|color|color-index|monochrome)$/;
 
-interface Bound {
+export interface Bound {
   readonly feature: string;
   readonly low: boolean;
   readonly value: number;
@@ -326,7 +304,7 @@ function measured(text: string): { value: number; unit: string } | undefined {
 }
 
 /** Every bound a condition states, in both spellings: `(min-height: 40rem)` and `(20rem <= height < 40rem)`. */
-function boundsStated(condition: string): Bound[] {
+export function boundsStated(condition: string): Bound[] {
   const out: Bound[] = [];
   const add = (feature: string, text: string, low: boolean, open: boolean) => {
     const read = MEASURED.test(feature) ? measured(text) : undefined;
@@ -414,14 +392,50 @@ function featuresAsked(condition: string): string {
   return [...new Set(condition.toLowerCase().match(ASKED))].sort().join(" ");
 }
 
+/**
+ * How strongly a rule's conditions override, as a number that sorts — the sheet's major order.
+ *
+ * **A narrower rule has to be emitted later.** `padding` under `@media (min-width: 40rem)` and
+ * again under `@media (min-width: 64rem)` are both conditional and neither is a shorthand, so
+ * without a width they rank the same, and the sheet falls back to the order the file happened to
+ * write them in — which another file re-emitting one of the two then reverses. Measured in
+ * Chromium: 280 of 750 load orders wrong.
+ *
+ * A breakpoint is a NUMBER, so this is what every atomic CSS framework does: order by the query
+ * rather than by where it was written. The bands, ascending:
+ *
+ * | slot | what is in it |
+ * |---|---|
+ * | `0` | not conditional at all, so it is first |
+ * | `1 … 3` | `prefers-reduced-motion`, then `prefers-color-scheme`, then the medium |
+ * | `4 … 5003` | `max-width`, the narrowest last — which is desktop-first |
+ * | `5004 … 10003` | `min-width`, the widest last — which is mobile-first |
+ * | `10004 … 10007` | `@supports`, `orientation`, `prefers-contrast`, `forced-colors` |
+ * | `10008` | a condition this table does not know |
+ * | `10009 … 15008` | `max-height`, the shortest last |
+ * | `15009 … 20008` | `min-height`, the tallest last |
+ *
+ * **`min-width` after `max-width`** when both match, which is the order the frameworks settled on.
+ * A rule with BOTH is placed by its `min-width`: a band is narrower than the open range it starts
+ * from, and no single number orders two bands that overlap only partly. One with a width and a height
+ * is placed by the width.
+ *
+ * The order of the modes around the breakpoints is {@link MODES}. A width in a unit this cannot
+ * resolve — `50ch`, a `calc()` — and a condition the table does not know land in one slot, where they
+ * tie with each other. Two that tie and can both hold are refused, `override-out-of-order`.
+ */
 export function widthSlot(conditions: readonly string[] | undefined): number {
   if (conditions === undefined || conditions.length === 0) return 0;
 
-  const { min, max } = widthsIn(conditions);
+  const width = boundsIn(conditions, "width");
   // Whole, since the digits are layer names and a point is none: `767.98px` once lost its rule.
   const clamp = (value: number) => Math.round(Math.min(Math.max(value, 0), WIDEST));
-  if (min !== undefined) return WIDEST_MIN + clamp(min);
-  if (max !== undefined) return NARROWEST_MAX + WIDEST - clamp(max);
+  if (width.min !== undefined) return WIDEST_MIN + clamp(width.min);
+  if (width.max !== undefined) return NARROWEST_MAX + WIDEST - clamp(width.max);
+
+  const height = boundsIn(conditions, "height");
+  if (height.min !== undefined) return TALLEST_MIN + clamp(height.min);
+  if (height.max !== undefined) return SHORTEST_MAX + WIDEST - clamp(height.max);
 
   const text = conditions.join(" ");
   // The strongest match wins, so `@supports … and (forced-colors)` is placed by the stronger half.
@@ -431,5 +445,5 @@ export function widthSlot(conditions: readonly string[] | undefined): number {
   for (let index = MODES.length - 1; index >= 0; index--) {
     if (MODES[index].test(text)) return index + 1;
   }
-  return AFTER_WIDTHS + OVERRIDING_MODES.length;
+  return UNKNOWN;
 }

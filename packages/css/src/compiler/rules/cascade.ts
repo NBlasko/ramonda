@@ -4,7 +4,6 @@ import {
   aliasKey,
   conflict,
   covers,
-  exclusive,
   onlyTheModeDecides,
   rivalsOf,
   segments,
@@ -12,7 +11,8 @@ import {
   widthSlot,
 } from "../flatten";
 import { MAY_CLEAR, SHORTHANDS } from "../keywords.generated";
-import { neverTogether } from "../../runtime/conditions";
+import { boundsStated, neverTogether } from "../../runtime/conditions";
+import { insteadOfATie } from "../ties";
 import {
   type Branches,
   answeredBelow,
@@ -262,14 +262,14 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
        * another component wrote. There is no order to give them that is CSS's — one sheet, one
        * position, and the author's two blocks each want a different one — so the shape is refused.
        *
-       * The bands settle this for breakpoints; inside a band nothing can. Conditions that EXCLUDE
-       * each other still tie and still say nothing, because no element is ever matched by both —
-       * which is a colour scheme, an orientation and a medium, and most of what anybody writes.
+       * The bands settle this for breakpoints; inside a band nothing can. Two that EXCLUDE each other
+       * never get here — see `neverTogether` above — which is a colour scheme, an orientation and a
+       * medium, and most of what anybody writes.
        */
       /** What the author wrote, of which the two may be pieces. */
       const first = earlier.from ?? earlier.property;
       const name = later.from ?? later.property;
-      if (place === above && !sameContext && !exclusive(earlier.conditions, later.conditions)) {
+      if (place === above && !sameContext) {
         findings.push({
           rule: "override-out-of-order",
           at: later.at ?? 0,
@@ -277,14 +277,14 @@ export function overrideOutOfOrder(block: Block, branches: Branches, findings: F
           message:
             `\`${earlier.conditions.join(" ") || first}\` and \`${later.conditions.join(" ") || name}\` ` +
             `can both hold at once, and the stylesheet cannot be ordered for both — it has one ` +
-            `position for each rule, and\n        whichever the build reads first would win. Put ` +
-            `\`${name}\` under one condition, or combine them with \`and\`.`,
+            `position for each rule, and\n        whichever the build reads first would win. ` +
+            insteadOfATie(name, earlier.conditions, later.conditions),
         });
         return;
       }
 
-      // Two values of one feature are let be, unless even one file alone puts them the other way round.
-      if (place === above && placeInOne(later) >= placeInOne(earlier)) continue;
+      // In one place the sheet keeps two of one rank as the block wrote them.
+      if (place === above) continue;
 
       /**
        * A LOGICAL property meeting a PHYSICAL one, which no order can settle.
@@ -353,7 +353,13 @@ function becauseOf(
     return "the broadest property first";
   }
   if (later.conditions.length === 0) return "conditional rules after unconditional ones";
-  return "the rule that applies to a wider viewport first";
+  const [first, second] = [earlier, later].map((one) => one.conditions.flatMap(boundsStated));
+  const tall = [first, second].every(
+    (bounds) => bounds.length > 0 && bounds.every((one) => /^(?:height|block-size)$/.test(one.feature)),
+  );
+  return tall
+    ? "a `max-height` before a `min-height`, the shorter `min-height` first and the taller `max-height` first"
+    : "the rule that applies to a wider viewport first";
 }
 
 /**

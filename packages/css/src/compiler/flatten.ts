@@ -136,7 +136,7 @@ function breadthOf(declaration: { property?: string }): number {
   return covered?.length ?? 0;
 }
 
-export { exclusive, widthSlot } from "../runtime/conditions";
+export { widthSlot } from "../runtime/conditions";
 
 /**
  * Where a declaration's rule goes in the stylesheet, and it is a RULE rather than an accident.

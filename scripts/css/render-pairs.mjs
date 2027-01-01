@@ -69,6 +69,16 @@ export const PAIRS = [
     markup: `<div class="a b" style="${BOX}">text</div>`,
   },
   {
+    // Two heights that both hold once shared a place, and the sheet loaded last decided.
+    name: "two heights, both true",
+    hand: `@media (min-height: 1px) { .a { background: #ddd; padding: 4px; } } @media (min-height: 2px) { .b { background: #9cf; padding-left: 40px; } }`,
+    blocks: {
+      a: "@media (min-height: 1px) { background: #ddd; padding: 4px; }",
+      b: "@media (min-height: 2px) { background: #9cf; padding-left: 40px; }",
+    },
+    markup: `<div class="a b" style="${BOX}">text</div>`,
+  },
+  {
     // The width names layers digit by digit, and a point in one made the browser drop the rule.
     name: "a breakpoint that is no whole pixel",
     hand: `.a { color: red; padding: 4px; } @media (max-width: 4000.98px) { .b { color: blue; padding-left: 40px; } }`,

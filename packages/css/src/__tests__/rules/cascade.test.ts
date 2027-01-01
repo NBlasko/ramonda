@@ -250,8 +250,8 @@ describe("an override the sheet's order will not honour", () => {
       `@media (hover: hover) { color: red; }\n@media (pointer: fine) { color: blue; }`,
     ],
     [
-      "a feature query and a height",
-      `@media (hover: hover) { color: red; }\n@media (min-height: 40rem) { color: blue; }`,
+      "a feature query and a resolution",
+      `@media (hover: hover) { color: red; }\n@media (min-resolution: 2dppx) { color: blue; }`,
     ],
   ])("%s setting one property is refused", (_what, css) => {
     const found = checkNamedFree(css);
@@ -279,6 +279,64 @@ describe("an override the sheet's order will not honour", () => {
     ["a medium", `@media print { color: red; }\n@media screen { color: blue; }`],
   ])("%s is silent, because only one of them ever applies", (_what, css) => {
     expect(checkNamedFree(css)).toHaveLength(0);
+  });
+
+  /**
+   * ONE FEATURE, TWO VALUES, BOTH TRUE. Measured in Chromium: each was right alone, and wrong once a
+   * file holding only the first rule loaded later. A height has an order of its own; these have none.
+   */
+  test.each([
+    ["two ratios", "@media (min-aspect-ratio: 1/2)", "@media (min-aspect-ratio: 1/1)"],
+    ["two resolutions", "@media (min-resolution: 1dppx)", "@media (min-resolution: 2dppx)"],
+    ["one width in two units", "@media (min-width: 640px)", "@media (min-width: 40rem)"],
+    ["one height in two units", "@media (max-height: 640px)", "@media (max-height: 40rem)"],
+    ["two widths in a unit nobody can read", "@media (min-width: 20ch)", "@media (min-width: 50ch)"],
+    [
+      "two bands that start together",
+      "@media (min-width: 40rem) and (max-width: 60rem)",
+      "@media (min-width: 40rem) and (max-width: 50rem)",
+    ],
+    ["two kinds of pointer a device may have", "@media (any-pointer: fine)", "@media (any-pointer: coarse)"],
+    ["two gamuts", "@media (color-gamut: srgb)", "@media (color-gamut: p3)"],
+  ])("%s can both hold, so setting one property is refused", (_what, first, second) => {
+    for (const [one, two] of [
+      [first, second],
+      [second, first],
+    ]) {
+      const found = checkNamedFree(`${one} { color: red; }\n${two} { color: blue; }`);
+      expect(found.map((each) => each.rule)).toEqual(["override-out-of-order"]);
+      expect(found[0].message).toContain("can both hold at once");
+    }
+  });
+
+  /** What to write instead, where one spelling is the answer. */
+  test.each([
+    [
+      "the first ends where the second begins",
+      "@media (min-aspect-ratio: 1/2)",
+      "@media (min-aspect-ratio: 1/1)",
+      "`(1/2 <= aspect-ratio < 1/1)`",
+    ],
+    [
+      "and the other way for a `max-`",
+      "@media (max-resolution: 3dppx)",
+      "@media (max-resolution: 2dppx)",
+      "`(2dppx < resolution <= 3dppx)`",
+    ],
+    ["one width is written once", "@media (min-width: 640px)", "@media (min-width: 40rem)", "one unit"],
+  ])("the message says %s", (_what, first, second, told) => {
+    const css = (one: string) => `${one} { color: red; }\n${second} { color: blue; }`;
+    expect(checkNamedFree(css(first))[0].message).toContain(told);
+    if (told.startsWith("`")) expect(checkNamedFree(css(`@media ${told.slice(1, -1)}`))).toEqual([]);
+  });
+
+  test("two heights are ordered by their number, and written against it they are refused", () => {
+    const low = "@media (min-height: 20rem) { color: red; }";
+    const high = "@media (min-height: 40rem) { color: blue; }";
+    expect(checkNamedFree(`${low}\n${high}`)).toEqual([]);
+    const found = checkNamedFree(`${high}\n${low}`);
+    expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
+    expect(found[0].message).toContain("taller");
   });
 
   /** A prefixed name with no standard form fights nobody, and two unrelated ones are not a pair. */
@@ -389,8 +447,10 @@ describe("an override the sheet's order will not honour", () => {
   test.each([
     ["a wider whole shorthand", "border-top: var(--a);", "border: var(--b);"],
     ["a prefixed name", "user-select: none;", "-webkit-user-select: text;"],
-  ])("%s under a second height, which one file alone puts first", (_what, first, second) => {
-    const found = checkNamedFree(`@media (min-height: 20rem) { ${first} }\n@media (min-height: 40rem) { ${second} }`);
+  ])("%s under a second ratio, which one file alone puts first", (_what, first, second) => {
+    const found = checkNamedFree(
+      `@media (min-aspect-ratio: 1/2) { ${first} }\n@media (min-aspect-ratio: 1/1) { ${second} }`,
+    );
     expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
   });
 

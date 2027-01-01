@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { cpuTime } from "./cpuTime";
 import { importedSites } from "../compiler/references";
 import { parseValueSyntax } from "../compiler/valueSyntax";
-import { exclusive, widthSlot } from "../runtime/conditions";
+import { neverTogether, widthSlot } from "../runtime/conditions";
 import { rules } from "./rules/helpers";
 
 /**
@@ -40,7 +40,7 @@ describe("read in linear time", () => {
     [
       "a media pair that never closes",
       (round) => `@media (min-width:${spaces(round)}x`,
-      (text) => exclusive([text], ["@media (max-width: 1px)"]),
+      (text) => neverTogether([text], ["@media (max-width: 1px)"]),
     ],
     // A range group: the text before and after the comparison both took a `<`.
     [
