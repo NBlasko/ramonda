@@ -355,9 +355,9 @@ export function flushPostCommit(): void {
         // Nothing changes on the client. Effect callbacks return cleanups, not
         // promises, and a client component has no collector to register on.
         const work = next.component[COMPONENT_RUNTIME].serverWork;
-        const result = work ? withServerWork(work, next.cb) : next.cb();
+        const result = work ? withServerWork(work, next.component, next.cb) : next.cb();
         if (isThenable(result)) {
-          addServerWork(work, result);
+          addServerWork(work, next.component, result);
         }
       } catch (e) {
         /**

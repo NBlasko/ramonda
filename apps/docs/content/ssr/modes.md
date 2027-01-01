@@ -174,13 +174,14 @@ fine. That is right for one visitor and wrong to keep, so the build stops and na
 
 `renderStatic` says it with `failed`, beside the `html`, and `renderPage` beside the `body`. It is set
 when the page ends with a `Query` that has an error and no data, with an `AsyncLoad` that could not
-load its component, or when a `@mounted` of your own rejected.
+load its component, with an `ErrorBoundary` that shows its fallback, or when a `@mounted` of your own
+rejected. A component that left the page during the render does not count.
 
 ### `reportServerFailure(ask)` — when your own component shows the failure
 
 A component that catches its error has nothing left to reject with, so it says it itself. Call this
 in `@mounted`, before the first `await`. Your function is called once, when the page is final, and
-answers with the error, or with `undefined` when all is well:
+answers with the error, or with `undefined` or `false` when all is well:
 
 ```tsx
 class Players extends Component {
@@ -188,7 +189,7 @@ class Players extends Component {
   @state failed = false;
 
   @mounted async load() {
-    reportServerFailure(() => (this.failed ? "the players did not load" : undefined));
+    reportServerFailure(() => this.failed && "the players did not load");
     try {
       this.players = await api.players();
     } catch {

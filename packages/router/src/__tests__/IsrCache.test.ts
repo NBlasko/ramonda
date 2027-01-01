@@ -976,4 +976,20 @@ describe("a page whose data did not arrive", () => {
     expect(baked()).toBe(1);
     expect(errors).toEqual([down]);
   });
+
+  test("no more failed pages are remembered than `maxPages`, and the oldest goes first", async () => {
+    let baked = 0;
+    const isr = createIsrCache({
+      plan: { isr: [{ path: "/products/:id", revalidate: 60 }] },
+      store: memoryStore(),
+      maxPages: 2,
+      now: () => 0,
+      onError: () => {},
+      render: async () => ({ html: `bake ${++baked}`, failed: down }),
+    });
+    for (const id of [1, 2, 3]) await isr.serve(`/products/${id}`);
+    expect((await isr.serve("/products/3"))?.html).toBe("bake 3");
+    expect((await isr.serve("/products/2"))?.html).toBe("bake 2");
+    expect((await isr.serve("/products/1"))?.html).toBe("bake 4");
+  });
 });

@@ -9,9 +9,11 @@
 
 With the API down, an ISR page that said "could not load" was stored over the good copy and served until the next successful rebake, and a build wrote such a page to the site. Now the good copy stays, a visitor with no copy to get is sent the page and it is not stored, and `npm run build` stops and names the page.
 
-- `renderStatic` and `renderPage` return `failed`, an `Error`, beside the page. A `Query` with no data and an `AsyncLoad` report theirs, and a `@mounted` of your own reports one by rejecting. A component that catches its error and shows it says so with the new `reportServerFailure`.
+- `renderStatic` and `renderPage` return `failed`, an `Error`, beside the page. A `Query` with no data, an `AsyncLoad` and an `ErrorBoundary` that shows its fallback report theirs, and a `@mounted` of your own reports one by rejecting. A component that catches its error and shows it says so with the new `reportServerFailure`.
 - The `render` of `createIsrCache` may return `{ html, failed }`. `IsrMode` has a fourth value, `isr-failed`.
 - A page that failed is tried again after ten seconds, or after `revalidate` if that is shorter, and not on the next visit.
+
+Upgrade `@ramonda/core` together with `@ramonda/query`: this version of `query` does not start with an older `core`.
 
 A new project has this. In one made earlier, change two files.
 

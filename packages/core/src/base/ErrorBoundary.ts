@@ -1,6 +1,7 @@
 import type { RamondaNode, VNode } from "../types/vdom";
 import { state, catchError } from "./decorators";
 import { Component } from "./Component";
+import { COMPONENT_RUNTIME } from "../core/runtime";
 
 export interface ErrorBoundaryFallbackProps {
   message: string;
@@ -32,6 +33,11 @@ export class ErrorBoundary extends Component<Props> {
     if (this.hasError) return false;
 
     this.hasError = true;
+    // On the server: a page with a fallback on it is sent, and not kept.
+    this[COMPONENT_RUNTIME].serverWork?.questions.push({
+      of: this,
+      ask: () => this.hasError && (this.err ?? e ?? new Error(this.message)),
+    });
     if (e instanceof Error) {
       this.message = e.message;
       this.err = e;

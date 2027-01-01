@@ -355,7 +355,7 @@ export class AsyncLoad extends Component<AsyncLoadProps> {
 
   @mounted afterCreate() {
     this.props.onCreate?.();
-    reportServerFailure(() => (this.hasError && !this.disposed ? this.failure : undefined));
+    reportServerFailure(() => this.hasError && (this.failure ?? new Error("a component could not be loaded")));
     // Returned so a server render can await it.
     return this.load();
   }

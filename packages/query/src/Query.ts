@@ -683,7 +683,6 @@ export class Query<TData, K extends QueryKey = QueryKey> extends Hook<QueryProps
 
   /** The error shown in place of data, for the render to hand on. A failed refresh still has its data to show. */
   private missing(): unknown {
-    if (this.disposed) return undefined;
     const entry = this.client.getEntry<TData>(this.props.key);
     return entry.status === "error" && entry.data === undefined ? entry.error : undefined;
   }

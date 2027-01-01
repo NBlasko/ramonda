@@ -417,15 +417,18 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
    * Pages that failed a moment ago, left alone for a while: the next visit would start the render again, and
    * pages render one at a time, so with the API down every other page would wait behind one that cannot succeed.
    *
-   * `html` is the page as it came out, for a visitor to a page with no stored copy. In memory only, and not for
-   * longer than the wait.
+   * `html` is the page as it came out, for a visitor to a page with no stored copy. In memory only, served no
+   * longer than the wait, and no more of them than `maxPages`.
    */
   const failures = new Map<string, { at: number; html?: string }>();
 
   const noteFailure = (path: string, error: unknown, html?: string): void => {
     const at = now();
     for (const [key, failure] of failures) if (at - failure.at >= RETRY_AFTER) failures.delete(key);
+    failures.delete(path);
     failures.set(path, { at, html });
+    // A map iterates in insertion order, so the first is the oldest.
+    if (maxPages !== undefined && failures.size > maxPages) failures.delete(failures.keys().next().value as string);
     onError(path, error);
   };
 

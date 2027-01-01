@@ -69,9 +69,12 @@ async function drainServerWork(work: ServerWork): Promise<void> {
     const pending = takeServerWork(work);
     if (pending.length === 0) return;
 
-    for (const settled of await Promise.allSettled(pending)) {
-      if (settled.status === "rejected") work.failed ??= settled.reason ?? new Error("a lifecycle rejected");
-    }
+    const settled = await Promise.allSettled(pending.map(({ result }) => result));
+    settled.forEach((outcome, at) => {
+      if (outcome.status === "fulfilled") return;
+      const failure = outcome.reason ?? new Error("An async lifecycle rejected without a reason");
+      work.questions.push({ of: pending[at].of, ask: () => failure });
+    });
     flushPostCommit();
   }
 
@@ -402,8 +405,8 @@ export interface StaticRender {
    */
   blockedBy?: string;
   /**
-   * Set when data the page loads did not arrive: a `Query` that failed, a `@mounted` that rejected, or a
-   * component that said so with `reportServerFailure` — the first of them. `html` is there too and shows what the page shows then. It is right for the visitor who waits for
+   * Set when data the page loads did not arrive: a `Query` that failed, a `@mounted` that rejected, an
+   * `ErrorBoundary` that shows its fallback, or a component that said so with `reportServerFailure` — the first of them. `html` is there too and shows what the page shows then. It is right for the visitor who waits for
    * it and wrong to keep, so a build stops and the ISR cache does not store it.
    */
   failed?: Error;

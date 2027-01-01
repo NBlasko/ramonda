@@ -1,7 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
 import { Component } from "../../base/Component";
-import { state, created, mounted } from "../../base/decorators";
+import { state, created, destroyed, mounted } from "../../base/decorators";
 import { AsyncLoad } from "../../base/AsyncLoad";
+import { ErrorBoundary } from "../../base/ErrorBoundary";
+import type { RamondaNode } from "../../types/vdom";
 import { reportServerFailure } from "../../hydration/serverFailure";
 import { renderPage, renderStatic } from "../../hydration/ssr";
 import { requestContext, requestKey, seedRequest } from "../../hydration/requestContext";
@@ -199,5 +201,79 @@ describe("a page whose data did not arrive", () => {
       expect(page).not.toHaveProperty("failed");
       expect(await renderPage(<Loads how={how} />)).not.toHaveProperty("failed");
     }
+  });
+
+  /** Its child, and then something else in its place. */
+  class Swaps extends Component<{ child: () => RamondaNode }> {
+    @state swapped = false;
+    @mounted async swap() {
+      await new Promise((done) => setTimeout(done, 1));
+      this.swapped = true;
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    render() {
+      return this.swapped ? <p>whole</p> : this.props.child();
+    }
+  }
+
+  test("does not ask what left the page, whether it showed its failure or rejected", async () => {
+    class Aborted extends Component {
+      private abort = new AbortController();
+      @mounted load() {
+        return new Promise((_, reject) =>
+          this.abort.signal.addEventListener("abort", () => reject(new Error("aborted"))),
+        );
+      }
+      @destroyed stop() {
+        this.abort.abort();
+      }
+      render() {
+        return <p>loading</p>;
+      }
+    }
+    for (const child of [() => <Loads how="caught" />, () => <Aborted />]) {
+      const page = await renderStatic(<Swaps child={child} />, at);
+      expect(page.html).toContain("whole");
+      expect(page).not.toHaveProperty("failed");
+    }
+  });
+
+  test("an ErrorBoundary that shows its fallback is a failure, though what threw is gone", async () => {
+    class Breaks extends Component {
+      @state user: { name: string } | undefined = { name: "ana" };
+      @mounted async load() {
+        await Promise.resolve();
+        this.user = undefined;
+      }
+      render() {
+        return <p>{(this.user as { name: string }).name}</p>;
+      }
+    }
+    const page = await renderStatic(
+      <ErrorBoundary fallback={() => <p>sorry</p>}>
+        <Breaks />
+      </ErrorBoundary>,
+      at,
+    );
+    expect(page.html).toContain("sorry");
+    expect(page.failed).toBeInstanceOf(TypeError);
+  });
+
+  test("`false` is no failure, and a part of the page that rejected without a reason is one", async () => {
+    class Says extends Component {
+      @mounted load() {
+        reportServerFailure(() => false);
+      }
+      render() {
+        return <p>all</p>;
+      }
+    }
+    expect(await renderStatic(<Says />, at)).not.toHaveProperty("failed");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const page = (
+      <AsyncLoad cacheKey="no-reason" lazy={() => Promise.reject()} onLoading={null} errorFallback={<p>sorry</p>} />
+    );
+    expect((await renderStatic(page, at)).failed).toBeInstanceOf(Error);
+    error.mockRestore();
   });
 });
