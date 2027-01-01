@@ -2,7 +2,7 @@
 "@ramonda/css": minor
 ---
 
-A rule under a selector wins by the selector's weight, as in plain CSS:
+**Breaking:** a rule under a selector wins by the selector's weight, as in plain CSS:
 
 - Before, a browser compared cascade layers first, so a shorthand in a state lost to a longhand on the element: `padding-left: 4px; &:hover { padding: 8px; }` kept `4px` on hover, and `&:hover { color: red; }` lost to the same property in a `@media`. Rules under a selector are now in a layer of their own, `ramonda.s`, with one layer inside it for each weight. **Build a package that ships style blocks again** with this version.
 - `selector-weight` is a new rule. It refuses a selector whose weight the stylesheet has no layer for: one with an id, `:where()` on the element itself, one with more than five classes, attributes and states or more than three elements, and the prefixed `:-webkit-any()` and `:-moz-any()`. The message says what to write instead.

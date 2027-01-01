@@ -30,7 +30,7 @@ A list holds what it shows after a pass that threw and two items under one ident
   key the callback wrote, keeps that key.
 - `each` given as `undefined` or `null`, or any other value that is not an array and is falsy, is a list of
   no items: its rows are let go, and nothing is held for them.
-- A list built while it is being built throws `[RMD066]`, in every build. That pass is the renders run
+- **Breaking:** a list built while it is being built throws `[RMD066]`, in every build. That pass is the renders run
   from a row callback: `flushSync()` called there throws `[RMD066]` before it renders anything, and `fireEvent`
   and a synchronous `act()`, which call it, throw it after the event or the callback has run. Run the renders
   after the render instead: in a test, after the call that rendered; in an app, from a handler or

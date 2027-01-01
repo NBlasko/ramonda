@@ -1,3 +1,4 @@
+import { refuseOldCore, stateRuntimeOf } from "./core";
 import type { RamondaOptions } from "./options";
 export type { RamondaOptions } from "./options";
 import {
@@ -42,6 +43,34 @@ interface CompilePluginLike {
   transform: {
     handler: (this: unknown, code: string, id: string) => Promise<{ code: string; map: CompiledMap } | null>;
   };
+}
+
+/** What a transform's `this` is asked: where an import of a module leads. */
+interface ResolvesLike {
+  resolve?: (source: string, importer: string) => Promise<{ id: string; external?: boolean | string } | null>;
+  environment?: { depsOptimizer?: { metadata: Record<"optimized" | "discovered", Record<string, DependencyLike>> } };
+}
+
+/** A dependency Vite's dev server bundles: the file it serves, and the one it is made from. */
+interface DependencyLike {
+  file: string;
+  src?: string;
+}
+
+/**
+ * The file Vite loads for an import, or `undefined` when it loads none: an external module is somebody else's.
+ *
+ * The dev server answers with a bundle of its own, which on a first start is not written yet, so the file that
+ * bundle is made from is the answer.
+ */
+async function loadedFor(context: ResolvesLike, source: string, importer: string): Promise<string | undefined> {
+  // An import that leads nowhere is Vite's to report, at the import itself.
+  const found = await context.resolve?.(source, importer).catch(() => null);
+  if (found == null || found.external) return undefined;
+  const file = found.id.split("?")[0];
+  const bundled = context.environment?.depsOptimizer?.metadata;
+  const all = [...Object.values(bundled?.optimized ?? {}), ...Object.values(bundled?.discovered ?? {})];
+  return all.find((dependency) => dependency.file === file)?.src ?? file;
 }
 
 /** A source map as Vite takes one from a transform. */
@@ -281,7 +310,12 @@ export function ramonda(options: RamondaOptions = {}): [VitePluginLike, CompileP
         if (id.includes("/node_modules/")) return null;
         const { compileJsx } = await import("./compile");
         const compiled = compileJsx(code, id, { development, stateModules: options.stateModules });
-        return compiled === undefined ? null : { code: compiled.code, map: compiled.map };
+        if (compiled === undefined) return null;
+        const runtime = stateRuntimeOf(compiled.code);
+        // Nothing outside Vite has a resolver to ask.
+        const core = runtime && (await loadedFor((this ?? {}) as ResolvesLike, runtime, id));
+        if (core) refuseOldCore(core);
+        return { code: compiled.code, map: compiled.map };
       },
     },
   };

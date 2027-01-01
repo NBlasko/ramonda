@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { causeIn } from "./core";
 import type { RamondaOptions } from "./options";
 export type { RamondaOptions } from "./options";
 import { RAMONDA_TRANSFORM, check, envDefines, fillIn, lowersDecorators, refuse } from "./settings";
@@ -13,6 +14,8 @@ interface EsbuildOptionsLike {
   target?: string | string[];
   define?: Record<string, string>;
   platform?: string;
+  absWorkingDir?: string;
+  logLevel?: string;
   /** Read for `@ramonda/css`'s proof step — see `PROVE_HANDOFF`. */
   plugins?: readonly unknown[];
 }
@@ -32,6 +35,7 @@ interface EsbuildPluginLike {
       options: { filter: RegExp; namespace?: string },
       callback: (args: { path: string }) => Promise<OnLoadResultLike | undefined>,
     ) => void;
+    onEnd: (callback: (result: { errors: { text: string }[] }) => { errors: { text: string }[] } | undefined) => void;
   }) => void;
 }
 
@@ -184,6 +188,16 @@ export function ramonda(settings: RamondaOptions = {}): EsbuildPluginLike {
       if (settings.compile !== false) {
         // Files only — a module another plugin made up has no path to read — and never a package's.
         // JSX to turn into templates, and `@state` fields to write — those are in `.ts` too.
+        // A core with none of the helpers a `@state` field is written with: esbuild reports each, this says why.
+        // Printed here, under them, since esbuild prints no error a plugin adds once the build has ended.
+        // A silent build prints nothing and finds it last in `errors`: esbuild fixes the order before asking.
+        build.onEnd((result) => {
+          const cause = causeIn(result.errors, options.absWorkingDir ?? process.cwd());
+          if (cause === undefined) return undefined;
+          if (options.logLevel !== "silent") console.error(cause);
+          return { errors: [{ text: cause }] };
+        });
+
         const prove = proveStepIn(options.plugins);
         build.onLoad({ filter: /\.(?:[jt]sx|[cm]?[jt]s)$/, namespace: "file" }, async (args) => {
           if (/[\\/]node_modules[\\/]/.test(args.path)) return undefined;

@@ -17,6 +17,6 @@ test("neither plugin loads the parser to be configured, or with `compile: false`
     "export const view = <p>{1}</p>;\n",
     "/app/src/view.tsx",
   );
-  esbuild({ compile: false }).setup({ initialOptions: {}, onLoad: () => undefined });
+  esbuild({ compile: false }).setup({ initialOptions: {}, onLoad: () => undefined, onEnd: () => undefined });
   expect(loaded).toBeNull();
 });
