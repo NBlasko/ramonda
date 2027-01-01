@@ -41,10 +41,10 @@ export function providedNowhere({
   let named: ReadonlySet<string> | undefined;
   const answers = new Map<string, boolean>();
 
-  // A hook that could not be followed may be any provider.
+  // A hook or a tag that could not be followed may be any provider. A slot is the caller's, which is read there.
   const ids = new Set(written.map((node) => node.id));
   if (written.some((node) => node.opaque)) return [];
-  if (edges.some((edge) => edge.kind === "unresolved" && edge.via === "use" && ids.has(edge.from))) return [];
+  if (edges.some((edge) => edge.kind === "unresolved" && edge.via !== "slot" && ids.has(edge.from))) return [];
 
   /** Whether the app has no way to publish this. */
   const isNowhere = (fact: ContextFact): boolean => {

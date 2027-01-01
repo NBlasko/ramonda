@@ -32,6 +32,8 @@ export declare class TracedProvider extends QueryClientProvider {}
 export declare class QueryRoot extends Component { render(): unknown; }
 export declare class Query extends Hook {}
 export declare class Pages extends Hook {}
+export declare const Made: typeof QueryRoot;
+export declare const providers: { Client: typeof QueryRoot };
 export declare function traced(): typeof QueryClientProvider;
 export { QueryRoot as Root, QueryClientProvider as default };
 `;
@@ -137,6 +139,14 @@ describe("not reported, where the provider may be there", () => {
     [
       "a hook made by a call to the package",
       `import { traced } from "@acme/query"; const Client = traced(); ${app("<Page />", "c = this.use(Client);")}`,
+    ],
+    [
+      "a constant of the package",
+      `import { Made } from "@acme/query"; ${app("(\n// ramonda-check-ignore it holds the provider\n<Made><Page /></Made>)")}`,
+    ],
+    [
+      "a member of its object",
+      `import { providers } from "@acme/query"; ${app("<providers.Client><Page /></providers.Client>")}`,
     ],
     ["a name its export gives it", `import { Root } from "@acme/query"; ${app("<Root><Page /></Root>")}`],
     [

@@ -549,35 +549,31 @@ export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions
  * A turn is not enough by itself: a server points `location` and `document` at the page as the request arrives,
  * which may be in the middle of another one's turn. {@link PAGE_DOM} is the other half.
  */
-function inTurn<T>(work: () => Promise<T>): Promise<T> {
+async function inTurn<T>(work: () => Promise<T>): Promise<T> {
   // Taken now and shown in the turn: what was installed last is this page's.
   const dom = (globalThis as { [PAGE_DOM]?: PageDom })[PAGE_DOM]?.();
 
-  return new Promise<T>((done, fail) => {
-    const start = async (): Promise<void> => {
-      turn = "taken";
-      const limit = setTimeout(() => {
-        turn = "overdue";
-        for (const each of waiting.splice(0)) each.refuse();
-      }, TURN_LIMIT);
-      dom?.show();
-      try {
-        done(await work());
-      } catch (error) {
-        fail(error);
-      } finally {
-        clearTimeout(limit);
-        dom?.release();
-        turn = "free";
-        void waiting.shift()?.start();
-      }
-    };
-    const refuse = () => fail(new Error(OVERDUE));
+  if (turn === "overdue") throw new Error(OVERDUE);
+  // Awaited here, so the page goes on from its own caller. Started by the page before it, it would run in that
+  // one's async context, and an app that keeps its user in one would show the wrong user.
+  if (turn === "taken") await new Promise<void>((go, refuse) => waiting.push({ go, refuse }));
+  turn = "taken";
 
-    if (turn === "free") void start();
-    else if (turn === "taken") waiting.push({ start, refuse });
-    else refuse();
-  });
+  const limit = setTimeout(() => {
+    turn = "overdue";
+    for (const each of waiting.splice(0)) each.refuse(new Error(OVERDUE));
+  }, TURN_LIMIT);
+  dom?.show();
+  try {
+    return await work();
+  } finally {
+    clearTimeout(limit);
+    dom?.release();
+    const next = waiting.shift();
+    // Still taken when it is handed on: the next one starts a moment later, and nobody may come in between.
+    turn = next ? "taken" : "free";
+    next?.go();
+  }
 }
 
 /** What `@ramonda/server` offers: the DOM installed last, to be put in place for as long as its page renders. */
@@ -595,7 +591,7 @@ const OVERDUE =
   "or it waits for this page, which then has to be rendered before it and not from inside it.";
 
 let turn: "free" | "taken" | "overdue" = "free";
-const waiting: { start(): Promise<void>; refuse(): void }[] = [];
+const waiting: { go(): void; refuse(why: Error): void }[] = [];
 
 /**
  * Reads back what the `Head`s of the render just finished put in the document.

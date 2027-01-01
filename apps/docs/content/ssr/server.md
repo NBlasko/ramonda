@@ -94,7 +94,8 @@ async function answer(url: string, findUser: () => Promise<{ name: string }>) {
 ```
 
 An `await` between the two lets another request install its own DOM first, and this one would render that
-request's address.
+request's address. Do not read `location` or `document` between the two either: until the page's turn comes they
+may be another page's. Use the `url` you have.
 
 A page that waits for data holds up the ones behind it, so give each fetch a time limit:
 `AbortSignal.timeout(5_000)`. Once a page has rendered for 30 seconds, the ones behind it are refused with an

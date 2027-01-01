@@ -159,6 +159,29 @@ describe("requests that arrive together", () => {
     }
   });
 
+  test("a page that waited goes on in its own caller's async context", async () => {
+    // An app may keep its signed-in user in one of its own.
+    const { AsyncLocalStorage } = process.getBuiltinModule("node:async_hooks");
+    const user = new AsyncLocalStorage<string>();
+    class Account extends Component {
+      @mounted load() {
+        return wait(3);
+      }
+      render() {
+        return <p>{user.getStore()}</p>;
+      }
+    }
+    const pages = await Promise.all(
+      NAMES.map((name) =>
+        user.run(name, () => {
+          installDom(url(name).href);
+          return renderPage(<Account />);
+        }),
+      ),
+    );
+    expect(pages.map((page) => text(page.body))).toEqual(NAMES);
+  });
+
   test("the DOM in place is the rendering page's until it ends, and then the latest", async () => {
     installDom(url("ana").href);
     const first = renderPage(<App />);

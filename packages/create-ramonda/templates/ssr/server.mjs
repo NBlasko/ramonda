@@ -97,7 +97,10 @@ async function renderDev(req, res) {
     // Again, with nothing awaited in between: another request may have installed its own since, and a
     // render keeps the DOM it is called with.
     installDom(address);
-    const { html, title, head, lang, dir, data, portals, redirect, status } = await render();
+    const { html, title, head, lang, dir, data, portals, redirect, status } = await render({
+      url: new URL(address),
+      cookies: parseCookies(req.headers.cookie),
+    });
     if (redirect) return sendRedirect(res, redirect);
 
     res.statusCode = status ?? 200;
