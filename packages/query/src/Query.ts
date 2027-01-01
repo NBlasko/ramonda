@@ -646,7 +646,7 @@ export class Query<TData, K extends QueryKey = QueryKey> extends Hook<QueryProps
    * would never run for a page that arrived server-rendered.
    */
   @mounted
-  load(): Promise<void> {
+  load(): Promise<void | Error> {
     /**
      * The one case a notification never covers: an error restored from a server render is on screen at
      * the first paint, and nothing notifies afterwards.
@@ -666,7 +666,13 @@ export class Query<TData, K extends QueryKey = QueryKey> extends Hook<QueryProps
     // guard prefetched it) changes nothing, so nothing wakes this observer — and
     // without this the client would get an empty snapshot for a query the server
     // rendered perfectly well.
-    return work.then(() => this.captureSnapshot());
+    return work.then(() => {
+      this.captureSnapshot();
+      // Returned, so the render knows that the page lacks its data and a cache does not keep it. Not thrown: the
+      // failure is on the page already, and a rejected lifecycle would be reported as one nobody handled.
+      const { status, error } = this.client.getEntry<TData>(this.props.key);
+      if (status === "error") return error instanceof Error ? error : new Error(String(error), { cause: error });
+    });
   }
 
   /**

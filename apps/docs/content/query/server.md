@@ -92,6 +92,8 @@ the failure travels as `{ name, message }` and arrives as a `ServerQueryError`, 
 client-side source map can resolve, and a stack that leads nowhere is worse than an
 honest absence.
 
+A page with a failed query is sent to the visitor and [not kept](/ssr/modes) by a build or by the cache.
+
 A failed fetch is tried again on the server too, three times by default, and the visitor waits for all of it:
 about seven seconds. To answer at once, turn the retry off there:
 

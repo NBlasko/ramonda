@@ -51,6 +51,11 @@ export interface ServerWork {
    * `captureServerRedirect`. `undefined` means "render the page normally".
    */
   redirect?: string;
+  /**
+   * The first piece of work that failed. The page is served all the same, with whatever its component shows for
+   * a failure; `renderStatic` hands this on, so that a page for everyone is not kept in that state.
+   */
+  failed?: Error;
 }
 
 let current: ServerWork | undefined;

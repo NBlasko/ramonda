@@ -892,3 +892,84 @@ describe("a delete that throws before it returns", () => {
     expect([...entries.keys()]).toEqual(["/products/4"]);
   });
 });
+
+describe("a page whose data did not arrive", () => {
+  const down = new Error("api down");
+
+  function cacheOver(answers: (string | Error | "throws")[], revalidate = 60) {
+    const time = clock();
+    const errors: unknown[] = [];
+    let baked = 0;
+    const store = memoryStore();
+    const isr = createIsrCache({
+      plan: { isr: [{ path: "/about", revalidate }] },
+      store,
+      now: time.now,
+      onError: (_path, error) => void errors.push(error),
+      render: async () => {
+        const answer = answers[Math.min(baked++, answers.length - 1)];
+        if (answer === "throws") throw down;
+        return answer instanceof Error ? { html: "<p>sorry</p>", failed: answer } : { html: answer };
+      },
+    });
+    const visit = async () => {
+      const page = await isr.serve("/about");
+      await new Promise((done) => setTimeout(done, 0));
+      return `${page?.mode} ${page?.html}`;
+    };
+    return { time, errors, store, isr, visit, baked: () => baked };
+  }
+
+  test.each([["fails", down] as const, ["throws", "throws"] as const])(
+    "a rebake that %s leaves the good copy, and waits before it tries again",
+    async (_how, failure) => {
+      const { time, errors, visit, baked } = cacheOver(["good", failure, failure, "new"]);
+      expect(await visit()).toBe("isr-cold good");
+      time.advance(61_000);
+      expect(await visit()).toBe("isr-stale good");
+      expect(errors).toEqual([down]);
+      expect(await visit()).toBe("isr-stale good");
+      time.advance(9_000);
+      expect(await visit()).toBe("isr-stale good");
+      expect(baked()).toBe(2);
+      time.advance(1_000);
+      expect(await visit()).toBe("isr-stale good");
+      expect(baked()).toBe(3);
+      time.advance(10_000);
+      expect(await visit()).toBe("isr-stale good");
+      expect(await visit()).toBe("isr-hit new");
+      expect(errors).toEqual([down, down]);
+      // The next failure waits from its own moment, and not from the one before the good bake.
+      time.advance(60_000);
+      expect(await visit()).toBe("isr-stale new");
+      expect(baked()).toBe(5);
+    },
+  );
+
+  test("a window shorter than the wait is the wait", async () => {
+    const { time, visit, baked } = cacheOver(["good", down], 2);
+    await visit();
+    time.advance(2_000);
+    await visit();
+    time.advance(2_000);
+    await visit();
+    expect(baked()).toBe(3);
+  });
+
+  test("with no copy, the visitor gets the page and nothing is kept", async () => {
+    const { store, errors, visit } = cacheOver([down, "good"]);
+    expect(await visit()).toBe("isr-failed <p>sorry</p>");
+    expect(await store.get("/about")).toBeUndefined();
+    expect(errors).toEqual([down]);
+    expect(await visit()).toBe("isr-cold good");
+    expect(await visit()).toBe("isr-hit good");
+  });
+
+  test("is reported once, however many wait for it", async () => {
+    const { isr, errors, baked } = cacheOver([down]);
+    const pages = await Promise.all([isr.serve("/about"), isr.serve("/about"), isr.serve("/about")]);
+    expect(pages.map((page) => page?.mode)).toEqual(["isr-failed", "isr-failed", "isr-failed"]);
+    expect(baked()).toBe(1);
+    expect(errors).toEqual([down]);
+  });
+});

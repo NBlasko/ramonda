@@ -28,6 +28,7 @@ const EXPECTED = ["createIsrCache", "defineServer", "fileStore", "memoryStore", 
  * check in this package.
  */
 const EXPECTED_TYPES = [
+  "FailedPage",
   "FileStoreOptions",
   "IsrCache",
   "IsrCacheOptions",
@@ -73,6 +74,7 @@ describe("the /server entry's surface", () => {
 
 // Every published type, named once, so `check-types` fails if one is renamed or removed.
 import type {
+  FailedPage,
   FileStoreOptions,
   IsrCache,
   IsrCacheOptions,
@@ -89,6 +91,7 @@ import type {
 import type { RouteConfig } from "../index";
 
 type _ServerSurface = [
+  FailedPage,
   FileStoreOptions,
   IsrCache,
   IsrCacheOptions,

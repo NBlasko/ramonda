@@ -68,7 +68,16 @@ async function drainServerWork(work: ServerWork): Promise<void> {
     const pending = takeServerWork(work);
     if (pending.length === 0) return;
 
-    await Promise.allSettled(pending);
+    for (const settled of await Promise.allSettled(pending)) {
+      if (work.failed !== undefined) break;
+      if (settled.status === "fulfilled") {
+        // A component that caught its failure to show it says so by returning it.
+        if (settled.value instanceof Error) work.failed = settled.value;
+        continue;
+      }
+      const { reason } = settled;
+      work.failed = reason instanceof Error ? reason : new Error(String(reason), { cause: reason });
+    }
     flushPostCommit();
   }
 
@@ -279,6 +288,14 @@ export interface RenderPageOptions {
 }
 
 export async function renderToString(vnode: ComponentChild, opts?: RenderPageOptions): Promise<string> {
+  return (await renderMarkup(vnode, opts)).html;
+}
+
+/** The markup, and the first piece of the page's async work that failed. */
+async function renderMarkup(
+  vnode: ComponentChild,
+  opts?: RenderPageOptions,
+): Promise<{ html: string; failed: Error | undefined }> {
   // One page, one numbering. Every render of a page goes through here, and the head and the portal
   // targets are marked afterwards from the same counter — so a marker's number is where it sits in
   // the page rather than where the process happened to be.
@@ -346,7 +363,7 @@ export async function renderToString(vnode: ComponentChild, opts?: RenderPageOpt
 
   markComponents(container);
   stampExposedRequest(container, requestScope);
-  return container.innerHTML;
+  return { html: container.innerHTML, failed: work.failed };
 }
 
 /**
@@ -391,6 +408,12 @@ export interface StaticRender {
    */
   blockedBy?: string;
   /**
+   * Set when data the page loads did not arrive: a `Query` that failed, or a `@mounted` that rejected or
+   * returned the error it caught — the first of them. `html` is there too and shows what the page shows then. It is right for the visitor who waits for
+   * it and wrong to keep, so a build stops and the ISR cache does not store it.
+   */
+  failed?: Error;
+  /**
    * What each named portal target collected, the same map `renderPage` returns — and absent for
    * the same reason `html` is.
    *
@@ -424,11 +447,12 @@ async function bake(vnode: ComponentChild, url: URL): Promise<StaticRender> {
   // every page into one document, so the page before this one's containers were still standing.
   resetPortalTargets();
   try {
-    const html = await renderToString(vnode);
+    const { html, failed } = await renderMarkup(vnode);
     // A read inside an async @mounted throws into the drain's allSettled and is swallowed, so the
     // recorded field — not the throw — is the authority here.
     const blockedBy = getBuildRead(scope);
-    return blockedBy !== undefined ? { blockedBy } : { html, ...collectHead(), portals: collectPortals() };
+    if (blockedBy !== undefined) return { blockedBy };
+    return { html, ...collectHead(), portals: collectPortals(), ...(failed && { failed }) };
   } catch (e) {
     // A synchronous read (render / @created / sync @mounted) throws straight out.
     if (e instanceof RequestReadDuringBuild) return { blockedBy: e.field };

@@ -121,14 +121,15 @@ const fillTemplate = ({ html, title, head, lang, dir, data, portals }) =>
 async function bakeShared(path) {
   const dom = installDom(`${origin}${path}`);
   try {
-    const { html, title, head, lang, dir, data, portals, blockedBy } = await prerender(path);
+    const { html, title, head, lang, dir, data, portals, blockedBy, failed } = await prerender(path);
     if (blockedBy !== undefined) {
       throw new Error(`Route ${path} is cached (static/isr) but read the request (${blockedBy}).`);
     }
     // The FULL document is what goes in the cache, head included. Caching the body
     // alone and filling the shell at send time would work until the shell changed
     // under a cached page — and the head is what would silently go stale.
-    return fillTemplate({ html, title, head, lang, dir, data, portals });
+    // `failed` when the page's data did not arrive: the cache then does not keep it.
+    return { html: fillTemplate({ html, title, head, lang, dir, data, portals }), failed };
   } finally {
     dom.close();
   }

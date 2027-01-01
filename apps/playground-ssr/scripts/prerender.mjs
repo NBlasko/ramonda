@@ -74,14 +74,21 @@ const paths = staticPaths();
 console.log(`Prerendering ${paths.length} static route(s): ${paths.join(", ")}\n`);
 
 let blocked = 0;
+let failures = 0;
 for (const path of paths) {
   // Point the DOM at this path first, so the router matches it.
   await installDom(`${origin}${path}`);
-  const { html, title, head, lang, dir, data, portals, blockedBy } = await prerender(path);
+  const { html, title, head, lang, dir, data, portals, blockedBy, failed } = await prerender(path);
 
   if (blockedBy !== undefined) {
     console.error(`  ✗ ${path} — reads the request (${blockedBy}); cannot be prerendered.`);
     blocked++;
+    continue;
+  }
+  // Written, it would stay on the site until the next build.
+  if (failed !== undefined) {
+    console.error(`  ✗ ${path} — its data did not arrive:`, failed);
+    failures++;
     continue;
   }
 
@@ -93,8 +100,11 @@ for (const path of paths) {
   console.log(`  ✓ ${path} → ${file.replace(root + "/", "")}`);
 }
 
+if (failures > 0) {
+  console.error(`\n${failures} page(s) could not load their data, so they were not written. Is the API up?`);
+}
 if (blocked > 0) {
   console.error(`\n${blocked} route(s) marked prerender read per-request data. Fix the config or the route.`);
-  process.exit(1);
 }
+if (blocked + failures > 0) process.exit(1);
 console.log(`\nPrerendered ${paths.length} route(s) into dist/static.`);

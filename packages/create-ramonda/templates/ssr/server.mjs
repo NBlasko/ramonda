@@ -137,9 +137,10 @@ function sendHtml(res, html, mode, status = 200) {
 async function bakeShared(path) {
   const dom = installDom(`${origin}${path}`);
   try {
-    const { html, title, head, lang, dir, data, portals, blockedBy } = await prodPrerender(path);
+    const { html, title, head, lang, dir, data, portals, blockedBy, failed } = await prodPrerender(path);
     if (blockedBy !== undefined) throw new Error(`Route ${path} is cached but read the request (${blockedBy}).`);
-    return fillDocument({ template: prodTemplate, html, title, head, lang, dir, data, portals });
+    // `failed` when the page's data did not arrive: the cache then does not keep it.
+    return { html: fillDocument({ template: prodTemplate, html, title, head, lang, dir, data, portals }), failed };
   } finally {
     dom.close();
   }

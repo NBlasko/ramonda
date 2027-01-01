@@ -1,6 +1,7 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { Component } from "../../base/Component";
 import { state, created, mounted } from "../../base/decorators";
+import { AsyncLoad } from "../../base/AsyncLoad";
 import { renderStatic } from "../../hydration/ssr";
 import { requestContext, requestKey, seedRequest } from "../../hydration/requestContext";
 
@@ -137,5 +138,55 @@ describe("renderStatic — blocks a route that reads the request", () => {
     }
 
     await expect(renderStatic(<Broken />, new URL("https://example.com/broken"))).rejects.toThrow("route is broken");
+  });
+});
+
+describe("a page whose data did not arrive", () => {
+  class Loads extends Component<{ how: "arrives" | "caught" | "rejects" | "says nothing" }> {
+    @state shown = "empty";
+    @mounted async load() {
+      await Promise.resolve();
+      if (this.props.how === "arrives") {
+        this.shown = "data";
+        return;
+      }
+      if (this.props.how === "rejects") throw "api down";
+      this.shown = "could not load";
+      return this.props.how === "caught" ? new Error("api down") : undefined;
+    }
+    render() {
+      return <p>{this.shown}</p>;
+    }
+  }
+  const at = new URL("http://localhost/");
+
+  test("says so, and gives the page as it is", async () => {
+    const caught = await renderStatic(<Loads how="caught" />, at);
+    expect(caught.html).toContain("could not load");
+    expect(caught.failed?.message).toBe("api down");
+  });
+
+  test("also for a load that rejects, with anything", async () => {
+    const { html, failed } = await renderStatic(<Loads how="rejects" />, at);
+    expect(html).toContain("empty");
+    expect(failed).toBeInstanceOf(Error);
+    expect(failed?.message).toBe("api down");
+  });
+
+  test("also for a part of the page whose code did not load", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const lazy = () => Promise.reject(new Error("no chunk"));
+    const page = (
+      <AsyncLoad cacheKey="render-static-no-chunk" lazy={lazy} onLoading={null} errorFallback={<p>sorry</p>} />
+    );
+    const { html, failed } = await renderStatic(page, at);
+    expect(html).toContain("sorry");
+    expect(failed?.message).toBe("no chunk");
+    error.mockRestore();
+  });
+
+  test("and nothing where it arrived, or where the component says nothing", async () => {
+    expect(await renderStatic(<Loads how="arrives" />, at)).not.toHaveProperty("failed");
+    expect(await renderStatic(<Loads how="says nothing" />, at)).not.toHaveProperty("failed");
   });
 });

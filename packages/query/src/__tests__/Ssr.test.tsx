@@ -1,4 +1,4 @@
-import { Component, renderPage } from "@ramonda/core";
+import { Component, renderPage, renderStatic } from "@ramonda/core";
 import type { RamondaNode } from "@ramonda/core";
 import { act, allowDiagnostics, render, waitFor } from "@ramonda/testing-library";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -203,6 +203,23 @@ describe("server rendering", () => {
     // failure is serialized by hand and rebuilt on arrival.
     expect(seen).toBeInstanceOf(ServerQueryError);
     expect((seen as Error).name).toBe("TypeError");
+  });
+
+  test("a build is told that a page lacks its data, and not when the fetch gives an answer without it", async () => {
+    class Page extends Component<{ fetch: () => Promise<string | null> }> {
+      private provider = this.use(QueryClientProvider);
+      private thing = this.use(Query, (self: Page) => ({ key: ["thing"], retry: 0, fetch: self.props.fetch }));
+      render(): RamondaNode {
+        return <p>{this.thing.isError ? "sorry" : String(this.thing.data)}</p>;
+      }
+    }
+    const at = new URL("http://localhost/");
+    const failed = await renderStatic(<Page fetch={() => Promise.reject(new TypeError("bad gateway"))} />, at);
+    expect(failed.html).toContain("sorry");
+    expect(failed.failed?.message).toBe("bad gateway");
+    const without = await renderStatic(<Page fetch={() => Promise.resolve(null)} />, at);
+    expect(without.html).toContain("null");
+    expect(without).not.toHaveProperty("failed");
   });
 
   test("two components sharing a key make one request on the server", async () => {

@@ -9,6 +9,7 @@ export {
   createIsrCache,
   fileStore,
   memoryStore,
+  type FailedPage,
   type FileStoreOptions,
   type IsrCache,
   type IsrCacheOptions,

@@ -496,6 +496,8 @@ export class AsyncLoad extends Component<AsyncLoadProps> {
         if (this.disposed) return;
         this.failure = e;
         this.hasError = true;
+        // For a server render: the page is shown with its fallback, and not kept.
+        return e;
       });
   }
 

@@ -44,13 +44,20 @@ const paths = staticPaths();
 console.log(`Prerendering ${paths.length} static route(s): ${paths.join(", ") || "(none)"}\n`);
 
 let blocked = 0;
+let failures = 0;
 for (const path of paths) {
   installDom(`${origin}${path}`); // point the DOM at this path so the router matches it
-  const { html, title, head, lang, dir, data, portals, blockedBy } = await prerender(path);
+  const { html, title, head, lang, dir, data, portals, blockedBy, failed } = await prerender(path);
 
   if (blockedBy !== undefined) {
     console.error(`  ✗ ${path} — reads the request (${blockedBy}); cannot be prerendered.`);
     blocked++;
+    continue;
+  }
+  // Written, it would stay on the site until the next build.
+  if (failed !== undefined) {
+    console.error(`  ✗ ${path} — its data did not arrive:`, failed);
+    failures++;
     continue;
   }
 
@@ -72,6 +79,9 @@ if (missingAt === undefined) {
   if (missing.blockedBy !== undefined) {
     console.error(`  ✗ 404.html — the "*" route reads the request (${missing.blockedBy}); cannot be prerendered.`);
     blocked++;
+  } else if (missing.failed !== undefined) {
+    console.error("  ✗ 404.html — its data did not arrive:", missing.failed);
+    failures++;
   } else {
     await mkdir(OUT, { recursive: true });
     // Filled as every page is, from the same fields: `data` is the `<html data-*>` the route's `Head` sets.
@@ -81,8 +91,11 @@ if (missingAt === undefined) {
   }
 }
 
+if (failures > 0) {
+  console.error(`\n${failures} page(s) could not load their data, so they were not written. Is the API up?`);
+}
 if (blocked > 0) {
   console.error(`\n${blocked} route(s) marked prerender read per-request data. Fix the config or the route.`);
-  process.exit(1);
 }
+if (blocked + failures > 0) process.exit(1);
 console.log(`\nPrerendered ${paths.length} route(s) into dist/static.`);
