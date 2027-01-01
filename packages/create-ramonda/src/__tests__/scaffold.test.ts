@@ -656,8 +656,18 @@ describe("the scaffolded server shuts its DOM down through its own handle", () =
     // cached page — and with a head collected per page, it is the head that goes stale first:
     // page A's cached entry served with whatever title the last render left behind.
     const server = read("server.mjs");
-    expect(server).toContain("return fillDocument({ template: prodTemplate");
+    expect(server).toContain("return { html: fillDocument({ template: prodTemplate");
     expect(server).not.toContain("res.end(fillDocument({ template: prodTemplate, html }))");
+  });
+
+  test("a page whose data did not arrive is kept neither by the cache nor by the build", () => {
+    const { read } = make("ssr", []);
+    expect(read("server.mjs")).toMatch(/return \{ html: fillDocument\(.*\), failed \};/);
+    const prerender = read("scripts/prerender.mjs");
+    // The pages, and the `404.html` beside them.
+    expect(prerender).toContain("if (failed !== undefined) {");
+    expect(prerender).toContain("missing.failed !== undefined");
+    expect(prerender).toContain("if (blocked + failures > 0) process.exit(1);");
   });
 
   test("the shell is filled through the package, never `String.replace`", () => {
