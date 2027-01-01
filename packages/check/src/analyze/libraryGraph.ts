@@ -353,7 +353,9 @@ export function libraryGraph({
   return buildGraph();
 }
 
-/** Whether the edges a graph lists are all that this publishes. What a base class publishes is not among them. */
+/** Whether the edges a graph lists are all that this publishes or mounts. What a base class does is not among them. */
 function readWhole(node: ComponentNode): boolean {
-  return !node.opaque && !node.unread && (node.base === undefined || node.base.provides.size === 0);
+  const { base } = node;
+  if (node.opaque || node.unread) return false;
+  return base === undefined || (base.provides.size === 0 && base.mounts.length === 0 && readWhole(base));
 }

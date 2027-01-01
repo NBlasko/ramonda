@@ -447,9 +447,14 @@ export function arrangementJudge({
    */
   function providedNowhere(): ContextIssue[] {
     const published = new Set<string>();
-    for (const node of reached) {
+    // A set grows while it is walked. A base class's `render()` is its subclass's, and mounts for it.
+    const mounted = new Set(reached);
+    for (const node of mounted) {
       if (node.opaque || node.unread) return [];
       for (const id of node.provides) published.add(id);
+      for (const used of node.uses) mounted.add(used);
+      if (node.base) mounted.add(node.base);
+      for (const site of node.mounts) mounted.add(site.target);
     }
     const found: ContextIssue[] = [];
     for (const { contextId, issue } of readThroughHooks.values()) {

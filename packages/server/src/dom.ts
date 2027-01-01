@@ -77,7 +77,8 @@ function holdWindow(): Hold {
   if (around !== undefined && !around.over) {
     throw new Error(
       "[ramonda] A page was asked for from inside another page's server render. Pages render one at a time, so " +
-        "the two would wait for each other for good. Render the inner one first and hand its html to the page.",
+        "one that waits for the other would never end. Render the inner one first and hand its html to the page, or " +
+        "start it once this page is sent.",
     );
   }
   // The latest install, and not what is read here: this may run in an earlier render's context.

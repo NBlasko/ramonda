@@ -441,6 +441,8 @@ export function bodyReader({
      */
     const nested = helperAt(node);
     if (nested && nested !== self) return;
+    // `withProviders(<Page />)` from a package: what it puts around the page is in a body that is not here.
+    if (ts.isCallExpression(node) && node.arguments.some(isMarkup) && !isReadHere(node.expression)) self.unread = true;
     if (jsxTagName(node)) {
       const element = ts.isJsxElement(node) ? node : undefined;
       const opening = element ? element.openingElement : (node as ts.JsxSelfClosingElement);
@@ -512,6 +514,14 @@ export function bodyReader({
       return;
     }
     ts.forEachChild(node, (n) => walkJsx(n, owner, self));
+  }
+
+  /** Whether the function a call names has a body in this program. */
+  function isReadHere(callee: ts.Expression): boolean {
+    const named = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
+    if (/^_*h$/.test(callee.getText())) return true;
+    const declared = ts.isIdentifier(named) ? resolve(named)?.declarations : undefined;
+    return declared?.some((one) => !one.getSourceFile().isDeclarationFile && hasABody(one)) ?? false;
   }
 
   function noteUse(self: ComponentNode, hook: ComponentNode, at: ts.Node): void {
@@ -591,4 +601,17 @@ function isHandedOver(attribute: ts.JsxAttributeLike): boolean {
   return (
     !ts.isJsxAttribute(attribute) || (attribute.initializer !== undefined && ts.isJsxExpression(attribute.initializer))
   );
+}
+
+function isMarkup(argument: ts.Expression): boolean {
+  const written = unwrapAs(argument);
+  return ts.isJsxElement(written) || ts.isJsxSelfClosingElement(written) || ts.isJsxFragment(written);
+}
+
+function hasABody(declared: ts.Declaration): boolean {
+  if (ts.isVariableDeclaration(declared) || ts.isPropertyDeclaration(declared)) {
+    const value = declared.initializer && unwrapAs(declared.initializer);
+    return value !== undefined && (ts.isArrowFunction(value) || ts.isFunctionExpression(value));
+  }
+  return (ts.isFunctionDeclaration(declared) || ts.isMethodDeclaration(declared)) && declared.body !== undefined;
 }

@@ -30,6 +30,7 @@ class Providers extends Component {
 declare const Kit: (props: { children?: unknown }) => unknown;
 declare const KitProviders: typeof QueryClientProvider;
 declare function __h(tag: unknown, props: unknown, ...children: unknown[]): unknown;
+declare function wrap(page: unknown): unknown;
 declare function mixin(base: typeof Hook): typeof Hook;
 `;
 
@@ -64,6 +65,11 @@ describe("reported, where nothing in the app publishes it", () => {
       "App > Page: Client",
     ],
     [
+      "one handed to a function that puts nothing around it",
+      `function plain(page: unknown) { return <div>{page}</div>; } ${app("<div>{plain(<Page />)}</div>")}`,
+      "App > Page: Client",
+    ],
+    [
       "one in an app whose only provider is never mounted",
       `class Unused extends Component { render() { return <Providers />; } } ${app("<Page />")}`,
       "App > Page: Client",
@@ -95,6 +101,11 @@ describe("not reported, where the provider is there or may be", () => {
     ],
     ["a wrapper called through the factory", app("__h(Providers, null, <Page />)")],
     ["a tag nothing resolves", app("<Kit>{this.page()}</Kit>", "page() { return <Page />; }")],
+    [
+      "a wrapper in the render of a base class",
+      `abstract class Layout extends Component { render() { return <Providers>{this.props.children}</Providers>; } } class Own extends Layout {} ${app("<Own><Page /></Own>")}`,
+    ],
+    ["a function from a package, handed the page", app("<div>{wrap(<Page />)}</div>")],
     ["a factory call nothing resolves", app("__h(Kit, null, <Page />)")],
     ["a hook from a package with no graph", app("<Page />", "kit = this.use(KitProviders);")],
     ["a hook chosen at runtime", app("<Page />", "kit = this.use(this.props.provider);")],

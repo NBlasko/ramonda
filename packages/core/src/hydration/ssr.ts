@@ -411,7 +411,9 @@ export interface StaticRender {
  * path being baked (it stays readable — the URL is the page identity, not per-request data).
  */
 export function renderStatic(vnode: ComponentChild, url: URL): Promise<StaticRender> {
-  return inTurn(() => bake(vnode, url));
+  // Where nothing holds a DOM for it, a wait would only hand it another page's: it runs at once, in a build that
+  // bakes one page after another.
+  return HOLD_WINDOW in globalThis ? inTurn(() => bake(vnode, url)) : bake(vnode, url);
 }
 
 async function bake(vnode: ComponentChild, url: URL): Promise<StaticRender> {
@@ -543,7 +545,7 @@ export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions
  * thread, so the calls were already taking turns for most of their length. What it does cost is a
  * render that AWAITS — server work, a fetch — while another request waits behind it.
  *
- * `renderStatic` takes its turn too: a server bakes its cached pages with it, between live requests, and its
+ * `renderStatic` takes its turn too, on a DOM from `@ramonda/server`: a server bakes its cached pages with it, between live requests, and its
  * request scope stays set across its whole render.
  *
  * A turn is not enough by itself: the server points `location` and `document` at the page BEFORE it asks for the
