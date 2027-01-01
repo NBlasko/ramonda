@@ -79,14 +79,20 @@ a DOM which *does* own one is a change to this package alone.
 ### Requests that arrive together
 
 Pages render one at a time, so a request may wait for the one before it. A fetch that never answers holds
-up every page after it, so give each one a time limit: `AbortSignal.timeout(5_000)`. `renderPage` keeps the DOM that is
-installed **when you call it**, through the wait and through every `await` of the render. So install the DOM
-and call `renderPage` with nothing awaited in between:
+up every page after it, so give each one a time limit: `AbortSignal.timeout(5_000)`.
 
-```ts
-const user = await findUser(request); // first
-installDom(url); // then these two, together
-const page = await renderPage(<App />);
+`renderPage` keeps the DOM that is installed **when you call it**, through the wait and through every `await`
+of the render. So install the DOM and call `renderPage` with nothing awaited in between:
+
+```tsx
+import { renderPage } from "@ramonda/core";
+import { installDom } from "@ramonda/server";
+
+async function answer(url: string, findUser: () => Promise<{ name: string }>) {
+  const user = await findUser(); // first
+  installDom(url); // then these two, together
+  return renderPage(<App user={user.name} />);
+}
 ```
 
 An `await` between the two lets another request install its own DOM first, and this one would render that
