@@ -4,7 +4,10 @@ import { dirname, join } from "node:path";
 /** What a compiled `@state` field imports from core, and no core before 0.31 has. */
 const NEEDED = "__stateNames";
 
-/** Cores already found to have it. One that lacks it is read again, so an upgrade is seen without a restart. */
+/** The module a compiled file takes it from: `jsx-runtime`, or `jsx-dev-runtime` in development. */
+const IMPORTED = /__stateNames as \w+ \} from "([^"]+)"/;
+
+/** Runtimes already found to have it. One that lacks it is read again, so an upgrade is seen without a restart. */
 const known = new Set<string>();
 
 /**
@@ -15,35 +18,39 @@ const known = new Set<string>();
  * function`, both pointing into the app's own classes. Core's file is asked, and not its version: in a
  * workspace the version is the last release's while the code is the next one's.
  *
- * Where core cannot be found, a linked source or a layout with no `node_modules`, this says nothing.
+ * `resolve` is the bundler's own answer, since an alias or a deduped copy is not the core beside the file.
+ * Only a BUILT core is judged: a source it is aliased to, or a module left external, says nothing here.
  */
-export function needsCoreFor(code: string, path: string): void {
-  if (!code.includes(NEEDED)) return;
-  const core = coreNear(path);
-  if (core === undefined || known.has(core.folder)) return;
-  const runtime = join(core.folder, core.runtime);
-  if (!existsSync(runtime)) return;
-  if (readFileSync(runtime, "utf8").includes(NEEDED)) {
-    known.add(core.folder);
+export async function needsCoreFor(
+  code: string,
+  resolve: (specifier: string) => Promise<string | undefined>,
+): Promise<void> {
+  const specifier = IMPORTED.exec(code)?.[1];
+  if (specifier === undefined) return;
+  // A specifier that leads nowhere is the bundler's to report, at the import itself.
+  const found = (await resolve(specifier).catch(() => undefined))?.split("?")[0];
+  if (found === undefined || known.has(found) || !isBuilt(found) || !existsSync(found)) return;
+  if (readFileSync(found, "utf8").includes(NEEDED)) {
+    known.add(found);
     return;
   }
+  const version = versionOf(found);
   throw new Error(
-    `[ramonda] @ramonda/build writes \`@state\` for a newer @ramonda/core than the ${core.version} this app has. ` +
+    `[ramonda] @ramonda/build writes \`@state\` for a newer @ramonda/core than the ${version ?? "one"} this app has. ` +
       "Upgrade the two together: npm install @ramonda/core@latest, and the other @ramonda packages with it — " +
       "https://ramonda.dev/reference/upgrading",
   );
 }
 
-/** The `@ramonda/core` a file would import, found as Node finds it. */
-function coreNear(path: string): { folder: string; runtime: string; version: string } | undefined {
-  for (let at = dirname(path); ; at = dirname(at)) {
-    const folder = join(at, "node_modules", "@ramonda", "core");
-    const manifest = join(folder, "package.json");
-    if (existsSync(manifest)) {
-      const read = JSON.parse(readFileSync(manifest, "utf8"));
-      const runtime = read.exports?.["./jsx-runtime"]?.import?.default;
-      return typeof runtime === "string" ? { folder, runtime, version: String(read.version) } : undefined;
-    }
-    if (dirname(at) === at) return undefined;
-  }
+/** Core's own `dist`, or what Vite's dev server bundled it into. */
+function isBuilt(file: string): boolean {
+  return /[\\/]dist[\\/]jsx-(?:dev-)?runtime(?:\.prod)?\.js$/.test(file) || /[\\/]deps[\\/]@ramonda_core_/.test(file);
+}
+
+/** The version beside `dist`. A bundled copy has none beside it. */
+function versionOf(file: string): string | undefined {
+  const manifest = join(dirname(dirname(file)), "package.json");
+  if (!existsSync(manifest)) return undefined;
+  const read = JSON.parse(readFileSync(manifest, "utf8"));
+  return read.name === "@ramonda/core" ? String(read.version) : undefined;
 }

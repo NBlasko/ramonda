@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
+import { build as viteBuild } from "vite";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { ramonda as forEsbuild } from "../esbuild";
 import { ramonda as forVite } from "../vite";
@@ -22,7 +23,12 @@ const core = (runtime: string | undefined, version = "0.30.0") => {
   const entry = { import: { default: "./dist/jsx-runtime.js" } };
   writeFileSync(
     join(folder, "package.json"),
-    JSON.stringify({ name: "@ramonda/core", version, type: "module", exports: { ".": entry, "./jsx-runtime": entry } }),
+    JSON.stringify({
+      name: "@ramonda/core",
+      version,
+      type: "module",
+      exports: { ".": entry, "./jsx-runtime": entry, "./jsx-dev-runtime": entry },
+    }),
   );
   if (runtime !== undefined) writeFileSync(join(folder, "dist", "jsx-runtime.js"), runtime);
 };
@@ -35,13 +41,31 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(app, { recursive: true, force: true }));
 
-const withEsbuild = (code: string) => {
+const withEsbuild = (code: string, alias?: Record<string, string>) => {
   const file = join(app, "src", "deep", "Counter.ts");
   writeFileSync(file, code);
-  return build({ entryPoints: [file], bundle: true, write: false, logLevel: "silent", plugins: [forEsbuild()] });
+  return build({
+    entryPoints: [file],
+    bundle: true,
+    write: false,
+    logLevel: "silent",
+    alias,
+    plugins: [forEsbuild()],
+  });
 };
-const withVite = (code: string) =>
-  forVite()[1].transform.handler.call(undefined, code, join(app, "src", "deep", "Counter.ts"));
+/** A real Vite build, so the resolver asked is Vite's. */
+const withVite = (code: string, alias?: Record<string, string>) => {
+  const file = join(app, "src", "deep", "Counter.ts");
+  writeFileSync(file, code);
+  return viteBuild({
+    root: app,
+    configFile: false,
+    logLevel: "silent",
+    resolve: { alias },
+    plugins: [forVite()],
+    build: { write: false, lib: { entry: file, formats: ["es"] } },
+  });
+};
 
 describe("a core older than the `@state` this package writes", () => {
   test.each([
@@ -56,20 +80,36 @@ describe("a core older than the `@state` this package writes", () => {
     core(OLD);
     await expect(withVite(WITH_STATE)).rejects.toThrow(TOLD);
     core(NEW, "0.31.0");
-    await expect(withVite(WITH_STATE)).resolves.not.toBeNull();
+    await expect(withVite(WITH_STATE)).resolves.toBeDefined();
     await expect(withEsbuild(WITH_STATE)).resolves.toBeDefined();
   });
 
   test("is no matter to a file with no `@state` field", async () => {
     core(OLD);
-    await expect(withVite("export const one = 1;")).resolves.toBeNull();
+    await expect(withVite("export const one = 1;")).resolves.toBeDefined();
   });
 
+  /** A workspace beside a stale build of core, and a linked package with an old copy of its own. */
   test.each([
-    ["not installed", () => {}],
-    ["with no built file, as in a workspace", () => core(undefined)],
-  ])("says nothing where core is %s", async (_what, arrange) => {
-    arrange();
-    await expect(withVite(WITH_STATE)).resolves.not.toBeNull();
+    ["esbuild", withEsbuild],
+    ["Vite", withVite],
+  ])("is not asked where %s is told to take another one", async (_name, run) => {
+    core(OLD);
+    const source = join(app, "core-src");
+    mkdirSync(source);
+    writeFileSync(join(source, "index.ts"), OLD);
+    writeFileSync(join(source, "all.ts"), NEW);
+    writeFileSync(join(source, "jsx-runtime.ts"), 'export * from "./all";');
+    const alias = {
+      "@ramonda/core/jsx-runtime": join(source, "jsx-runtime.ts"),
+      "@ramonda/core/jsx-dev-runtime": join(source, "jsx-runtime.ts"),
+      "@ramonda/core": join(source, "index.ts"),
+    };
+    await expect(run(WITH_STATE, alias)).resolves.toBeDefined();
+  });
+
+  test("is not asked where nothing can answer", async () => {
+    const [, compiler] = forVite();
+    await expect(compiler.transform.handler.call(undefined, WITH_STATE, "/app/src/A.ts")).resolves.not.toBeNull();
   });
 });

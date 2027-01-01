@@ -45,6 +45,11 @@ interface CompilePluginLike {
   };
 }
 
+/** What a transform's `this` is asked: where an import of a module leads. */
+interface ResolvesLike {
+  resolve?: (source: string, importer: string) => Promise<{ id: string } | null>;
+}
+
 /** A source map as Vite takes one from a transform. */
 interface CompiledMap {
   version: number;
@@ -283,7 +288,9 @@ export function ramonda(options: RamondaOptions = {}): [VitePluginLike, CompileP
         const { compileJsx } = await import("./compile");
         const compiled = compileJsx(code, id, { development, stateModules: options.stateModules });
         if (compiled === undefined) return null;
-        needsCoreFor(compiled.code, id);
+        // Vite's own resolver, which knows the app's aliases. Nothing outside Vite has one.
+        const { resolve } = (this ?? {}) as ResolvesLike;
+        await needsCoreFor(compiled.code, async (from) => (await resolve?.call(this, from, id))?.id);
         return { code: compiled.code, map: compiled.map };
       },
     },

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { needsCoreFor } from "./core";
 import type { RamondaOptions } from "./options";
 export type { RamondaOptions } from "./options";
@@ -25,6 +26,12 @@ interface OnLoadResultLike {
   watchFiles?: string[];
 }
 
+/** esbuild's own resolver, which a plugin may ask once the build runs. */
+type ResolveLike = (
+  path: string,
+  options: { kind: "import-statement"; importer: string; resolveDir: string },
+) => Promise<{ path: string; external: boolean; errors: readonly unknown[] }>;
+
 interface EsbuildPluginLike {
   name: string;
   setup: (build: {
@@ -33,6 +40,7 @@ interface EsbuildPluginLike {
       options: { filter: RegExp; namespace?: string },
       callback: (args: { path: string }) => Promise<OnLoadResultLike | undefined>,
     ) => void;
+    resolve?: ResolveLike;
   }) => void;
 }
 
@@ -77,12 +85,16 @@ async function compiledForEsbuild(
   code: string,
   path: string,
   stateModules?: readonly string[],
+  resolve?: ResolveLike,
 ): Promise<OnLoadResultLike | undefined> {
   // Here, on the first file it reads: a build with `compile: false` never loads the parser.
   const { compileJsx } = await import("./compile");
   const compiled = compileJsx(code, path, { stateModules });
   if (compiled === undefined) return undefined;
-  needsCoreFor(compiled.code, path);
+  await needsCoreFor(compiled.code, async (from) => {
+    const found = await resolve?.(from, { kind: "import-statement", importer: path, resolveDir: dirname(path) });
+    return found === undefined || found.external || found.errors.length > 0 ? undefined : found.path;
+  });
   const map = Buffer.from(JSON.stringify(compiled.map)).toString("base64");
   return {
     contents: `${compiled.code}\n//# sourceMappingURL=data:application/json;base64,${map}\n`,
@@ -158,9 +170,12 @@ export function ramondaDefine(own: Record<string, string> = {}): Record<string, 
  * is filled in rather than left alone.
  */
 export function ramonda(settings: RamondaOptions = {}): EsbuildPluginLike {
+  /** This build's resolver. The css plugin calls the handoff below with a file and no build. */
+  let resolve: ResolveLike | undefined;
   const plugin: EsbuildPluginLike = {
     name: "ramonda",
     setup(build) {
+      resolve = build.resolve;
       const options = build.initialOptions;
 
       // The same refusal the Vite half makes, from the same helper. These two drifted apart once —
@@ -190,7 +205,7 @@ export function ramonda(settings: RamondaOptions = {}): EsbuildPluginLike {
         build.onLoad({ filter: /\.(?:[jt]sx|[cm]?[jt]s)$/, namespace: "file" }, async (args) => {
           if (/[\\/]node_modules[\\/]/.test(args.path)) return undefined;
           const code = await readFile(args.path, "utf8");
-          const compiled = await compiledForEsbuild(code, args.path, settings.stateModules);
+          const compiled = await compiledForEsbuild(code, args.path, settings.stateModules, resolve);
           // Handed on, it reaches the css plugin's own `onLoad`; loaded here, it is proved here.
           if (compiled === undefined) return undefined;
           return prove?.(code, args.path) ?? compiled;
@@ -200,6 +215,6 @@ export function ramonda(settings: RamondaOptions = {}): EsbuildPluginLike {
   };
   // Offered only when this plugin compiles: `compile: false` is a build that wants esbuild's own JSX.
   // With this plugin's own settings: a file another plugin loads is compiled as one this plugin loads.
-  const handoff = (code: string, path: string) => compiledForEsbuild(code, path, settings.stateModules);
+  const handoff = (code: string, path: string) => compiledForEsbuild(code, path, settings.stateModules, resolve);
   return settings.compile === false ? plugin : Object.assign(plugin, { [COMPILE_HANDOFF]: handoff });
 }
