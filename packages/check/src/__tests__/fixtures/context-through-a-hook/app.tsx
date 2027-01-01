@@ -50,6 +50,45 @@ class Both extends Component {
   }
 }
 
+/** ✓ The provider is on the base class, whose fields initialise first. */
+abstract class BasePage extends Component {
+  client = this.use(QueryClientProvider);
+}
+class OnABase extends BasePage {
+  todos = this.use(Todos);
+  render() {
+    return <p>base</p>;
+  }
+}
+
+/** ✓ A provider of the app's own, built by extending the package's. */
+class OwnProvider extends QueryClientProvider {}
+class UnderItsOwn extends Component {
+  client = this.use(OwnProvider);
+  render() {
+    return <Page />;
+  }
+}
+
+/** ✓ A provider picked at runtime may be this one, for the hook beside it too. */
+class Picked extends Component<{ provider: typeof QueryClientProvider }> {
+  client = this.use(this.props.provider);
+  todos = this.use(Todos);
+  render() {
+    return <p>picked</p>;
+  }
+}
+
+/** ✓ A hook nothing here can read, as one from a package with no graph: it may publish anything. */
+declare const KitProviders: typeof QueryClientProvider;
+class UnderAKit extends Component {
+  // ramonda-check-ignore the kit ships no graph
+  kit = this.use(KitProviders);
+  render() {
+    return <Page />;
+  }
+}
+
 class App extends Component {
   render() {
     return (
@@ -57,6 +96,10 @@ class App extends Component {
         <Bare />
         <Covered />
         <Both />
+        <OnABase />
+        <UnderItsOwn />
+        <Picked provider={QueryClientProvider} />
+        <UnderAKit />
       </main>
     );
   }

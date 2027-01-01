@@ -515,6 +515,17 @@ export interface ComponentNode {
    * Everything below such a node is left alone — it might be providing anything.
    */
   opaque: boolean;
+  /**
+   * Set when this may publish a context nothing here can name: a class that extends one of the app's own, a hook
+   * from a package with no graph, a package's hook built on another package's. Weaker than {@link opaque}: it
+   * silences only what is read THROUGH a hook, see {@link throughHooks}.
+   */
+  unread?: boolean;
+  /**
+   * The contexts its hooks read, which the runtime looks for above it as it does its own. Judged only where
+   * everything above was read whole: a provider is usually a hook too, and one that could not be read may be it.
+   */
+  throughHooks?: Map<string, { line: number; column: number }>;
   /** Whether the class ever mentions `children`, which decides if JSX handed to it can mount. */
   usesChildren: boolean;
 }

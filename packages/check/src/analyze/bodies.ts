@@ -374,6 +374,7 @@ export function bodyReader({
                * used to do.
                */
               if (slotFromParameter(named) !== undefined) self.opaque = true;
+              self.unread = true;
               unresolvedEdge(self.id, "use", node, whyUnresolved(named, "the hook"), named);
             }
           }
@@ -534,14 +535,18 @@ export function bodyReader({
               changed = true;
             }
           }
+          if (used.unread && !node.unread) {
+            node.unread = true;
+            changed = true;
+          }
           // What it reads, its owner reads: the consumer looks for its provider above the owner, and the
           // runtime reports a missing one the moment the hook is used, whatever the owner then asks of it.
-          // `consumes` holds no optional context, so a hook that merely CAN read one accuses nobody.
-          for (const id of used.consumes.keys()) {
-            if (!node.consumes.has(id)) {
-              node.consumes.set(id, node.usedAt?.get(used) ?? { line: node.line, column: node.column });
-              changed = true;
-            }
+          // Neither map holds an optional context, so a hook that merely CAN read one accuses nobody.
+          for (const id of [...used.consumes.keys(), ...(used.throughHooks?.keys() ?? [])]) {
+            if (node.consumes.has(id) || node.throughHooks?.has(id)) continue;
+            node.throughHooks ??= new Map();
+            node.throughHooks.set(id, node.usedAt?.get(used) ?? { line: node.line, column: node.column });
+            changed = true;
           }
         }
       }

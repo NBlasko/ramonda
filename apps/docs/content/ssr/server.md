@@ -78,7 +78,7 @@ a DOM which *does* own one is a change to this package alone.
 
 ### Requests that arrive together
 
-Pages render one at a time, so a request may wait for the one before it. `renderPage` keeps the DOM that is
+Pages render one at a time, so a request may wait for the one before it, for ten seconds at most. `renderPage` keeps the DOM that is
 installed **when you call it**, through the wait and through every `await` of the render. So install the DOM
 and call `renderPage` with nothing awaited in between:
 

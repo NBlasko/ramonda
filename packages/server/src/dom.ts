@@ -20,6 +20,12 @@ import { parseHTML } from "linkedom";
 /** What the DOM's global names stand for. */
 type Installed = Map<string, unknown>;
 
+/** One render's DOM. `over` once it ended: a timer it started, or an emitter, still runs in its context. */
+interface Held {
+  names: Installed;
+  over: boolean;
+}
+
 /** The latest install, which is what every read outside a render gets. */
 let latest: Installed = new Map();
 
@@ -36,8 +42,8 @@ let latest: Installed = new Map();
 const rendering = storage();
 
 interface Storage {
-  getStore(): Installed | undefined;
-  run<T>(store: Installed, work: () => T): T;
+  getStore(): Held | undefined;
+  run<T>(store: Held, work: () => T): T;
 }
 
 function storage(): Storage | undefined {
@@ -49,7 +55,10 @@ function storage(): Storage | undefined {
   return Kind && new Kind();
 }
 
-const installed = (): Installed => rendering?.getStore() ?? latest;
+function installed(): Installed {
+  const held = rendering?.getStore();
+  return held === undefined || held.over ? latest : held.names;
+}
 
 /**
  * Where core finds the step that holds a render to the DOM installed when it was asked for. `Symbol.for` and
@@ -57,9 +66,15 @@ const installed = (): Installed => rendering?.getStore() ?? latest;
  */
 const HOLD_WINDOW = Symbol.for("@ramonda/server:hold-window");
 
-function holdWindow<T>(work: () => T): () => T {
-  const own = installed();
-  return () => (rendering === undefined ? work() : rendering.run(own, work));
+function holdWindow<T>(work: () => Promise<T>): () => Promise<T> {
+  // The latest install, and not what is read here: this may run in an earlier render's context.
+  const held: Held = { names: latest, over: false };
+  return () =>
+    rendering === undefined
+      ? work()
+      : rendering.run(held, work).finally(() => {
+          held.over = true;
+        });
 }
 
 /**

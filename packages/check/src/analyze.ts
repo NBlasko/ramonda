@@ -777,6 +777,8 @@ export function analyzeProgram(
       exported: (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0 || insideAnExport(node),
       uses: new Set(),
       opaque: false,
+      // What a base class publishes, this one publishes too, and a class's facts are read from its own body only.
+      unread: !/^(?:\w+\.)?(?:Component|Hook)$/.test(baseExpression(node)?.getText() ?? ""),
       usesChildren: node.getText().includes("children"),
     };
     components.set(symbol, made);

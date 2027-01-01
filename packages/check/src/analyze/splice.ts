@@ -127,6 +127,7 @@ export function splicer({
           uses: new Set(),
           // Where the package stopped, this run stops too.
           opaque: node.opaque === true,
+          unread: node.unread === true,
           usesChildren: true,
         };
         byId.set(node.id, made);
@@ -200,6 +201,9 @@ export function splicer({
         if (!from.consumes.has(each.to)) from.consumes.set(each.to, { line: at.line, column: at.column });
       } else if (each.kind === "uses" && target) {
         from.uses.add(target);
+      } else if (each.kind === "uses" || (each.kind === "unresolved" && each.via === "use")) {
+        // Another package's hook, or one its own run could not follow: whatever it publishes is not known here.
+        from.unread = true;
       } else if (each.kind === "calls" && target) {
         from.mounts.push({ target, binds: new Map(), always: each.always === true });
       } else if (each.kind === "unresolved" && each.via === "slot" && each.slot) {

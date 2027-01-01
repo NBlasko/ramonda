@@ -47,12 +47,18 @@ export function isPortalTarget(value: unknown): value is PortalTarget {
 /**
  * The containers a server render is collecting into, by name.
  *
- * Module level, and reset per render by `renderPage` — the same shape `Head`
- * uses, and for the same reason: a server process renders many pages through one
+ * Per document, and reset per render by `renderPage` — the same shape `Head`
+ * uses, and for the same reason: a build renders many pages through one
  * document, and a container left behind would serve one request's modal to the
  * next one.
  */
-const collecting = new Map<string, Element>();
+const collectingIn = new WeakMap<Document, Map<string, Element>>();
+
+function collecting(): Map<string, Element> {
+  let here = collectingIn.get(document);
+  if (here === undefined) collectingIn.set(document, (here = new Map()));
+  return here;
+}
 
 /**
  * The element a portal should render into for this target.
@@ -65,10 +71,10 @@ const collecting = new Map<string, Element>();
  */
 export function resolvePortalTarget(target: PortalTarget, onServer: boolean): Element {
   if (onServer) {
-    let container = collecting.get(target.name);
+    let container = collecting().get(target.name);
     if (container === undefined) {
       container = document.createElement("div");
-      collecting.set(target.name, container);
+      collecting().set(target.name, container);
     }
     return container;
   }
@@ -90,13 +96,13 @@ export function resolvePortalTarget(target: PortalTarget, onServer: boolean): El
  * and without its blob it reaches the client with nothing to restore.
  */
 export function portalTargetContainers(): Iterable<Element> {
-  return collecting.values();
+  return collecting().values();
 }
 
 /** What every named target collected this render, as markup. */
 export function collectPortalTargets(): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [name, container] of collecting) {
+  for (const [name, container] of collecting()) {
     if (container.innerHTML !== "") out[name] = container.innerHTML;
   }
   return out;
@@ -104,7 +110,7 @@ export function collectPortalTargets(): Record<string, string> {
 
 /** Drops this render's containers. Called on both sides of a page render. */
 export function resetPortalTargets(): void {
-  collecting.clear();
+  collectingIn.delete(document);
 }
 
 /**

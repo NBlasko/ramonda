@@ -489,6 +489,8 @@ export function arrangementJudge({
        * one is not there to be read.
        */
       underRoute: string | null | undefined = undefined,
+      /** Whether everything above was read whole — what a context read through a hook is judged by. */
+      whole = true,
     ): void {
       /**
        * Keyed on the node AND what is bound to its slots, because those are different arrangements.
@@ -513,7 +515,7 @@ export function arrangementJudge({
        * Found measuring the MCP server's check: every path was walked, `apps/docs` (368 components)
        * took 9.5 s, 6.2 of them here, and a ladder of 22 rungs — 2^22 paths — took 6 s.
        */
-      const arrangement = `${key}#${[...provided].sort().join(",")}#${judging}#${underRoute === undefined ? "-" : underRoute === null ? "?" : `=${underRoute}`}`;
+      const arrangement = `${key}#${[...provided].sort().join(",")}#${judging}#${whole}#${underRoute === undefined ? "-" : underRoute === null ? "?" : `=${underRoute}`}`;
       const walkedAt = walked.get(arrangement);
       if (walkedAt !== undefined && walkedAt <= path.length) return;
       walked.set(arrangement, path.length);
@@ -557,7 +559,9 @@ export function arrangementJudge({
         here.add(id);
       }
 
-      for (const [contextId, where] of node.consumes) {
+      // An opaque node may provide for its own hooks as well as for what is below it.
+      const wholeBelow = whole && !node.unread && !node.opaque;
+      for (const [contextId, where] of [...node.consumes, ...(wholeBelow ? (node.throughHooks ?? []) : [])]) {
         if (!judging || here.has(contextId)) continue;
         const key = `${contextId}@${node.id}`;
         if (seen.has(key)) continue;
@@ -584,14 +588,14 @@ export function arrangementJudge({
       for (const site of node.mounts) {
         // `?? null` is the middle state: an outlet mounts this, and its key was not readable.
         const routedBelow = anOutlet ? (site.route ?? null) : underRoute;
-        visit(site.target, here, nextPath, nextOnPath, site.binds, judgeBelow, routedBelow);
+        visit(site.target, here, nextPath, nextOnPath, site.binds, judgeBelow, routedBelow, wholeBelow);
       }
       // A tag naming a prop mounts whatever this caller handed over. With nothing bound the hole
       // stays a hole: the analyzer says nothing rather than guessing, which is what makes a report
       // here safe to fail a build on.
       for (const hole of node.slotHoles) {
         for (const filled of bound.get(hole.slot) ?? [])
-          visit(filled, here, nextPath, nextOnPath, new Map(), judgeBelow, underRoute);
+          visit(filled, here, nextPath, nextOnPath, new Map(), judgeBelow, underRoute, wholeBelow);
       }
     }
   }

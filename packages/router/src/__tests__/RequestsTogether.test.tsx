@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Component, Head, mounted, renderPage, renderStatic, state } from "@ramonda/core";
 import { installDom } from "@ramonda/server";
 import { Navigator, Router, RouteOutlet } from "../Router";
@@ -107,6 +107,54 @@ describe("requests that arrive together", () => {
     const next = live("bob");
     await expect(broken).rejects.toThrow("broken");
     expect((await next).title).toBe("to bob");
+  });
+
+  test("a request answered from what an earlier render left running gets its own page", async () => {
+    let answer: ((page: ReturnType<typeof live>) => void) | undefined;
+    const answered = new Promise<Awaited<ReturnType<typeof live>>>((done) => {
+      answer = done;
+    });
+    class Starts extends Component {
+      @mounted start() {
+        setTimeout(() => {
+          installDom(url("bob").href);
+          expect(location.pathname).toBe("/hello/bob");
+          answer?.(renderPage(<App />));
+        }, 5);
+      }
+      render() {
+        return <p>starts a timer</p>;
+      }
+    }
+    installDom(url("ana").href);
+    await renderPage(<Starts />);
+    expect((await answered).title).toBe("to bob");
+  });
+
+  test("a render whose data never comes does not hold up the others for good", async () => {
+    vi.useFakeTimers();
+    try {
+      class Hangs extends Component {
+        @mounted wait() {
+          return new Promise<void>(() => {});
+        }
+        render() {
+          return <p>hangs</p>;
+        }
+      }
+      installDom(url("ana").href);
+      void renderStatic(<Hangs />, url("ana"));
+      const next = live("bob");
+      const settled = vi.fn();
+      void next.then(settled);
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(settled).toHaveBeenCalled();
+      expect((await next).title).toBe("to bob");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("a DOM installed by a helper that waited first is the one the render gets", async () => {
