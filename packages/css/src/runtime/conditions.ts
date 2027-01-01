@@ -203,8 +203,9 @@ function exclusive(a: readonly string[], b: readonly string[], among: RegExp): b
  * answered by its number: a `min-` above the other's `max-`.
  *
  * Like is compared with like: the viewport with the viewport, a container with the one of its name.
- * A condition with a comma, an `or` or a `not` holds in more places than its text names, and says
- * nothing here, but for a `not` beside the very thing it denies — see {@link denies}.
+ * A query with a comma or an `or` holds in more places than its text names, and says nothing here. Of
+ * parts joined by `and` the plain ones are asked, and a `not` counts only beside the very thing it
+ * denies — see {@link denies}.
  */
 export function neverTogether(a: readonly string[], b: readonly string[]): boolean {
   if (denies(a, b) || denies(b, a)) return true;
@@ -386,18 +387,32 @@ function bySubject(conditions: readonly string[]): Map<string, string[]> {
     // `all and (…)` is every medium, so it says what `(…)` does.
     const condition = written.replace(/^@media (?:only )?all and /i, "@media ");
     const found = /^@(media|container)\b([^(]*)/i.exec(condition);
-    if (found === null || /,|\b(?:or|not|all)\b/i.test(condition)) continue;
+    if (found === null) continue;
+    const query = condition.slice(found[1].length + 2);
+    // A `not` in front denies the whole of a media query, and a list or an `or` asks for less than its parts.
+    if (/^not\b/i.test(query) || /^@media all\b/i.test(condition) || isLoose(query)) continue;
+    // A part that is a `not` or an `or` group says nothing here, and the ones beside it still hold.
+    const plain = partsOf(query).filter((part) => !/,|\b(?:or|not)\b/i.test(part));
+    if (plain.length === 0) continue;
     const media = found[1].toLowerCase() === "media";
     const subject = media ? "media" : `container ${found[2].trim()} ${featuresAsked(condition)}`;
+    const asked = `@${found[1]} ${plain.join(" and ")}`;
     const list = out.get(subject);
-    if (list === undefined) out.set(subject, [condition]);
-    else list.push(condition);
+    if (list === undefined) out.set(subject, [asked]);
+    else list.push(asked);
   }
   return out;
 }
 
+/** A shape takes both sizes to answer, so a box that answers `orientation` answers `aspect-ratio` and a height too. */
 function featuresAsked(condition: string): string {
-  return [...new Set(condition.toLowerCase().match(ASKED))].sort().join(" ");
+  const asked = new Set<string>(condition.toLowerCase().match(ASKED));
+  if (asked.has("orientation") || asked.has("aspect-ratio")) {
+    for (const size of ["width", "height", "inline-size", "block-size", "orientation", "aspect-ratio"])
+      asked.delete(size);
+    asked.add("size");
+  }
+  return [...asked].sort().join(" ");
 }
 
 /**

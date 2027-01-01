@@ -317,8 +317,35 @@ describe("an override the sheet's order will not honour", () => {
     ["stuck, one of them `none`", "@container scroll-state(stuck: none)", "@container scroll-state(stuck: top)"],
     ["`all and` before both", "@media all and (orientation: portrait)", "@media all and (orientation: landscape)"],
     ["`all and` before one", "@media all and (min-aspect-ratio: 2/1)", "@media (max-aspect-ratio: 1/1)"],
+    [
+      "a `not` beside each",
+      "@media (prefers-color-scheme: dark) and (not (prefers-contrast: more))",
+      "@media (prefers-color-scheme: light) and (not (prefers-contrast: more))",
+    ],
+    [
+      "an `or` group beside one",
+      "@media (orientation: portrait) and ((hover: hover) or (pointer: fine))",
+      "@media (orientation: landscape)",
+    ],
+    [
+      "a container asked its shape in two ways",
+      "@container (orientation: portrait)",
+      "@container (orientation: landscape) and (min-aspect-ratio: 2/1)",
+    ],
   ])("%s is silent, because the two never hold together", (_what, first, second) => {
     expect(checkNamedFree(`${first} { color: red; }\n${second} { color: blue; }`)).toEqual([]);
+  });
+
+  /** A `not` or an `or` around the value itself says something else, so these can both hold. */
+  test.each([
+    ["@media not print and (orientation: portrait)", "@media (orientation: landscape)"],
+    ["@media (not (orientation: portrait)) and (hover: hover)", "@media (orientation: landscape)"],
+    ["@media ((orientation: portrait) or (hover: hover)) and (pointer: fine)", "@media (orientation: landscape)"],
+    ["@media (orientation: portrait), print", "@media (orientation: landscape)"],
+    ["@container card (orientation: portrait)", "@container panel (orientation: landscape)"],
+  ])("`%s` and `%s` can both hold", (first, second) => {
+    const found = checkNamedFree(`${first} { color: red; }\n${second} { color: blue; }`);
+    expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
   });
 
   test.each([
