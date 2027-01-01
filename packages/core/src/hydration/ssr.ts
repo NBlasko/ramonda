@@ -558,8 +558,8 @@ type HoldWindow = () => { run: RunHeld; end: () => void };
 
 let renderTurn: Promise<unknown> = Promise.resolve();
 
-function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  // Here and not in the turn: what is installed now is this page's.
+async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  // Here and not in the turn: what is installed now is this page's. It refuses a render asked for from inside one.
   const hold = (globalThis as { [HOLD_WINDOW]?: HoldWindow })[HOLD_WINDOW]?.();
   const held =
     hold === undefined

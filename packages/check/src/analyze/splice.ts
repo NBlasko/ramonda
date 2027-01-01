@@ -132,7 +132,7 @@ export function splicer({
           opaque: node.opaque === true,
           // Said by the package, and not assumed: a graph an older ramonda-check wrote does not know that a
           // base class publishes something.
-          unread: node.kind !== "helper" && node.whole !== true,
+          unread: node.whole !== true,
           usesChildren: true,
         };
         byId.set(node.id, made);

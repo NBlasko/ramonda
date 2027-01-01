@@ -234,6 +234,7 @@ export function bodyReader({
         whyUnresolved(unwrapAs(named), "the factory's first argument"),
         unwrapAs(named),
       );
+      if (node.arguments.length > 1) self.unread = true;
       return;
     }
     for (const target of union) mount(self, target, "factory", node);

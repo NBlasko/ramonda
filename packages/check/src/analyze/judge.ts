@@ -431,6 +431,34 @@ export function arrangementJudge({
     return found.sort((a, b) => (a.file === b.file ? a.line - b.line : a.file < b.file ? -1 : 1));
   }
 
+  /** What components read through their hooks, each once, with the first path it was met on. */
+  const readThroughHooks = new Map<string, { contextId: string; issue: ContextIssue }>();
+
+  /**
+   * A context a component reads through a hook, when nothing the app mounts publishes it: a `Query` with no
+   * `QueryClientProvider` anywhere.
+   *
+   * Asked of the whole app and not of the path. A path puts a page beside its wrapper rather than below it
+   * wherever the two are not written one inside the other — `<Providers>{this.page()}</Providers>`, an outlet in
+   * a wrapper's children, a factory call — and three reviews in a row found another such shape reported in
+   * correct code. A provider in the wrong place is what this leaves to the page's own error.
+   *
+   * Quiet altogether when something mounted could not be read whole, since the provider may be there.
+   */
+  function providedNowhere(): ContextIssue[] {
+    const published = new Set<string>();
+    for (const node of reached) {
+      if (node.opaque || node.unread) return [];
+      for (const id of node.provides) published.add(id);
+    }
+    const found: ContextIssue[] = [];
+    for (const { contextId, issue } of readThroughHooks.values()) {
+      const declared = contexts.get(contextId);
+      if (declared !== undefined && !declared.optional && !published.has(contextId)) found.push(issue);
+    }
+    return found;
+  }
+
   function walk(): ContextIssue[] {
     const issues: ContextIssue[] = [];
     const seen = new Set<string>();
@@ -489,8 +517,6 @@ export function arrangementJudge({
        * one is not there to be read.
        */
       underRoute: string | null | undefined = undefined,
-      /** Whether everything above was read whole — what a context read through a hook is judged by. */
-      whole = true,
     ): void {
       /**
        * Keyed on the node AND what is bound to its slots, because those are different arrangements.
@@ -515,7 +541,7 @@ export function arrangementJudge({
        * Found measuring the MCP server's check: every path was walked, `apps/docs` (368 components)
        * took 9.5 s, 6.2 of them here, and a ladder of 22 rungs — 2^22 paths — took 6 s.
        */
-      const arrangement = `${key}#${[...provided].sort().join(",")}#${judging}#${whole}#${underRoute === undefined ? "-" : underRoute === null ? "?" : `=${underRoute}`}`;
+      const arrangement = `${key}#${[...provided].sort().join(",")}#${judging}#${underRoute === undefined ? "-" : underRoute === null ? "?" : `=${underRoute}`}`;
       const walkedAt = walked.get(arrangement);
       if (walkedAt !== undefined && walkedAt <= path.length) return;
       walked.set(arrangement, path.length);
@@ -559,13 +585,26 @@ export function arrangementJudge({
         here.add(id);
       }
 
-      // An opaque node may provide for its own hooks as well as for what is below it.
-      const wholeBelow = whole && !node.unread && !node.opaque;
-      for (const [contextId, where] of [...node.consumes, ...(wholeBelow ? (node.throughHooks ?? []) : [])]) {
+      for (const [contextId, where] of node.throughHooks ?? []) {
+        const key = `${contextId}@${node.id}`;
+        if (readThroughHooks.has(key)) continue;
+        readThroughHooks.set(key, {
+          contextId,
+          issue: {
+            context: contexts.get(contextId)?.label ?? "context",
+            consumer: node.name,
+            file: node.file,
+            line: where.line,
+            column: where.column,
+            path: nextPath,
+          },
+        });
+      }
+
+      for (const [contextId, where] of node.consumes) {
         if (!judging || here.has(contextId)) continue;
         // Asked here and not where a package is read in: the package that declares it may come later.
-        const declared = contexts.get(contextId);
-        if (declared?.optional || (declared === undefined && !node.consumes.has(contextId))) continue;
+        if (contexts.get(contextId)?.optional) continue;
         const key = `${contextId}@${node.id}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -591,14 +630,14 @@ export function arrangementJudge({
       for (const site of node.mounts) {
         // `?? null` is the middle state: an outlet mounts this, and its key was not readable.
         const routedBelow = anOutlet ? (site.route ?? null) : underRoute;
-        visit(site.target, here, nextPath, nextOnPath, site.binds, judgeBelow, routedBelow, wholeBelow);
+        visit(site.target, here, nextPath, nextOnPath, site.binds, judgeBelow, routedBelow);
       }
       // A tag naming a prop mounts whatever this caller handed over. With nothing bound the hole
       // stays a hole: the analyzer says nothing rather than guessing, which is what makes a report
       // here safe to fail a build on.
       for (const hole of node.slotHoles) {
         for (const filled of bound.get(hole.slot) ?? [])
-          visit(filled, here, nextPath, nextOnPath, new Map(), judgeBelow, underRoute, wholeBelow);
+          visit(filled, here, nextPath, nextOnPath, new Map(), judgeBelow, underRoute);
       }
     }
   }
@@ -607,6 +646,7 @@ export function arrangementJudge({
   function judge() {
     const issues = walk();
     closeOverHooks();
+    issues.push(...providedNowhere());
     return {
       issues,
       unreachable: deadOnes(),

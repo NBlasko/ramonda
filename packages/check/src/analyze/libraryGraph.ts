@@ -256,6 +256,7 @@ export function libraryGraph({
         name: node.name,
         at: `${pathOf(node.file)}:${node.line}:${node.column}`,
         ...(node.exported ? { exported: true } : {}),
+        ...(readWhole(node) ? { whole: true } : {}),
       });
     }
     for (const node of splicedNodes) {

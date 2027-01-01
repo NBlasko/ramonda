@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Component, Head, mounted, renderPage, renderStatic, state } from "@ramonda/core";
 import { installDom } from "@ramonda/server";
 import { Navigator, Router, RouteOutlet } from "../Router";
@@ -54,13 +54,13 @@ const NAMES = ["ana", "bob", "cat", "dan", "eva"];
 const url = (name: string) => new URL(`http://localhost/hello/${name}`);
 const text = (html: string | undefined) => html?.replace(/<!--.*?-->/gs, "").replace(/<[^>]+>/g, "");
 
-function live(name: string) {
-  installDom(url(name).href);
+function live(name: string, install = installDom) {
+  install(url(name).href);
   return renderPage(<App />, { request: { url: url(name) } });
 }
 
-function baked(name: string) {
-  installDom(url(name).href);
+function baked(name: string, install = installDom) {
+  install(url(name).href);
   return renderStatic(<App />, url(name));
 }
 
@@ -72,7 +72,7 @@ afterEach(() => {
 
 describe("requests that arrive together", () => {
   test("each gets its own page and its own head", async () => {
-    const pages = await Promise.all(NAMES.map(live));
+    const pages = await Promise.all(NAMES.map((name) => live(name)));
     NAMES.forEach((name, i) => {
       expect(text(pages[i].body)).toBe(`${name}: data of ${name}/hello/${name}`);
       expect(pages[i].title).toBe(`to ${name}`);
@@ -157,6 +157,42 @@ describe("requests that arrive together", () => {
       expect((await second).title).toBe("to bob");
     } finally {
       clearInterval(answers);
+    }
+  });
+
+  test("a page asked for from inside another one's render is refused, and the next page is served", async () => {
+    let said = "";
+    class Preview extends Component {
+      @mounted async load() {
+        try {
+          await renderStatic(<p>card</p>, url("card"));
+        } catch (error) {
+          said = String(error);
+        }
+      }
+      render() {
+        return <p>outer</p>;
+      }
+    }
+    installDom(url("ana").href);
+    expect(text((await renderPage(<Preview />)).body)).toBe("outer");
+    expect(said).toMatch(/from inside another page's server render/);
+    expect((await live("bob")).title).toBe("to bob");
+  });
+
+  test("a runtime with no AsyncLocalStorage gives a page its own address when its turn starts", async () => {
+    vi.resetModules();
+    const builtin = vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined as never);
+    try {
+      const bare = await import("@ramonda/server");
+      bare.installDom(url("ana").href);
+      const first = live("ana", bare.installDom);
+      const baking = baked("cat", bare.installDom);
+      bare.installDom(url("dan").href);
+      await first;
+      expect((await baking).title).toBe("to cat");
+    } finally {
+      builtin.mockRestore();
     }
   });
 

@@ -36,8 +36,8 @@ let latest: Installed = new Map();
  * next request installs a DOM of its own. Measured on a scaffolded server with five requests together: 80 of
  * 100 answers were another address's page.
  *
- * Asked for and not imported: an edge runtime may have no such module. There a render reads the latest
- * install, as everything did before.
+ * Asked for and not imported: an edge runtime may have no such module. There a render gets its DOM back when its
+ * turn starts, and loses it if another request installs one while it waits for its data.
  */
 const rendering = storage();
 
@@ -72,11 +72,23 @@ interface Hold {
   end(): void;
 }
 
-function holdWindow(storage: Storage): Hold {
+function holdWindow(): Hold {
+  const around = rendering?.getStore();
+  if (around !== undefined && !around.over) {
+    throw new Error(
+      "[ramonda] A page was asked for from inside another page's server render. Pages render one at a time, so " +
+        "the two would wait for each other for good. Render the inner one first and hand its html to the page.",
+    );
+  }
   // The latest install, and not what is read here: this may run in an earlier render's context.
   const held: Held = { names: latest, over: false };
   return {
-    run: (work) => storage.run(held, work),
+    run: (work) => {
+      if (rendering !== undefined) return rendering.run(held, work);
+      // Nothing to carry it in, so it is put back: what was installed while this render waited is another's.
+      latest = held.names;
+      return work();
+    },
     end: () => {
       held.over = true;
     },
@@ -146,8 +158,7 @@ export function installWindow(
 ): void {
   // A map of its own, so a render holding the last one keeps it. A name this DOM lacks stays as it was.
   latest = new Map(latest);
-  // Offered only where it can be kept.
-  if (rendering) (globalThis as Record<symbol, unknown>)[HOLD_WINDOW] = () => holdWindow(rendering);
+  (globalThis as Record<symbol, unknown>)[HOLD_WINDOW] = holdWindow;
 
   for (const name of GLOBALS) {
     if (source[name] !== undefined) put(name, source[name]);

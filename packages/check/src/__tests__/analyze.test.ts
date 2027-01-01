@@ -678,21 +678,6 @@ describe("a package's fragment", () => {
     expect(issues.map((i) => i.consumer).sort()).toEqual(["HelperBody", "PagedBody"]);
   });
 
-  /**
-   * What a hook reads, its owner reads. It was left out on purpose, for a nav bar whose `Navigator` can also
-   * read a route's params; that context is optional now, and nothing optional is reported. Left out, a
-   * missing `QueryClientProvider` passed every check and each page with a query threw.
-   */
-  test("a context read through a hook needs its provider, however many hooks deep", () => {
-    const { issues } = run("context-through-a-hook");
-    expect(issues.map((i) => [i.consumer, i.context, i.path])).toEqual([
-      ["Page", "Client", ["App", "Bare", "Page"]],
-      ["OnlyHere", "Client", ["App", "Ticks", "OnlyHere"]],
-    ]);
-    // At the `this.use` in the page, which is the line its author can find.
-    expect(issues[0]?.line).toBe(24);
-  });
-
   test("the same component under the provider the package needs is silent", () => {
     // `Covered` mounts `QueryProvider` — the pair the package exports — and `Bare` does not. One
     // arrangement is broken and the other is not, and only the broken one is reported.
