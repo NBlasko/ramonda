@@ -23,6 +23,8 @@ export class TracedProvider extends QueryClientProvider {}
 export class QueryRoot extends Component { c = this.use(QueryClientProvider); render() { return <div>{this.props.children}</div>; } }
 export class Query extends Hook { context = this.use(ClientConsumer); params = this.use(ParamsConsumer); }
 export class Pages extends Hook { query = this.use(Query); }
+class ReadsImpl extends Hook { query = this.use(Query); }
+export const Reads = ReadsImpl;
 declare function clientOnly(of: unknown): typeof QueryRoot;
 const Holder = clientOnly(QueryRoot);
 export class Shell extends Component { render() { return <Holder>{this.props.children}</Holder>; } }
@@ -39,7 +41,13 @@ export declare const Made: typeof QueryRoot;
 export declare const providers: { Client: typeof QueryRoot };
 export declare const shell: { wrap(page: unknown): unknown };
 export declare function withClient(page: unknown): unknown;
-export declare function hashKey(key: unknown): string;
+export declare function open(page: unknown): void;
+export declare const LIMIT = 6;
+export declare const mark: unique symbol;
+export declare const Reads: typeof ReadsImpl;
+declare class ReadsImpl extends Hook {}
+declare const attach: { one: unknown };
+export { defineThing } from "./chunk";
 export declare class Shell extends Component { render(): unknown; }
 export declare function traced(): typeof QueryClientProvider;
 export { QueryRoot as Root, QueryClientProvider as default };
@@ -88,6 +96,8 @@ function missing(
       ramonda: { graph: "ramonda-graph.json" },
     }),
     "node_modules/@acme/query/index.d.ts": DECLARED,
+    "node_modules/@acme/query/chunk.d.ts":
+      "declare function defineThing(of: unknown): unknown;\nexport { defineThing as e, defineThing };",
     [GRAPH_FILE]: graphFor(DECLARED),
     "tsconfig.json": config("src/app.tsx"),
     "src/app.tsx": `
@@ -127,9 +137,13 @@ describe("reported, where the app names nothing that publishes it", () => {
     expect(missing(source)).toEqual([expected]);
   });
 
-  test("beside a function of the package that gives a plain value", () => {
-    const source = `import { hashKey } from "@acme/query"; ${app("<Page />", 'key = hashKey("a");')}`;
-    expect(missing(source)).toEqual(["App > Page: Client at 6"]);
+  test.each([
+    ["a constant of the package that its graph knows", `import { Reads } from "@acme/query";`, "r = this.use(Reads);"],
+    ["a plain value of the package", `import { LIMIT, mark } from "@acme/query";`, "all = [LIMIT, mark];"],
+    ["a word that is a private name in the package", "", "attach() {}"],
+    ["a letter its bundler gave an export of an inner file", "", "on = (e: unknown) => e;"],
+  ])("beside %s", (_what, imported, member) => {
+    expect(missing(`${imported} ${app("<Page />", member)}`)).toContain("App > Page: Client at 6");
   });
 
   test("beside a package that does not use the one it comes from", () => {
@@ -161,6 +175,10 @@ describe("not reported, where the provider may be there", () => {
       `import { providers } from "@acme/query"; ${app("<providers.Client><Page /></providers.Client>")}`,
     ],
     ["a method of its object", `import { shell } from "@acme/query"; ${app("<div>{shell.wrap(<Page />)}</div>")}`],
+    [
+      "its function that gives nothing back",
+      `import { open } from "@acme/query"; ${app("<p onclick={() => open(<Page />)}>x</p>")}`,
+    ],
     ["its function", `import { withClient } from "@acme/query"; ${app("<div>{withClient(<Page />)}</div>")}`],
     [
       "its component with a tag its own run could not follow",

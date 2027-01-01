@@ -241,7 +241,8 @@ async function renderProd(req, res) {
     // 3. DYNAMIC — render per request (url + cookies for requestContext).
     installDom(`${origin}${url}`);
     const { html, title, head, lang, dir, data, portals, redirect, status } = await prodRender({
-      url: new URL(url, origin),
+      // Joined and not resolved: `new URL("//evil.com/x", origin)` is another host's address.
+      url: new URL(`${origin}${url}`),
       cookies: parseCookies(req.headers.cookie),
     });
     if (redirect) return sendRedirect(res, redirect);

@@ -8,7 +8,7 @@ Two requests that arrive together each get their own page. A server installs eac
 
 `installDom` now prepares the DOM for its page, and `renderPage` and `renderStatic` put it in place when the page's turn comes and keep it there until the page is done. Upgrade `@ramonda/core` and `@ramonda/server` together: the fix needs both. Call `renderPage` right after `installDom`, with no `await` in between.
 
-In a project made earlier, the development server awaits between the two. In `server.mjs`, in `renderDev`, call `installDom` once more on the line before `render()`, and hand `render` the address: ``render({ url: new URL(url, `http://localhost:${PORT}`) })``. Between `installDom` and `renderPage`, `location` may still be another page's.
+In a project made earlier, the development server awaits between the two. In `server.mjs`, in `renderDev`, call `installDom` once more on the line before `render()`, and hand `render` the address: ``render({ url: new URL(`http://localhost:${PORT}${url}`) })``. Between `installDom` and `renderPage`, `location` may still be another page's.
 
 **Breaking:** `renderStatic` takes its turn as `renderPage` does, and keeps it while it waits for data. Give a slow fetch a time limit: `AbortSignal.timeout(5_000)`. Once a page has rendered for 30 seconds, the ones behind it are refused with an error; they used to wait for good.
 

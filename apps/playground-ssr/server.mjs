@@ -279,7 +279,7 @@ const server = createServer(async (req, res) => {
     const dom = installDom(`${origin}${url}`);
     const started = process.hrtime.bigint();
     const { html, title, head, lang, dir, data, portals, redirect } = await render({
-      url: new URL(url, origin),
+      url: new URL(`${origin}${url}`),
       cookies: parseCookies(req.headers.cookie),
     });
     const ms = Number(process.hrtime.bigint() - started) / 1e6;

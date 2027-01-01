@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 import ts from "typescript";
 import { packageOf, packageRootOf } from "../fragment";
 import type { ComponentGraph, GraphEdge } from "../graph";
-import { externals, type InstalledPackages, installedNear, packageIn } from "../installed";
+import { declaredName, externals, type InstalledPackages, installedNear, packageIn } from "../installed";
 import { splitWhere } from "./shapes";
 import type { ComponentNode, ContextFact, ContextIssue } from "./types";
 
@@ -62,7 +62,8 @@ export function providedNowhere({
     }
     if (graph !== undefined && ![...roots].some((root) => root !== home && externals(root).has(name))) {
       named ??= namesIn(sources);
-      const publishers = publishersOf(fact, graph, filesUnder(program, own[0]));
+      const given = givenOut(name, sources, program.getTypeChecker());
+      const publishers = publishersOf(fact, graph, filesUnder(program, own[0]), given);
       answer = publishers !== undefined && ![...publishers].some((one) => named?.has(one));
     }
     answers.set(fact.id, answer);
@@ -124,58 +125,85 @@ function packageRoots(program: ts.Program, home: string): Set<string> {
 }
 
 /**
- * The names in a package that lead to a provider of this context, whatever the way: what publishes it, what
+ * What an app can write to reach a provider of this context, of all the package gives out: what publishes it, what
  * mounts or uses that, and what extends it, which a graph does not say. What the package could not say of itself
- * counts too: a component with a tag its own run could not follow, and a function or an object it gives out, whose
- * body is not installed. `undefined` when it has a hook of that kind, which may be used by anything.
+ * counts too: a component with a tag its own run could not follow, and a function or an object, whose body is not
+ * installed. `undefined` when it has a hook of that kind, which may be used by anything.
  */
 function publishersOf(
   fact: ContextFact,
   graph: ComponentGraph,
   files: readonly ts.SourceFile[],
+  given: readonly GivenOut[],
 ): Set<string> | undefined {
   if (graph.nodes.some((node) => node.opaque)) return undefined;
   const classes = files.flatMap((file) => file.statements.filter(ts.isClassDeclaration));
-  // `export { QueryClientProvider as ClientProvider }`
-  const renamed = files
-    .flatMap((file) => file.statements.filter(ts.isExportDeclaration))
-    .flatMap(({ exportClause }) => (exportClause && ts.isNamedExports(exportClause) ? [...exportClause.elements] : []));
   const ids = new Set([fact.id]);
   for (const edge of graph.edges) if (edge.kind === "unresolved" && edge.via !== "slot") ids.add(edge.from);
-  const names = new Set(files.flatMap((file) => file.statements.flatMap(unreadIn)));
-  if (fact.provider !== undefined) names.add(fact.provider);
+  const names = new Set<string>();
+  const known = new Set<string>();
   for (let before = -1; before !== ids.size + names.size; ) {
     before = ids.size + names.size;
     for (const edge of graph.edges) {
       if (edge.to !== undefined && edge.kind !== "consumes" && ids.has(edge.to)) ids.add(edge.from);
     }
     for (const node of graph.nodes) {
-      if (node.kind === "context" || !(ids.has(node.id) || (node.name !== undefined && names.has(node.name)))) continue;
+      if (node.kind === "context") continue;
+      const called = [node.name, ...(node.givenAs ?? [])].filter((name) => name !== undefined);
+      for (const name of called) known.add(name);
+      if (!ids.has(node.id) && !called.some((name) => names.has(name))) continue;
       ids.add(node.id);
-      for (const name of [node.name, ...(node.givenAs ?? [])]) if (name !== undefined) names.add(name);
+      for (const name of called) names.add(name);
     }
-    for (const { propertyName, name } of renamed)
-      if (propertyName && names.has(propertyName.text)) names.add(name.text);
     for (const declared of classes) {
       const base = declared.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword);
       if (declared.name && base?.types.some((type) => names.has(type.expression.getText())))
         names.add(declared.name.text);
     }
   }
-  return names;
-}
-
-/** The functions and constants a statement of a `.d.ts` declares, but for those that give a plain value. */
-function unreadIn(statement: ts.Statement): string[] {
-  const declared = ts.isFunctionDeclaration(statement)
-    ? [statement]
-    : ts.isVariableStatement(statement)
-      ? statement.declarationList.declarations
-      : [];
-  return declared.flatMap(({ name, type }) =>
-    name && ts.isIdentifier(name) && !/^(string|number|boolean|void)$/.test(type?.getText() ?? "") ? [name.text] : [],
+  return new Set(
+    given
+      .filter(({ declared, isRead }) => names.has(declared) || (!isRead && !known.has(declared)))
+      .map(({ written }) => written),
   );
 }
+
+/** One export of a package, by what an app writes for it and by what it is called where it is declared. */
+interface GivenOut {
+  written: string;
+  declared: string;
+  /** A class, which the graph has if it is a component or a hook, or a plain value. */
+  isRead: boolean;
+}
+
+/** What the modules of a package that these files import give out. */
+function givenOut(name: string, sources: readonly ts.SourceFile[], checker: ts.TypeChecker): GivenOut[] {
+  const modules = new Map<ts.Symbol, string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) && (node.text === name || node.text.startsWith(`${name}/`))) {
+      const module = checker.getSymbolAtLocation(node);
+      if (module) modules.set(module, node.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  for (const file of sources) visit(file);
+
+  return [...modules].flatMap(([module, from]) =>
+    checker.getExportsOfModule(module).flatMap((exported) => {
+      const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+      if (!(symbol.flags & (ts.SymbolFlags.Value | ts.SymbolFlags.Alias))) return [];
+      const written = exported.name === "default" ? defaultOf(from) : exported.name;
+      const plain =
+        ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.ESSymbolLike;
+      const isRead =
+        (symbol.flags & ts.SymbolFlags.Class) !== 0 || (checker.getTypeOfSymbol(symbol).flags & plain) !== 0;
+      return [{ written, declared: declaredName(symbol), isRead }];
+    }),
+  );
+}
+
+/** An app calls a default import what it likes, so it is noted by where it comes from. */
+const defaultOf = (module: string): string => `default of ${module}`;
 
 function filesUnder(program: ts.Program, root: string): ts.SourceFile[] {
   return program.getSourceFiles().filter((file) => packageRootOf(file.fileName) === root);
@@ -186,6 +214,9 @@ function namesIn(sources: readonly ts.SourceFile[]): Set<string> {
   const names = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) names.add(node.text);
+    if (ts.isImportDeclaration(node) && node.importClause?.name && ts.isStringLiteral(node.moduleSpecifier)) {
+      names.add(defaultOf(node.moduleSpecifier.text));
+    }
     ts.forEachChild(node, visit);
   };
   for (const file of sources) visit(file);

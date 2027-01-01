@@ -71,7 +71,7 @@ keyed **by the key itself**:
 ```tsx
 const { body: html } = await renderPage(<App />, {
   request: {
-    url: new URL(req.url ?? "/", "https://example.com"),
+    url: new URL(`https://example.com${req.url ?? "/"}`),
     cookies: new Map([["session", req.headers.cookie ?? ""]]),
     values: [[currentUser, await resolveUser(req)]],
   },
