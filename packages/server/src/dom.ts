@@ -17,12 +17,62 @@
 
 import { parseHTML } from "linkedom";
 
+/** What the DOM's global names stand for. */
+type Installed = Map<string, unknown>;
+
+/** The latest install, which is what every read outside a render gets. */
+let latest: Installed = new Map();
+
+/**
+ * Each render's own copy, carried across its `await`s.
+ *
+ * A server renders one page at a time, so a render may wait its turn, and then again for its data, while the
+ * next request installs a DOM of its own. Measured on a scaffolded server with five requests together: 80 of
+ * 100 answers were another address's page.
+ *
+ * Asked for and not imported: an edge runtime may have no such module. There a render reads the latest
+ * install, as everything did before.
+ */
+const rendering = storage();
+
+interface Storage {
+  getStore(): Installed | undefined;
+  run<T>(store: Installed, work: () => T): T;
+}
+
+function storage(): Storage | undefined {
+  const scope = globalThis as {
+    AsyncLocalStorage?: new () => Storage;
+    process?: { getBuiltinModule?: (id: string) => { AsyncLocalStorage: new () => Storage } | undefined };
+  };
+  const Kind = scope.process?.getBuiltinModule?.("node:async_hooks")?.AsyncLocalStorage ?? scope.AsyncLocalStorage;
+  return Kind && new Kind();
+}
+
+const installed = (): Installed => rendering?.getStore() ?? latest;
+
+/**
+ * Where core finds the step that holds a render to the DOM installed when it was asked for. `Symbol.for` and
+ * not an export, so core does not depend on this package. Core spells the same key, in `hydration/ssr.ts`.
+ */
+const HOLD_WINDOW = Symbol.for("@ramonda/server:hold-window");
+
+function holdWindow<T>(work: () => T): () => T {
+  const own = installed();
+  return () => (rendering === undefined ? work() : rendering.run(own, work));
+}
+
 /**
  * `defineProperty`, not assignment: Node ships `navigator` and `location` as getter-only globals,
  * so `globalThis.location = …` throws outright.
  */
 function put(name: string, value: unknown): void {
-  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  latest.set(name, value);
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    get: () => installed().get(name),
+    set: (next: unknown) => void installed().set(name, next),
+  });
 }
 
 /** The names a rendering component may reach for. Copied across only when the DOM supplies them. */
@@ -73,6 +123,10 @@ export function installWindow(
   source: Record<string, unknown>,
   { navigation = "request" }: WindowOptions = {},
 ): void {
+  // A map of its own, so a render holding the last one keeps it. A name this DOM lacks stays as it was.
+  latest = new Map(latest);
+  (globalThis as Record<symbol, unknown>)[HOLD_WINDOW] = holdWindow;
+
   for (const name of GLOBALS) {
     if (source[name] !== undefined) put(name, source[name]);
   }

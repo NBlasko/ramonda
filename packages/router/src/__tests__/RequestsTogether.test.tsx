@@ -1,0 +1,121 @@
+// @vitest-environment node
+import { afterEach, describe, expect, test } from "vitest";
+import { Component, Head, mounted, renderPage, renderStatic, state } from "@ramonda/core";
+import { installDom } from "@ramonda/server";
+import { Navigator, Router, RouteOutlet } from "../Router";
+import { createRoutes } from "../match";
+
+/**
+ * Requests that arrive together, on the DOM a real server renders into.
+ *
+ * Renders take turns, and a server installs each request's DOM before it asks for the render. So a render that
+ * waited was made from the last request's address: measured on a scaffolded server with five requests at once,
+ * 80 of 100 answers were another visitor's page. One request after another never showed it.
+ */
+
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+class Greeting extends Component {
+  private nav = this.use(Navigator);
+  private head = this.use(Head, (self: Greeting) => ({ title: `to ${self.name}`, description: `d-${self.name}` }));
+  @state loaded = "";
+  get name() {
+    return this.nav.params("/hello/:name").name;
+  }
+  @mounted async load() {
+    await wait(3);
+    this.loaded = `data of ${this.name}`;
+  }
+  render() {
+    return (
+      <p>
+        {this.name}: {this.loaded}
+        {/* Built after the wait, so from the document of that moment. */}
+        {this.loaded ? <b>{window.location.pathname}</b> : null}
+      </p>
+    );
+  }
+}
+
+const routes = createRoutes({ "/hello/:name": <Greeting />, "*": <p>none</p> });
+
+class App extends Component {
+  router = this.use(Router);
+  render() {
+    return (
+      <main>
+        <RouteOutlet routes={routes} />
+      </main>
+    );
+  }
+}
+
+const NAMES = ["ana", "bob", "cat", "dan", "eva"];
+const url = (name: string) => new URL(`http://localhost/hello/${name}`);
+const text = (html: string | undefined) => html?.replace(/<!--.*?-->/gs, "").replace(/<[^>]+>/g, "");
+
+function live(name: string) {
+  installDom(url(name).href);
+  return renderPage(<App />, { request: { url: url(name) } });
+}
+
+function baked(name: string) {
+  installDom(url(name).href);
+  return renderStatic(<App />, url(name));
+}
+
+afterEach(() => {
+  for (const name of ["window", "document", "location", "history"]) {
+    delete (globalThis as Record<string, unknown>)[name];
+  }
+});
+
+describe("requests that arrive together", () => {
+  test("each gets its own page and its own head", async () => {
+    const pages = await Promise.all(NAMES.map(live));
+    NAMES.forEach((name, i) => {
+      expect(text(pages[i].body)).toBe(`${name}: data of ${name}/hello/${name}`);
+      expect(pages[i].title).toBe(`to ${name}`);
+      expect(pages[i].head).toContain(`d-${name}`);
+    });
+  });
+
+  test("also when one arrives while another waits for its data", async () => {
+    const pages = await Promise.all(
+      NAMES.map(async (name, i) => {
+        await wait(i);
+        return live(name);
+      }),
+    );
+    expect(pages.map((page) => page.title)).toEqual(NAMES.map((name) => `to ${name}`));
+    expect(pages.map((page) => text(page.body))).toEqual(NAMES.map((n) => `${n}: data of ${n}/hello/${n}`));
+  });
+
+  test("a page being baked for the cache and a live one do not meet", async () => {
+    const pages = await Promise.all(NAMES.map((name, i) => (i % 2 ? baked(name) : live(name))));
+    expect(pages.map((page) => page.title)).toEqual(NAMES.map((name) => `to ${name}`));
+  });
+
+  test("a render that fails leaves the next one its own page", async () => {
+    class Broken extends Component {
+      render(): never {
+        throw new Error("broken");
+      }
+    }
+    installDom(url("ana").href);
+    const broken = renderPage(<Broken />);
+    const next = live("bob");
+    await expect(broken).rejects.toThrow("broken");
+    expect((await next).title).toBe("to bob");
+  });
+
+  test("a DOM installed by a helper that waited first is the one the render gets", async () => {
+    installDom(url("ana").href);
+    const prepare = async () => {
+      await wait(1);
+      installDom(url("bob").href);
+    };
+    await prepare();
+    expect((await renderPage(<App />)).title).toBe("to bob");
+  });
+});

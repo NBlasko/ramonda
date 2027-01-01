@@ -87,11 +87,16 @@ if (isProd) {
 async function renderDev(req, res) {
   const url = req.url ?? "/";
   try {
-    installDom(`http://localhost:${PORT}${url}`);
+    const address = `http://localhost:${PORT}${url}`;
+    // The app's modules may read the DOM as they load.
+    installDom(address);
     const rawHtml = await readFile(resolve(here, "index.html"), "utf8");
     const template = await vite.transformIndexHtml(url, rawHtml);
     const { render } = await vite.ssrLoadModule("/src/entry-server.tsx");
 
+    // Again, with nothing awaited in between: another request may have installed its own since, and a
+    // render keeps the DOM it is called with.
+    installDom(address);
     const { html, title, head, lang, dir, data, portals, redirect, status } = await render();
     if (redirect) return sendRedirect(res, redirect);
 

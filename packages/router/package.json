@@ -55,6 +55,7 @@
     "@ramonda/build": "workspace:^",
     "@ramonda/check": "workspace:^",
     "@ramonda/core": "workspace:^",
+    "@ramonda/server": "workspace:^",
     "@ramonda/testing-library": "workspace:^",
     "@types/node": "^26.6.12",
     "jsdom": "31.3.0",

@@ -406,12 +406,15 @@ export interface StaticRender {
  * recorded (and throws), so the result reports `blockedBy` instead of markup. This is what
  * PROVES a baked page holds no per-request data.
  *
- * It keeps the poisoned scope live across the whole render — including the async drain — which
- * is safe ONLY because a build is SEQUENTIAL (one page at a time). Do NOT use it to serve
- * concurrent requests: a live request would race the module-level scope. Point `url` at the
+ * It keeps the poisoned scope live across the whole render — including the async drain — which is
+ * safe because it takes its turn with every other render, see {@link inTurn}. Point `url` at the
  * path being baked (it stays readable — the URL is the page identity, not per-request data).
  */
-export async function renderStatic(vnode: ComponentChild, url: URL): Promise<StaticRender> {
+export function renderStatic(vnode: ComponentChild, url: URL): Promise<StaticRender> {
+  return inTurn(() => bake(vnode, url));
+}
+
+async function bake(vnode: ComponentChild, url: URL): Promise<StaticRender> {
   const scope = createRequestScope({ mode: "build", url });
   setRequestScope(scope);
   // Cleared before, so this page starts from an empty head rather than inheriting the
@@ -540,13 +543,26 @@ export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions
  * thread, so the calls were already taking turns for most of their length. What it does cost is a
  * render that AWAITS — server work, a fetch — while another request waits behind it.
  *
- * `renderStatic` is not routed through this: a build is sequential by construction, which its own
- * comment says, and it keeps a poisoned request scope live across its whole render.
+ * `renderStatic` takes its turn too: a server bakes its cached pages with it, between live requests, and its
+ * request scope stays set across its whole render.
+ *
+ * A turn is not enough by itself: the server points `location` and `document` at the page BEFORE it asks for the
+ * render, and the next request points them elsewhere while this one waits. {@link HOLD_WINDOW} is the other half.
  */
+/**
+ * The step `@ramonda/server` offers: work that sees the DOM installed when it was asked for, whatever is
+ * installed since. Absent where something else made the DOM — a test's jsdom, a build's one document.
+ */
+const HOLD_WINDOW = Symbol.for("@ramonda/server:hold-window");
+type HoldWindow = <T>(work: () => T) => () => T;
+
 let renderTurn: Promise<unknown> = Promise.resolve();
 
 function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  const mine = renderTurn.then(work, work);
+  const hold = (globalThis as { [HOLD_WINDOW]?: HoldWindow })[HOLD_WINDOW];
+  // Here and not in the turn: what is installed now is this page's.
+  const held = hold === undefined ? work : hold(work);
+  const mine = renderTurn.then(held, held);
   // The chain continues whichever way this settled: a render that throws must not stop every later
   // one, and an unhandled rejection on the tail is not a caller's to catch.
   renderTurn = mine.then(

@@ -22,6 +22,7 @@ export default defineConfig({
       "@ramonda/core/testing": resolve(__dirname, "../core/src/testing.ts"),
       "@ramonda/core": resolve(__dirname, "../core/src/index.ts"),
       "@ramonda/testing-library": resolve(__dirname, "../testing-library/src/index.ts"),
+      "@ramonda/server": resolve(__dirname, "../server/src/index.ts"),
       // core dynamically imports devtools in dev; alias it so it resolves.
       "@ramonda/devtools": resolve(__dirname, "../devtools/src/index.ts"),
     },

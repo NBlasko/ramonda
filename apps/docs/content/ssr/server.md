@@ -76,6 +76,24 @@ linkedom has nothing to close, and that is the point of it: the document is plai
 timers and no event loop, so dropping the reference is the whole cleanup. `close()` exists so that
 a DOM which *does* own one is a change to this package alone.
 
+### Requests that arrive together
+
+Pages render one at a time, so a request may wait for the one before it. `renderPage` keeps the DOM that is
+installed **when you call it**, through the wait and through every `await` of the render. So install the DOM
+and call `renderPage` with nothing awaited in between:
+
+```ts
+const user = await findUser(request); // first
+installDom(url); // then these two, together
+const page = await renderPage(<App />);
+```
+
+An `await` between the two lets another request install its own DOM first, and this one would render that
+request's address.
+
+This uses `AsyncLocalStorage`. Node has it. An edge runtime may need it switched on, as Cloudflare Workers do
+with the `nodejs_compat` flag. Without it, render one request at a time yourself.
+
 ### `installWindow(url, source, options?)`
 
 The globals half on its own, for a DOM you brought yourself — a jsdom, to see whether a fault
