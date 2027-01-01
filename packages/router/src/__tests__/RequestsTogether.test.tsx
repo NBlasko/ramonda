@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { Component, Head, mounted, renderPage, renderStatic, state } from "@ramonda/core";
 import { installDom } from "@ramonda/server";
 import { Navigator, Router, RouteOutlet } from "../Router";
@@ -54,13 +54,13 @@ const NAMES = ["ana", "bob", "cat", "dan", "eva"];
 const url = (name: string) => new URL(`http://localhost/hello/${name}`);
 const text = (html: string | undefined) => html?.replace(/<!--.*?-->/gs, "").replace(/<[^>]+>/g, "");
 
-function live(name: string, install = installDom) {
-  install(url(name).href);
+function live(name: string) {
+  installDom(url(name).href);
   return renderPage(<App />, { request: { url: url(name) } });
 }
 
-function baked(name: string, install = installDom) {
-  install(url(name).href);
+function baked(name: string) {
+  installDom(url(name).href);
   return renderStatic(<App />, url(name));
 }
 
@@ -72,7 +72,7 @@ afterEach(() => {
 
 describe("requests that arrive together", () => {
   test("each gets its own page and its own head", async () => {
-    const pages = await Promise.all(NAMES.map((name) => live(name)));
+    const pages = await Promise.all(NAMES.map(live));
     NAMES.forEach((name, i) => {
       expect(text(pages[i].body)).toBe(`${name}: data of ${name}/hello/${name}`);
       expect(pages[i].title).toBe(`to ${name}`);
@@ -180,19 +180,27 @@ describe("requests that arrive together", () => {
     expect((await live("bob")).title).toBe("to bob");
   });
 
-  test("a runtime with no AsyncLocalStorage gives a page its own address when its turn starts", async () => {
-    vi.resetModules();
-    const builtin = vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined as never);
+  test("a runtime with no AsyncLocalStorage answers a page asked for from inside another one", async () => {
+    // Nothing there can see that it is inside, so waiting for the outer one's turn would never end.
+    const key = Symbol.for("@ramonda/server:hold-window");
+    const scope = globalThis as Record<symbol, unknown>;
+    installDom(url("ana").href);
+    const offered = scope[key];
+    delete scope[key];
+    let inner = "";
+    class Preview extends Component {
+      @mounted async load() {
+        inner = text((await renderStatic(<p>card</p>, url("card"))).html) ?? "";
+      }
+      render() {
+        return <p>outer</p>;
+      }
+    }
     try {
-      const bare = await import("@ramonda/server");
-      bare.installDom(url("ana").href);
-      const first = live("ana", bare.installDom);
-      const baking = baked("cat", bare.installDom);
-      bare.installDom(url("dan").href);
-      await first;
-      expect((await baking).title).toBe("to cat");
+      await renderPage(<Preview />);
+      expect(inner).toBe("card");
     } finally {
-      builtin.mockRestore();
+      scope[key] = offered;
     }
   });
 

@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,115 +7,164 @@ import { afterAll, describe, expect, test } from "vitest";
 import { analyzeProject } from "../analyze";
 
 /**
- * A context read through a hook, as an app reads `@ramonda/query`'s: it never touches the pair, only `Query`
- * and `QueryClientProvider`, the hooks that hold its halves.
- *
- * Each case is an app of its own, since the question is asked of a whole app: does anything mounted publish it?
+ * A package's context read through the package's hook, as an app reads `@ramonda/query`'s: it never touches the
+ * pair, only `Query` and `QueryClientProvider`. Each case is an app of its own, with the package installed.
  */
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const made: string[] = [];
 afterAll(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
-const SHARED = `
-import { AsyncLoad, bootstrap, Component, createContext, Hook } from "@ramonda/core";
+const PACKAGE = `
+import { Component, createContext, Hook } from "@ramonda/core";
 const [ClientProvider, ClientConsumer] = createContext({ client: 0 }, { label: "Client" });
 const [ParamsProvider, ParamsConsumer] = createContext({ id: "" }, { label: "Params", optional: true });
-class QueryClientProvider extends Hook { provider = this.use(ClientProvider, () => ({ client: 1 })); }
-class Query extends Hook { context = this.use(ClientConsumer); params = this.use(ParamsConsumer); }
-class Todos extends Hook { query = this.use(Query); }
-class Page extends Component { todos = this.use(Todos); render() { return <p>page</p>; } }
-class Providers extends Component {
-  client = this.use(QueryClientProvider);
-  render() { return <div>{this.props.children}</div>; }
-}
-declare const Kit: (props: { children?: unknown }) => unknown;
-declare const KitProviders: typeof QueryClientProvider;
-declare function __h(tag: unknown, props: unknown, ...children: unknown[]): unknown;
-declare function wrap(page: unknown): unknown;
-declare function mixin(base: typeof Hook): typeof Hook;
+export class QueryClientProvider extends Hook { provider = this.use(ClientProvider, () => ({ client: 1 })); }
+export class TracedProvider extends QueryClientProvider {}
+export class QueryRoot extends Component { c = this.use(QueryClientProvider); render() { return <div>{this.props.children}</div>; } }
+export class Query extends Hook { context = this.use(ClientConsumer); params = this.use(ParamsConsumer); }
+export class Pages extends Hook { query = this.use(Query); }
 `;
+const DECLARED = `
+import { Component, Hook } from "@ramonda/core";
+export declare class QueryClientProvider extends Hook {}
+export declare class TracedProvider extends QueryClientProvider {}
+export declare class QueryRoot extends Component { render(): unknown; }
+export declare class Query extends Hook {}
+export declare class Pages extends Hook {}
+`;
+const config = (...files: string[]) =>
+  JSON.stringify({
+    extends: join(fixtures, "tsconfig.base.json"),
+    compilerOptions: { paths: { "@ramonda/core": [join(fixtures, "framework.ts")] } },
+    files: [...files, join(fixtures, "framework.ts"), join(fixtures, "jsx-runtime.ts")],
+  });
 
-function missing(app: string): string[] {
-  const dir = mkdtempSync(join(tmpdir(), "ramonda-hook-context-"));
+function folder(files: Record<string, string>): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ramonda-hook-context-")));
   made.push(dir);
-  mkdirSync(join(dir, "src"));
-  writeFileSync(join(dir, "package.json"), '{"name":"app"}');
-  writeFileSync(join(dir, "src", "app.tsx"), `${SHARED}${app}\nbootstrap(<App />, document.body);\n`);
-  writeFileSync(
-    join(dir, "tsconfig.json"),
-    JSON.stringify({
-      extends: join(fixtures, "tsconfig.base.json"),
-      compilerOptions: { paths: { "@ramonda/core": [join(fixtures, "framework.ts")] } },
-      files: ["src/app.tsx", join(fixtures, "framework.ts"), join(fixtures, "jsx-runtime.ts")],
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
+  return dir;
+}
+
+const own = folder({
+  "package.json": '{"name":"@acme/query","version":"1.0.0"}',
+  "src/index.tsx": PACKAGE,
+  "tsconfig.json": config("src/index.tsx"),
+});
+const GRAPH = JSON.stringify({
+  ...analyzeProject(join(own, "tsconfig.json")).graph,
+  describes: { file: "index.d.ts", hash: `sha256:${createHash("sha256").update(DECLARED).digest("hex")}` },
+});
+
+function missing(
+  source: string,
+  more: Record<string, string> = {},
+  dependencies: Record<string, string> = {},
+): string[] {
+  const dir = folder({
+    "package.json": JSON.stringify({ name: "app", dependencies: { "@acme/query": "1.0.0", ...dependencies } }),
+    "node_modules/@acme/query/package.json": JSON.stringify({
+      name: "@acme/query",
+      version: "1.0.0",
+      types: "index.d.ts",
+      ramonda: { graph: "ramonda-graph.json" },
     }),
-  );
-  return analyzeProject(join(dir, "tsconfig.json")).issues.map(
-    (issue) => `${issue.path.join(" > ")}: ${issue.context}`,
-  );
+    "node_modules/@acme/query/index.d.ts": DECLARED,
+    "node_modules/@acme/query/ramonda-graph.json": GRAPH,
+    "tsconfig.json": config("src/app.tsx"),
+    "src/app.tsx": `
+import { AsyncLoad, bootstrap, Component, Hook } from "@ramonda/core";
+import { Query } from "@acme/query";
+class Todos extends Hook { query = this.use(Query); }
+class Page extends Component {
+  todos = this.use(Todos);
+  render() { return <p>page</p>; }
+}
+${source}
+bootstrap(<App />, document.body);
+`,
+    ...more,
+  });
+  const { issues, notes } = analyzeProject(join(dir, "tsconfig.json"));
+  // A graph that was refused would make every quiet case below pass for nothing.
+  expect(notes.filter((note) => note.includes("@acme/query"))).toEqual([]);
+  return issues.map((issue) => `${issue.path.join(" > ")}: ${issue.context} at ${issue.line}`);
 }
 
 const app = (render: string, more = "") => `class App extends Component { ${more} render() { return ${render}; } }`;
+const KIT = (dependsOn: object) => ({
+  "node_modules/kit/package.json": JSON.stringify({ name: "kit", version: "1.0.0", types: "index.d.ts", ...dependsOn }),
+  "node_modules/kit/index.d.ts": "export declare function wrap(page: unknown): unknown;",
+});
 
-describe("reported, where nothing in the app publishes it", () => {
+describe("reported, where the app names nothing that publishes it", () => {
   test.each([
-    ["a page whose hook is built on the hook that reads", app("<Page />"), "App > Page: Client"],
-    ["a component that only inherits the read", `class Own extends Page {} ${app("<Own />")}`, "App > Own: Client"],
+    ["through a hook of the app's own, at the line that uses it", app("<Page />"), "App > Page: Client at 6"],
     [
-      "one beside a hook whose base class publishes nothing, as `Interval`'s in core",
-      `abstract class Scheduled extends Hook {} class Interval extends Scheduled {} ${app("<Page />", "tick = this.use(Interval);")}`,
-      "App > Page: Client",
-    ],
-    [
-      "one handed to a function that puts nothing around it",
-      `function plain(page: unknown) { return <div>{page}</div>; } ${app("<div>{plain(<Page />)}</div>")}`,
-      "App > Page: Client",
-    ],
-    [
-      "one in an app whose only provider is never mounted",
-      `class Unused extends Component { render() { return <Providers />; } } ${app("<Page />")}`,
-      "App > Page: Client",
+      "through a package's hook built on another",
+      `import { Pages } from "@acme/query"; class Own extends Component { p = this.use(Pages); render() { return <p>x</p>; } } ${app("<Own />")}`,
+      "App > Own: Client at 9",
     ],
   ])("%s", (_what, source, expected) => {
     expect(missing(source)).toEqual([expected]);
   });
+
+  test("beside a package that does not use the one it comes from", () => {
+    const source = `import { wrap } from "kit"; ${app("<div>{wrap(<Page />)}</div>")}`;
+    expect(missing(source, KIT({}), { kit: "1.0.0" })).toEqual(["App > Page: Client at 6"]);
+  });
 });
 
-describe("not reported, where the provider is there or may be", () => {
+describe("not reported, where the provider may be there", () => {
+  const provider = 'import { QueryClientProvider } from "@acme/query";';
+  const providers = `${provider} class Providers extends Component { c = this.use(QueryClientProvider); render() { return <div>{this.props.children}</div>; } }`;
   test.each([
-    ["above it", app("<Providers><Page /></Providers>")],
-    ["in the component itself", app("<Page />", "client = this.use(QueryClientProvider);")],
+    ["in the component above", `${provider} ${app("<Page />", "c = this.use(QueryClientProvider);")}`],
     [
-      "on a base class",
-      `abstract class Base extends Component { client = this.use(QueryClientProvider); } class Own extends Base { t = this.use(Todos); render() { return <p>x</p>; } } ${app("<Own />")}`,
+      "under another name",
+      `import { QueryClientProvider as Q } from "@acme/query"; ${app("<Page />", "c = this.use(Q);")}`,
     ],
     [
-      "a provider extended by the app",
-      `class Own extends QueryClientProvider {} ${app("<Page />", "client = this.use(Own);")}`,
+      "through a namespace",
+      `import * as q from "@acme/query"; ${app("<Page />", "c = this.use(q.QueryClientProvider);")}`,
     ],
     [
       "a wrapper handed what a method writes",
-      app("<Providers>{this.page()}</Providers>", "page() { return <Page />; }"),
+      `${providers} ${app("<Providers>{this.page()}</Providers>", "page() { return <Page />; }")}`,
     ],
     [
-      "a wrapper that forwards its children to another",
-      `class Layout extends Component { render() { return <Providers>{this.props.children}</Providers>; } } ${app("<Layout><Page /></Layout>")}`,
+      "a wrapper in a base class's render",
+      `${providers} abstract class Layout extends Component { render() { return <Providers>{this.props.children}</Providers>; } } class Own extends Layout {} ${app("<Own><Page /></Own>")}`,
     ],
-    ["a wrapper called through the factory", app("__h(Providers, null, <Page />)")],
-    ["a tag nothing resolves", app("<Kit>{this.page()}</Kit>", "page() { return <Page />; }")],
     [
-      "a wrapper in the render of a base class",
-      `abstract class Layout extends Component { render() { return <Providers>{this.props.children}</Providers>; } } class Own extends Layout {} ${app("<Own><Page /></Own>")}`,
+      "a method of an object",
+      `${providers} const shell = { wrap(page: unknown) { return <Providers>{page}</Providers>; } }; ${app("<div>{shell.wrap(<Page />)}</div>")}`,
     ],
-    ["a function from a package, handed the page", app("<div>{wrap(<Page />)}</div>")],
-    ["a factory call nothing resolves", app("__h(Kit, null, <Page />)")],
-    ["a hook from a package with no graph", app("<Page />", "kit = this.use(KitProviders);")],
-    ["a hook chosen at runtime", app("<Page />", "kit = this.use(this.props.provider);")],
-    ["a base class made by a call", `class Own extends mixin(Hook) {} ${app("<Page />", "own = this.use(Own);")}`],
+    [
+      "a class of the package that extends the provider",
+      `import { TracedProvider } from "@acme/query"; ${app("<Page />", "c = this.use(TracedProvider);")}`,
+    ],
+    [
+      "a component of the package that holds the provider",
+      `import { QueryRoot } from "@acme/query"; ${app("<QueryRoot><Page /></QueryRoot>")}`,
+    ],
+    [
+      "a lazy load that names it in a string",
+      app(
+        '<AsyncLoad lazy={this.load} namedExport="QueryRoot" loadedProps={{ children: <Page /> }} />',
+        "load = () => import(String(this));",
+      ),
+    ],
   ])("%s", (_what, source) => {
     expect(missing(source)).toEqual([]);
   });
 
-  test("a context declared optional, read by the same hook", () => {
-    expect(missing(app("<Page />")).join()).not.toContain("Params");
+  test("another installed package uses the one it comes from", () => {
+    const source = `import { wrap } from "kit"; ${app("<div>{wrap(<Page />)}</div>")}`;
+    const kit = KIT({ peerDependencies: { "@acme/query": "^1.0.0" } });
+    expect(missing(source, kit, { kit: "1.0.0" })).toEqual([]);
   });
 });

@@ -135,7 +135,7 @@ export function packageIn(id: string): string {
 }
 
 /** Where a package installed at `from` finds another, the way a module is looked for. Of two there is no telling. */
-function installedNear([name, another]: readonly string[], from: string): string | undefined {
+export function installedNear([name, another]: readonly string[], from: string): string | undefined {
   if (name === undefined || another !== undefined) return undefined;
   let dir = ts.sys.realpath?.(from) ?? from;
   for (;;) {

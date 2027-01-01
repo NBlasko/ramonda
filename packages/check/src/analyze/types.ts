@@ -508,23 +508,11 @@ export interface ComponentNode {
   exported: boolean;
   /** Hooks (or components) this one mounts with `this.use(...)`. */
   uses: Set<ComponentNode>;
-  /** Where each of {@link uses} is written, for a report about what the hook needs. */
-  usedAt?: Map<ComponentNode, { line: number; column: number }>;
   /**
    * Set when the class does something the analyzer cannot follow (a provider chosen at runtime).
    * Everything below such a node is left alone — it might be providing anything.
    */
   opaque: boolean;
-  /**
-   * Set when this may publish a context nothing here can name, or mount a class that does: a base class that
-   * cannot be read, a hook from a package with no graph, a tag nothing resolves that is handed children. Weaker
-   * than {@link opaque}: it silences only what is read THROUGH a hook, see {@link throughHooks}.
-   */
-  unread?: boolean;
-  /** The class it extends, when that is one of ours or an installed one. What it publishes and reads, this does. */
-  base?: ComponentNode;
-  /** The contexts its hooks read, which the runtime looks for above it as it does its own. */
-  throughHooks?: Map<string, { line: number; column: number }>;
   /** Whether the class ever mentions `children`, which decides if JSX handed to it can mount. */
   usesChildren: boolean;
 }

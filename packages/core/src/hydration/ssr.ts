@@ -411,8 +411,8 @@ export interface StaticRender {
  * path being baked (it stays readable — the URL is the page identity, not per-request data).
  */
 export function renderStatic(vnode: ComponentChild, url: URL): Promise<StaticRender> {
-  // Where nothing holds a DOM for it, a wait would only hand it another page's: it runs at once, in a build that
-  // bakes one page after another.
+  // Where nothing keeps its DOM for it, it runs at once. There is no telling there that it was asked for from
+  // inside another render either, and one that waited for that render's turn would wait for good.
   return HOLD_WINDOW in globalThis ? inTurn(() => bake(vnode, url)) : bake(vnode, url);
 }
 

@@ -17,7 +17,6 @@
       "name": "Between",
       "at": "@acme/grid/src/index.tsx:34:1",
       "exported": true,
-      "whole": true,
       "firstRender": {
         "builds": ["@acme/grid/src/index.tsx#Grid"],
         "calls": ["cell"],
@@ -35,7 +34,6 @@
       "name": "Eager",
       "at": "@acme/grid/src/index.tsx:86:1",
       "exported": true,
-      "whole": true,
       "firstRender": {
         "calls": ["measure"],
         "showsAnswerOf": ["measure"],
@@ -51,7 +49,6 @@
       "name": "Footed",
       "at": "@acme/grid/src/index.tsx:102:1",
       "exported": true,
-      "whole": true,
       "firstRender": {
         "calls": ["footer"],
         "showsAnswerOf": ["footer"]
@@ -67,7 +64,6 @@
       "name": "Framed",
       "at": "@acme/grid/src/index.tsx:20:1",
       "exported": true,
-      "whole": true,
       "firstRender": {
         "builds": ["@acme/grid/src/index.tsx#Grid"],
         "calls": ["cell", "foot", "head"],
@@ -85,7 +81,6 @@
       "name": "Grid",
       "at": "@acme/grid/src/index.tsx:6:1",
       "exported": true,
-      "whole": true,
       "firstRender": {
         "calls": ["row"],
         "showsAnswerOf": ["row"],
@@ -102,7 +97,6 @@
       "name": "Listed",
       "at": "@acme/grid/src/index.tsx:13:1",
       "exported": true,
-      "whole": true,
       "firstRender": {
         "calls": ["cells"],
         "showsAnswerOf": ["cells"],
@@ -119,7 +113,6 @@
       "name": "Loader",
       "at": "@acme/grid/src/index.tsx:111:1",
       "exported": true,
-      "whole": true,
       "firstRender": {
         "calls": ["load"]
       },
@@ -133,7 +126,6 @@
       "name": "Perhaps",
       "at": "@acme/grid/src/index.tsx:44:1",
       "exported": true,
-      "whole": true,
       "firstRender": {
         "calls": ["measure"]
       },
@@ -148,7 +140,6 @@
       "name": "Press",
       "at": "@acme/grid/src/index.tsx:75:1",
       "exported": true,
-      "whole": true,
       "firstRender": {},
       "markup": {
         "outermost": ["button"],
@@ -161,7 +152,6 @@
       "name": "Sized",
       "at": "@acme/grid/src/index.tsx:94:1",
       "exported": true,
-      "whole": true,
       "firstRender": {
         "calls": ["size"],
         "showsAnswerOf": ["size"]

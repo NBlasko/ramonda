@@ -431,39 +431,6 @@ export function arrangementJudge({
     return found.sort((a, b) => (a.file === b.file ? a.line - b.line : a.file < b.file ? -1 : 1));
   }
 
-  /** What components read through their hooks, each once, with the first path it was met on. */
-  const readThroughHooks = new Map<string, { contextId: string; issue: ContextIssue }>();
-
-  /**
-   * A context a component reads through a hook, when nothing the app mounts publishes it: a `Query` with no
-   * `QueryClientProvider` anywhere.
-   *
-   * Asked of the whole app and not of the path. A path puts a page beside its wrapper rather than below it
-   * wherever the two are not written one inside the other — `<Providers>{this.page()}</Providers>`, an outlet in
-   * a wrapper's children, a factory call — and three reviews in a row found another such shape reported in
-   * correct code. A provider in the wrong place is what this leaves to the page's own error.
-   *
-   * Quiet altogether when something mounted could not be read whole, since the provider may be there.
-   */
-  function providedNowhere(): ContextIssue[] {
-    const published = new Set<string>();
-    // A set grows while it is walked. A base class's `render()` is its subclass's, and mounts for it.
-    const mounted = new Set(reached);
-    for (const node of mounted) {
-      if (node.opaque || node.unread) return [];
-      for (const id of node.provides) published.add(id);
-      for (const used of node.uses) mounted.add(used);
-      if (node.base) mounted.add(node.base);
-      for (const site of node.mounts) mounted.add(site.target);
-    }
-    const found: ContextIssue[] = [];
-    for (const { contextId, issue } of readThroughHooks.values()) {
-      const declared = contexts.get(contextId);
-      if (declared !== undefined && !declared.optional && !published.has(contextId)) found.push(issue);
-    }
-    return found;
-  }
-
   function walk(): ContextIssue[] {
     const issues: ContextIssue[] = [];
     const seen = new Set<string>();
@@ -590,26 +557,8 @@ export function arrangementJudge({
         here.add(id);
       }
 
-      for (const [contextId, where] of node.throughHooks ?? []) {
-        const key = `${contextId}@${node.id}`;
-        if (readThroughHooks.has(key)) continue;
-        readThroughHooks.set(key, {
-          contextId,
-          issue: {
-            context: contexts.get(contextId)?.label ?? "context",
-            consumer: node.name,
-            file: node.file,
-            line: where.line,
-            column: where.column,
-            path: nextPath,
-          },
-        });
-      }
-
       for (const [contextId, where] of node.consumes) {
         if (!judging || here.has(contextId)) continue;
-        // Asked here and not where a package is read in: the package that declares it may come later.
-        if (contexts.get(contextId)?.optional) continue;
         const key = `${contextId}@${node.id}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -651,7 +600,6 @@ export function arrangementJudge({
   function judge() {
     const issues = walk();
     closeOverHooks();
-    issues.push(...providedNowhere());
     return {
       issues,
       unreachable: deadOnes(),
@@ -664,5 +612,5 @@ export function arrangementJudge({
     };
   }
 
-  return { judge, hasOwnRoot };
+  return { judge, hasOwnRoot, reached, pathTo };
 }

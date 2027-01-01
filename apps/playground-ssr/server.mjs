@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { existsSync, createReadStream, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve, sep } from "node:path";
-import { escapeHtml, fillDocument, installDom, mimeFor, parseCookies } from "@ramonda/server";
+import { fillDocument, installDom, mimeFor, parseCookies } from "@ramonda/server";
 import { createIsrCache, fileStore } from "@ramonda/router/server";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -300,7 +300,8 @@ const server = createServer(async (req, res) => {
     console.log(`${req.method} ${url} → ${ms.toFixed(1)}ms, ${html.length}b`);
   } catch (error) {
     res.statusCode = 500;
-    res.end(`<pre>${escapeHtml(error?.stack ?? error)}</pre>`);
+    // The stack is for the log. In the answer it would show a visitor the server's own paths.
+    res.end("Something went wrong.");
     console.error(error);
   }
 });

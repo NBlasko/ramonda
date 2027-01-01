@@ -3,7 +3,6 @@ import type { GraphNode, Where, GraphEdge } from "../graph";
 import ts from "typescript";
 import { CORE_ROOTS, openingOf, unwrapAs, ALIAS_HOPS, jsxTagName } from "./shapes";
 import { positionOf, isThisUse, hookNamed } from "../syntax";
-import { baseExpression } from "./classes";
 
 /**
  * What each class provides, consumes and renders.
@@ -234,7 +233,6 @@ export function bodyReader({
         whyUnresolved(unwrapAs(named), "the factory's first argument"),
         unwrapAs(named),
       );
-      if (node.arguments.length > 1) self.unread = true;
       return;
     }
     for (const target of union) mount(self, target, "factory", node);
@@ -283,12 +281,6 @@ export function bodyReader({
   }
 
   function readClassBody(cls: ts.ClassDeclaration, self: ComponentNode): void {
-    const base = baseExpression(cls);
-    if (base !== undefined && !/^(?:\w+\.)?(?:Component|Hook)$/.test(base.getText())) {
-      const symbol = ts.isIdentifier(base) ? resolve(base) : undefined;
-      self.base = symbol && (components.get(symbol) ?? splicedComponent(symbol));
-      if (self.base === undefined) self.unread = true;
-    }
     ts.forEachChild(cls, function visit(node) {
       // this.use(X), and `this.use(X<T>)` — see `hookNamed`.
       if (ts.isCallExpression(node) && isThisUse(node)) {
@@ -336,7 +328,6 @@ export function bodyReader({
           const usedClass = components.get(symbol);
           if (usedClass && !provided && !consumed) {
             self.uses.add(usedClass);
-            noteUse(self, usedClass, node);
             edge(self.id, usedClass.id, "uses", "use", node);
           }
           /**
@@ -362,7 +353,6 @@ export function bodyReader({
               edge(self.id, context.fact.graphId, context.half, "use", node);
             } else if (hook) {
               self.uses.add(hook);
-              noteUse(self, hook, node);
               edge(self.id, hook.id, "uses", "use", node);
             } else {
               /**
@@ -382,7 +372,6 @@ export function bodyReader({
                * used to do.
                */
               if (slotFromParameter(named) !== undefined) self.opaque = true;
-              self.unread = true;
               unresolvedEdge(self.id, "use", node, whyUnresolved(named, "the hook"), named);
             }
           }
@@ -441,8 +430,6 @@ export function bodyReader({
      */
     const nested = helperAt(node);
     if (nested && nested !== self) return;
-    // `withProviders(<Page />)` from a package: what it puts around the page is in a body that is not here.
-    if (ts.isCallExpression(node) && node.arguments.some(isMarkup) && !isReadHere(node.expression)) self.unread = true;
     if (jsxTagName(node)) {
       const element = ts.isJsxElement(node) ? node : undefined;
       const opening = element ? element.openingElement : (node as ts.JsxSelfClosingElement);
@@ -463,12 +450,6 @@ export function bodyReader({
          * writes that shape; when something does, the fix is to carry the owner on the hole.
          */
         const slot = slotPathOf(opening.tagName);
-        const isElement = slot === undefined && ts.isIdentifier(opening.tagName) && namesAnElement(opening.tagName);
-        // Whatever it is handed stands below it, and it may publish anything there. The class and not the tags
-        // inside, since a child may be a call to a method that writes them: `<Kit>{this.page()}</Kit>`.
-        if (!isElement && (element !== undefined || opening.attributes.properties.some(isHandedOver))) {
-          self.unread = true;
-        }
         if (slot) {
           self.slotHoles.push({ slot });
           edges.push({
@@ -480,7 +461,7 @@ export function bodyReader({
             why: `\`${opening.tagName.getText()}\` is a prop, so only a caller can say what it mounts`,
           });
           readDirective(opening, "slot");
-        } else if (!isElement) {
+        } else if (!(ts.isIdentifier(opening.tagName) && namesAnElement(opening.tagName))) {
           // `<Heading>` with `Heading` a string — chosen between `"h1"` and `"h2"` — is an element,
           // the same answer the factory gives `__h(tag, …)`.
           unresolvedEdge(owner.id, via, opening, whyUnresolved(opening.tagName, "the tag"), opening.tagName);
@@ -516,19 +497,6 @@ export function bodyReader({
     ts.forEachChild(node, (n) => walkJsx(n, owner, self));
   }
 
-  /** Whether the function a call names has a body in this program. */
-  function isReadHere(callee: ts.Expression): boolean {
-    const named = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
-    if (/^_*h$/.test(callee.getText())) return true;
-    const declared = ts.isIdentifier(named) ? resolve(named)?.declarations : undefined;
-    return declared?.some((one) => !one.getSourceFile().isDeclarationFile && hasABody(one)) ?? false;
-  }
-
-  function noteUse(self: ComponentNode, hook: ComponentNode, at: ts.Node): void {
-    self.usedAt ??= new Map();
-    if (!self.usedAt.has(hook)) self.usedAt.set(hook, positionOf(at));
-  }
-
   /**
    * A hook's contexts are its owner's. `this.use(Router)` provides Route because Router itself
    * uses the provider; `this.use(Navigator)` consumes Route for the same reason one level down.
@@ -548,7 +516,7 @@ export function bodyReader({
     for (let pass = 0; pass < 10; pass++) {
       let changed = false;
       for (const node of carriers) {
-        for (const used of node.base ? [...node.uses, node.base] : node.uses) {
+        for (const used of node.uses) {
           if (used.opaque && !node.opaque) {
             node.opaque = true;
             changed = true;
@@ -559,19 +527,12 @@ export function bodyReader({
               changed = true;
             }
           }
-          if (used.unread && !node.unread) {
-            node.unread = true;
-            changed = true;
-          }
-          // What it reads, its owner reads: the consumer looks for its provider above the owner, and the
-          // runtime reports a missing one the moment the hook is used, whatever the owner then asks of it.
-          // Neither map holds an optional context, so a hook that merely CAN read one accuses nobody.
-          for (const id of [...used.consumes.keys(), ...(used.throughHooks?.keys() ?? [])]) {
-            if (node.consumes.has(id) || node.throughHooks?.has(id)) continue;
-            node.throughHooks ??= new Map();
-            node.throughHooks.set(id, node.usedAt?.get(used) ?? { line: node.line, column: node.column });
-            changed = true;
-          }
+          // Consumption is deliberately NOT propagated. A hook that *can* read a context does
+          // not mean its owner does: `Navigator` uses the params consumer, but a nav bar that
+          // only reads `pathname` never touches params — and reporting it would be an accusation
+          // against correct code. Providing propagates because it can only ever silence a report,
+          // never raise one; consuming would do the opposite, so it stays with the class that
+          // writes `this.use(SomeConsumer)` itself.
         }
       }
       if (!changed) return;
@@ -594,24 +555,4 @@ export function bodyReader({
     outletSiteNodes,
     rootNodes,
   };
-}
-
-/** An attribute that may hold what the tag shows: anything but a written-out string. */
-function isHandedOver(attribute: ts.JsxAttributeLike): boolean {
-  return (
-    !ts.isJsxAttribute(attribute) || (attribute.initializer !== undefined && ts.isJsxExpression(attribute.initializer))
-  );
-}
-
-function isMarkup(argument: ts.Expression): boolean {
-  const written = unwrapAs(argument);
-  return ts.isJsxElement(written) || ts.isJsxSelfClosingElement(written) || ts.isJsxFragment(written);
-}
-
-function hasABody(declared: ts.Declaration): boolean {
-  if (ts.isVariableDeclaration(declared) || ts.isPropertyDeclaration(declared)) {
-    const value = declared.initializer && unwrapAs(declared.initializer);
-    return value !== undefined && (ts.isArrowFunction(value) || ts.isFunctionExpression(value));
-  }
-  return (ts.isFunctionDeclaration(declared) || ts.isMethodDeclaration(declared)) && declared.body !== undefined;
 }
