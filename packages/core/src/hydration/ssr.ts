@@ -406,12 +406,15 @@ export interface StaticRender {
  * recorded (and throws), so the result reports `blockedBy` instead of markup. This is what
  * PROVES a baked page holds no per-request data.
  *
- * It keeps the poisoned scope live across the whole render — including the async drain — which
- * is safe ONLY because a build is SEQUENTIAL (one page at a time). Do NOT use it to serve
- * concurrent requests: a live request would race the module-level scope. Point `url` at the
+ * It keeps the poisoned scope live across the whole render — including the async drain — which is
+ * safe because it takes its turn with every other render, see {@link inTurn}. Point `url` at the
  * path being baked (it stays readable — the URL is the page identity, not per-request data).
  */
-export async function renderStatic(vnode: ComponentChild, url: URL): Promise<StaticRender> {
+export function renderStatic(vnode: ComponentChild, url: URL): Promise<StaticRender> {
+  return inTurn(() => bake(vnode, url));
+}
+
+async function bake(vnode: ComponentChild, url: URL): Promise<StaticRender> {
   const scope = createRequestScope({ mode: "build", url });
   setRequestScope(scope);
   // Cleared before, so this page starts from an empty head rather than inheriting the
@@ -540,21 +543,55 @@ export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions
  * thread, so the calls were already taking turns for most of their length. What it does cost is a
  * render that AWAITS — server work, a fetch — while another request waits behind it.
  *
- * `renderStatic` is not routed through this: a build is sequential by construction, which its own
- * comment says, and it keeps a poisoned request scope live across its whole render.
+ * `renderStatic` takes its turn too: a server bakes its cached pages with it, between live requests, and its
+ * request scope stays set across its whole render.
+ *
+ * A turn is not enough by itself: a server points `location` and `document` at the page as the request arrives,
+ * which may be in the middle of another one's turn. {@link PAGE_DOM} is the other half.
  */
-let renderTurn: Promise<unknown> = Promise.resolve();
+async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  // Taken now and shown in the turn: what was installed last is this page's.
+  const dom = (globalThis as { [PAGE_DOM]?: PageDom })[PAGE_DOM]?.();
 
-function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  const mine = renderTurn.then(work, work);
-  // The chain continues whichever way this settled: a render that throws must not stop every later
-  // one, and an unhandled rejection on the tail is not a caller's to catch.
-  renderTurn = mine.then(
-    () => undefined,
-    () => undefined,
-  );
-  return mine;
+  if (turn === "overdue") throw new Error(OVERDUE);
+  // Awaited here, so the page goes on from its own caller. Started by the page before it, it would run in that
+  // one's async context, and an app that keeps its user in one would show the wrong user.
+  if (turn === "taken") await new Promise<void>((go, refuse) => waiting.push({ go, refuse }));
+  turn = "taken";
+
+  const limit = setTimeout(() => {
+    turn = "overdue";
+    for (const each of waiting.splice(0)) each.refuse(new Error(OVERDUE));
+  }, TURN_LIMIT);
+  dom?.show();
+  try {
+    return await work();
+  } finally {
+    clearTimeout(limit);
+    dom?.release();
+    const next = waiting.shift();
+    // Still taken when it is handed on: the next one starts a moment later, and nobody may come in between.
+    turn = next ? "taken" : "free";
+    next?.go();
+  }
 }
+
+/** What `@ramonda/server` offers: the DOM installed last, to be put in place for as long as its page renders. */
+const PAGE_DOM = Symbol.for("@ramonda/server:page-dom");
+type PageDom = () => { show(): void; release(): void };
+
+/**
+ * How long one page may render before those behind it are refused. The page itself goes on. It may be waiting for
+ * one of them, asked for from inside it, and that one's refusal is what lets it end.
+ */
+const TURN_LIMIT = 30_000;
+const OVERDUE =
+  `[ramonda] The page before this one has been rendering for ${TURN_LIMIT / 1000} seconds, and pages render one at a ` +
+  "time. Either it waits for a fetch that does not answer, which needs a time limit (`AbortSignal.timeout(5_000)`), " +
+  "or it waits for this page, which then has to be rendered before it and not from inside it.";
+
+let turn: "free" | "taken" | "overdue" = "free";
+const waiting: { go(): void; refuse(why: Error): void }[] = [];
 
 /**
  * Reads back what the `Head`s of the render just finished put in the document.

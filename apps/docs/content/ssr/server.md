@@ -76,6 +76,34 @@ linkedom has nothing to close, and that is the point of it: the document is plai
 timers and no event loop, so dropping the reference is the whole cleanup. `close()` exists so that
 a DOM which *does* own one is a change to this package alone.
 
+### Requests that arrive together
+
+Pages render one at a time. `installDom` prepares the DOM of your page, and `renderPage` puts it in place when
+the page's turn comes and keeps it there until the page is done. So call the two together, with nothing awaited
+in between:
+
+```tsx
+import { renderPage } from "@ramonda/core";
+import { installDom } from "@ramonda/server";
+
+async function answer(url: string, findUser: () => Promise<{ name: string }>) {
+  const user = await findUser(); // first
+  installDom(url); // then these two, together
+  return renderPage(<App user={user.name} />);
+}
+```
+
+An `await` between the two lets another request install its own DOM first, and this one would render that
+request's address. Do not read `location` or `document` between the two either: until the page's turn comes they
+may be another page's. Use the `url` you have.
+
+A page that waits for data holds up the ones behind it, so give each fetch a time limit:
+`AbortSignal.timeout(5_000)`. Once a page has rendered for 30 seconds, the ones behind it are refused with an
+error, so that they do not wait for good.
+
+Do not ask for a page from inside the render of another one, or fetch one from your own server there. Each would
+wait for the other. Render it before, or call the function that reads its data.
+
 ### `installWindow(url, source, options?)`
 
 The globals half on its own, for a DOM you brought yourself — a jsdom, to see whether a fault

@@ -61,6 +61,7 @@ import { helperReader } from "./analyze/helpers";
 import { bodyReader } from "./analyze/bodies";
 import { resolverFor } from "./analyze/resolver";
 import { arrangementJudge } from "./analyze/judge";
+import { providedNowhere } from "./analyze/providedNowhere";
 import { libraryGraph } from "./analyze/libraryGraph";
 export type {
   ContextIssue,
@@ -577,7 +578,7 @@ export function analyzeProgram(
 
   resolveHookContexts();
 
-  const { judge, hasOwnRoot } = arrangementJudge({
+  const { judge, hasOwnRoot, reached, pathTo } = arrangementJudge({
     components,
     helpers,
     unreadOutlet,
@@ -595,6 +596,19 @@ export function analyzeProgram(
     outletSiteNodes,
   });
   const verdicts = judge();
+  verdicts.issues.push(
+    ...providedNowhere({
+      reached,
+      written: [...components.values(), ...helpers.values()],
+      pathTo,
+      contexts,
+      edges,
+      packages,
+      program,
+      sources,
+      projectRoot,
+    }),
+  );
   // Last: every report has asked for its directive by now, the graph's unresolved tags included.
   // Judged over the same files every rule is: a test may import whatever it needs to render. Before
   // the stale ignores, and through the same silencer a rule uses: an ignore on a boundary report was

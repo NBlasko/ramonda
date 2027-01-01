@@ -29,9 +29,12 @@ died on `ERR_MODULE_NOT_FOUND`.
 ```js
 import { fillDocument, installDom, mimeFor, parseCookies } from "@ramonda/server";
 
-const dom = installDom(`http://localhost:5173${req.url}`);
+// A proxy's request or `OPTIONS *` names no page of yours.
+if (!req.url.startsWith("/")) return res.writeHead(400).end();
+const url = new URL(`http://localhost:5173${req.url}`);
+const dom = installDom(url.href);
 try {
-  const { html, title, head } = await render({ cookies: parseCookies(req.headers.cookie) });
+  const { html, title, head } = await render({ url, cookies: parseCookies(req.headers.cookie) });
   res.end(fillDocument({ template, html, title, head }));
 } finally {
   dom.close();

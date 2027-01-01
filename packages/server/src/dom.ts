@@ -17,6 +17,48 @@
 
 import { parseHTML } from "linkedom";
 
+/** What the DOM's global names stand for. */
+type Names = ReadonlyMap<string, unknown>;
+
+/** The latest install: the DOM of whichever page is asked for next. */
+let latest: Names = new Map();
+
+/** What `globalThis` holds now. */
+let shown: Names = latest;
+
+/** Whether a page is being rendered, whose DOM has to stay where it is. */
+let rendering = false;
+
+/**
+ * Where core takes the DOM a page is rendered on. `Symbol.for` and not an export, so core does not depend on
+ * this package. Core spells the same key, in `hydration/ssr.ts`.
+ *
+ * Pages render one at a time, and a server installs each request's DOM as the request arrives. So an install
+ * made while a page renders is kept for its own page and not shown: measured on a scaffolded server with five
+ * requests together, 80 of 100 answers were another address's page when it was.
+ */
+const PAGE_DOM = Symbol.for("@ramonda/server:page-dom");
+
+function pageDom(): { show(): void; release(): void } {
+  const mine = latest;
+  return {
+    show() {
+      rendering = true;
+      show(mine);
+    },
+    release() {
+      rendering = false;
+      show(latest);
+    },
+  };
+}
+
+function show(names: Names): void {
+  if (names === shown) return;
+  shown = names;
+  for (const [name, value] of names) put(name, value);
+}
+
 /**
  * `defineProperty`, not assignment: Node ships `navigator` and `location` as getter-only globals,
  * so `globalThis.location = …` throws outright.
@@ -73,8 +115,10 @@ export function installWindow(
   source: Record<string, unknown>,
   { navigation = "request" }: WindowOptions = {},
 ): void {
+  // On top of the last one: a name this DOM lacks stays as it was.
+  const names = new Map(latest);
   for (const name of GLOBALS) {
-    if (source[name] !== undefined) put(name, source[name]);
+    if (source[name] !== undefined) names.set(name, source[name]);
   }
 
   /**
@@ -100,11 +144,11 @@ export function installWindow(
           "both; linkedom has neither). Drop the option to have them built from the url instead.",
       );
     }
-    put("location", source.location);
-    put("history", source.history);
+    names.set("location", source.location);
+    names.set("history", source.history);
   } else {
     const parsed = new URL(url);
-    put("location", {
+    names.set("location", {
       href: parsed.href,
       origin: parsed.origin,
       protocol: parsed.protocol,
@@ -119,7 +163,7 @@ export function installWindow(
     // A server has no session history, and an empty one is the honest answer rather than a gap: a
     // router that pushes mid-render is describing navigation nobody can perform, which is pointless
     // rather than fatal. The calls are accepted and discarded so the render does not throw.
-    put("history", {
+    names.set("history", {
       length: 1,
       state: null,
       pushState() {},
@@ -130,10 +174,14 @@ export function installWindow(
     });
   }
 
-  put("MouseEvent", source.MouseEvent ?? source.Event ?? Event);
-  put("getComputedStyle", source.getComputedStyle ?? (() => ({ getPropertyValue: () => "" })));
-  put("requestAnimationFrame", (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 0));
-  put("cancelAnimationFrame", (id: number) => clearTimeout(id));
+  names.set("MouseEvent", source.MouseEvent ?? source.Event ?? Event);
+  names.set("getComputedStyle", source.getComputedStyle ?? (() => ({ getPropertyValue: () => "" })));
+  names.set("requestAnimationFrame", (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 0));
+  names.set("cancelAnimationFrame", (id: number) => clearTimeout(id));
+
+  latest = names;
+  (globalThis as Record<symbol, unknown>)[PAGE_DOM] = pageDom;
+  if (!rendering) show(names);
 }
 
 /**

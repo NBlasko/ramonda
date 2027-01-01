@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { getDOM, instanceOf } from "../test/setup";
-import { created, mounted, persist, state } from "../base/decorators";
+import { compute, created, mounted, persist, state } from "../base/decorators";
 import { Component } from "../base/Component";
 import { Select } from "../base/Select";
 import { resetDiagnostics } from "../debug/diagnostics";
@@ -113,6 +113,30 @@ describe("the codes that no test reached", () => {
 
     expect(codes()).toContain("RMD034");
     expect(of("RMD034")?.data).toMatchObject({ component: "Leaky", key: "plain" });
+  });
+
+  // Found by the fourth trial app, on a page grouping what its query answered.
+  test("RMD034 — not a `@compute`, which both sides work out, and which the check does not run", async () => {
+    let runs = 0;
+    class Derives extends Component {
+      @state items: number[] = [];
+      @compute get doubled() {
+        runs++;
+        return this.items.map((n) => n * 2);
+      }
+      @created fill() {
+        this.items = [1, 2];
+      }
+      render() {
+        return <p>{this.doubled.join(" ")}</p>;
+      }
+    }
+
+    expect(await renderToString(<Derives />)).toContain("2 4");
+    await Promise.resolve();
+
+    expect(codes()).not.toContain("RMD034");
+    expect(runs).toBe(1);
   });
 
   /** The framework's own `Select` keeps nothing on the server a client must restore: no RMD034 for it. */

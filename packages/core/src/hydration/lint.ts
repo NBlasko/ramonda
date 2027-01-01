@@ -32,10 +32,19 @@ export function snapshotOwnProps(instance: object): Map<string, PropSnapshot> {
   const snap = new Map<string, PropSnapshot>();
   const obj = instance as Record<string, unknown>;
   for (const key of Object.keys(obj)) {
+    if (isComputed(obj, key)) continue;
     const value = obj[key];
     snap.set(key, { value, shape: shapeOf(value) });
   }
   return snap;
+}
+
+/**
+ * A `@compute` getter: a value worked out on both sides, so nothing is lost. Reading it here would also RUN it,
+ * and one that answers a new array once its data came read as a field somebody wrote.
+ */
+function isComputed(obj: object, key: string): boolean {
+  return Object.getOwnPropertyDescriptor(obj, key)?.get !== undefined;
 }
 
 function isHookInstance(value: unknown): boolean {
@@ -62,6 +71,7 @@ export function lintUnpersistedState(instance: object, before: Map<string, PropS
   const name = displayName(instance);
 
   for (const key of Object.keys(obj)) {
+    if (isComputed(obj, key)) continue;
     const value = obj[key];
 
     // Cheap exclusions first: they also keep `shapeOf` off values it has no

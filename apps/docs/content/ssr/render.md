@@ -61,7 +61,7 @@ and it becomes a per-request render: `requestContext()` reads answer from what y
 
 ```ts
 const { body: html } = await renderPage(<App />, {
-  request: { url: new URL(req.url ?? "/", "http://localhost"), headers: new Headers(), cookies: new Map() },
+  request: { url: new URL(`http://localhost${req.url ?? "/"}`), headers: new Headers(), cookies: new Map() },
 });
 ```
 

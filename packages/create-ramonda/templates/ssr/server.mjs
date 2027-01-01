@@ -87,12 +87,20 @@ if (isProd) {
 async function renderDev(req, res) {
   const url = req.url ?? "/";
   try {
-    installDom(`http://localhost:${PORT}${url}`);
+    const address = `http://localhost:${PORT}${url}`;
+    // The app's modules may read the DOM as they load.
+    installDom(address);
     const rawHtml = await readFile(resolve(here, "index.html"), "utf8");
     const template = await vite.transformIndexHtml(url, rawHtml);
     const { render } = await vite.ssrLoadModule("/src/entry-server.tsx");
 
-    const { html, title, head, lang, dir, data, portals, redirect, status } = await render();
+    // Again, with nothing awaited in between: another request may have installed its own since, and a
+    // render keeps the DOM it is called with.
+    installDom(address);
+    const { html, title, head, lang, dir, data, portals, redirect, status } = await render({
+      url: new URL(address),
+      cookies: parseCookies(req.headers.cookie),
+    });
     if (redirect) return sendRedirect(res, redirect);
 
     res.statusCode = status ?? 200;
@@ -233,7 +241,8 @@ async function renderProd(req, res) {
     // 3. DYNAMIC — render per request (url + cookies for requestContext).
     installDom(`${origin}${url}`);
     const { html, title, head, lang, dir, data, portals, redirect, status } = await prodRender({
-      url: new URL(url, origin),
+      // Joined and not resolved: `new URL("//evil.com/x", origin)` is another host's address.
+      url: new URL(`${origin}${url}`),
       cookies: parseCookies(req.headers.cookie),
     });
     if (redirect) return sendRedirect(res, redirect);
@@ -244,9 +253,10 @@ async function renderProd(req, res) {
       status,
     );
   } catch (error) {
-    res.statusCode = 500;
-    res.end(`<pre>${escapeHtml(error?.stack ?? error)}</pre>`);
+    // The stack is for the log. In the answer it would show a visitor the server's own paths.
     console.error(error);
+    res.statusCode = 500;
+    res.end("Something went wrong.");
   }
 }
 

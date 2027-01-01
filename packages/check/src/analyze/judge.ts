@@ -612,5 +612,5 @@ export function arrangementJudge({
     };
   }
 
-  return { judge, hasOwnRoot };
+  return { judge, hasOwnRoot, reached, pathTo };
 }
