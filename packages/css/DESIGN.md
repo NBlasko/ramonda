@@ -5804,6 +5804,8 @@ Measured 2026-10-07 — each of these still compiles, or is still undecided:
   `.card:hover &` can hold by the outer one and `.card:focus-within &` by the inner. The rule for both,
   `.card:hover:focus-within &`, asks for one card with the two, so there the pair is still a tie, and
   nothing is reported. `:not()` is not told for an ancestor, since it asks for SOME card without the state.
+- **Two style queries on one length written in two ways.** `style(--x: 4px)` and `style(--x: calc(4px))` both
+  hold where `@property` registers `--x` as a length, and are taken as excluding each other.
 - **CLOSED 2027-01-01: two values of one feature the mode table does not name.** `@media (min-height:
   20rem)` against `(min-height: 40rem)` shared a slot, both hold on a tall screen, and another file
   reversed them. Nothing was said, because two values of one feature were taken as excluding each other.

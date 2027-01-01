@@ -157,7 +157,12 @@ const UNKNOWN = AFTER_WIDTHS + OVERRIDING_MODES.length;
 const SHORTEST_MAX = UNKNOWN + 1;
 const TALLEST_MIN = SHORTEST_MAX + WIDEST + 1;
 
-/** What is put in place of these is not known here, so two texts with one may be one value. */
+/**
+ * What is put in place of these is not known here, so two texts with one may be one value.
+ *
+ * One limit: two texts of one LENGTH, `4px` and `calc(4px)`, are taken as two values. They are one where
+ * `@property` gives the name a type, and the pair is then not reported.
+ */
 const SUBSTITUTED = /(?:\b(?:var|env|attr|if|inherit)|(?<![\w-])--[\w-]+)\(/i;
 
 /**
