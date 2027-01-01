@@ -42,6 +42,17 @@ describe("read in linear time", () => {
       (round) => `@media (min-width:${spaces(round)}x`,
       (text) => neverTogether([text], ["@media (max-width: 1px)"]),
     ],
+    // Each opening bracket read on to the end of the text, looking for one that closes.
+    [
+      "a size that opens again and again",
+      (round) => "(max-width:".repeat(N / 4 + round),
+      (text) => widthSlot([`@media ${text}`]),
+    ],
+    [
+      "a mode that opens again and again",
+      (round) => "(hover:".repeat(N / 4 + round),
+      (text) => neverTogether([`@media ${text}`], ["@media (hover: none)"]),
+    ],
     // A range group: the text before and after the comparison both took a `<`.
     [
       "a range group of nothing but comparisons",

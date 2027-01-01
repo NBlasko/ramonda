@@ -57,9 +57,10 @@ const AXIS_OF: Readonly<Record<string, Axis | undefined>> = {
 function* sizesStated(condition: string): Generator<{ axis: Axis; which: "min" | "max"; pixels: number }> {
   // `@supports (min-inline-size: 1rem)` asks about a property.
   if (/^@supports\b/i.test(condition)) return;
-  // The colon form, which may name the feature `min-width` or `max-width`.
+  // The colon form, which may name the feature `min-width` or `max-width`. Its value stops at an opening
+  // bracket too, or `(max-width:` over and over is read to the end from each: quadratic, and no number.
   for (const [, which, name, text] of condition.matchAll(
-    /\((min|max)-(width|height|inline-size|block-size)\s*:([^)]*)\)/gi,
+    /\((min|max)-(width|height|inline-size|block-size)\s*:([^()]*)\)/gi,
   )) {
     const axis = AXIS_OF[name.toLowerCase()];
     const pixels = pixelsOf(text);
@@ -178,8 +179,9 @@ function exclusive(a: readonly string[], b: readonly string[], among: RegExp): b
   const featuresOf = (text: string) =>
     new Map(
       // The value is trimmed below, not by spaces in the pattern: two runs of `\s` around `[^)]+` share
-      // every space, and a pair that never closed was quadratic in them.
-      [...text.matchAll(/\(\s*([a-z-]+)\s*:([^)]+)\)/gi)].map(([, name, value]) => [
+      // every space, and a pair that never closed was quadratic in them. One bracket inside, `var(--a)`, is
+      // part of the value; any `(` taken as text was quadratic in pairs that only open.
+      [...text.matchAll(/\(\s*([a-z-]+)\s*:((?:[^()]|\([^()]*\))+)\)/gi)].map(([, name, value]) => [
         name.toLowerCase(),
         name.startsWith("--") ? value.trim() : value.trim().toLowerCase(),
       ]),

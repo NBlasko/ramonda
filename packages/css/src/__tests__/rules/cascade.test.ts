@@ -332,6 +332,7 @@ describe("an override the sheet's order will not honour", () => {
       "@container (orientation: portrait)",
       "@container (orientation: landscape) and (min-aspect-ratio: 2/1)",
     ],
+    ["a style query on a function", "@container style(--x: f(1))", "@container style(--x: f(2))"],
     [
       "a container whose name ends in `or`",
       "@container editor (orientation: portrait)",
