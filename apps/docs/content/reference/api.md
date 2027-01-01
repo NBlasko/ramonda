@@ -215,7 +215,7 @@ Server-only — never imported from client code. See [rendering modes](/ssr/mode
 | `fileStore({ dir })` | Keeps baked pages in a directory: survives a restart, shared by instances that mount it. Writes atomically. |
 
 Types: `ServerRoute` · `ServerConfig` · `ServerOptions` · `ServerRoutes` · `RoutePlan` ·
-`IsrCache` · `IsrCacheOptions` · `IsrStore` · `IsrEntry` · `IsrPage` · `IsrMode` · `FileStoreOptions`
+`IsrCache` · `IsrCacheOptions` · `IsrStore` · `IsrEntry` · `FailedPage` · `IsrPage` · `IsrMode` · `FileStoreOptions`
 
 ---
 

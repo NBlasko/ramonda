@@ -276,4 +276,54 @@ describe("a page whose data did not arrive", () => {
     expect((await renderStatic(page, at)).failed).toBeInstanceOf(Error);
     error.mockRestore();
   });
+
+  test("a part of the page that failed to load at first counts by what the page shows in the end", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    class Part extends Component {
+      render() {
+        return <p>part</p>;
+      }
+    }
+    /** Two of the same module: the first fails, and the second, added later, loads it. */
+    class Twice extends Component<{ id: string; first: "rendered again" | "left as it was" }> {
+      @state step = 0;
+      private tries = 0;
+      load() {
+        return ++this.tries === 1 ? Promise.reject(new Error("no chunk")) : Promise.resolve({ default: Part });
+      }
+      @mounted async later() {
+        for (const step of [1, 2]) {
+          await new Promise((done) => setTimeout(done, 2));
+          this.step = step;
+        }
+      }
+      part(loadedProps: unknown) {
+        return (
+          <AsyncLoad
+            cacheKey={this.props.id}
+            lazy={this.load}
+            loadedProps={loadedProps}
+            onLoading={null}
+            errorFallback={<p>sorry</p>}
+          />
+        );
+      }
+      render() {
+        return (
+          <div>
+            {this.part(this.props.first === "rendered again" ? { step: this.step } : undefined)}
+            {this.step > 0 ? this.part(undefined) : null}
+          </div>
+        );
+      }
+    }
+    const whole = await renderStatic(<Twice id="again" first="rendered again" />, at);
+    expect(whole.html).not.toContain("sorry");
+    expect(whole).not.toHaveProperty("failed");
+    const broken = await renderStatic(<Twice id="left" first="left as it was" />, at);
+    expect(broken.html).toContain("sorry");
+    expect(broken.html).toContain("part");
+    expect(broken.failed?.message).toBe("no chunk");
+    error.mockRestore();
+  });
 });
