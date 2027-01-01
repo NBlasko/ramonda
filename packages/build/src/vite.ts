@@ -1,3 +1,4 @@
+import { needsCoreFor } from "./core";
 import type { RamondaOptions } from "./options";
 export type { RamondaOptions } from "./options";
 import {
@@ -281,7 +282,9 @@ export function ramonda(options: RamondaOptions = {}): [VitePluginLike, CompileP
         if (id.includes("/node_modules/")) return null;
         const { compileJsx } = await import("./compile");
         const compiled = compileJsx(code, id, { development, stateModules: options.stateModules });
-        return compiled === undefined ? null : { code: compiled.code, map: compiled.map };
+        if (compiled === undefined) return null;
+        needsCoreFor(compiled.code, id);
+        return { code: compiled.code, map: compiled.map };
       },
     },
   };

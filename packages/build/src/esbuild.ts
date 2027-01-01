@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { needsCoreFor } from "./core";
 import type { RamondaOptions } from "./options";
 export type { RamondaOptions } from "./options";
 import { RAMONDA_TRANSFORM, check, envDefines, fillIn, lowersDecorators, refuse } from "./settings";
@@ -81,6 +82,7 @@ async function compiledForEsbuild(
   const { compileJsx } = await import("./compile");
   const compiled = compileJsx(code, path, { stateModules });
   if (compiled === undefined) return undefined;
+  needsCoreFor(compiled.code, path);
   const map = Buffer.from(JSON.stringify(compiled.map)).toString("base64");
   return {
     contents: `${compiled.code}\n//# sourceMappingURL=data:application/json;base64,${map}\n`,

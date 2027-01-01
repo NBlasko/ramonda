@@ -2,7 +2,7 @@
 "@ramonda/css": minor
 ---
 
-`hardcoded: false` set by a property's name or on `"*"` is enforced by the build too:
+**Breaking:** `hardcoded: false` set by a property's name or on `"*"` is enforced by the build too:
 
 - Before, only a kind selector such as `"<color>"` reached the build's rules. Under `color: { hardcoded: false }` or `"*": { hardcoded: false }`, the editor and `ramonda-css` refused `color: red` and `padding-left: 8px`, and `npm run dev` served them. A composite property, such as `border: 1px solid red`, was refused by nothing, and under `"*"` neither was a custom property, such as `--gap: 8px`. The editor also stops offering colour words and colour functions there.
 - A colour word inside a string or a `url()`, such as `url(/img/red.png)`, is no longer read as a colour. A `@@font-face` or `@@property` descriptor is not held to tokens, since it can take neither a token nor `var()`.

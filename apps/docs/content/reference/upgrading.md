@@ -40,13 +40,14 @@ a third, and a release of one says nothing about the others. What ties them is a
 
 So **nothing objects** if you take core to `0.24` and leave the others built against `0.23`. The
 range is satisfied, your package manager has no complaint to make, and there is no version check at
-runtime either.
+runtime either. One pair does object: `@ramonda/build` stops a build whose core is too old for the
+`@state` it writes.
 
 Upgrade them in one step, then — whichever of these your `package.json` actually has:
 
 ```install
-@ramonda/core@latest @ramonda/router@latest @ramonda/query@latest @ramonda/form@latest @ramonda/lens@latest @ramonda/server@latest
--D @ramonda/build@latest @ramonda/check@latest @ramonda/devtools@latest @ramonda/testing-library@latest
+@ramonda/core@latest @ramonda/router@latest @ramonda/query@latest @ramonda/form@latest @ramonda/lens@latest @ramonda/server@latest @ramonda/css@latest
+-D @ramonda/build@latest @ramonda/check@latest @ramonda/devtools@latest @ramonda/testing-library@latest @ramonda/mcp@latest
 ```
 
 ## Read the changelog for the minor you are moving to
@@ -72,6 +73,15 @@ tests did not open.
 
 ```sh
 npx ramonda-check
+```
+
+A new version also brings new rules, and every rule is an error. So a check that passed may stop, on
+code that runs as it did before; the changelog lists each new rule, without the bold.
+
+The same goes for your style blocks, which have a check of their own:
+
+```sh
+npx ramonda-css
 ```
 
 See [checking your app](/reference/check).
