@@ -2,7 +2,8 @@ import { describe, expect, test, vi } from "vitest";
 import { Component } from "../../base/Component";
 import { state, created, mounted } from "../../base/decorators";
 import { AsyncLoad } from "../../base/AsyncLoad";
-import { renderStatic } from "../../hydration/ssr";
+import { reportServerFailure } from "../../hydration/serverFailure";
+import { renderPage, renderStatic } from "../../hydration/ssr";
 import { requestContext, requestKey, seedRequest } from "../../hydration/requestContext";
 
 /**
@@ -142,17 +143,21 @@ describe("renderStatic — blocks a route that reads the request", () => {
 });
 
 describe("a page whose data did not arrive", () => {
-  class Loads extends Component<{ how: "arrives" | "caught" | "rejects" | "says nothing" }> {
+  class Loads extends Component<{ how: "arrives" | "caught" | "rejects" | "recovers" }> {
     @state shown = "empty";
+    private problem: unknown;
     @mounted async load() {
+      reportServerFailure(() => this.problem);
       await Promise.resolve();
-      if (this.props.how === "arrives") {
-        this.shown = "data";
-        return;
-      }
       if (this.props.how === "rejects") throw "api down";
-      this.shown = "could not load";
-      return this.props.how === "caught" ? new Error("api down") : undefined;
+      if (this.props.how !== "arrives") {
+        this.problem = "api down";
+        this.shown = "could not load";
+      }
+      if (this.props.how === "caught") return;
+      await Promise.resolve();
+      this.problem = undefined;
+      this.shown = "data";
     }
     render() {
       return <p>{this.shown}</p>;
@@ -163,7 +168,9 @@ describe("a page whose data did not arrive", () => {
   test("says so, and gives the page as it is", async () => {
     const caught = await renderStatic(<Loads how="caught" />, at);
     expect(caught.html).toContain("could not load");
+    expect(caught.failed).toBeInstanceOf(Error);
     expect(caught.failed?.message).toBe("api down");
+    expect((await renderPage(<Loads how="caught" />)).failed?.message).toBe("api down");
   });
 
   test("also for a load that rejects, with anything", async () => {
@@ -185,8 +192,12 @@ describe("a page whose data did not arrive", () => {
     error.mockRestore();
   });
 
-  test("and nothing where it arrived, or where the component says nothing", async () => {
-    expect(await renderStatic(<Loads how="arrives" />, at)).not.toHaveProperty("failed");
-    expect(await renderStatic(<Loads how="says nothing" />, at)).not.toHaveProperty("failed");
+  test("and nothing where it arrived, at once or in the end", async () => {
+    for (const how of ["arrives", "recovers"] as const) {
+      const page = await renderStatic(<Loads how={how} />, at);
+      expect(page.html).toContain("data");
+      expect(page).not.toHaveProperty("failed");
+      expect(await renderPage(<Loads how={how} />)).not.toHaveProperty("failed");
+    }
   });
 });

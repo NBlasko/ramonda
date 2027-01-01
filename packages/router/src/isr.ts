@@ -91,7 +91,7 @@ export interface IsrCacheOptions {
    * the static build uses — never a per-request one.
    *
    * Hand on the `failed` that `renderStatic` returns, and a page whose data did not arrive is not
-   * stored: a stale copy stays, and with none the visitor gets the page as it is.
+   * stored: a stale copy stays, and with none the visitor gets the page as it is, and so does whoever comes in the next ten seconds.
    */
   render(path: string): Promise<string | FailedPage>;
   /**
@@ -177,7 +177,7 @@ function defaultOnError(path: string, error: unknown): void {
   console.error("[ramonda:isr] background work for %s failed:", path, error);
 }
 
-/** How long a page whose rebake failed is left alone, unless its own window is shorter. */
+/** How long a page that failed is left alone, unless its own window is shorter. */
 const RETRY_AFTER = 10_000;
 
 interface Baked {
@@ -392,10 +392,7 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
        * pointing at it, which no later trim could reach.
        */
       settle(key, settled);
-      if (leaving.delete(key)) {
-        held.delete(key);
-        failedAt.delete(key);
-      }
+      if (leaving.delete(key)) held.delete(key);
     }
   };
 
@@ -417,16 +414,24 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
   const inFlight = new Map<string, Promise<Baked>>();
 
   /**
-   * When each page last failed to rebake, for a page whose stale copy is still served.
+   * Pages that failed a moment ago, left alone for a while: the next visit would start the render again, and
+   * pages render one at a time, so with the API down every other page would wait behind one that cannot succeed.
    *
-   * The copy stays stale, so the next visit would start the rebake again, and pages render one at a
-   * time: with the API down, every other page would wait behind a bake that cannot succeed.
+   * `html` is the page as it came out, for a visitor to a page with no stored copy. In memory only, and not for
+   * longer than the wait.
    */
-  const failedAt = new Map<string, number>();
+  const failures = new Map<string, { at: number; html?: string }>();
 
-  const failedNow = (path: string, error: unknown): void => {
-    failedAt.set(path, now());
+  const noteFailure = (path: string, error: unknown, html?: string): void => {
+    const at = now();
+    for (const [key, failure] of failures) if (at - failure.at >= RETRY_AFTER) failures.delete(key);
+    failures.set(path, { at, html });
     onError(path, error);
+  };
+
+  const failedLately = (path: string, ttl: number): { html?: string } | undefined => {
+    const failure = failures.get(path);
+    return failure !== undefined && now() - failure.at < Math.min(ttl, RETRY_AFTER) ? failure : undefined;
   };
 
   function bake(path: string): Promise<Baked> {
@@ -455,7 +460,7 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
          * A write is what puts a page in the store, so a write is what the count has to follow.
          */
         recordWrite(path);
-        failedAt.delete(path);
+        failures.delete(path);
         await guarded(path, trim);
         return { html };
       })
@@ -472,9 +477,9 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
     if (inFlight.has(path)) return;
     try {
       const { failed } = await bake(path);
-      if (failed !== undefined) failedNow(path, failed);
+      if (failed !== undefined) noteFailure(path, failed);
     } catch (error) {
-      failedNow(path, error);
+      noteFailure(path, error);
     }
   }
 
@@ -508,21 +513,20 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
         await guarded(path, trim);
         // Stale-while-revalidate: the visitor waits for nothing. `catch` rather than `await`
         // — a failed rebake must not turn a servable stale page into a 500.
-        const last = failedAt.get(path);
-        if (last === undefined || now() - last >= Math.min(ttl, RETRY_AFTER)) {
-          void rebake(path);
-        }
+        if (failedLately(path, ttl) === undefined) void rebake(path);
         return { html: cached.html, mode: "isr-stale" };
       }
 
       // Cold: there is no previous copy, so this one request pays for the render. It throws on
       // failure, and should — there is nothing to send instead. Nothing is recorded until the write
       // inside `bake` has happened, which is also where the trim is, so there is one place for both.
+      const lately = failedLately(path, ttl)?.html;
+      if (lately !== undefined) return { html: lately, mode: "isr-failed" };
       const started = !inFlight.has(path);
       const { html, failed } = await bake(path);
       if (failed === undefined) return { html, mode: "isr-cold" };
       // Once for the render, and not for each visitor who waited for it.
-      if (started) onError(path, failed);
+      if (started) noteFailure(path, failed, html);
       return { html, mode: "isr-failed" };
     },
   };

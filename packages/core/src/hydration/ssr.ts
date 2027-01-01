@@ -14,6 +14,7 @@ import { flushPostCommit } from "../core/commit";
 import { resetHeadRegistry, rootAttributes } from "../base/Head";
 import {
   createServerWork,
+  failureOf,
   finishServerWork,
   setServerWorkCollector,
   takeServerWork,
@@ -69,14 +70,7 @@ async function drainServerWork(work: ServerWork): Promise<void> {
     if (pending.length === 0) return;
 
     for (const settled of await Promise.allSettled(pending)) {
-      if (work.failed !== undefined) break;
-      if (settled.status === "fulfilled") {
-        // A component that caught its failure to show it says so by returning it.
-        if (settled.value instanceof Error) work.failed = settled.value;
-        continue;
-      }
-      const { reason } = settled;
-      work.failed = reason instanceof Error ? reason : new Error(String(reason), { cause: reason });
+      if (settled.status === "rejected") work.failed ??= settled.reason ?? new Error("a lifecycle rejected");
     }
     flushPostCommit();
   }
@@ -363,7 +357,7 @@ async function renderMarkup(
 
   markComponents(container);
   stampExposedRequest(container, requestScope);
-  return { html: container.innerHTML, failed: work.failed };
+  return { html: container.innerHTML, failed: failureOf(work) };
 }
 
 /**
@@ -408,8 +402,8 @@ export interface StaticRender {
    */
   blockedBy?: string;
   /**
-   * Set when data the page loads did not arrive: a `Query` that failed, or a `@mounted` that rejected or
-   * returned the error it caught — the first of them. `html` is there too and shows what the page shows then. It is right for the visitor who waits for
+   * Set when data the page loads did not arrive: a `Query` that failed, a `@mounted` that rejected, or a
+   * component that said so with `reportServerFailure` — the first of them. `html` is there too and shows what the page shows then. It is right for the visitor who waits for
    * it and wrong to keep, so a build stops and the ISR cache does not store it.
    */
   failed?: Error;
@@ -490,6 +484,8 @@ export interface RenderedPage {
    * entry; a hand-rolled shell places them itself.
    */
   portals: Record<string, string>;
+  /** Set when data the page loads did not arrive, as in {@link StaticRender}: do not keep such a page. */
+  failed?: Error;
 }
 
 /**
@@ -528,9 +524,9 @@ export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions
       // Forwarded, so a per-request render can use this instead of `renderToString` —
       // it could not before, and a server that needed `request` had to give up the head
       // to get it.
-      const body = await renderToString(vnode, opts);
+      const { html: body, failed } = await renderMarkup(vnode, opts);
 
-      return { body, ...collectHead(), portals: collectPortals() };
+      return { body, ...collectHead(), portals: collectPortals(), ...(failed && { failed }) };
     } finally {
       // Cleared once the markup is safely captured — and in a `finally` so a render
       // that redirects (a thrown `ServerRedirect`, whose tree was NOT torn down and

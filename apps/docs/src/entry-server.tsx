@@ -92,6 +92,7 @@ export function paths(): readonly string[] {
  */
 export async function renderOne(path: string): Promise<string> {
   const page = await renderPage(<App />);
+  if (page.failed) throw new Error(`${path}: its data did not arrive`, { cause: page.failed });
   return renderDocument(page, {
     lang: "en",
     styles: ["/assets/tokens.css", "/assets/site.css"],

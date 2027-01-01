@@ -1,4 +1,15 @@
-import { Hook, created, destroyed, mounted, onDocument, onWindow, StableProps, state, watchProp } from "@ramonda/core";
+import {
+  Hook,
+  created,
+  destroyed,
+  mounted,
+  onDocument,
+  onWindow,
+  reportServerFailure,
+  StableProps,
+  state,
+  watchProp,
+} from "@ramonda/core";
 import type { QueryEntry } from "./cacheEntry";
 import { ClientConsumer, requireClient } from "./context";
 import { serializeError, type SerializedError } from "./errors";
@@ -646,7 +657,7 @@ export class Query<TData, K extends QueryKey = QueryKey> extends Hook<QueryProps
    * would never run for a page that arrived server-rendered.
    */
   @mounted
-  load(): Promise<void | Error> {
+  load(): Promise<void> {
     /**
      * The one case a notification never covers: an error restored from a server render is on screen at
      * the first paint, and nothing notifies afterwards.
@@ -658,6 +669,7 @@ export class Query<TData, K extends QueryKey = QueryKey> extends Hook<QueryProps
      */
     if (__DEV__) reportIgnoredError(this.read, this.attachedEntry);
 
+    if (this.onServer) reportServerFailure(() => this.missing());
     const work = this.fetchOnMount();
     if (!this.onServer) return work;
 
@@ -666,13 +678,14 @@ export class Query<TData, K extends QueryKey = QueryKey> extends Hook<QueryProps
     // guard prefetched it) changes nothing, so nothing wakes this observer — and
     // without this the client would get an empty snapshot for a query the server
     // rendered perfectly well.
-    return work.then(() => {
-      this.captureSnapshot();
-      // Returned, so the render knows that the page lacks its data and a cache does not keep it. Not thrown: the
-      // failure is on the page already, and a rejected lifecycle would be reported as one nobody handled.
-      const { status, error } = this.client.getEntry<TData>(this.props.key);
-      if (status === "error") return error instanceof Error ? error : new Error(String(error), { cause: error });
-    });
+    return work.then(() => this.captureSnapshot());
+  }
+
+  /** The error shown in place of data, for the render to hand on. A failed refresh still has its data to show. */
+  private missing(): unknown {
+    if (this.disposed) return undefined;
+    const entry = this.client.getEntry<TData>(this.props.key);
+    return entry.status === "error" && entry.data === undefined ? entry.error : undefined;
   }
 
   /**

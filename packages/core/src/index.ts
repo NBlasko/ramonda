@@ -55,6 +55,7 @@ export type { RenderedPage, StaticRender, RenderPageOptions, ServerRequestInit }
 // server boundary and answer with a 302. `captureServerRedirect` is the low-level
 // hook the router uses to record one. See hydration/serverRedirect.ts.
 export { ServerRedirect, captureServerRedirect } from "./hydration/serverRedirect";
+export { reportServerFailure } from "./hydration/serverFailure";
 // Per-request data + the guard that makes prerendering safe. `requestContext()` reads
 // cookies/headers/seeded values; those reads THROW during a static build (poisoned), which
 // is what proves a baked route holds no per-request data. `requestKey`/`seedRequest` declare

@@ -172,23 +172,46 @@ fine. That is right for one visitor and wrong to keep, so the build stops and na
 ✗ /players — its data did not arrive: Error: api down
 ```
 
-`renderStatic` says it with `failed`, beside the `html`. It is set when a `Query` failed, when an
-`AsyncLoad` could not load its component, and when a `@mounted` of your own rejected. If yours
-catches the error to show it, return the error, so the render knows too:
+`renderStatic` says it with `failed`, beside the `html`, and `renderPage` beside the `body`. It is set
+when the page ends with a `Query` that has an error and no data, with an `AsyncLoad` that could not
+load its component, or when a `@mounted` of your own rejected.
+
+### `reportServerFailure(ask)` — when your own component shows the failure
+
+A component that catches its error has nothing left to reject with, so it says it itself. Call this
+in `@mounted`, before the first `await`. Your function is called once, when the page is final, and
+answers with the error, or with `undefined` when all is well:
 
 ```tsx
-@mounted async load() {
-  try {
-    this.players = await api.players();
-  } catch (error) {
-    this.failed = true;
-    return error;
+class Players extends Component {
+  @state players: string[] = [];
+  @state failed = false;
+
+  @mounted async load() {
+    reportServerFailure(() => (this.failed ? "the players did not load" : undefined));
+    try {
+      this.players = await api.players();
+    } catch {
+      this.failed = true;
+    }
+  }
+
+  render() {
+    return this.failed ? <p>Could not load the players.</p> : <p>{this.players.length} players</p>;
   }
 }
 ```
 
+In the browser the call does nothing.
+
+### An answer without data is still an answer
+
 When a page is fine without some of its data, catch the error and return an answer: a query's
 `fetch` that returns `null` has not failed, and the page is baked.
+
+Do the same when the API says that the thing does not exist. A removed product answers 404, and a
+`fetch` that throws on it looks like an API that is down, so the cache would go on serving the
+product's old page. Return `null` for a 404 and let the page say "not found".
 
 **`renderStatic(vnode, url)` is what the build calls, and `StaticRender` is what it answers.** One
 of two shapes: `html` with the baked markup plus the `title` and `head` this route's `Head` set, or
@@ -354,7 +377,8 @@ started behind it; nothing cached renders inline and waits, because there is not
 - **A failed background rebake keeps serving the stale page.** An old page is a smaller problem
   than no page. The next try waits ten seconds, or the route's own `revalidate` if that is shorter.
 - **A page whose data did not arrive is not kept.** Over a stale copy it counts as a failed rebake.
-  With no copy, the visitor gets the page with its own message, and the next visit renders again.
+  With no copy, the visitor gets the page with its own message, and so do the visits in those ten
+  seconds; after them the page is rendered again.
   This needs `render` to hand on the `failed` that `renderStatic` returns, as `{ html, failed }`.
 - **A cold render that throws, throws**, because there is nothing else to send.
 - **An eviction cannot be called off.** A store is three unconditional methods, so a `delete` already

@@ -52,10 +52,12 @@ export interface ServerWork {
    */
   redirect?: string;
   /**
-   * The first piece of work that failed. The page is served all the same, with whatever its component shows for
-   * a failure; `renderStatic` hands this on, so that a page for everyone is not kept in that state.
+   * The first piece of work that rejected. The page is served all the same, with whatever its component shows;
+   * the render hands this on, so that a page for everyone is not kept in that state.
    */
-  failed?: Error;
+  failed?: unknown;
+  /** One question per component that shows its own failure, asked once the page is final. */
+  questions: (() => unknown)[];
 }
 
 let current: ServerWork | undefined;
@@ -69,7 +71,7 @@ export function setServerWorkCollector(collector: ServerWork | undefined): void 
 }
 
 export function createServerWork(): ServerWork {
-  return { pending: [], done: false };
+  return { pending: [], done: false, questions: [] };
 }
 
 /**
@@ -101,4 +103,23 @@ export function takeServerWork(collector: ServerWork | undefined): Promise<unkno
 /** A value that can be awaited — anything with a `then`. */
 export function isThenable(value: unknown): value is Promise<unknown> {
   return typeof value === "object" && value !== null && typeof (value as Promise<unknown>).then === "function";
+}
+
+/** Runs a mount with its render's collector in reach, for what the mount registers. */
+export function withServerWork(collector: ServerWork, mount: () => unknown): unknown {
+  const previous = current;
+  current = collector;
+  try {
+    return mount();
+  } finally {
+    current = previous;
+  }
+}
+
+/** What the page lacks, as an `Error`, or `undefined` for a page that has all its data. */
+export function failureOf(collector: ServerWork): Error | undefined {
+  let failure = collector.failed;
+  for (const ask of collector.questions) failure ??= ask();
+  if (failure === undefined || failure === null) return undefined;
+  return failure instanceof Error ? failure : new Error(String(failure), { cause: failure });
 }

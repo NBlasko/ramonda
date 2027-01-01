@@ -4,6 +4,7 @@ import { createRamonda } from "../vdom/CreateRamonda";
 import { isComponentClass } from "../vdom/guards";
 import { mounted, destroyed, state, created, deferHydration, watchProp } from "./decorators";
 import { addModulePreload } from "./Head";
+import { reportServerFailure } from "../hydration/serverFailure";
 import { diagnose } from "../debug/diagnostics";
 
 export type Lazy = () => Promise<Record<string, unknown>>;
@@ -354,6 +355,7 @@ export class AsyncLoad extends Component<AsyncLoadProps> {
 
   @mounted afterCreate() {
     this.props.onCreate?.();
+    reportServerFailure(() => (this.hasError && !this.disposed ? this.failure : undefined));
     // Returned so a server render can await it.
     return this.load();
   }
@@ -496,8 +498,6 @@ export class AsyncLoad extends Component<AsyncLoadProps> {
         if (this.disposed) return;
         this.failure = e;
         this.hasError = true;
-        // For a server render: the page is shown with its fallback, and not kept.
-        return e;
       });
   }
 

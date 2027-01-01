@@ -81,6 +81,7 @@ package not added at the start is installed like any other, later.
 | `hydrateRoot(vnode, element)` | Adopts the server's DOM instead of rebuilding it. |
 | `ServerRedirect` | Thrown by `renderPage` when a render asks to redirect; catch it and answer with a 302. [Guards](/routing/server) |
 | `captureServerRedirect()` | Low-level hook to record a server redirect for the current render. [Guards](/routing/server) |
+| `reportServerFailure(ask)` | In `@mounted`: says that this component may show a failure in place of its data, so the page is not kept. [Details](/ssr/modes) |
 | `requestContext()` | Per-request data — `url`, `cookies`, `headers`, `get(key)`. Read it **synchronously**: on the server the scope is cleared before the render's first `await` ([RMD053](/reference/diagnostics/rmd053)). Per-request reads throw during a static build (that guards prerendering). |
 | `requestKey<T>(label)` | Declares a typed per-request slot for `requestContext().get`. |
 | `seedRequest(key, value)` | Server-only: fills a slot for the render already under way. Values known beforehand go to `renderPage` as `request.values`, keyed by the key itself. [Details](/ssr/request) |

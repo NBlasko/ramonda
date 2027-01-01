@@ -957,8 +957,12 @@ describe("a page whose data did not arrive", () => {
   });
 
   test("with no copy, the visitor gets the page and nothing is kept", async () => {
-    const { store, errors, visit } = cacheOver([down, "good"]);
+    const { time, store, errors, visit, baked } = cacheOver([down, "good"]);
     expect(await visit()).toBe("isr-failed <p>sorry</p>");
+    time.advance(9_000);
+    expect(await visit()).toBe("isr-failed <p>sorry</p>");
+    expect(baked()).toBe(1);
+    time.advance(1_000);
     expect(await store.get("/about")).toBeUndefined();
     expect(errors).toEqual([down]);
     expect(await visit()).toBe("isr-cold good");

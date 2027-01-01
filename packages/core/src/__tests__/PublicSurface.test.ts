@@ -74,6 +74,7 @@ const EXPECTED = [
   "hydrateRoot",
   "ServerRedirect",
   "captureServerRedirect",
+  "reportServerFailure",
   "requestContext",
   "requestKey",
   "seedRequest",
