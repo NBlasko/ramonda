@@ -376,6 +376,19 @@ describe("how narrow a rule is", () => {
     expect(slot(condition)).toBe(slot("@media (min-height: 1px)"));
   });
 
+  /**
+   * The slot is written as digits, one layer name each, and a point is no name: `@layer d. {` is not
+   * CSS, so a browser drops all of it. Measured in three engines, `max-width: 767.98px` did nothing.
+   */
+  test.each(["(max-width: 767.98px)", "(max-width: 39.99rem)", "(min-width: 40.5px)", "(width < 39.99rem)"])(
+    "a breakpoint that is no whole pixel has a whole slot: %s",
+    (condition) => {
+      expect(Number.isInteger(slot(`@media ${condition}`))).toBe(true);
+      const path = layerPathFor({ property: "color", conditions: [`@media ${condition}`] });
+      expect(path.every((one) => /^[a-z][a-z0-9]*$/.test(one))).toBe(true);
+    },
+  );
+
   /** Beyond the widest slot the values are clamped, so nothing wraps past anything else. */
   test("a breakpoint past the widest slot ties rather than wrapping", () => {
     expect(slot("@media (min-width: 9000px)")).toBe(slot("@media (min-width: 99999px)"));

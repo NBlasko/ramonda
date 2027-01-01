@@ -69,6 +69,13 @@ export const PAIRS = [
     markup: `<div class="a b" style="${BOX}">text</div>`,
   },
   {
+    // The width names layers digit by digit, and a point in one made the browser drop the rule.
+    name: "a breakpoint that is no whole pixel",
+    hand: `.a { color: red; padding: 4px; } @media (max-width: 4000.98px) { .b { color: blue; padding-left: 40px; } }`,
+    blocks: { a: "color: red; padding: 4px;", b: "@media (max-width: 4000.98px) { color: blue; padding-left: 40px; }" },
+    markup: `<div class="a b" style="${BOX}">text</div>`,
+  },
+  {
     // Layers, each read on its own; the colour only from the last.
     name: "background in layers",
     hand: `.a { background: linear-gradient(red, blue) no-repeat 10px 10px / 30px 20px, ${IMAGE} repeat-x 0 30px, #ffc; }`,

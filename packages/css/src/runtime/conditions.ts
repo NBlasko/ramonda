@@ -418,7 +418,8 @@ export function widthSlot(conditions: readonly string[] | undefined): number {
   if (conditions === undefined || conditions.length === 0) return 0;
 
   const { min, max } = widthsIn(conditions);
-  const clamp = (value: number) => Math.min(Math.max(value, 0), WIDEST);
+  // Whole, since the digits are layer names and a point is none: `767.98px` once lost its rule.
+  const clamp = (value: number) => Math.round(Math.min(Math.max(value, 0), WIDEST));
   if (min !== undefined) return WIDEST_MIN + clamp(min);
   if (max !== undefined) return NARROWEST_MAX + WIDEST - clamp(max);
 
