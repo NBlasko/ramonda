@@ -328,6 +328,7 @@ export function bodyReader({
           const usedClass = components.get(symbol);
           if (usedClass && !provided && !consumed) {
             self.uses.add(usedClass);
+            noteUse(self, usedClass, node);
             edge(self.id, usedClass.id, "uses", "use", node);
           }
           /**
@@ -353,6 +354,7 @@ export function bodyReader({
               edge(self.id, context.fact.graphId, context.half, "use", node);
             } else if (hook) {
               self.uses.add(hook);
+              noteUse(self, hook, node);
               edge(self.id, hook.id, "uses", "use", node);
             } else {
               /**
@@ -497,6 +499,11 @@ export function bodyReader({
     ts.forEachChild(node, (n) => walkJsx(n, owner, self));
   }
 
+  function noteUse(self: ComponentNode, hook: ComponentNode, at: ts.Node): void {
+    self.usedAt ??= new Map();
+    if (!self.usedAt.has(hook)) self.usedAt.set(hook, positionOf(at));
+  }
+
   /**
    * A hook's contexts are its owner's. `this.use(Router)` provides Route because Router itself
    * uses the provider; `this.use(Navigator)` consumes Route for the same reason one level down.
@@ -527,12 +534,15 @@ export function bodyReader({
               changed = true;
             }
           }
-          // Consumption is deliberately NOT propagated. A hook that *can* read a context does
-          // not mean its owner does: `Navigator` uses the params consumer, but a nav bar that
-          // only reads `pathname` never touches params — and reporting it would be an accusation
-          // against correct code. Providing propagates because it can only ever silence a report,
-          // never raise one; consuming would do the opposite, so it stays with the class that
-          // writes `this.use(SomeConsumer)` itself.
+          // What it reads, its owner reads: the consumer looks for its provider above the owner, and the
+          // runtime reports a missing one the moment the hook is used, whatever the owner then asks of it.
+          // `consumes` holds no optional context, so a hook that merely CAN read one accuses nobody.
+          for (const id of used.consumes.keys()) {
+            if (!node.consumes.has(id)) {
+              node.consumes.set(id, node.usedAt?.get(used) ?? { line: node.line, column: node.column });
+              changed = true;
+            }
+          }
         }
       }
       if (!changed) return;

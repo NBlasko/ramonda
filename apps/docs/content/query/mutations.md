@@ -152,7 +152,7 @@ deeper — two levels in, the hand-written version is three spreads and a `map`.
 |---|---|
 | `onMutate(vars, ctx)` | Before the request. Return a function to make it the rollback |
 | `onSuccess(data, vars, ctx)` | After success, after `invalidates` has run |
-| `onerror(error, vars, ctx)` | After failure, after the rollback |
+| `onError(error, vars, ctx)` | After failure, after the rollback |
 | `onSettled(vars, ctx)` | After either — for the spinner nobody wants to leave up |
 
 Each receives `ctx.client`, so a handler can invalidate, write or read the cache

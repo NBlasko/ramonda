@@ -508,6 +508,8 @@ export interface ComponentNode {
   exported: boolean;
   /** Hooks (or components) this one mounts with `this.use(...)`. */
   uses: Set<ComponentNode>;
+  /** Where each of {@link uses} is written, for a report about what the hook needs. */
+  usedAt?: Map<ComponentNode, { line: number; column: number }>;
   /**
    * Set when the class does something the analyzer cannot follow (a provider chosen at runtime).
    * Everything below such a node is left alone — it might be providing anything.

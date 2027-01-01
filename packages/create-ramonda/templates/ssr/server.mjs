@@ -249,9 +249,10 @@ async function renderProd(req, res) {
       status,
     );
   } catch (error) {
-    res.statusCode = 500;
-    res.end(`<pre>${escapeHtml(error?.stack ?? error)}</pre>`);
+    // The stack is for the log. In the answer it would show a visitor the server's own paths.
     console.error(error);
+    res.statusCode = 500;
+    res.end("Something went wrong.");
   }
 }
 

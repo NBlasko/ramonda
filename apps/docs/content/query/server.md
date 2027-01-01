@@ -92,6 +92,15 @@ the failure travels as `{ name, message }` and arrives as a `ServerQueryError`, 
 client-side source map can resolve, and a stack that leads nowhere is worse than an
 honest absence.
 
+A failed fetch is tried again on the server too, three times by default, and the visitor waits for all of it:
+about seven seconds. To answer at once, turn the retry off there:
+
+```ts
+private client = this.use(QueryClientProvider, () => ({
+  defaults: { retry: import.meta.env.SSR ? 0 : 3 },
+}));
+```
+
 ## Flattening the waterfall
 
 A server render gives up after **ten** sequential rounds of async work, because that
