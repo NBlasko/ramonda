@@ -332,6 +332,18 @@ describe("an override the sheet's order will not honour", () => {
       "@container (orientation: portrait)",
       "@container (orientation: landscape) and (min-aspect-ratio: 2/1)",
     ],
+    [
+      "a container whose name ends in `or`",
+      "@container editor (orientation: portrait)",
+      "@container editor (orientation: landscape)",
+    ],
+    [
+      "a container with `or` for a word of its name",
+      "@container this-or-that (min-width: 40rem)",
+      "@container this-or-that (max-width: 20rem)",
+    ],
+    ["no space after `@media`", "@media(orientation: portrait)", "@media(orientation: landscape)"],
+    ["no space after `@container`", "@container(orientation: portrait)", "@container(orientation: landscape)"],
   ])("%s is silent, because the two never hold together", (_what, first, second) => {
     expect(checkNamedFree(`${first} { color: red; }\n${second} { color: blue; }`)).toEqual([]);
   });
@@ -343,6 +355,12 @@ describe("an override the sheet's order will not honour", () => {
     ["@media ((orientation: portrait) or (hover: hover)) and (pointer: fine)", "@media (orientation: landscape)"],
     ["@media (orientation: portrait), print", "@media (orientation: landscape)"],
     ["@container card (orientation: portrait)", "@container panel (orientation: landscape)"],
+    ["@media only all", "@media print"],
+    [
+      "@container (min-width: 40rem) and style(--aspect-ratio: 1)",
+      "@container (orientation: portrait) and (max-width: 30rem) and style(--x: 1)",
+    ],
+    ["@container orientation (min-width: 40rem)", "@container orientation (max-width: 30rem) and (min-height: 1px)"],
   ])("`%s` and `%s` can both hold", (first, second) => {
     const found = checkNamedFree(`${first} { color: red; }\n${second} { color: blue; }`);
     expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);

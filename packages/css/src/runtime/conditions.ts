@@ -258,7 +258,9 @@ function isLoose(query: string): boolean {
     else if (query[index] === ")") depth--;
     else if (
       depth === 0 &&
-      (query[index] === "," || /^\bor\b/i.test(query.slice(Math.max(index - 1, 0), index + 3).trim()))
+      // A word of its own: a container may be called `editor`, or `this-or-that`.
+      (query[index] === "," ||
+        (/^or(?![\w-])/i.test(query.slice(index, index + 3)) && !/[\w-]/.test(query[index - 1] ?? "")))
     )
       return true;
   }
@@ -374,7 +376,7 @@ const ONE_VALUE =
 const OR_NONE = /^(?:any-pointer|stuck|snapped|scrollable|scrolled)$/;
 
 /** What a container has to be able to answer to be the one a query finds. */
-const ASKED = /\b(?:width|height|inline-size|block-size|aspect-ratio|orientation|style|scroll-state)\b/gi;
+const ASKED_SIZE = /\b(?:width|height|inline-size|block-size|aspect-ratio|orientation)\b/g;
 
 /**
  * Conditions by what they ask about: `media`, or a container, its name and the features asked of it. A
@@ -388,11 +390,11 @@ function bySubject(conditions: readonly string[]): Map<string, string[]> {
     const condition = written.replace(/^@media (?:only )?all and /i, "@media ");
     const found = /^@(media|container)\b([^(]*)/i.exec(condition);
     if (found === null) continue;
-    const query = condition.slice(found[1].length + 2);
+    const query = condition.slice(found[1].length + 1).trim();
     // A `not` in front denies the whole of a media query, and a list or an `or` asks for less than its parts.
-    if (/^not\b/i.test(query) || /^@media all\b/i.test(condition) || isLoose(query)) continue;
+    if (/^not(?![\w-])/i.test(query) || /^@media (?:only )?all\b/i.test(condition) || isLoose(query)) continue;
     // A part that is a `not` or an `or` group says nothing here, and the ones beside it still hold.
-    const plain = partsOf(query).filter((part) => !/,|\b(?:or|not)\b/i.test(part));
+    const plain = partsOf(query).filter((part) => !/,|(?<![\w-])(?:or|not)(?![\w-])/i.test(part));
     if (plain.length === 0) continue;
     const media = found[1].toLowerCase() === "media";
     const subject = media ? "media" : `container ${found[2].trim()} ${featuresAsked(condition)}`;
@@ -404,15 +406,23 @@ function bySubject(conditions: readonly string[]): Map<string, string[]> {
   return out;
 }
 
-/** A shape takes both sizes to answer, so a box that answers `orientation` answers `aspect-ratio` and a height too. */
+/**
+ * What a query asks of a container. A shape takes both sizes to answer, so a box that answers
+ * `orientation` answers `aspect-ratio` and a height too.
+ *
+ * Read past the container's name, and without what a style query says: `--width` is a name too.
+ */
 function featuresAsked(condition: string): string {
-  const asked = new Set<string>(condition.toLowerCase().match(ASKED));
-  if (asked.has("orientation") || asked.has("aspect-ratio")) {
-    for (const size of ["width", "height", "inline-size", "block-size", "orientation", "aspect-ratio"])
-      asked.delete(size);
-    asked.add("size");
-  }
-  return [...asked].sort().join(" ");
+  const query = condition.toLowerCase();
+  const sizes = new Set<string>(
+    query
+      .slice(query.indexOf("("))
+      .replace(/--[^()]*/g, "")
+      .match(ASKED_SIZE),
+  );
+  const asked = sizes.has("orientation") || sizes.has("aspect-ratio") ? ["size"] : [...sizes].sort();
+  for (const kind of ["style", "scroll-state"]) if (query.includes(`${kind}(`)) asked.push(kind);
+  return asked.join(" ");
 }
 
 /**
