@@ -228,7 +228,8 @@ export function forget(): void {
 function slotOf(key: string): number | undefined {
   const conditions = CONDITIONS.get(key);
   if (conditions === undefined) return partsOf(key).context === "" ? 0 : undefined;
-  return conditions.split("|").every((one) => one.startsWith("@")) ? widthSlot([conditions]) : undefined;
+  const each = conditions.split("|");
+  return each.every((one) => one.startsWith("@")) ? widthSlot(each) : undefined;
 }
 
 /**

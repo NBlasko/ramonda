@@ -309,6 +309,26 @@ describe("an override the sheet's order will not honour", () => {
     }
   });
 
+  /** And these never can: a feature with one value at a time, or one whose `none` denies the rest. */
+  test.each([
+    ["any-hover", "@media (any-hover: hover)", "@media (any-hover: none)"],
+    ["any-pointer, one of them `none`", "@media (any-pointer: none)", "@media (any-pointer: fine)"],
+    ["device-posture", "@media (device-posture: folded)", "@media (device-posture: continuous)"],
+    ["stuck, one of them `none`", "@container scroll-state(stuck: none)", "@container scroll-state(stuck: top)"],
+    ["`all and` before both", "@media all and (orientation: portrait)", "@media all and (orientation: landscape)"],
+    ["`all and` before one", "@media all and (min-aspect-ratio: 2/1)", "@media (max-aspect-ratio: 1/1)"],
+  ])("%s is silent, because the two never hold together", (_what, first, second) => {
+    expect(checkNamedFree(`${first} { color: red; }\n${second} { color: blue; }`)).toEqual([]);
+  });
+
+  test.each([
+    ["@media not (min-aspect-ratio: 1/2)", "@media not (min-aspect-ratio: 1/1)"],
+    ["@media print, (min-aspect-ratio: 1/2)", "@media print, (min-aspect-ratio: 1/1)"],
+  ])("a query that says more than its bound is told no range: %s", (first, second) => {
+    const [found] = checkNamedFree(`${first} { color: red; }\n${second} { color: blue; }`);
+    expect(found.message).toContain("combine them with `and`");
+  });
+
   /** What to write instead, where one spelling is the answer. */
   test.each([
     [

@@ -210,8 +210,10 @@ breakpoint. That is Tailwind's order, and the reason to keep it is which mistake
 usually lives in the block you reuse, and the block reusing it usually adjusts at a breakpoint.
 
 **Heights go by their number too**: a taller `min-height` beats a shorter one, and a shorter
-`max-height` beats a taller one. A condition with a width and a height in it goes by the width. In
-a container query, `inline-size` is a width and `block-size` is a height.
+`max-height` beats a taller one. A condition with a width and a height in it goes by the width, and a
+mode with either of them goes by the size: `(orientation: landscape) and (max-height: 500px)` stands
+with the heights. In a container query, `inline-size` is a width and `block-size` is a height. Use one
+of the two names throughout, because in a vertical writing mode they are two different sides.
 
 Anything else, `@media (hover: hover)` or a width in a unit that cannot be turned into a number, has
 one place for all of them. Where two conditions share a place and both can hold, nothing says which

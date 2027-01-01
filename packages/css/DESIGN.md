@@ -5807,7 +5807,7 @@ Measured 2026-10-07 — each of these still compiles, or is still undecided:
 - **CLOSED 2027-01-01: two values of one feature the mode table does not name.** `@media (min-height:
   20rem)` against `(min-height: 40rem)` shared a slot, both hold on a tall screen, and another file
   reversed them. Nothing was said, because two values of one feature were taken as excluding each other.
-  Heights now have slots of their own, after every other, so no slot that was there moved. What has no
+  Heights now have slots of their own, after every other, so no slot that was there moved; a mode with a height in it moved to the heights. What has no
   order is refused like any other tie: a ratio, a resolution, one width in two units, two bands that
   start together. Measured with every ordered pair of fifteen declarations under five conditions at a
   time, three sets in three engines and every load order: 14,220 of 14,220 as the checker says.

@@ -403,6 +403,20 @@ describe("how narrow a rule is", () => {
     expect(slot("@container (block-size >= 20rem)")).toBe(slot("@container (min-height: 20rem)"));
   });
 
+  /** There it is a property asked about, and no size of anything. */
+  test.each(["min-inline-size", "max-block-size", "min-height", "min-width"])(
+    "`@supports (%s: 1rem)` is no breakpoint",
+    (name) => {
+      expect(slot(`@supports (${name}: 1rem)`)).toBe(slot("@supports (display: grid)"));
+      expect(slot("@media (min-width: 40rem)", `@supports (${name}: 1rem)`)).toBe(slot("@media (min-width: 40rem)"));
+    },
+  );
+
+  test("a mode with a height in it goes by the height, as one with a width goes by the width", () => {
+    expect(slot("@media (orientation: landscape) and (max-height: 500px)")).toBe(slot("@media (max-height: 500px)"));
+    expect(slot("@media screen and (min-width: 40rem)")).toBe(slot("@media (min-width: 40rem)"));
+  });
+
   test("the strongest slot there is still has five digits", () => {
     expect(slot("@media (min-height: 99999px)")).toBeLessThan(100_000);
   });

@@ -1,7 +1,10 @@
 import { boundsStated } from "../runtime/conditions";
 
-/** `@media (min-aspect-ratio: 1/2)`: the rule, the bound and what it is bound by. */
-const ONE_BOUND = /^(@[^(]*)\((?:min|max)-[a-z-]+:([^()]+)\)$/i;
+/**
+ * `@media (min-aspect-ratio: 1/2)`: the rule, the bound and what it is bound by. Not where a `not` or a
+ * comma stands before it, since the query then holds outside the bound too.
+ */
+const ONE_BOUND = /^(@(?:(?!\bnot\b)[^(,])*)\((?:min|max)-[a-z-]+:([^()]+)\)$/i;
 
 /** Units of one thing, which an author can turn into one another. */
 const KIN = [/^(?:px|rem|em)$/, /^(?:dppx|dpi|dpcm)$/];

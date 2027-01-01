@@ -7,8 +7,8 @@
  * finding: one rule, two answers, drifting apart the first time one of them is corrected.
  *
  * The compiler asks with a declaration's conditions. `compose` asks with the context half of a map
- * key, which is the same text run together — every function below matches over the joined string, so
- * both callers get the same answer without the key having to be parsed back into parts.
+ * key, which is the same conditions joined by `|`, and takes them apart first: a size is read from
+ * `@media` and `@container` only, so each has to be seen with its own name.
  */
 /**
  * A length in a media query, in px — `rem` and `em` at the root's 16px, and nothing else.
@@ -55,6 +55,8 @@ const AXIS_OF: Readonly<Record<string, Axis | undefined>> = {
  * tie, which is honest, and the colon form already ties with itself the same way.
  */
 function* sizesStated(condition: string): Generator<{ axis: Axis; which: "min" | "max"; pixels: number }> {
+  // `@supports (min-inline-size: 1rem)` asks about a property.
+  if (/^@supports\b/i.test(condition)) return;
   // The colon form, which may name the feature `min-width` or `max-width`.
   for (const [, which, name, text] of condition.matchAll(
     /\((min|max)-(width|height|inline-size|block-size)\s*:([^)]*)\)/gi,
@@ -187,7 +189,8 @@ function exclusive(a: readonly string[], b: readonly string[], among: RegExp): b
   const theirs = featuresOf(other);
   for (const [name, value] of mine) {
     const against = theirs.get(name);
-    if (against !== undefined && against !== value && among.test(name)) return true;
+    if (against === undefined || against === value) continue;
+    if (among.test(name) || (OR_NONE.test(name) && (value === "none" || against === "none"))) return true;
   }
   return false;
 }
@@ -364,7 +367,10 @@ function boundsApart(conditions: readonly string[]): boolean {
  * feature CSS adds tomorrow has to be read before it is trusted.
  */
 const ONE_VALUE =
-  /^(?:prefers-[a-z-]+|orientation|hover|pointer|forced-colors|inverted-colors|display-mode|scripting|update|scan|grid|overflow-block|overflow-inline|--.*)$/;
+  /^(?:prefers-[a-z-]+|orientation|hover|any-hover|pointer|device-posture|forced-colors|inverted-colors|display-mode|scripting|update|scan|grid|overflow-block|overflow-inline|--.*)$/;
+
+/** Features that may have several values at once, but for `none`, which says there is not one. */
+const OR_NONE = /^(?:any-pointer|stuck|snapped|scrollable|scrolled)$/;
 
 /** What a container has to be able to answer to be the one a query finds. */
 const ASKED = /\b(?:width|height|inline-size|block-size|aspect-ratio|orientation|style|scroll-state)\b/gi;
@@ -376,7 +382,9 @@ const ASKED = /\b(?:width|height|inline-size|block-size|aspect-ratio|orientation
  */
 function bySubject(conditions: readonly string[]): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  for (const condition of conditions) {
+  for (const written of conditions) {
+    // `all and (…)` is every medium, so it says what `(…)` does.
+    const condition = written.replace(/^@media (?:only )?all and /i, "@media ");
     const found = /^@(media|container)\b([^(]*)/i.exec(condition);
     if (found === null || /,|\b(?:or|not|all)\b/i.test(condition)) continue;
     const media = found[1].toLowerCase() === "media";
@@ -418,7 +426,7 @@ function featuresAsked(condition: string): string {
  * **`min-width` after `max-width`** when both match, which is the order the frameworks settled on.
  * A rule with BOTH is placed by its `min-width`: a band is narrower than the open range it starts
  * from, and no single number orders two bands that overlap only partly. One with a width and a height
- * is placed by the width.
+ * is placed by the width, and a mode with either of them by the size.
  *
  * The order of the modes around the breakpoints is {@link MODES}. A width in a unit this cannot
  * resolve — `50ch`, a `calc()` — and a condition the table does not know land in one slot, where they
