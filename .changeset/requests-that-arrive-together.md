@@ -10,6 +10,6 @@ Two requests that arrive together each get their own page. A server installs eac
 
 In a project made earlier, the development server awaits between the two. In `server.mjs`, in `renderDev`, call `installDom` once more on the line before `render()`.
 
-**Breaking:** `renderStatic` takes its turn as `renderPage` does, and keeps it while it waits for data. A bake whose fetch never answers holds up every page after it, so give the fetch a time limit: `AbortSignal.timeout(5_000)`.
+**Breaking:** `renderStatic` takes its turn as `renderPage` does, and keeps it while it waits for data. A bake whose fetch never answers holds up every page after it, so give the fetch a time limit: `AbortSignal.timeout(5_000)`. A page that fetches a cached page of its own server while it renders now waits for itself, as it did for one rendered per request: call the function that reads the data instead.
 
 **Breaking:** a page asked for from inside the render of another one is refused with a message, awaited or not, since the two could wait for each other for good. Render it before the page, or after the page is sent.

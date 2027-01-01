@@ -206,31 +206,62 @@ describe("requests that arrive together", () => {
     expect((await live("bob")).title).toBe("to bob");
   });
 
-  test("a request that goes on in the context of a page still waiting is not taken for a part of it", async () => {
-    // A connection a page opened calls back in that page's context, whoever it answers.
-    let inThatPage: (work: () => void) => void = () => {};
-    let finish = () => {};
+  /** A page that opened a connection, whose callbacks run in that page's context, whoever they answer. */
+  function opener() {
+    const page = { finish: () => {}, run: (_work: () => void) => {} };
     class Opens extends Component {
       @mounted load() {
         const { AsyncResource } = process.getBuiltinModule("node:async_hooks");
-        inThatPage = AsyncResource.bind((work: () => void) => work());
+        page.run = AsyncResource.bind((work: () => void) => work());
         return new Promise<void>((done) => {
-          finish = done;
+          page.finish = done;
         });
       }
       render() {
         return <p>opens</p>;
       }
     }
+    const answer = <T,>(work: () => Promise<T>) =>
+      new Promise<T>((done, fail) => page.run(() => void work().then(done, fail)));
+    return { page, Opens, answer };
+  }
+
+  test("a request that goes on in the context of a page still waiting is not taken for a part of it", async () => {
+    const { page, Opens, answer } = opener();
     installDom(url("ana").href);
     const first = renderPage(<Opens />);
     await wait(5);
-    const second = new Promise<Awaited<ReturnType<typeof live>>>((done, fail) =>
-      inThatPage(() => void live("bob").then(done, fail)),
-    );
-    finish();
+    const second = answer(() => live("bob"));
+    page.finish();
     await first;
     expect((await second).title).toBe("to bob");
+  });
+
+  test("nor is it refused for a long wait behind others, once that page has ended", async () => {
+    vi.useFakeTimers();
+    try {
+      const { page, Opens, answer } = opener();
+      class Slow extends Component {
+        @mounted load() {
+          return wait(15_000);
+        }
+        render() {
+          return <p>slow</p>;
+        }
+      }
+      installDom(url("ana").href);
+      const first = renderPage(<Opens />);
+      installDom(url("slow").href);
+      const slow = renderPage(<Slow />);
+      await vi.advanceTimersByTimeAsync(5);
+      const last = answer(() => live("bob"));
+      page.finish();
+      await vi.advanceTimersByTimeAsync(20_000);
+      await Promise.all([first, slow]);
+      expect((await last).title).toBe("to bob");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("a runtime with no AsyncLocalStorage answers a page asked for from inside another one", async () => {

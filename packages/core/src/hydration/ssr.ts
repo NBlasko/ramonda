@@ -556,7 +556,7 @@ export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions
  * installed since. Absent where something else made the DOM — a test's jsdom, a build's one document.
  */
 const HOLD_WINDOW = Symbol.for("@ramonda/server:hold-window");
-type HoldWindow = () => { nested?: Error; run: RunHeld; end: () => void };
+type HoldWindow = () => { nested?: () => Error | undefined; run: RunHeld; end: () => void };
 
 /** How long a render asked for in another one's context waits for its turn before it is refused. */
 const NESTED_WAIT = 10_000;
@@ -567,13 +567,13 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T> {
   // Here and not in the turn: what is installed now is this page's. It refuses a render asked for from inside one.
   const hold = (globalThis as { [HOLD_WINDOW]?: HoldWindow })[HOLD_WINDOW]?.();
   let waiting: ReturnType<typeof setTimeout> | undefined;
-  let refused = false;
+  let refused: Error | undefined;
   const held =
     hold === undefined
       ? work
       : async () => {
           clearTimeout(waiting);
-          if (refused) throw hold.nested;
+          if (refused) throw refused;
           // Its updates too: a state written from a callback of a pool opened at startup is written in no render.
           holdUpdates(hold.run);
           try {
@@ -595,8 +595,9 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T> {
   // renders meet.
   return new Promise<T>((done, fail) => {
     waiting = setTimeout(() => {
-      refused = true;
-      fail(hold.nested);
+      // That page may have ended since, and then this one only waits behind others.
+      refused = hold.nested?.();
+      if (refused) fail(refused);
     }, NESTED_WAIT);
     mine.then(done, fail);
   });
