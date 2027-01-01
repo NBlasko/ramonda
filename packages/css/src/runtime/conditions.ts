@@ -157,6 +157,41 @@ const UNKNOWN = AFTER_WIDTHS + OVERRIDING_MODES.length;
 const SHORTEST_MAX = UNKNOWN + 1;
 const TALLEST_MIN = SHORTEST_MAX + WIDEST + 1;
 
+/** What is put in place of these is not known here, so two texts with one may be one value. */
+const SUBSTITUTED = /(?:\b(?:var|env|attr|if|inherit)|(?<![\w-])--[\w-]+)\(/i;
+
+/**
+ * Every `(feature: value)` in a text, each value read to the bracket that closes it.
+ *
+ * Counted rather than matched: a pattern either stops at the first bracket inside a value, `calc((1 + 2)
+ * * 3)`, or reads a text that only opens brackets to its end from each of them.
+ */
+function featuresOf(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const opening = /\(\s*([\w-]+)\s*:/g;
+  for (let found = opening.exec(text); found !== null; found = opening.exec(text)) {
+    const from = opening.lastIndex;
+    let depth = 1;
+    let quote = "";
+    let index = from;
+    for (; index < text.length && depth > 0; index++) {
+      const one = text[index];
+      if (one === "\\") index++;
+      else if (quote !== "") quote = one === quote ? "" : quote;
+      else if (one === '"' || one === "'") quote = one;
+      else if (one === "(") depth++;
+      else if (one === ")") depth--;
+    }
+    // Never closed, and so is whatever opens after it.
+    if (depth > 0) break;
+    const name = found[1];
+    const value = text.slice(from, index - 1).trim();
+    out.set(name.toLowerCase(), name.startsWith("--") ? value : value.toLowerCase());
+    opening.lastIndex = index;
+  }
+  return out;
+}
+
 /**
  * Whether two sets of conditions state one of `among` with two values, or two media TYPES: `print`
  * against `screen`.
@@ -176,22 +211,13 @@ function exclusive(a: readonly string[], b: readonly string[], among: RegExp): b
   const second = typeOf(other);
   if (first !== undefined && second !== undefined && first !== second) return true;
 
-  const featuresOf = (text: string) =>
-    new Map(
-      // The value is trimmed below, not by spaces in the pattern: two runs of `\s` around `[^)]+` share
-      // every space, and a pair that never closed was quadratic in them. One bracket inside, `var(--a)`, is
-      // part of the value; any `(` taken as text was quadratic in pairs that only open.
-      [...text.matchAll(/\(\s*([a-z-]+)\s*:((?:[^()]|\([^()]*\))+)\)/gi)].map(([, name, value]) => [
-        name.toLowerCase(),
-        name.startsWith("--") ? value.trim() : value.trim().toLowerCase(),
-      ]),
-    );
   // CSS reads a keyword in any case, and the value of a custom property as it is written.
   const mine = featuresOf(one);
   const theirs = featuresOf(other);
   for (const [name, value] of mine) {
     const against = theirs.get(name);
     if (against === undefined || against === value) continue;
+    if (SUBSTITUTED.test(value) || SUBSTITUTED.test(against)) continue;
     if (among.test(name) || (OR_NONE.test(name) && (value === "none" || against === "none"))) return true;
   }
   return false;

@@ -334,6 +334,13 @@ describe("an override the sheet's order will not honour", () => {
     ],
     ["a style query on a function", "@container style(--x: f(1))", "@container style(--x: f(2))"],
     [
+      "a style query on functions in functions",
+      "@container style(--x: 1px)",
+      "@container style(--x: calc(1px * (2 + (3 - 1))))",
+    ],
+    ["a style query on a bracket in a string", '@container style(--x: "(")', '@container style(--x: ")")'],
+    ["a style query in a group", "@container style((--x: a) and (--y: b))", "@container style((--y: c) and (--x: a))"],
+    [
       "a container whose name ends in `or`",
       "@container editor (orientation: portrait)",
       "@container editor (orientation: landscape)",
@@ -357,6 +364,8 @@ describe("an override the sheet's order will not honour", () => {
     ["@media (orientation: portrait), print", "@media (orientation: landscape)"],
     ["@container card (orientation: portrait)", "@container panel (orientation: landscape)"],
     ["@media only all", "@media print"],
+    ["@container style(--x: var(--a) var(--b))", "@container style(--x: var(--a) var(--c))"],
+    ["@container style(--x: 1px)", "@container style(--x: calc(var(--a) * 2))"],
     [
       "@container (min-width: 40rem) and style(--aspect-ratio: 1)",
       "@container (orientation: portrait) and (max-width: 30rem) and style(--x: 1)",
