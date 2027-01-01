@@ -202,16 +202,29 @@ The full order, weakest first:
 ```
 prefers-reduced-motion  →  prefers-color-scheme  →  print  →  BREAKPOINTS
    →  @supports  →  orientation  →  prefers-contrast  →  forced-colors
+   →  anything else  →  HEIGHTS
 ```
 
 **Breakpoints sit in the middle**, so a breakpoint beats a dark-mode rule and `forced-colors` beats a
 breakpoint. That is Tailwind's order, and the reason to keep it is which mistake stays quiet: theming
 usually lives in the block you reuse, and the block reusing it usually adjusts at a breakpoint.
 
-A condition this list does not name — `@media (min-height: …)`, `@media (hover: hover)`, a width in
-a unit that cannot be turned into a number — comes last. Two of those against each other is the one
-case with no rule: nothing tells them apart, so the one you wrote last wins. Put them under one
-condition if it matters.
+**Heights go by their number too**: a taller `min-height` beats a shorter one, and a shorter
+`max-height` beats a taller one. A condition with a width and a height in it goes by the width, and a
+mode with either of them goes by the size: `(orientation: landscape) and (max-height: 500px)` stands
+with the heights. In a container query, `inline-size` is a width and `block-size` is a height. Use one
+of the two names throughout, because in a vertical writing mode they are two different sides.
+
+Anything else, `@media (hover: hover)` or a width in a unit that cannot be turned into a number, has
+one place for all of them. Where two conditions share a place and both can hold, nothing says which
+should win, so setting one property under both is refused:
+
+```
+`@media (min-aspect-ratio: 1/2)` and `@media (min-aspect-ratio: 1/1)` can both hold at once …
+End the first where the second begins: `(1/2 <= aspect-ratio < 1/1)`.
+```
+
+The same goes for one width in two units, `640px` and `40rem`. Write both in one unit.
 
 ## Reusing a block does not change any of it
 

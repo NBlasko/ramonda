@@ -69,6 +69,23 @@ export const PAIRS = [
     markup: `<div class="a b" style="${BOX}">text</div>`,
   },
   {
+    // Two heights that both hold once shared a place, and the sheet loaded last decided.
+    name: "two heights, both true",
+    hand: `@media (min-height: 1px) { .a { background: #ddd; padding: 4px; } } @media (min-height: 2px) { .b { background: #9cf; padding-left: 40px; } }`,
+    blocks: {
+      a: "@media (min-height: 1px) { background: #ddd; padding: 4px; }",
+      b: "@media (min-height: 2px) { background: #9cf; padding-left: 40px; }",
+    },
+    markup: `<div class="a b" style="${BOX}">text</div>`,
+  },
+  {
+    // The width names layers digit by digit, and a point in one made the browser drop the rule.
+    name: "a breakpoint that is no whole pixel",
+    hand: `.a { color: red; padding: 4px; } @media (max-width: 4000.98px) { .b { color: blue; padding-left: 40px; } }`,
+    blocks: { a: "color: red; padding: 4px;", b: "@media (max-width: 4000.98px) { color: blue; padding-left: 40px; }" },
+    markup: `<div class="a b" style="${BOX}">text</div>`,
+  },
+  {
     // Layers, each read on its own; the colour only from the last.
     name: "background in layers",
     hand: `.a { background: linear-gradient(red, blue) no-repeat 10px 10px / 30px 20px, ${IMAGE} repeat-x 0 30px, #ffc; }`,
@@ -231,6 +248,23 @@ export const PAIRS = [
     hand: `.a { background: #ddd; } .a:hover b, .a.on b { background: #9cf; padding: 8px; }`,
     blocks: { a: "background: #ddd; &:hover, &.on { & b { background: #9cf; padding: 8px; } }" },
     markup: `<div class="a" id="hovered" style="${BOX}"><b>child</b></div>`,
+    hover: "#hovered",
+  },
+  {
+    // `all` sits in the weakest layer, so without a layer for the selector the base kept its padding.
+    // `display` is held inline: unset, the element would shrink away from under the mouse.
+    name: "`all` in a hover",
+    hand: `.a { background: #ddd; padding: 20px; border-left: 8px solid red; } .a:hover { all: unset; }`,
+    blocks: { a: "background: #ddd; padding: 20px; border-left: 8px solid red; &:hover { all: unset; }" },
+    markup: `<div class="a" id="hovered" style="${BOX} display: block;">hover me</div>`,
+    hover: "#hovered",
+  },
+  {
+    // A prefixed shorthand is never split, and its layer is below the pieces of the standard one.
+    name: "a prefixed shorthand in a hover",
+    hand: `.a { background: #9cf; border-radius: 20px; height: 40px; } .a:hover { -webkit-border-radius: 2px; }`,
+    blocks: { a: "background: #9cf; border-radius: 20px; height: 40px; &:hover { -webkit-border-radius: 2px; }" },
+    markup: `<div class="a" id="hovered" style="width: 160px;"></div>`,
     hover: "#hovered",
   },
   {

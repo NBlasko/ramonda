@@ -361,19 +361,19 @@ await row("two breakpoints · card, panel", [breaks["Card.tsx"], breaks["Panel.t
 await row("two breakpoints · panel, card", [breaks["Panel.tsx"], breaks["Card.tsx"]], "g5 g6", "padding-left", wider);
 report("two breakpoints, which the rank alone could not separate");
 
-// ── 5. What is still open ───────────────────────────────────────────────────────────────────────
+// ── 5. Two with no order between them ───────────────────────────────────────────────────────────
 /**
- * Two conditions with no width in them — `min-height` against `@supports` — land in the same slot,
+ * Two conditions the slot table does not know — `hover` against `pointer` — land in the same slot,
  * because there is no number to compare. The sheet falls back to the order the file wrote, so a
- * second file writing one of the two can still reverse it. That is the half no layer settles, and
- * `DESIGN.md`, *Still open*, holds what is left of it.
+ * second file writing one of the two can still reverse it. No layer settles that, so the checker
+ * refuses the pair, `override-out-of-order`.
  */
-const TALL = under("hA", "padding-left", "1px", "@media (min-height: 1px)");
-const SUPPORTED = under("hB", "padding-left", "2px", "@supports (display: grid)");
-const [tied] = stylesheetsFor([{ "Card.tsx": [TALL, SUPPORTED], "Panel.tsx": [TALL] }]);
+const HOVERS = under("hA", "padding-left", "1px", "@media (hover: hover)");
+const POINTS = under("hB", "padding-left", "2px", "@media (pointer: fine)");
+const [tied] = stylesheetsFor([{ "Card.tsx": [HOVERS, POINTS], "Panel.tsx": [HOVERS] }]);
 await row("same slot · card alone", [tied["Card.tsx"]], "hA hB", "padding-left", "2px");
 await row("same slot · card, panel", [tied["Card.tsx"], tied["Panel.tsx"]], "hA hB", "padding-left", "2px");
-report("still open: two conditions carrying no width");
+report("refused by the checker: two conditions with no order between them");
 
 // ── What it costs ───────────────────────────────────────────────────────────────────────────────
 const [sized] = stylesheetsFor([{ "Card.tsx": LADDER }]);

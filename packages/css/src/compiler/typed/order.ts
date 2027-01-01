@@ -8,7 +8,7 @@ import { type Helpers, calls } from "./shared";
 import { readersFor } from "./cascade";
 import { IMPORTANT, splitOf } from "../split";
 import { type TypedFinding } from "./index";
-import { exclusive, inOrder, nested, selectorOf, standardFormOf } from "../flatten";
+import { inOrder, nested, selectorOf, standardFormOf } from "../flatten";
 import {
   branchesOf,
   answeredBelow,
@@ -31,6 +31,7 @@ import {
 } from "../states";
 import { canonicalValue, collapse } from "../normalise";
 import { neverTogether } from "../../runtime/conditions";
+import { insteadOfATie } from "../ties";
 import { SHORTHANDS } from "../keywords.generated";
 import { markIn } from "../marks";
 import ts from "typescript";
@@ -249,10 +250,8 @@ export function orderAcrossBlocks(
     if (!sameConditions(earlier, later)) {
       if (neverTogether(earlier.conditions, later.conditions)) return false;
       if (saysTheSame(earlier, later)) return false;
-      const [above, below] = [placeWithin(earlier), placeWithin(asStrong(later))];
-      if (above !== below) return above > below;
-      // Two values of one feature are let be, unless even one file alone puts them the other way round.
-      return !exclusive(earlier.conditions, later.conditions) || placeInOne(earlier) > placeInOne(asStrong(later));
+      // A tie too: both can hold, and which wins is which file the build read first.
+      return placeWithin(earlier) >= placeWithin(asStrong(later));
     }
     // In one place the merge has settled it, but for a prefixed shorthand, whose longhands it does not know.
     return standardFormOf(later.property) !== undefined && placeInOne(earlier) > placeInOne(later);
@@ -355,7 +354,7 @@ export function orderAcrossBlocks(
           `\`${nameOf(later)}\` under \`${later.conditions.join(" ")}\` is written to override the ` +
           `\`${nameOf(earlier)}\` that ${via} sets under \`${earlier.conditions.join(" ")}\`, and it may not: ` +
           `both can hold at once, and the stylesheet has one position for each rule, so whichever the build ` +
-          `reads first would win. Put \`${nameOf(later)}\` under one condition, or combine them with \`and\`.`,
+          `reads first would win. ${insteadOfATie(nameOf(later), earlier.conditions, later.conditions)}`,
       });
       return;
     }

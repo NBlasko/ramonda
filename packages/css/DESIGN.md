@@ -4035,7 +4035,7 @@ reaches a build.
 There is no order to give such a pair that is CSS's: one sheet, one position, two blocks each
 wanting a different one. So it is refused, which is where this package puts a difference that cannot
 be written. Conditions that EXCLUDE each other still tie and still say nothing — a colour scheme, an
-orientation, a medium, which is most of what anybody writes. `exclusive` is conservative on purpose:
+orientation, a medium, which is most of what anybody writes. `neverTogether` is conservative on purpose:
 `@supports` asks what a browser CAN do rather than what is true now, so two of them never exclude
 each other.
 
@@ -5804,11 +5804,18 @@ Measured 2026-10-07 — each of these still compiles, or is still undecided:
   `.card:hover &` can hold by the outer one and `.card:focus-within &` by the inner. The rule for both,
   `.card:hover:focus-within &`, asks for one card with the two, so there the pair is still a tie, and
   nothing is reported. `:not()` is not told for an ancestor, since it asks for SOME card without the state.
-- **Two values of one feature the mode table does not name.** `@media (min-height: 20rem)` against
-  `(min-height: 40rem)`, or `(min-width: 640px)` against `(min-width: 40rem)`, share a slot and both hold
-  on a tall screen, so another file can reverse them. `exclusive` takes two values of one feature as
-  excluding each other, so nothing is said, in a block and across a spread. The way out
-  for the author is there: `neverTogether` reads the bounds of every measured feature. Two DIFFERENT features in one slot are refused in both places.
+- **Two style queries on one length written in two ways.** `style(--x: 4px)` and `style(--x: calc(4px))` both
+  hold where `@property` registers `--x` as a length, and are taken as excluding each other.
+- **CLOSED 2027-01-01: two values of one feature the mode table does not name.** `@media (min-height:
+  20rem)` against `(min-height: 40rem)` shared a slot, both hold on a tall screen, and another file
+  reversed them. Nothing was said, because two values of one feature were taken as excluding each other.
+  Heights now have slots of their own, after every other, so no slot that was there moved; a mode with a height in it moved to the heights. What has no
+  order is refused like any other tie: a ratio, a resolution, one width in two units, two bands that
+  start together. Measured with every ordered pair of fifteen declarations under five conditions at a
+  time, three sets in three engines and every load order: 14,220 of 14,220 as the checker says.
+- **CLOSED 2027-01-01: a breakpoint that is no whole pixel lost its rule.** `max-width: 767.98px` gave a
+  slot with a point in it, the slot is written as layer names, and `@layer d. {` is not CSS. The slot is
+  rounded; two that round to one tie, and a tie is refused.
 
 - **CLOSED 2026-12-29: two selectors of one weight setting one property.** `&:hover { color: red; }
   &:focus { color: blue; }` turned round when an earlier block, or a file loaded later, used one of the two

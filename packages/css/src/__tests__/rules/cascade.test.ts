@@ -250,8 +250,8 @@ describe("an override the sheet's order will not honour", () => {
       `@media (hover: hover) { color: red; }\n@media (pointer: fine) { color: blue; }`,
     ],
     [
-      "a feature query and a height",
-      `@media (hover: hover) { color: red; }\n@media (min-height: 40rem) { color: blue; }`,
+      "a feature query and a resolution",
+      `@media (hover: hover) { color: red; }\n@media (min-resolution: 2dppx) { color: blue; }`,
     ],
   ])("%s setting one property is refused", (_what, css) => {
     const found = checkNamedFree(css);
@@ -279,6 +279,139 @@ describe("an override the sheet's order will not honour", () => {
     ["a medium", `@media print { color: red; }\n@media screen { color: blue; }`],
   ])("%s is silent, because only one of them ever applies", (_what, css) => {
     expect(checkNamedFree(css)).toHaveLength(0);
+  });
+
+  /**
+   * ONE FEATURE, TWO VALUES, BOTH TRUE. Measured in Chromium: each was right alone, and wrong once a
+   * file holding only the first rule loaded later. A height has an order of its own; these have none.
+   */
+  test.each([
+    ["two ratios", "@media (min-aspect-ratio: 1/2)", "@media (min-aspect-ratio: 1/1)"],
+    ["two resolutions", "@media (min-resolution: 1dppx)", "@media (min-resolution: 2dppx)"],
+    ["one width in two units", "@media (min-width: 640px)", "@media (min-width: 40rem)"],
+    ["one height in two units", "@media (max-height: 640px)", "@media (max-height: 40rem)"],
+    ["two widths in a unit nobody can read", "@media (min-width: 20ch)", "@media (min-width: 50ch)"],
+    [
+      "two bands that start together",
+      "@media (min-width: 40rem) and (max-width: 60rem)",
+      "@media (min-width: 40rem) and (max-width: 50rem)",
+    ],
+    ["two kinds of pointer a device may have", "@media (any-pointer: fine)", "@media (any-pointer: coarse)"],
+    ["two gamuts", "@media (color-gamut: srgb)", "@media (color-gamut: p3)"],
+  ])("%s can both hold, so setting one property is refused", (_what, first, second) => {
+    for (const [one, two] of [
+      [first, second],
+      [second, first],
+    ]) {
+      const found = checkNamedFree(`${one} { color: red; }\n${two} { color: blue; }`);
+      expect(found.map((each) => each.rule)).toEqual(["override-out-of-order"]);
+      expect(found[0].message).toContain("can both hold at once");
+    }
+  });
+
+  /** And these never can: a feature with one value at a time, or one whose `none` denies the rest. */
+  test.each([
+    ["any-hover", "@media (any-hover: hover)", "@media (any-hover: none)"],
+    ["any-pointer, one of them `none`", "@media (any-pointer: none)", "@media (any-pointer: fine)"],
+    ["device-posture", "@media (device-posture: folded)", "@media (device-posture: continuous)"],
+    ["stuck, one of them `none`", "@container scroll-state(stuck: none)", "@container scroll-state(stuck: top)"],
+    ["`all and` before both", "@media all and (orientation: portrait)", "@media all and (orientation: landscape)"],
+    ["`all and` before one", "@media all and (min-aspect-ratio: 2/1)", "@media (max-aspect-ratio: 1/1)"],
+    [
+      "a `not` beside each",
+      "@media (prefers-color-scheme: dark) and (not (prefers-contrast: more))",
+      "@media (prefers-color-scheme: light) and (not (prefers-contrast: more))",
+    ],
+    [
+      "an `or` group beside one",
+      "@media (orientation: portrait) and ((hover: hover) or (pointer: fine))",
+      "@media (orientation: landscape)",
+    ],
+    [
+      "a container asked its shape in two ways",
+      "@container (orientation: portrait)",
+      "@container (orientation: landscape) and (min-aspect-ratio: 2/1)",
+    ],
+    ["a style query on a function", "@container style(--x: f(1))", "@container style(--x: f(2))"],
+    [
+      "a style query on functions in functions",
+      "@container style(--x: 1px)",
+      "@container style(--x: calc(1px * (2 + (3 - 1))))",
+    ],
+    ["a style query on a bracket in a string", '@container style(--x: "(")', '@container style(--x: ")")'],
+    ["a style query in a group", "@container style((--x: a) and (--y: b))", "@container style((--y: c) and (--x: a))"],
+    [
+      "a container whose name ends in `or`",
+      "@container editor (orientation: portrait)",
+      "@container editor (orientation: landscape)",
+    ],
+    [
+      "a container with `or` for a word of its name",
+      "@container this-or-that (min-width: 40rem)",
+      "@container this-or-that (max-width: 20rem)",
+    ],
+    ["no space after `@media`", "@media(orientation: portrait)", "@media(orientation: landscape)"],
+    ["no space after `@container`", "@container(orientation: portrait)", "@container(orientation: landscape)"],
+  ])("%s is silent, because the two never hold together", (_what, first, second) => {
+    expect(checkNamedFree(`${first} { color: red; }\n${second} { color: blue; }`)).toEqual([]);
+  });
+
+  /** A `not` or an `or` around the value itself says something else, so these can both hold. */
+  test.each([
+    ["@media not print and (orientation: portrait)", "@media (orientation: landscape)"],
+    ["@media (not (orientation: portrait)) and (hover: hover)", "@media (orientation: landscape)"],
+    ["@media ((orientation: portrait) or (hover: hover)) and (pointer: fine)", "@media (orientation: landscape)"],
+    ["@media (orientation: portrait), print", "@media (orientation: landscape)"],
+    ["@container card (orientation: portrait)", "@container panel (orientation: landscape)"],
+    ["@media only all", "@media print"],
+    ["@container style(--x: var(--a) var(--b))", "@container style(--x: var(--a) var(--c))"],
+    ["@container style(--x: 1px)", "@container style(--x: calc(var(--a) * 2))"],
+    [
+      "@container (min-width: 40rem) and style(--aspect-ratio: 1)",
+      "@container (orientation: portrait) and (max-width: 30rem) and style(--x: 1)",
+    ],
+    ["@container orientation (min-width: 40rem)", "@container orientation (max-width: 30rem) and (min-height: 1px)"],
+  ])("`%s` and `%s` can both hold", (first, second) => {
+    const found = checkNamedFree(`${first} { color: red; }\n${second} { color: blue; }`);
+    expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
+  });
+
+  test.each([
+    ["@media not (min-aspect-ratio: 1/2)", "@media not (min-aspect-ratio: 1/1)"],
+    ["@media print, (min-aspect-ratio: 1/2)", "@media print, (min-aspect-ratio: 1/1)"],
+  ])("a query that says more than its bound is told no range: %s", (first, second) => {
+    const [found] = checkNamedFree(`${first} { color: red; }\n${second} { color: blue; }`);
+    expect(found.message).toContain("combine them with `and`");
+  });
+
+  /** What to write instead, where one spelling is the answer. */
+  test.each([
+    [
+      "the first ends where the second begins",
+      "@media (min-aspect-ratio: 1/2)",
+      "@media (min-aspect-ratio: 1/1)",
+      "`(1/2 <= aspect-ratio < 1/1)`",
+    ],
+    [
+      "and the other way for a `max-`",
+      "@media (max-resolution: 3dppx)",
+      "@media (max-resolution: 2dppx)",
+      "`(2dppx < resolution <= 3dppx)`",
+    ],
+    ["one width is written once", "@media (min-width: 640px)", "@media (min-width: 40rem)", "one unit"],
+  ])("the message says %s", (_what, first, second, told) => {
+    const css = (one: string) => `${one} { color: red; }\n${second} { color: blue; }`;
+    expect(checkNamedFree(css(first))[0].message).toContain(told);
+    if (told.startsWith("`")) expect(checkNamedFree(css(`@media ${told.slice(1, -1)}`))).toEqual([]);
+  });
+
+  test("two heights are ordered by their number, and written against it they are refused", () => {
+    const low = "@media (min-height: 20rem) { color: red; }";
+    const high = "@media (min-height: 40rem) { color: blue; }";
+    expect(checkNamedFree(`${low}\n${high}`)).toEqual([]);
+    const found = checkNamedFree(`${high}\n${low}`);
+    expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
+    expect(found[0].message).toContain("taller");
   });
 
   /** A prefixed name with no standard form fights nobody, and two unrelated ones are not a pair. */
@@ -389,8 +522,10 @@ describe("an override the sheet's order will not honour", () => {
   test.each([
     ["a wider whole shorthand", "border-top: var(--a);", "border: var(--b);"],
     ["a prefixed name", "user-select: none;", "-webkit-user-select: text;"],
-  ])("%s under a second height, which one file alone puts first", (_what, first, second) => {
-    const found = checkNamedFree(`@media (min-height: 20rem) { ${first} }\n@media (min-height: 40rem) { ${second} }`);
+  ])("%s under a second ratio, which one file alone puts first", (_what, first, second) => {
+    const found = checkNamedFree(
+      `@media (min-aspect-ratio: 1/2) { ${first} }\n@media (min-aspect-ratio: 1/1) { ${second} }`,
+    );
     expect(found.map((one) => one.rule)).toEqual(["override-out-of-order"]);
   });
 

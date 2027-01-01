@@ -367,14 +367,72 @@ describe("how narrow a rule is", () => {
 
   /** A condition the table does not know comes last, where it ties with the others like it. */
   test.each([
-    ["@media (min-height: 40rem)", "a query about something else"],
+    ["@media (min-aspect-ratio: 16/9)", "a query about something else"],
+    ["@media (min-height: 50vh)", "a height in a unit this cannot read"],
     ["@media (hover: hover)", "a device fact the table does not list"],
     ["@media (min-width: 50ch)", "a width in a unit this cannot read"],
     ["@media (min-width: calc(10px + 1em))", "a width that is an expression"],
   ])("a condition this table cannot place comes last: %s", (condition) => {
     expect(slot(condition)).toBeGreaterThan(slot("@media (forced-colors: active)"));
-    expect(slot(condition)).toBe(slot("@media (min-height: 1px)"));
+    expect(slot(condition)).toBe(slot("@media (min-resolution: 2dppx)"));
   });
+
+  /**
+   * HEIGHTS, ordered by their number as widths are. They tied in the last slot, so a file loaded later
+   * that held only `min-height: 100px` put it above `min-height: 200px` on a screen under both.
+   */
+  test("a taller `min-height` is later, a shorter `max-height` is later, and every `min` is after every `max`", () => {
+    const order = [
+      "@media (max-height: 60rem)",
+      "@media (height <= 30rem)",
+      "@media (min-height: 1px)",
+      "@media (height >= 20rem)",
+      "@media (min-height: 40rem)",
+    ].map((one) => slot(one));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(new Set(order).size).toBe(order.length);
+  });
+
+  test("a height is after everything else, and a query with a width in it goes by the width", () => {
+    expect(slot("@media (max-height: 9999px)")).toBeGreaterThan(slot("@media (hover: hover)"));
+    expect(slot("@media (min-height: 20rem) and (min-width: 40rem)")).toBe(slot("@media (min-width: 40rem)"));
+  });
+
+  test("a container's `inline-size` and `block-size` are its width and its height", () => {
+    expect(slot("@container (min-inline-size: 20rem)")).toBe(slot("@container (min-width: 20rem)"));
+    expect(slot("@container (block-size >= 20rem)")).toBe(slot("@container (min-height: 20rem)"));
+  });
+
+  /** There it is a property asked about, and no size of anything. */
+  test.each(["min-inline-size", "max-block-size", "min-height", "min-width"])(
+    "`@supports (%s: 1rem)` is no breakpoint",
+    (name) => {
+      expect(slot(`@supports (${name}: 1rem)`)).toBe(slot("@supports (display: grid)"));
+      expect(slot("@media (min-width: 40rem)", `@supports (${name}: 1rem)`)).toBe(slot("@media (min-width: 40rem)"));
+    },
+  );
+
+  test("a mode with a height in it goes by the height, as one with a width goes by the width", () => {
+    expect(slot("@media (orientation: landscape) and (max-height: 500px)")).toBe(slot("@media (max-height: 500px)"));
+    expect(slot("@media screen and (min-width: 40rem)")).toBe(slot("@media (min-width: 40rem)"));
+  });
+
+  test("the strongest slot there is still has five digits", () => {
+    expect(slot("@media (min-height: 99999px)")).toBeLessThan(100_000);
+  });
+
+  /**
+   * The slot is written as digits, one layer name each, and a point is no name: `@layer d. {` is not
+   * CSS, so a browser drops all of it. Measured in three engines, `max-width: 767.98px` did nothing.
+   */
+  test.each(["(max-width: 767.98px)", "(max-width: 39.99rem)", "(min-width: 40.5px)", "(width < 39.99rem)"])(
+    "a breakpoint that is no whole pixel has a whole slot: %s",
+    (condition) => {
+      expect(Number.isInteger(slot(`@media ${condition}`))).toBe(true);
+      const path = layerPathFor({ property: "color", conditions: [`@media ${condition}`] });
+      expect(path.every((one) => /^[a-z][a-z0-9]*$/.test(one))).toBe(true);
+    },
+  );
 
   /** Beyond the widest slot the values are clamped, so nothing wraps past anything else. */
   test("a breakpoint past the widest slot ties rather than wrapping", () => {
