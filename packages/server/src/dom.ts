@@ -111,7 +111,9 @@ function put(name: string, value: unknown): void {
   Object.defineProperty(globalThis, name, {
     configurable: true,
     get: () => installed().get(name),
-    set: (next: unknown) => void installed().set(name, next),
+    set(next: unknown) {
+      installed().set(name, next);
+    },
   });
 }
 
