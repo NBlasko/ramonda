@@ -1,3 +1,5 @@
+import type { ServerWork } from "./serverWork";
+
 /**
  * A page being rendered on the server.
  *
@@ -13,6 +15,8 @@ export interface Page {
   enter<T>(work: () => T): T;
   /** A piece that nobody waits for threw: the page fails with it, and no other page does. */
   fail(error: unknown): void;
+  /** The page's render, for a part of it that is built after the first mount. */
+  work?: ServerWork;
 }
 
 let entered: Page | undefined;
@@ -36,11 +40,14 @@ export function isOutside(page: Page | undefined): page is Page {
 export function later(work: () => void): void {
   const page = entered;
   if (page === undefined) return queueMicrotask(work);
-  queueMicrotask(() => {
-    try {
-      page.enter(work);
-    } catch (error) {
-      page.fail(error);
-    }
-  });
+  queueMicrotask(() => enterOrFail(page, work));
+}
+
+/** For work whose caller is not the page: thrown there, from a timer say, an error would end the process. */
+export function enterOrFail(page: Page, work: () => void): void {
+  try {
+    page.enter(work);
+  } catch (error) {
+    page.fail(error);
+  }
 }

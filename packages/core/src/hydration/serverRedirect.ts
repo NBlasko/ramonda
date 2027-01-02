@@ -1,3 +1,4 @@
+import { getEnteredPage } from "../core/page";
 import { getServerWorkCollector } from "../core/serverWork";
 
 /**
@@ -44,7 +45,8 @@ export class ServerRedirect extends Error {
  * the earliest guard to fire decides where the request goes.
  */
 export function captureServerRedirect(): ((url: string) => void) | undefined {
-  const collector = getServerWorkCollector();
+  // The second for what is built once the data came: a router under it has a page to leave as much as any.
+  const collector = getServerWorkCollector() ?? getEnteredPage()?.work;
   if (!collector) return undefined;
 
   return (url: string) => {

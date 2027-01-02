@@ -263,6 +263,37 @@ describe("requests that arrive together", () => {
     }
   });
 
+  test("a guard under a router that was built after the data came redirects too", async () => {
+    class Guarded extends Component {
+      nav = this.use(Navigator);
+      @mounted async guard() {
+        await wait(1);
+        this.nav.replace("bob");
+      }
+      render() {
+        return <p>secret</p>;
+      }
+    }
+    class Site extends Component {
+      router = this.use(Router);
+      render() {
+        return <Guarded />;
+      }
+    }
+    class Loads extends Component {
+      @state ready = false;
+      @mounted async load() {
+        await wait(1);
+        this.ready = true;
+      }
+      render() {
+        return <div>{this.ready ? <Site /> : null}</div>;
+      }
+    }
+    installDom(url("ana").href);
+    await expect(renderPage(<Loads />)).rejects.toMatchObject({ name: "ServerRedirect", url: "/hello/bob" });
+  });
+
   test("a guard's redirect wins over a render that throws in the same round", async () => {
     class Signed extends Component {
       @state user: { name: string } | undefined = { name: "ana" };
@@ -677,9 +708,9 @@ describe("what code after an `await` finds on a server", () => {
       document.head.appendChild(style);
       expect(style instanceof HTMLElement).toBe(true);
       expect(typeof window.document.querySelector).toBe("function");
-      expect(() => {
-        document.title = "ana";
-      }).toThrow("Set a title with `Head`");
+      // Ignored and not refused: from a timer, a throw would end the process.
+      document.title = "ana";
+      expect(document.title).toBe("");
     });
   });
 

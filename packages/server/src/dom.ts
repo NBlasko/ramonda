@@ -75,8 +75,8 @@ let nobody: Names | undefined;
  *
  * Logged and not refused, because a module may be imported at such a moment, as a lazy part of a page is, and may
  * read the address or the title as it loads. Node keeps a module that threw, so that part would stay broken until a
- * restart. A component that reads it is reported before it ships, by `ramonda-check`. Setting a title is refused: it
- * would be lost without a word.
+ * restart. And thrown from a timer, or from anything else nobody waits for, an error ends the process. A component that
+ * reads the address is reported before it ships, by `ramonda-check`.
  *
  * **Nothing written to these is kept.** One visitor's code would leave it for another's to read: a cookie, an address, a
  * node in the body. So `document` and `window` are new each time they are asked for, which costs a fiftieth of a
@@ -87,15 +87,16 @@ function nobodys(): Names {
   if (nobody !== undefined) return nobody;
   const names: Names = new Map();
   const said = new Set<string>();
-  const stray = (name: string, advice: string) =>
-    new Error(
-      `[ramonda] \`${name}\` was used on the server where no page is running. Pages render side by side there, so ` +
-        `after an \`await\` nothing says which page this is. ${advice}`,
-    );
   const say = (name: string, advice: string) => {
     if (said.has(name)) return;
     said.add(name);
-    console.error(stray(name, advice));
+    // An `Error`, for the stack that says where.
+    console.error(
+      new Error(
+        `[ramonda] \`${name}\` was used on the server where no page is running. Pages render side by side there, so ` +
+          `after an \`await\` nothing says which page this is. ${advice}`,
+      ),
+    );
   };
 
   for (const [name, value] of addressNames("http://localhost/")) {
@@ -117,15 +118,14 @@ function nobodys(): Names {
     names.set(name, new Made(() => unchanging));
   }
 
+  const noteTitle = () => say("document.title", "It is empty, and stays so. Set a title with `Head`.");
   const withNoTitle = (document: unknown) =>
     Object.defineProperty(document, "title", {
       get() {
-        say("document.title", "It is empty. Set a title with `Head`.");
+        noteTitle();
         return "";
       },
-      set() {
-        throw stray("document.title", "Set a title with `Head`.");
-      },
+      set: noteTitle,
     });
   names.set("document", new Made(() => withNoTitle(emptyDocument())));
   names.set("window", new Made(emptyWindowOfTheSameKind));

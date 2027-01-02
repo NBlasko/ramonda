@@ -332,6 +332,7 @@ async function renderMarkup(
   // must not wait on — or serialize — each other's work. See core/serverWork.ts.
   const work = createServerWork();
   work.page = page;
+  if (page) page.work = work;
 
   // A per-request render (`opts.request`) makes `requestContext()` return real values. Set
   // ONLY for the synchronous section — the same window, and the same concurrency reasoning, as
@@ -574,6 +575,7 @@ class RenderingPage implements Page {
   /** What each of `SWAPS` keeps for this page. Empty at first, and each starts afresh. */
   private state: unknown[] = [];
   private failure: { error: unknown } | undefined;
+  work: ServerWork | undefined;
 
   /** `own` is the document that was in place when the page was asked for. */
   constructor(

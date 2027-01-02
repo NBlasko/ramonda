@@ -1,7 +1,7 @@
 import type { BaseComponent } from "../types/vdom";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME } from "./runtime";
 import { errorHandler } from "./errorHandler";
-import { isOutside } from "./page";
+import { enterOrFail, isOutside } from "./page";
 import { addServerWork, isThenable, withServerWork } from "./serverWork";
 import { reportFault } from "../debug/fault";
 
@@ -89,7 +89,7 @@ export function queuePostCommit(component: BaseComponent, cb: () => unknown): vo
   const serverWork = component[COMPONENT_RUNTIME].serverWork;
   if (serverWork?.done) return;
   const page = serverWork?.page;
-  if (isOutside(page)) return page.enter(() => queuePostCommit(component, cb));
+  if (isOutside(page)) return enterOrFail(page, () => queuePostCommit(component, cb));
   pending.push({ component, cb });
 }
 

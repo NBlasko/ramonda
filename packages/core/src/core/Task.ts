@@ -2,7 +2,7 @@ import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
 import { errorHandler, forgetTheAnswers, noteBuild, noteQueued } from "./errorHandler";
-import { isOutside, later, type Page } from "./page";
+import { enterOrFail, isOutside, later, type Page } from "./page";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
 import { runWatchProps } from "../helpers/watchProps";
@@ -43,7 +43,7 @@ export function addTaskToQueue(component: BaseComponent<unknown>): void {
   if (serverWork?.done) return;
   // Written from outside the page, as after an `await`: it waits in the page's own queue.
   const page = serverWork?.page;
-  if (isOutside(page)) return page.enter(() => addTaskToQueue(component));
+  if (isOutside(page)) return enterOrFail(page, () => addTaskToQueue(component));
 
   // Hydration of this subtree has not happened yet: its children are server
   // nodes the diff knows nothing about, so rendering now would destroy them.
