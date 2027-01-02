@@ -1,24 +1,36 @@
 import { GLOBAL_RUNTIME, COMPONENT_RUNTIME } from "../core/runtime";
+import { createId } from "../helpers/createId";
 import { attach, detach } from "../helpers/constants";
 import type { BaseComponent } from "../types/vdom";
 import type { State } from "./State";
 import { reactivityScope } from "./tracker";
 import { queuePostCommit } from "../core/commit";
+import type { RenderEnv } from "../core/renderEnv";
 
-export interface Effect {
-  id: number;
+/** An effect is its own listener: a signal it read calls its `reBuild`, which marks it to run after the next commit. */
+export class Effect {
+  readonly id = createId();
   /**
    * `unknown`, because that is what the runner actually requires: it guards with
    * `typeof res === "function"` below and ignores anything else. Declared as
    * `undefined | (() => void)` it claimed more than the code asks, and the gap was bridged by an
    * `any` in `attachEffect` — a lifecycle method is free to return whatever it likes.
    */
-  effect: () => unknown;
-  deps: Set<State<unknown>>;
-  shouldRebuild: boolean;
-  cleanup: (() => void) | null;
-  alwaysRebuild: boolean;
-  mutated: Set<State<unknown>>;
+  readonly effect: () => unknown;
+  readonly deps = new Set<State<unknown>>();
+  shouldRebuild = true;
+  cleanup: (() => void) | null = null;
+  readonly alwaysRebuild: boolean;
+  readonly mutated = new Set<State<unknown>>();
+
+  constructor(effect: () => unknown, alwaysRebuild: boolean) {
+    this.effect = effect;
+    this.alwaysRebuild = alwaysRebuild;
+  }
+
+  reBuild(): void {
+    this.shouldRebuild = true;
+  }
 }
 
 /**
@@ -44,7 +56,11 @@ function isCleanup(value: unknown): value is () => void {
  */
 export function queueComponentEffects(component: BaseComponent<unknown>): void {
   if (component[GLOBAL_RUNTIME].lifecycles.effects.length === 0) return;
-  queuePostCommit(component, () => runComponentEffects(component));
+  queuePostCommit(component, runQueuedEffects);
+}
+
+function runQueuedEffects(_env: RenderEnv, component: BaseComponent<unknown>): void {
+  runComponentEffects(component);
 }
 
 export function runComponentEffects(component: BaseComponent<unknown>) {
@@ -58,14 +74,17 @@ export function runComponentEffects(component: BaseComponent<unknown>) {
   // `helpers/lifecycleMenagement.ts`.
   const effects = component[GLOBAL_RUNTIME].lifecycles.effects;
 
-  const dirtyEffects: Effect[] = [];
+  // Made by the first one that has to run: a component renders far more often than an effect of it does.
+  let dirtyEffects: Effect[] | undefined;
   for (const eff of effects) {
     if (eff.shouldRebuild) {
       eff.cleanup?.();
       eff.cleanup = null;
-      dirtyEffects.push(eff);
+      if (dirtyEffects === undefined) dirtyEffects = [eff];
+      else dirtyEffects.push(eff);
     }
   }
+  if (dirtyEffects === undefined) return;
 
   for (const eff of dirtyEffects) {
     for (const dep of eff.deps) {
@@ -111,12 +130,7 @@ export function runComponentEffects(component: BaseComponent<unknown>) {
       }
 
       for (const dep of eff.deps) {
-        dep[attach]({
-          id: eff.id,
-          onChange: () => {
-            eff.shouldRebuild = true;
-          },
-        });
+        dep[attach]({ id: eff.id, onChange: eff });
       }
 
       eff.shouldRebuild = eff.alwaysRebuild;

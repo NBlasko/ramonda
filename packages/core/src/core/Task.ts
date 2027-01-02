@@ -43,7 +43,7 @@ export function addTaskToQueue(component: BaseComponent<unknown>): void {
   if (serverWork?.done) return;
   // Written from outside the page, as after an `await`: it waits in the page's own queue.
   const page = serverWork?.page;
-  if (isOutside(page)) return enterOrFail(page, () => addTaskToQueue(component));
+  if (isOutside(page)) return queueOnItsPage(page, component);
 
   // Hydration of this subtree has not happened yet: its children are server
   // nodes the diff knows nothing about, so rendering now would destroy them.
@@ -59,6 +59,11 @@ export function addTaskToQueue(component: BaseComponent<unknown>): void {
   if (oldLength) return;
 
   later(processTask);
+}
+
+/** In a function of its own: written in `addTaskToQueue`, the closure costs every write in a browser, which has no pages. */
+function queueOnItsPage(page: Page, component: BaseComponent<unknown>): void {
+  enterOrFail(page, () => addTaskToQueue(component));
 }
 
 /**

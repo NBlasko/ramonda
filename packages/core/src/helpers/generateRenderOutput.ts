@@ -60,9 +60,7 @@ function buildRenderOutput(component: BaseComponent) {
 
   let innerRendered: RamondaNode;
   try {
-    innerRendered = readingWhatItRenders(component[COMPONENT_RUNTIME], () =>
-      (component as Required<BaseComponent>).render(),
-    );
+    innerRendered = readingWhatItRenders(component[COMPONENT_RUNTIME], component as Required<BaseComponent>);
   } finally {
     currentOrigin.id = previousOrigin;
   }

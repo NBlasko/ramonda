@@ -1,14 +1,22 @@
 import type { BaseComponent } from "../types/vdom";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME } from "./runtime";
 import { errorHandler } from "./errorHandler";
-import { enterOrFail, isOutside } from "./page";
+import { enterOrFail, isOutside, type Page } from "./page";
+import type { RenderEnv } from "./renderEnv";
 import { addServerWork, isThenable, withServerWork } from "./serverWork";
 import { reportFault } from "../debug/fault";
 
+/**
+ * What runs once the commit's DOM is in. Handed the side and the component, so that work queued for every component —
+ * a `@mounted`, a run of effects — is one function for all of them and not a closure made for each.
+ *
+ * May return a promise; on the server that is awaited before serializing.
+ */
+export type PostCommitWork = (env: RenderEnv, component: BaseComponent) => unknown;
+
 interface PendingMount {
   component: BaseComponent;
-  /** May return a promise; on the server that is awaited before serializing. */
-  cb: () => unknown;
+  cb: PostCommitWork;
 }
 
 /**
@@ -84,13 +92,18 @@ function runBeforeTheMounts(): void {
   if (beforeTheMounts.length > 0) for (const work of beforeTheMounts.splice(0)) work();
 }
 
-export function queuePostCommit(component: BaseComponent, cb: () => unknown): void {
+export function queuePostCommit(component: BaseComponent, cb: PostCommitWork): void {
   // As in `addTaskToQueue`: nothing for a render that is over, and a page's work waits in the page's own queue.
   const serverWork = component[COMPONENT_RUNTIME].serverWork;
   if (serverWork?.done) return;
   const page = serverWork?.page;
-  if (isOutside(page)) return enterOrFail(page, () => queuePostCommit(component, cb));
+  if (isOutside(page)) return queueOnItsPage(page, component, cb);
   pending.push({ component, cb });
+}
+
+/** In a function of its own, as in Task.ts: the closure is for a server alone. */
+function queueOnItsPage(page: Page, component: BaseComponent, cb: PostCommitWork): void {
+  enterOrFail(page, () => queuePostCommit(component, cb));
 }
 
 /**
@@ -361,7 +374,9 @@ export function flushPostCommit(): void {
         // Nothing changes on the client. Effect callbacks return cleanups, not
         // promises, and a client component has no collector to register on.
         const work = next.component[COMPONENT_RUNTIME].serverWork;
-        const result = work ? withServerWork(work, next.component, next.cb) : next.cb();
+        const result = work
+          ? withServerWork(work, next.component, next.cb)
+          : next.cb(next.component[COMPONENT_RUNTIME].env, next.component);
         if (isThenable(result)) {
           addServerWork(work, next.component, result);
         }

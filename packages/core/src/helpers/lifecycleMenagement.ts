@@ -2,6 +2,7 @@ import { COMPONENT_RUNTIME, GLOBAL_RUNTIME } from "../core/runtime";
 import { stopListening } from "../reactivity/renderReads";
 import { displayName } from "./utils";
 import type { BaseComponent } from "../types/vdom";
+import type { RenderEnv } from "../core/renderEnv";
 import { detach } from "./constants";
 import { reportLeakedTimers } from "../debug/timerGuard";
 import { discardPendingUpdates, discardPendingWork } from "../core/commit";
@@ -18,9 +19,11 @@ import { discardPendingUpdates, discardPendingWork } from "../core/commit";
  * Reported rather than swallowed. A cleanup that throws is a defect worth
  * seeing, but not one worth leaking a subtree over.
  */
-function runCleanup(what: string, component: BaseComponent<unknown>, cb: () => void) {
+function runCleanup(what: string, component: BaseComponent<unknown>, cb: (env: RenderEnv) => void, env?: RenderEnv) {
   try {
-    cb();
+    // An app's own cleanup is called with nothing, as it always was: it may take an argument of its own.
+    if (env === undefined) (cb as () => void)();
+    else cb(env);
   } catch (error) {
     /**
      * Not a diagnostic code: this is the app's own cleanup throwing, and the framework has no fix
@@ -86,7 +89,7 @@ export function lifecycleCleanupManagement(component: BaseComponent<unknown>) {
   for (let i = destroys.length - 1; i >= 0; i--) {
     const entry = destroys[i];
     if (entry.env !== "server") {
-      runCleanup("a @destroyed", component, () => entry.cb(component[COMPONENT_RUNTIME].env));
+      runCleanup("a @destroyed", component, entry.cb, component[COMPONENT_RUNTIME].env);
     }
   }
 

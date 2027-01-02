@@ -1,3 +1,4 @@
+import type { PostCommitWork } from "./commit";
 import type { BaseComponent } from "../types/vdom";
 import type { Page } from "./page";
 import { COMPONENT_RUNTIME } from "./runtime";
@@ -119,13 +120,13 @@ export function isThenable(value: unknown): value is Promise<unknown> {
 }
 
 /** Runs a mount with its render's collector in reach, for what the mount registers. */
-export function withServerWork(collector: ServerWork, of: BaseComponent, mount: () => unknown): unknown {
+export function withServerWork(collector: ServerWork, of: BaseComponent, mount: PostCommitWork): unknown {
   const previous = current;
   const previousMount = mounting;
   current = collector;
   mounting = of;
   try {
-    return mount();
+    return mount(of[COMPONENT_RUNTIME].env, of);
   } finally {
     current = previous;
     mounting = previousMount;

@@ -68,6 +68,15 @@ function safeSelect(entry: WatchPropEntry, selector: (props: unknown) => unknown
   }
 }
 
+/** What every selector gives now. A loop and not a `map`, whose closure would be made for each component that watches. */
+function selectAll(entry: WatchPropEntry): unknown[] {
+  const { selectors } = entry;
+  const props = readWatchedProps(entry);
+  const values = new Array<unknown>(selectors.length);
+  for (let i = 0; i < selectors.length; i++) values[i] = safeSelect(entry, selectors[i], props);
+  return values;
+}
+
 /**
  * Called at mount: records each selector's starting value WITHOUT firing its
  * callback. `watchProp` reacts to changes, and mount is not one — there is no
@@ -78,8 +87,7 @@ export function seedWatchProps(component: BaseComponent<unknown>) {
   if (!watchProps.length) return;
 
   for (const entry of watchProps) {
-    const props = readWatchedProps(entry);
-    entry.lastValues = entry.selectors.map((selector) => safeSelect(entry, selector, props));
+    entry.lastValues = selectAll(entry);
   }
 }
 
@@ -98,8 +106,7 @@ export function runWatchProps(component: BaseComponent<unknown>) {
   if (!watchProps.length) return;
 
   for (const entry of watchProps) {
-    const props = readWatchedProps(entry);
-    const next = entry.selectors.map((selector) => safeSelect(entry, selector, props));
+    const next = selectAll(entry);
     const previous = entry.lastValues;
 
     /**

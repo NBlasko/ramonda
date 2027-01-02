@@ -3,7 +3,7 @@ import { reportNonSerializableState } from "../debug/serializableState";
 import { labelState } from "../debug/stateLabels";
 import { createId } from "../helpers/createId";
 import { className, displayName } from "../helpers/utils";
-import type { Effect } from "../reactivity/effect";
+import { Effect } from "../reactivity/effect";
 import { State } from "../reactivity/State";
 import { trackerContainer, trackDependency } from "../reactivity/tracker";
 import type { LifecycleEnv } from "../types/vdom";
@@ -92,19 +92,7 @@ function attachEffect(
   value: (...args: never[]) => unknown,
   alwaysRebuild: boolean,
 ) {
-  const effectId = createId();
-
-  const newEffect: Effect = {
-    id: effectId,
-    effect: value.bind(instance),
-    deps: new Set(),
-    shouldRebuild: true,
-    cleanup: null,
-    alwaysRebuild,
-    mutated: new Set<State<unknown>>(),
-  };
-
-  addTo(instance[GLOBAL_RUNTIME], "effects", newEffect);
+  addTo(instance[GLOBAL_RUNTIME], "effects", new Effect(value.bind(instance), alwaysRebuild));
 }
 
 // --- Building your own subscription decorators -----------------------------
@@ -663,7 +651,7 @@ function createLifecycleDecorator(phase: LifecyclePhase, decoratorName: string) 
         // Wrapped rather than called raw, so a promise that rejects says so. The wrapper returns
         // whatever the method returned — including the promise itself — so every caller behaves
         // exactly as before.
-        cb: (...args: unknown[]) => reportIfRejected(bound(...args), self, contextName, decoratorName),
+        cb: (env) => reportIfRejected(bound(env), self, contextName, decoratorName),
         env,
       });
     });

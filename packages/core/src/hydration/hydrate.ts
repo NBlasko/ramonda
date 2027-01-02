@@ -590,7 +590,7 @@ function hydrateComponentRegion(
     // prerendered page. `AsyncLoad` is the proof: its `@mounted` is what calls
     // `load()`, so with that filter a prerendered page never fetched its module.
     for (const mount of runtime.lifecycles.mounts) {
-      if (mount.env !== "server") queuePostCommit(component, () => mount.cb(componentRuntime.env));
+      if (mount.env !== "server") queuePostCommit(component, mount.cb);
     }
 
     // Queued, not called inline — hydration walks top-down, so an inline call ran a parent's effects
@@ -1076,7 +1076,7 @@ function resumeHydration(component: BaseComponent): void {
   }
 
   for (const mount of runtime.lifecycles.mounts) {
-    if (mount.env !== "server") queuePostCommit(component, () => mount.cb(componentRuntime.env));
+    if (mount.env !== "server") queuePostCommit(component, mount.cb);
   }
   queueComponentEffects(component);
 
