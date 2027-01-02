@@ -1,6 +1,7 @@
 import type { BaseComponent } from "../types/vdom";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME } from "./runtime";
 import { errorHandler } from "./errorHandler";
+import { isOutside } from "./page";
 import { addServerWork, isThenable, withServerWork } from "./serverWork";
 import { reportFault } from "../debug/fault";
 
@@ -84,6 +85,11 @@ function runBeforeTheMounts(): void {
 }
 
 export function queuePostCommit(component: BaseComponent, cb: () => unknown): void {
+  // As in `addTaskToQueue`: nothing for a render that is over, and a page's work waits in the page's own queue.
+  const serverWork = component[COMPONENT_RUNTIME].serverWork;
+  if (serverWork?.done) return;
+  const page = serverWork?.page;
+  if (isOutside(page)) return page.enter(() => queuePostCommit(component, cb));
   pending.push({ component, cb });
 }
 

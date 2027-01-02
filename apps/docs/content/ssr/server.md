@@ -98,16 +98,16 @@ request's address. Do not read `location` between the two either: use the `url` 
 ### `document` and `location` inside a page
 
 They are the page's own in `render`, in `@created`, and in `@mounted` before its first `await`. After an `await`
-another page may be running, and nothing says which one the code belongs to. So on the server `location`,
-`history` and `document.title` throw there, and the rest of `document` is an empty one that is nobody's page. Read
-what you need first, as with [`requestContext()`](/ssr/request):
+another page may be running, and nothing says which one the code belongs to. So on the server they are nobody's
+there: an empty document at the address `/`. Reading `location` or `history` is logged, and `document.title` throws.
+Read what you need first, as with [`requestContext()`](/ssr/request):
 
 ```tsx
 class Visits extends Component {
   @state count = 0;
 
   @mounted async load() {
-    const path = location.pathname; // before the first await
+    const path = requestContext().url.pathname; // before the first await
     const response = await fetch(`https://api.example.com/visits?path=${path}`);
     this.count = await response.json();
   }
@@ -117,6 +117,9 @@ class Visits extends Component {
   }
 }
 ```
+
+The same goes for a query's `fetch`: its first try runs inside the page and a retry does not, so put what it needs
+in the `key`. [Navigating](/routing/server) after an `await` works: a guard that waited for its check still redirects.
 
 For a title that comes with the data, use [`Head`](/ssr/head) with a `@state` field: it follows the page.
 

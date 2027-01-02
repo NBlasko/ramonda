@@ -2,7 +2,9 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   Component,
+  captureServerRedirect,
   Head,
+  list,
   mounted,
   Portal,
   portalTarget,
@@ -199,28 +201,139 @@ describe("requests that arrive together", () => {
     installDom(url("ana").href);
     const first = renderPage(<App />);
     installDom(url("bob").href);
-    expect(() => location.pathname).toThrow("`location` was used on the server where no page is running");
-    expect(() => window.location.href).toThrow("Read it before the first `await`");
-    expect(() => document.title).toThrow("set a title with `Head`");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(location.pathname).toBe("/");
+    expect(window.location.href).toBe("http://localhost/");
+    // Once, and not for each read.
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(String(logged.mock.calls[0][0])).toContain("Read it before the first `await`");
+    logged.mockRestore();
+    expect(() => document.title).toThrow("Set a title with `Head`");
     // What a lazy part of a page may do as its module loads.
     expect(document.createElement("div").nodeName).toBe("DIV");
     await first;
     expect(location.pathname).toBe("/hello/bob");
   });
 
-  test("an address read after an `await` is refused, and the page says so", async () => {
-    allowDiagnostics("RMD059");
-    class Late extends Component {
-      @mounted async load() {
-        await wait(1);
-        return location.pathname;
+  test("a guard that waited for its check still redirects, to an address beside its own page too", async () => {
+    class Guarded extends Component<{ to: string }> {
+      nav = this.use(Navigator);
+      @mounted async guard() {
+        await wait(2);
+        this.nav.replace(this.props.to);
       }
       render() {
-        return <p>late</p>;
+        return <p>secret</p>;
+      }
+    }
+    for (const [to, lands] of [
+      ["/login?from=a", "/login?from=a"],
+      ["bob", "/hello/bob"],
+    ]) {
+      class Guard extends Component {
+        router = this.use(Router);
+        render() {
+          return <Guarded to={to} />;
+        }
+      }
+      installDom(url("ana").href);
+      const guarded = renderPage(<Guard />);
+      const beside = live("cat");
+      await expect(guarded).rejects.toMatchObject({ name: "ServerRedirect", url: lands });
+      expect((await beside).title).toBe("to cat");
+    }
+  });
+
+  test("a guard's redirect wins over a render that throws in the same round", async () => {
+    class Signed extends Component {
+      @state user: { name: string } | undefined = { name: "ana" };
+      private redirect = captureServerRedirect();
+      @mounted async guard() {
+        await wait(1);
+        this.redirect?.("/login");
+        this.user = undefined;
+      }
+      render() {
+        return <p>{(this.user as { name: string }).name}</p>;
       }
     }
     installDom(url("ana").href);
-    expect((await renderPage(<Late />)).failed?.message).toContain("`location` was used on the server");
+    await expect(renderPage(<Signed />)).rejects.toMatchObject({ name: "ServerRedirect", url: "/login" });
+  });
+
+  test("a page that fails leaves no rejection behind that nobody hears", async () => {
+    allowDiagnostics("RMD059");
+    const heard: unknown[] = [];
+    const listen = (reason: unknown) => void heard.push(reason);
+    process.on("unhandledRejection", listen);
+    try {
+      class Kid extends Component {
+        @mounted async load() {
+          await wait(1);
+          throw new Error("api down");
+        }
+        render() {
+          return <p>kid</p>;
+        }
+      }
+      class Breaks extends Component {
+        render(): never {
+          throw new Error("late");
+        }
+      }
+      class Both extends Component {
+        @state ready = false;
+        @mounted async load() {
+          await wait(1);
+          this.ready = true;
+        }
+        render() {
+          return (
+            <div>
+              {this.ready ? <Kid /> : null}
+              {this.ready ? <Side /> : null}
+            </div>
+          );
+        }
+      }
+      class Side extends Component {
+        @state broken = false;
+        @mounted show() {
+          this.broken = true;
+        }
+        render() {
+          return this.broken ? <Breaks /> : <p>side</p>;
+        }
+      }
+      installDom(url("ana").href);
+      await expect(renderPage(<Both />)).rejects.toThrow("late");
+      await wait(10);
+      expect(heard).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", listen);
+    }
+  });
+
+  test("a list in a portal follows a state written after an `await`", async () => {
+    // A false report, of a list handed to any Portal: the list's own `owner` is taken for a write to state.
+    allowDiagnostics("RMD048");
+    const aside = portalTarget("aside");
+    class Picks extends Component {
+      @state picked = 0;
+      private side = this.use(Portal, (self: Picks) => ({ target: aside, children: list([1, 2], self.row) }));
+      row(id: number) {
+        return <i key={id}>{id === this.picked ? "picked" : "no"}</i>;
+      }
+      @mounted async load() {
+        await wait(1);
+        this.picked = 2;
+      }
+      render() {
+        return <p>{this.picked}</p>;
+      }
+    }
+    installDom(url("ana").href);
+    expect(text((await renderPage(<Picks />)).portals.aside)).toBe("nopicked");
   });
 
   test("a page asked for from inside another one's render, on a DOM of its own, is rendered there", async () => {
@@ -306,6 +419,16 @@ describe("requests that arrive together", () => {
     installDom(url("ana").href);
     const page = await renderStatic(<Peeks />, url("ana"));
     expect(page).toEqual({ blockedBy: 'cookies.get("who")' });
+
+    // Beside a live page nothing says who asked, so the baked ones are sent and not kept.
+    const { title, failed } = await (async () => {
+      const innocent = baked("bob");
+      installDom(url("ana").href);
+      await renderPage(<Peeks />);
+      return innocent;
+    })();
+    expect(title).toBe("to bob");
+    expect(failed?.message).toContain("nothing says by which of them");
   });
 
   test("a DOM installed by a helper that waited first is the one the render gets", async () => {

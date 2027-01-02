@@ -105,14 +105,21 @@ export function createNavigator(store: RouteStateAccess, onServerRedirect?: (url
     }
   }
 
+  /**
+   * On a server the address comes from the route state and never from `location`: a guard that awaited its check
+   * asks from outside its page's work, where `location` is no page's.
+   */
+  const parse = (href: string, from: RouterState): RouterState =>
+    onServerRedirect ? parseUrlString(href, new URL(buildUrl(from), "http://localhost").href) : parseUrlString(href);
+
   return {
     updateState,
     push(href, opts) {
       // A real navigation to another page — scroll to the top unless told not to.
-      updateState(() => parseUrlString(href), { scroll: opts?.scroll !== false });
+      updateState((prev) => parse(href, prev), { scroll: opts?.scroll !== false });
     },
     replace(href, opts) {
-      updateState(() => parseUrlString(href), {
+      updateState((prev) => parse(href, prev), {
         replace: true,
         scroll: opts?.scroll !== false,
       });
@@ -141,11 +148,12 @@ export function createNavigator(store: RouteStateAccess, onServerRedirect?: (url
         { replace: opts.replace, scroll: opts.scroll === true },
       );
     },
+    // A server has no session history.
     back() {
-      window.history.back();
+      if (!onServerRedirect) window.history.back();
     },
     forward() {
-      window.history.forward();
+      if (!onServerRedirect) window.history.forward();
     },
   };
 }

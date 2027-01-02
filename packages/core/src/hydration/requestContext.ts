@@ -102,6 +102,8 @@ interface RequestScope {
    * the build can still tell the route read the request. Read by `renderStatic`.
    */
   read?: string;
+  /** A read that may have been this page's — see `noteStrayRead`. */
+  unclearRead?: string;
 }
 
 /** The field a build-mode render read from the request, if any — see `RequestScope.read`. */
@@ -122,16 +124,44 @@ export function setRequestScope(scope: RequestScope | undefined): RequestScope |
   return before;
 }
 
-/**
- * The pages being baked now. A read below an `await` has no scope to record it on, and pages render side by side,
- * so nothing says whose it is: it is recorded on each of them. One page is baked at a time in a build, and in a
- * server the others are baked again a moment later.
- */
+/** The pages being baked now, and how many pages are being rendered in all. */
 const baking = new Set<RequestScope>();
+let pages = 0;
 
 export function startBaking(scope: RequestScope): () => void {
   baking.add(scope);
   return () => void baking.delete(scope);
+}
+
+export function pageStarted(): () => void {
+  pages++;
+  return () => void pages--;
+}
+
+/**
+ * A visitor's data was asked for below an `await`, where no page's scope is in place. It is refused either way, and
+ * this is about the pages being baked: one of them may be the one that asked.
+ *
+ * Alone, as in a build, it is that one. On a server others render beside it and nothing says whose the read was, so
+ * each is only marked: it is sent to who waits for it, not kept, and baked again later.
+ */
+function noteStrayRead(field: string): void {
+  if (baking.size === 0 || current?.mode === "server") return;
+  const isSure = pages === 1;
+  for (const scope of baking) {
+    if (isSure) scope.read ??= field;
+    else scope.unclearRead ??= field;
+  }
+  if (isSure) throw new RequestReadDuringBuild(field);
+}
+
+/** Why a baked page is not to be kept though nothing is known to be wrong with it — see `noteStrayRead`. */
+export function getUnclearRead(scope: RequestScope): Error | undefined {
+  if (scope.unclearRead === undefined) return undefined;
+  return new Error(
+    `[Ramonda] The request (${scope.unclearRead}) was read below an \`await\` while this page was baked beside ` +
+      "others, and nothing says by which of them. The page is not kept, in case it was this one.",
+  );
 }
 
 export interface RequestScopeInit {
@@ -273,11 +303,7 @@ function guardBuild(field: string): void {
     if (current.read === undefined) current.read = field;
     throw new RequestReadDuringBuild(field);
   }
-  // Below an `await`, where no page's scope is in place — see `baking`.
-  if (current?.mode !== "server" && baking.size > 0) {
-    for (const scope of baking) scope.read ??= field;
-    throw new RequestReadDuringBuild(field);
-  }
+  noteStrayRead(field);
 }
 
 /**

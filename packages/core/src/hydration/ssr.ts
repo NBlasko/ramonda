@@ -33,6 +33,8 @@ import {
   collectExposedRequest,
   createRequestScope,
   getBuildRead,
+  getUnclearRead,
+  pageStarted,
   RequestReadDuringBuild,
   setRequestScope,
   startBaking,
@@ -70,11 +72,11 @@ async function drainServerWork(work: ServerWork, page: RenderingPage | undefined
     // Renders scheduled by the last batch, and the mounts they queue — which is
     // where the next round's work gets registered.
     await flushTaskQueue(page);
-    page?.throwIfFailed();
 
     // A guard already decided this request is going elsewhere; the page about to
     // be built will be thrown away for a 302, so stop draining work for it.
     if (work.redirect !== undefined) return;
+    page?.throwIfFailed();
 
     const pending = takeServerWork(work);
     if (pending.length === 0) return;
@@ -473,7 +475,13 @@ async function bake(vnode: ComponentChild, url: URL, page: RenderingPage): Promi
     // recorded field — not the throw — is the authority here.
     const blockedBy = getBuildRead(scope);
     if (blockedBy !== undefined) return { blockedBy };
-    return page.enter(() => ({ html, ...collectHead(), portals: collectPortals(), ...(failed && { failed }) }));
+    const missing = failed ?? getUnclearRead(scope);
+    return page.enter(() => ({
+      html,
+      ...collectHead(),
+      portals: collectPortals(),
+      ...(missing && { failed: missing }),
+    }));
   } catch (e) {
     // A synchronous read (render / @created / sync @mounted) throws straight out.
     if (e instanceof RequestReadDuringBuild) return { blockedBy: e.field };
@@ -566,10 +574,22 @@ class RenderingPage implements Page {
   private state: unknown[] = [];
   private failure: { error: unknown } | undefined;
 
-  constructor(private readonly dom: PageDom | undefined) {}
+  /** The document this page began on. */
+  private readonly own: Document;
+
+  constructor(private readonly dom: PageDom | undefined) {
+    this.own = dom?.document ?? document;
+  }
+
+  /** False where something has replaced the global `document` since, and no `@ramonda/server` is there to put it back. */
+  hasItsDocument(): boolean {
+    return this.dom !== undefined || document === this.own;
+  }
 
   enter<T>(work: () => T): T {
     if (!isOutside(this)) return work();
+    // Another request's, and going on would put this page's content in that visitor's, or the other way round.
+    if (!this.hasItsDocument()) throw new Error(REPLACED);
     const outer = setEnteredPage(this);
     const leaveDom = this.dom?.enter();
     const before = SWAPS.map((swap, i) => swap(this.state[i]));
@@ -606,7 +626,8 @@ async function asPage<T>(work: (page: RenderingPage) => Promise<T>): Promise<T> 
   const dom = (globalThis as { [PAGE_DOM]?: () => PageDom | undefined })[PAGE_DOM]?.();
   if (dom !== undefined && dom.enter === undefined) throw new Error(OLD_SERVER);
 
-  const shared = dom?.document ?? document;
+  // With nobody to say which DOM is whose, every render in the process takes its turn.
+  const shared = dom?.document ?? turns;
   let turn = turns.get(shared);
   if (turn === undefined) turns.set(shared, (turn = { state: "free", waiting: [] }));
   const mine = turn;
@@ -622,6 +643,7 @@ async function asPage<T>(work: (page: RenderingPage) => Promise<T>): Promise<T> 
     for (const each of mine.waiting.splice(0)) each.refuse(new Error(OVERDUE));
   }, TURN_LIMIT);
   const page = new RenderingPage(dom);
+  const pageEnded = pageStarted();
   const reset = () => {
     resetHead();
     resetPortalTargets();
@@ -632,7 +654,8 @@ async function asPage<T>(work: (page: RenderingPage) => Promise<T>): Promise<T> 
     return await work(page);
   } finally {
     clearTimeout(limit);
-    page.enter(reset);
+    pageEnded();
+    if (page.hasItsDocument()) page.enter(reset);
     dom?.end();
     const next = mine.waiting.shift();
     // Still taken when it is handed on: the next one starts a moment later, and nobody may come in between.
@@ -651,6 +674,10 @@ interface PageDom {
   /** Puts this DOM on the global names, and answers with what puts back those that were there. */
   enter(): () => void;
 }
+const REPLACED =
+  "[ramonda] Another `document` was installed while this page was rendering, so the page was stopped: it would have " +
+  "been mixed with another visitor's. Install each page's DOM with `installDom` of `@ramonda/server`, in the version " +
+  "that came with this `@ramonda/core`.";
 const OLD_SERVER =
   "[ramonda] This version of `@ramonda/core` needs a newer `@ramonda/server`: pages render side by side now, each on " +
   "a DOM of its own. Upgrade the two together.";

@@ -68,11 +68,15 @@ function show(names: Names): void {
 let nobody: Names | undefined;
 
 /**
- * What the names stand for while pages render and none of them is running.
+ * What the names stand for while pages render and none of them is running: an empty document at the address `/`.
  *
- * An empty document, and not nothing: a module imported then, as a lazy part of a page is, may build an element or
- * name a class as it loads. But there is no address and no title, because whoever asks for one means their own page,
- * and after an `await` nothing says which page that is. Measured before this: it answered with another visitor's.
+ * Whoever asks for the address there usually means their own page, and after an `await` nothing says which page that
+ * is. Before this, they were given another visitor's. So it is logged, once for each name.
+ *
+ * Logged and not refused, because a module may be imported at such a moment, as a lazy part of a page is, and may
+ * read the address as it loads. Node keeps a module that threw, so that part would stay broken until a restart. A
+ * component that reads it is reported before it ships, by `ramonda-check`. A title is refused: written there it
+ * would be lost without a word.
  */
 function nobodys(): Names {
   if (nobody !== undefined) return nobody;
@@ -80,18 +84,27 @@ function nobodys(): Names {
   const dom = parseHTML("<!doctype html><html><head></head><body></body></html>") as unknown as Record<string, unknown>;
   const window = (dom.window ?? dom) as Record<string, unknown>;
   for (const name of GLOBALS) if (window[name] !== undefined) names.set(name, window[name]);
-  const refuse = (name: string) => (): never => {
-    throw new Error(
-      `[ramonda] \`${name}\` was used on the server where no page is running. Pages render side by side there, so after ` +
-        "an `await` nothing says which page this is. Read it before the first `await` and keep it" +
-        (name === "document.title" ? ", and set a title with `Head`." : "."),
+
+  const said = new Set<string>();
+  const stray = (name: string, advice: string) =>
+    new Error(
+      `[ramonda] \`${name}\` was used on the server where no page is running. Pages render side by side there, so ` +
+        `after an \`await\` nothing says which page this is. ${advice}`,
     );
-  };
-  for (const name of ["location", "history"]) {
-    names.set(name, new Proxy({}, { get: refuse(name), set: refuse(name) }));
+  for (const [name, value] of addressNames("http://localhost/")) {
+    const get = (target: object, key: string | symbol) => {
+      if (!said.has(name)) {
+        said.add(name);
+        console.error(stray(name, "It answers with `/`. Read it before the first `await` and keep it."));
+      }
+      return Reflect.get(target, key) as unknown;
+    };
+    names.set(name, new Proxy(value, { get }));
   }
-  const title = refuse("document.title");
-  Object.defineProperty(window.document, "title", { get: title, set: title });
+  const refuse = (): never => {
+    throw stray("document.title", "Set a title with `Head`.");
+  };
+  Object.defineProperty(window.document, "title", { get: refuse, set: refuse });
   nobody = names;
   return names;
 }
@@ -184,31 +197,7 @@ export function installWindow(
     names.set("location", source.location);
     names.set("history", source.history);
   } else {
-    const parsed = new URL(url);
-    names.set("location", {
-      href: parsed.href,
-      origin: parsed.origin,
-      protocol: parsed.protocol,
-      host: parsed.host,
-      hostname: parsed.hostname,
-      port: parsed.port,
-      pathname: parsed.pathname,
-      search: parsed.search,
-      hash: parsed.hash,
-      toString: () => parsed.href,
-    });
-    // A server has no session history, and an empty one is the honest answer rather than a gap: a
-    // router that pushes mid-render is describing navigation nobody can perform, which is pointless
-    // rather than fatal. The calls are accepted and discarded so the render does not throw.
-    names.set("history", {
-      length: 1,
-      state: null,
-      pushState() {},
-      replaceState() {},
-      back() {},
-      forward() {},
-      go() {},
-    });
+    for (const [name, value] of addressNames(url)) names.set(name, value);
   }
 
   names.set("MouseEvent", source.MouseEvent ?? source.Event ?? Event);
@@ -219,6 +208,39 @@ export function installWindow(
   latest = names;
   (globalThis as Record<symbol, unknown>)[PAGE_DOM] = pageDom;
   if (inFlight === 0) show(names);
+}
+
+/** `location` and `history` at an address, for a DOM that has none of its own. */
+function addressNames(url: string): [name: string, value: object][] {
+  const parsed = new URL(url);
+  const location = {
+    href: parsed.href,
+    origin: parsed.origin,
+    protocol: parsed.protocol,
+    host: parsed.host,
+    hostname: parsed.hostname,
+    port: parsed.port,
+    pathname: parsed.pathname,
+    search: parsed.search,
+    hash: parsed.hash,
+    toString: () => parsed.href,
+  };
+  // A server has no session history, and an empty one is the honest answer rather than a gap: a
+  // router that pushes mid-render is describing navigation nobody can perform, which is pointless
+  // rather than fatal. The calls are accepted and discarded so the render does not throw.
+  const history = {
+    length: 1,
+    state: null,
+    pushState() {},
+    replaceState() {},
+    back() {},
+    forward() {},
+    go() {},
+  };
+  return [
+    ["location", location],
+    ["history", history],
+  ];
 }
 
 /**

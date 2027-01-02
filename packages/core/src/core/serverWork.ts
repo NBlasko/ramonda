@@ -90,7 +90,11 @@ export function finishServerWork(collector: ServerWork | undefined): void {
 
 /** Records a promise on the collector this component belongs to, if any. */
 export function addServerWork(collector: ServerWork | undefined, of: BaseComponent, result: Promise<unknown>): void {
-  if (!collector || collector.done) return;
+  if (!collector) return;
+  // A render that fails or redirects never looks at the rest of its work, and a rejection nobody hears ends the
+  // process. What the render does wait for is heard there.
+  Promise.resolve(result).catch(() => {});
+  if (collector.done) return;
   collector.pending.push({ of, result });
 }
 
