@@ -420,3 +420,21 @@ describe("modulepreload hints", () => {
     container.remove();
   });
 });
+
+describe("a render that throws after the data came", () => {
+  test("fails its page, and not the process", async () => {
+    class Late extends Component {
+      @state ready = false;
+      @mounted async load() {
+        await new Promise((done) => setTimeout(done, 1));
+        this.ready = true;
+      }
+      render() {
+        if (this.ready) throw new Error("thrown late");
+        return <p>waiting</p>;
+      }
+    }
+    await expect(renderPage(<Late />)).rejects.toThrow("thrown late");
+    expect((await renderPage(<p>next</p>)).body).toContain("next");
+  });
+});

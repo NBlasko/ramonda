@@ -65,7 +65,7 @@ export function plan() {
  * A route guard can redirect: the render throws `ServerRedirect`, handed back as a plain result.
  */
 export async function render(request: ServerRequestInit): Promise<RenderResult> {
-  // From the request and not from `location`, which may be another page's until this one's turn comes.
+  // From the request and not from `location`, which is no page's until this one starts to render.
   const status = matchCompiled(request.url.pathname, routes).key === "*" ? 404 : 200;
   try {
     // `renderPage` hands back the title, the meta and the portal blocks beside the body. A page
