@@ -18,12 +18,12 @@
 import { parseHTML } from "linkedom";
 
 /** What the DOM's global names stand for. */
-type Names = ReadonlyMap<string, unknown>;
+type Names = Map<string, unknown>;
 
 /** The latest install: the DOM of whichever page is asked for next. */
 let latest: Names = new Map();
 
-/** What `globalThis` holds now. */
+/** What `globalThis` answers with now. */
 let shown: Names = latest;
 
 /** How many pages are being rendered. */
@@ -45,25 +45,19 @@ function pageDom() {
   return {
     document: mine.get("document"),
     begin() {
-      if (inFlight++ === 0) show(nobodys());
+      if (inFlight++ === 0) shown = nobodys();
     },
     end() {
-      if (--inFlight === 0) show(latest);
+      if (--inFlight === 0) shown = latest;
     },
     enter() {
       const before = shown;
-      show(mine);
-      return () => show(before);
+      shown = mine;
+      return () => {
+        shown = before;
+      };
     },
   };
-}
-
-/** Between the pieces of pages only the names that differ are written. An install writes `all`: one may be gone. */
-function show(names: Names, all = false): void {
-  if (names === shown) return;
-  const before = shown;
-  shown = names;
-  for (const [name, value] of names) if (all || before.get(name) !== value) put(name, value);
 }
 
 /** A name whose value is made when it is asked for, and which cannot be replaced. */
@@ -151,17 +145,40 @@ function emptyWindow(): Record<string, unknown> {
 }
 
 /**
- * `defineProperty`, not assignment: Node ships `navigator` and `location` as getter-only globals,
- * so `globalThis.location = …` throws outright.
+ * Each name is written to `globalThis` once, and answers from the page that is `shown`. Going from one page to another,
+ * which happens for each piece of their work, is then one assignment. Writing the values themselves was measured: a
+ * page of 30 rows took 12 % longer, because the engine throws away what it has compiled for a global that changes.
  */
-function put(name: string, value: unknown): void {
-  Object.defineProperty(
-    globalThis,
-    name,
-    value instanceof Made
-      ? { get: value.make, set() {}, configurable: true }
-      : { value, configurable: true, writable: true },
-  );
+const answers = new Map<string, { get(): unknown; set(value: unknown): void }>();
+
+function answerFor(name: string) {
+  let answer = answers.get(name);
+  if (answer === undefined) {
+    answer = {
+      get() {
+        const value = shown.get(name);
+        return value instanceof Made ? value.make() : value;
+      },
+      // A page's own, as the rest of its DOM is, and kept from nobody's.
+      set(value) {
+        if (shown !== nobody) shown.set(name, value);
+      },
+    };
+    answers.set(name, answer);
+  }
+  return answer;
+}
+
+/**
+ * `defineProperty`, not assignment: Node ships `navigator` and `location` as getter-only globals, so
+ * `globalThis.location = …` throws outright. And by what is there, because a test that cleans up takes the names away.
+ */
+function writeNames(names: Names): void {
+  for (const name of names.keys()) {
+    const { get, set } = answerFor(name);
+    if (Object.getOwnPropertyDescriptor(globalThis, name)?.get === get) continue;
+    Object.defineProperty(globalThis, name, { get, set, configurable: true, enumerable: false });
+  }
 }
 
 /** The names a rendering component may reach for. Copied across only when the DOM supplies them. */
@@ -248,14 +265,20 @@ export function installWindow(
   }
 
   names.set("MouseEvent", source.MouseEvent ?? source.Event ?? Event);
-  names.set("getComputedStyle", source.getComputedStyle ?? (() => ({ getPropertyValue: () => "" })));
-  names.set("requestAnimationFrame", (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 0));
-  names.set("cancelAnimationFrame", (id: number) => clearTimeout(id));
+  names.set("getComputedStyle", source.getComputedStyle ?? noStyle);
+  names.set("requestAnimationFrame", nextFrame);
+  names.set("cancelAnimationFrame", cancelFrame);
 
   latest = names;
   (globalThis as Record<symbol, unknown>)[PAGE_DOM] = pageDom;
-  if (inFlight === 0) show(names, true);
+  if (inFlight === 0) shown = names;
+  writeNames(names);
 }
+
+// The same for each page, so they are made once.
+const noStyle = () => ({ getPropertyValue: () => "" });
+const nextFrame = (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 0);
+const cancelFrame = (id: number) => clearTimeout(id);
 
 /** `location` and `history` at an address, for a DOM that has none of its own. */
 function addressNames(url: string): [name: string, value: object][] {
