@@ -9,6 +9,7 @@ import { COMPONENT_RUNTIME } from "../core/runtime";
 import { componentAt, componentsIn, unmountChildrenNodes } from "../core/DiffAndMerge";
 import { markComponents, resetComponentMarkers } from "../hydration/ssr";
 import { setRenderEnv } from "../core/renderEnv";
+import { rendersForVisitors } from "../hydration/requestContext";
 import { resetHeadRegistry } from "../base/Head";
 import { __resetLazyCache } from "../base/AsyncLoad";
 import { resetPortalTargets } from "../base/portalTarget";
@@ -168,6 +169,7 @@ function resetEverythingElse(): void {
   resetDiagnostics();
   resetFaults();
   resetPortalTargets();
+  rendersForVisitors(false);
   resetTimerGuard();
   __resetLazyCache();
   globalThis.__RAMONDA_DIAGNOSTICS__ = sinkAtStart;

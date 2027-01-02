@@ -133,8 +133,9 @@ export function startBaking(scope: RequestScope): () => void {
   return () => void baking.delete(scope);
 }
 
-export function rendersForVisitors(): void {
-  hasVisitors = true;
+/** `false` only from a test: files of one run share the process, and each stands for a build or a server of its own. */
+export function rendersForVisitors(does = true): void {
+  hasVisitors = does;
 }
 
 /**
