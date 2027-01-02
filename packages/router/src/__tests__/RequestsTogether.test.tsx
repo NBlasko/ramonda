@@ -767,6 +767,12 @@ describe("what code after an `await` finds on a server", () => {
       document.head.appendChild(style);
       expect(style instanceof HTMLElement).toBe(true);
       expect(typeof window.document.querySelector).toBe("function");
+      window.customElements.define("x-chart", class extends HTMLElement {});
+      // As an SDK does to its own name. On `window` it stays on this process, so nothing else here uses it.
+      for (const target of [window, location, history]) {
+        Object.defineProperty(target, "__sdk", { value: 1, configurable: false });
+      }
+      expect("__sdk" in location).toBe(false);
       // Ignored and not refused: from a timer, a throw would end the process.
       document.title = "ana";
       expect(document.title).toBe("");

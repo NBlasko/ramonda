@@ -103,9 +103,9 @@ let nobody: Names | undefined;
  * reads the address is reported before it ships, by `ramonda-check`.
  *
  * **Nothing written to these is kept.** One visitor's code would leave it for another's to read: a cookie, an address, a
- * node in the body. So `document` and `window` are new each time they are asked for, which costs a fiftieth of a
- * millisecond at a moment when hardly anybody asks, and `location` and `history` do not change. A name of the app's
- * own, `window.user = …`, is a global variable on a server, here and in a page: linkedom writes it to `globalThis`.
+ * node in the body. So each of them is new each time it is asked for, which costs a fiftieth of a millisecond at a
+ * moment when hardly anybody asks. A name of the app's own, `window.user = …`, is a global variable on a server, here
+ * and in a page: linkedom writes it to `globalThis`.
  */
 function nobodys(): Names {
   if (nobody !== undefined) return nobody;
@@ -123,23 +123,21 @@ function nobodys(): Names {
     );
   };
 
-  for (const [name, value] of addressNames("http://localhost/")) {
+  for (const name of ["location", "history"]) {
     const note = () =>
-      say(name, "It answers with `/` and does not change. Read it before the first `await` and keep it.");
-    const ignored = () => {
-      note();
-      return true;
-    };
-    const unchanging = new Proxy(value, {
-      get(target, key) {
-        note();
-        return Reflect.get(target, key) as unknown;
-      },
-      set: ignored,
-      defineProperty: ignored,
-      deleteProperty: ignored,
-    });
-    names.set(name, new Made(() => unchanging));
+      say(name, "It answers with `/`, and a change is not kept. Read it before the first `await` and keep it.");
+    const make = () =>
+      new Proxy(addressNames("http://localhost/")[name], {
+        get(target, key) {
+          note();
+          return Reflect.get(target, key) as unknown;
+        },
+        set(target, key, value) {
+          note();
+          return Reflect.set(target, key, value);
+        },
+      });
+    names.set(name, new Made(make));
   }
 
   const noteTitle = () => say("document.title", "It is empty, and stays so. Set a title with `Head`.");
@@ -159,10 +157,6 @@ function nobodys(): Names {
 
 /** The windows made here, as against one the caller brought. */
 const ours = new WeakSet<object>();
-
-function isOurs(names: Names): boolean {
-  return ours.has(names.get("window") as object);
-}
 
 function emptyWindow(): Record<string, unknown> {
   const dom = parseHTML("<!doctype html><html><head></head><body></body></html>");
@@ -194,22 +188,21 @@ const noEvents: Record<string | symbol, unknown> = Object.assign(Object.create(n
  * classes are taken: its listeners and its storage are a page's.
  */
 function emptyWindowOfTheSameKind(): unknown {
-  const like = (isOurs(latest) ? emptyWindow() : latest.get("window")) as Record<string | symbol, unknown>;
-  const everywhere = globalThis as unknown as Record<string | symbol, unknown>;
-  const isClass = (key: string | symbol) => typeof key === "string" && /^[A-Z]/.test(key);
-  return new Proxy({} as Record<string | symbol, unknown>, {
-    has: (_, key) => key in everywhere || key in noEvents || (isClass(key) && key in like),
-    get(_, key) {
+  const isBrought = !ours.has(latest.get("window") as object);
+  const like = (isBrought ? latest.get("window") : emptyWindow()) as Record<string | symbol, unknown>;
+  const has = (key: string | symbol) =>
+    (!isBrought || (typeof key === "string" && /^[A-Z]/.test(key))) && like[key] !== undefined;
+  return new Proxy(globalThis as unknown as Record<string | symbol, unknown>, {
+    has: (everywhere, key) => key in everywhere || key in noEvents || has(key),
+    get(everywhere, key) {
       if (key in everywhere) return everywhere[key];
       if (key in noEvents) return noEvents[key];
-      return isClass(key) ? like[key] : undefined;
+      return has(key) ? like[key] : undefined;
     },
-    set(_, key, value) {
+    set(everywhere, key, value) {
       everywhere[key] = value;
       return true;
     },
-    deleteProperty: (_, key) => Reflect.deleteProperty(everywhere, key),
-    defineProperty: (_, key, how) => Reflect.defineProperty(everywhere, key, { ...how, configurable: true }),
   });
 }
 
@@ -331,7 +324,7 @@ export function installWindow(
     names.set("location", source.location);
     names.set("history", source.history);
   } else {
-    for (const [name, value] of addressNames(url)) names.set(name, value);
+    for (const [name, value] of Object.entries(addressNames(url))) names.set(name, value);
   }
 
   names.set("MouseEvent", source.MouseEvent ?? source.Event ?? Event);
@@ -352,7 +345,7 @@ const nextFrame = (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 
 const cancelFrame = (id: number) => clearTimeout(id);
 
 /** `location` and `history` at an address, for a DOM that has none of its own. */
-function addressNames(url: string): [name: string, value: object][] {
+function addressNames(url: string): Record<string, object> {
   const parsed = new URL(url);
   const location = {
     href: parsed.href,
@@ -378,10 +371,7 @@ function addressNames(url: string): [name: string, value: object][] {
     forward() {},
     go() {},
   };
-  return [
-    ["location", location],
-    ["history", history],
-  ];
+  return { location, history };
 }
 
 /**
