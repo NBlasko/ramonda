@@ -420,3 +420,43 @@ describe("modulepreload hints", () => {
     container.remove();
   });
 });
+
+describe("a render that throws after the data came", () => {
+  test("fails its page, and not the process", async () => {
+    class Late extends Component {
+      @state ready = false;
+      @mounted async load() {
+        await new Promise((done) => setTimeout(done, 1));
+        this.ready = true;
+      }
+      render() {
+        if (this.ready) throw new Error("thrown late");
+        return <p>waiting</p>;
+      }
+    }
+    await expect(renderPage(<Late />)).rejects.toThrow("thrown late");
+    expect((await renderPage(<p>next</p>)).body).toContain("next");
+  });
+});
+
+test("a `@mounted` that returns a lazy query runs it once", async () => {
+  let runs = 0;
+  // As a query builder does: it is sent when something asks for its result, each time.
+  const query = {
+    // oxlint-disable-next-line unicorn/no-thenable -- a query builder is one, and that is what is tested
+    then(done: (rows: number) => void) {
+      runs++;
+      done(1);
+    },
+  };
+  class Visit extends Component {
+    @mounted save() {
+      return query as unknown as Promise<void>;
+    }
+    render() {
+      return <p>saved</p>;
+    }
+  }
+  await renderPage(<Visit />);
+  expect(runs).toBe(1);
+});

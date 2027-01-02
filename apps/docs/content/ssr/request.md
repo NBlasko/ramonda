@@ -34,13 +34,14 @@ class Account extends Component {
 
 ```tsx
 const ctx = requestContext();
-ctx.url;                       // the request URL — always safe (it is the page identity)
+ctx.url;                       // the request URL — safe at build too (it is the page identity)
 ctx.cookies.get("session");    // a cookie
 ctx.headers.get("user-agent"); // a header
 ctx.get(currentUser);          // an app-defined per-request value (below)
 ```
 
-`url` is the one part that is **safe at build** — the URL is which page this is, not who is
+`url` is the one part that is **safe at build**, read before the first `await` as the rest is — the URL is
+which page this is, not who is
 asking, so a static build knows it. Everything else is per-request: reading it during a build
 throws, which is what stops the route from being baked. (In the browser, `url` follows the address
 bar, so it stays right after a client-side navigation.)

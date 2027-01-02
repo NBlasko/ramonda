@@ -415,7 +415,7 @@ export function createIsrCache(options: IsrCacheOptions): IsrCache {
 
   /**
    * Pages that failed a moment ago, left alone for a while: the next visit would start the render again, and
-   * pages render one at a time, so with the API down every other page would wait behind one that cannot succeed.
+   * with the API down each visit would pay for a render, and its queries' retries, that cannot succeed.
    *
    * `html` is the page as it came out, for a visitor to a page with no stored copy. In memory only, served no
    * longer than the wait, and no more of them than `maxPages`.

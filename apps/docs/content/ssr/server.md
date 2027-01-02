@@ -78,9 +78,8 @@ a DOM which *does* own one is a change to this package alone.
 
 ### Requests that arrive together
 
-Pages render one at a time. `installDom` prepares the DOM of your page, and `renderPage` puts it in place when
-the page's turn comes and keeps it there until the page is done. So call the two together, with nothing awaited
-in between:
+Each page has a `document` and an address of its own, and while one waits for its data the others go on.
+`renderPage` takes the DOM that was installed last, so call the two together, with nothing awaited in between:
 
 ```tsx
 import { renderPage } from "@ramonda/core";
@@ -94,15 +93,42 @@ async function answer(url: string, findUser: () => Promise<{ name: string }>) {
 ```
 
 An `await` between the two lets another request install its own DOM first, and this one would render that
-request's address. Do not read `location` or `document` between the two either: until the page's turn comes they
-may be another page's. Use the `url` you have.
+request's address. Do not read `location` between the two either: use the `url` you have.
 
-A page that waits for data holds up the ones behind it, so give each fetch a time limit:
-`AbortSignal.timeout(5_000)`. Once a page has rendered for 30 seconds, the ones behind it are refused with an
-error, so that they do not wait for good.
+### `document` and `location` inside a page
 
-Do not ask for a page from inside the render of another one, or fetch one from your own server there. Each would
-wait for the other. Render it before, or call the function that reads its data.
+They are the page's own in `render`, in `@created`, and in `@mounted` before its first `await`. After an `await`
+another page may be running, and nothing says which one the code belongs to. So on the server they are nobody's
+there: an empty document at the address `/`. The first use of `location`, `history` or `document.title` is logged,
+and nothing written to them is kept. A name of your own, `window.user = …`, is a global variable on a server, and
+every visitor shares it. Read what you need first, as with [`requestContext()`](/ssr/request):
+
+```tsx
+class Visits extends Component {
+  @state count = 0;
+
+  @mounted async load() {
+    const path = requestContext().url.pathname; // before the first await
+    const response = await fetch(`https://api.example.com/visits?path=${path}`);
+    this.count = await response.json();
+  }
+
+  render() {
+    return <p>{this.count} visits</p>;
+  }
+}
+```
+
+The same goes for a query's `fetch`: its first try runs inside the page and a retry does not, so put what it needs
+in the `key`. [Navigating](/routing/server) after an `await` works: a guard that waited for its check still redirects.
+
+For a title that comes with the data, use [`Head`](/ssr/head) with a `@state` field: it follows the page.
+
+Give each fetch a time limit, `AbortSignal.timeout(5_000)`, so that a visitor does not wait for an API that does
+not answer.
+
+Two renders on **one** document still take turns, because they write into one `<head>`. That is a static build that
+walks a site on a single DOM. A page that renders for 30 seconds there makes the ones behind it fail with an error.
 
 ### `installWindow(url, source, options?)`
 

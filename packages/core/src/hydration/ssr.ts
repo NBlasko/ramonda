@@ -2,20 +2,28 @@ import { mountRoot, isRegion, isComponentRegion, flattenEntries } from "../core/
 import type { ComponentRegion, EnhancedChildNode, RecordEntry } from "../types/vdom";
 import { ServerRedirect } from "./serverRedirect";
 import { escapeText } from "./escape";
-import { setRenderEnv } from "../core/renderEnv";
-import { flushTaskQueue } from "../core/Task";
+import { swapAnswers } from "../core/errorHandler";
+import { isOutside, type Page, setEnteredPage } from "../core/page";
+import { getRenderEnv, setRenderEnv } from "../core/renderEnv";
+import { flushTaskQueue, swapTasks } from "../core/Task";
 import { serializeComponentToBlob } from "./serialize";
 import { PORTAL_ATTR, REQUEST_ATTR, CHILD_RECORD } from "../helpers/constants";
 import { blockCloseOf } from "../core/DiffAndMerge";
 import { componentOpen, componentClose } from "../core/componentMarker";
 import { anchorId, isCloseAnchor, isOpenAnchor } from "../core/childrenRegion";
-import { collectPortalTargets, portalTargetContainers, resetPortalTargets } from "../base/portalTarget";
-import { flushPostCommit } from "../core/commit";
-import { resetHeadRegistry, rootAttributes } from "../base/Head";
+import {
+  collectPortalTargets,
+  portalTargetContainers,
+  resetPortalTargets,
+  swapPortalTargets,
+} from "../base/portalTarget";
+import { flushPostCommit, swapCommitWork } from "../core/commit";
+import { resetHeadRegistry, rootAttributes, swapDirtyHeads } from "../base/Head";
 import {
   createServerWork,
   failureOf,
   finishServerWork,
+  getServerWorkCollector,
   setServerWorkCollector,
   takeServerWork,
   type ServerWork,
@@ -25,8 +33,11 @@ import {
   collectExposedRequest,
   createRequestScope,
   getBuildRead,
+  getUnclearRead,
+  rendersForVisitors,
   RequestReadDuringBuild,
   setRequestScope,
+  startBaking,
 } from "./requestContext";
 import type { RequestKey } from "./requestContext";
 
@@ -56,26 +67,31 @@ const MAX_SERVER_ROUNDS = 10;
  * and must not cost the page. The rejection still surfaces wherever the app
  * awaited it, and `errorFallback`-style UI renders on the next round.
  */
-async function drainServerWork(work: ServerWork): Promise<void> {
+async function drainServerWork(work: ServerWork, page: RenderingPage | undefined): Promise<void> {
   for (let round = 0; round < MAX_SERVER_ROUNDS; round++) {
     // Renders scheduled by the last batch, and the mounts they queue — which is
     // where the next round's work gets registered.
-    await flushTaskQueue();
+    await flushTaskQueue(page);
 
     // A guard already decided this request is going elsewhere; the page about to
     // be built will be thrown away for a 302, so stop draining work for it.
     if (work.redirect !== undefined) return;
+    page?.throwIfFailed();
 
     const pending = takeServerWork(work);
     if (pending.length === 0) return;
 
-    const settled = await Promise.allSettled(pending.map(({ result }) => result));
+    const all = Promise.allSettled(pending.map(({ result }) => result));
+    // A page that has failed has nothing to wait for, and one of these may never answer.
+    const settled = page ? await Promise.race([all, page.hasFailed]) : await all;
+    if (settled === undefined) continue;
     settled.forEach((outcome, at) => {
       if (outcome.status === "fulfilled") return;
       const failure = outcome.reason ?? new Error("An async lifecycle rejected without a reason");
       work.questions.push({ of: pending[at].of, ask: () => failure });
     });
-    flushPostCommit();
+    if (page) page.enter(flushPostCommit);
+    else flushPostCommit();
   }
 
   throw new Error(
@@ -180,6 +196,12 @@ const markedRegions = new WeakSet<ComponentRegion>();
  * should read `c0`, `c1`, `c2` down the page instead of wherever the process counter happened to be.
  */
 let nextMarker = 0;
+
+function swapMarker(next = 0): number {
+  const before = nextMarker;
+  nextMarker = next;
+  return before;
+}
 
 /** Starts the numbering over, once per page. Called beside the other per-render resets. */
 export function resetComponentMarkers(): void {
@@ -292,13 +314,16 @@ export async function renderToString(vnode: ComponentChild, opts?: RenderPageOpt
 async function renderMarkup(
   vnode: ComponentChild,
   opts?: RenderPageOptions,
+  page?: RenderingPage,
 ): Promise<{ html: string; failed: Error | undefined }> {
+  const inside = <T>(work: () => T): T => (page ? page.enter(work) : work());
+
   // One page, one numbering. Every render of a page goes through here, and the head and the portal
   // targets are marked afterwards from the same counter — so a marker's number is where it sits in
   // the page rather than where the process happened to be.
-  resetComponentMarkers();
+  inside(resetComponentMarkers);
 
-  const container = document.createElement("div");
+  const container = inside(() => document.createElement("div"));
 
   // The module-level env is only live across this synchronous mount — no await
   // in between, so no other render can observe or clobber it. Every component
@@ -309,6 +334,8 @@ async function renderMarkup(
   // inheritance `env` uses. Not a module-level list: two concurrent requests
   // must not wait on — or serialize — each other's work. See core/serverWork.ts.
   const work = createServerWork();
+  work.page = page;
+  if (page) page.work = work;
 
   // A per-request render (`opts.request`) makes `requestContext()` return real values. Set
   // ONLY for the synchronous section — the same window, and the same concurrency reasoning, as
@@ -327,24 +354,29 @@ async function renderMarkup(
         values: request.values,
       })
     : undefined;
-  if (requestScope) setRequestScope(requestScope);
 
-  setRenderEnv("server");
-  setServerWorkCollector(work);
-  try {
-    mountRoot(vnode, container);
-    // Inside the server env, and before the task drain: a server @mounted may
-    // write state, and those updates must be drained before serializing — which
-    // is exactly what flushTaskQueue below is for.
-    flushPostCommit();
-  } finally {
-    setRenderEnv("client");
-    setServerWorkCollector(undefined);
-    if (request) setRequestScope(undefined);
-  }
+  inside(() => {
+    // Put back as they were: this may be a page asked for from inside another one's `@mounted`.
+    const env = getRenderEnv();
+    const collector = getServerWorkCollector();
+    if (requestScope) setRequestScope(requestScope);
+    setRenderEnv("server");
+    setServerWorkCollector(work);
+    try {
+      mountRoot(vnode, container);
+      // Inside the server env, and before the task drain: a server @mounted may
+      // write state, and those updates must be drained before serializing — which
+      // is exactly what flushTaskQueue below is for.
+      flushPostCommit();
+    } finally {
+      setRenderEnv(env);
+      setServerWorkCollector(collector);
+      if (request) setRequestScope(undefined);
+    }
+  });
 
   try {
-    await drainServerWork(work);
+    await drainServerWork(work, page);
   } finally {
     // Whether it drained or gave up: this render is over, so anything still in
     // flight must not schedule renders into a tree that will never be served.
@@ -358,9 +390,11 @@ async function renderMarkup(
     throw new ServerRedirect(work.redirect);
   }
 
-  markComponents(container);
-  stampExposedRequest(container, requestScope);
-  return { html: container.innerHTML, failed: failureOf(work) };
+  return inside(() => {
+    markComponents(container);
+    stampExposedRequest(container, requestScope);
+    return { html: container.innerHTML, failed: failureOf(work) };
+  });
 }
 
 /**
@@ -427,37 +461,37 @@ export interface StaticRender {
  * PROVES a baked page holds no per-request data.
  *
  * It keeps the poisoned scope live across the whole render — including the async drain — which is
- * safe because it takes its turn with every other render, see {@link inTurn}. Point `url` at the
+ * safe because the scope is this page's own, see {@link RenderingPage}. Point `url` at the
  * path being baked (it stays readable — the URL is the page identity, not per-request data).
  */
 export function renderStatic(vnode: ComponentChild, url: URL): Promise<StaticRender> {
-  return inTurn(() => bake(vnode, url));
+  return asPage((page) => bake(vnode, url, page));
 }
 
-async function bake(vnode: ComponentChild, url: URL): Promise<StaticRender> {
+async function bake(vnode: ComponentChild, url: URL, page: RenderingPage): Promise<StaticRender> {
   const scope = createRequestScope({ mode: "build", url });
-  setRequestScope(scope);
-  // Cleared before, so this page starts from an empty head rather than inheriting the
-  // last route the build baked — a build renders every page into one document.
-  resetHead();
-  // Portals reset here for the same reason the head does, and it was missing: a build renders
-  // every page into one document, so the page before this one's containers were still standing.
-  resetPortalTargets();
+  const stopBaking = startBaking(scope);
+  // In place for every piece of this page's work, and not for its mount alone: a part built after the data is baked too.
+  page.enter(() => setRequestScope(scope));
   try {
-    const { html, failed } = await renderMarkup(vnode);
+    const { html, failed } = await renderMarkup(vnode, undefined, page);
     // A read inside an async @mounted throws into the drain's allSettled and is swallowed, so the
     // recorded field — not the throw — is the authority here.
     const blockedBy = getBuildRead(scope);
     if (blockedBy !== undefined) return { blockedBy };
-    return { html, ...collectHead(), portals: collectPortals(), ...(failed && { failed }) };
+    const missing = failed ?? getUnclearRead(scope);
+    return page.enter(() => ({
+      html,
+      ...collectHead(),
+      portals: collectPortals(),
+      ...(missing && { failed: missing }),
+    }));
   } catch (e) {
     // A synchronous read (render / @created / sync @mounted) throws straight out.
     if (e instanceof RequestReadDuringBuild) return { blockedBy: e.field };
     throw e; // a ServerRedirect or a genuine error is the caller's to handle.
   } finally {
-    setRequestScope(undefined);
-    resetHead();
-    resetPortalTargets();
+    stopBaking();
   }
 }
 
@@ -519,102 +553,175 @@ export interface RenderedPage {
  * claimed the before-reset was what covered that case. It is not.
  */
 export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions): Promise<RenderedPage> {
-  return inTurn(async () => {
-    resetHead();
-    resetPortalTargets();
-
-    try {
+  const isDone = rendersForVisitors();
+  try {
+    return await asPage(async (page) => {
       // Forwarded, so a per-request render can use this instead of `renderToString` —
       // it could not before, and a server that needed `request` had to give up the head
       // to get it.
-      const { html: body, failed } = await renderMarkup(vnode, opts);
-
-      return { body, ...collectHead(), portals: collectPortals(), ...(failed && { failed }) };
-    } finally {
-      // Cleared once the markup is safely captured — and in a `finally` so a render
-      // that redirects (a thrown `ServerRedirect`, whose tree was NOT torn down and
-      // so left its head tags behind) does not leak them into the next request. The
-      // reset above is the one that guarantees correctness; this keeps a long-lived
-      // server process from carrying a rendered page's tags between requests.
-      //
-      // Portals for the same reason, and they were missing it — measured, a container still held
-      // the last page's markup after this returned. They matter MORE than the head here: a head
-      // block is a few tags, a portal container holds a whole DOM subtree, and it stayed reachable
-      // until the next request happened to arrive.
-      resetHead();
-      resetPortalTargets();
-    }
-  });
-}
-
-/**
- * One render at a time, because a render's head and portals are not its own.
- *
- * `Head` writes into the real `document.head`, and a portal into its target — both reached from the
- * one `document` this process has. `renderPage` brackets a render with a reset on each side, which
- * makes one call independent of everything before it, and that is the whole of the isolation. It
- * holds only while nothing else is inside the bracket.
- *
- * Two requests in flight are inside it together: the second's opening reset runs while the first is
- * awaiting its data, and empties the head the first has already filled. Measured on two `renderPage`
- * calls started together — the first came back with the SECOND page's title and meta, and the second
- * came back with an empty head. Two visitors, one of them served the other's page.
- *
- * The DOM is what is really shared, and a per-request DOM would be the other answer — but a server
- * installs one on `globalThis`, so two requests overwrite each other there as well. Taking turns is
- * what makes the bracket true, and it costs little that matters: rendering is CPU-bound on one
- * thread, so the calls were already taking turns for most of their length. What it does cost is a
- * render that AWAITS — server work, a fetch — while another request waits behind it.
- *
- * `renderStatic` takes its turn too: a server bakes its cached pages with it, between live requests, and its
- * request scope stays set across its whole render.
- *
- * A turn is not enough by itself: a server points `location` and `document` at the page as the request arrives,
- * which may be in the middle of another one's turn. {@link PAGE_DOM} is the other half.
- */
-async function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  // Taken now and shown in the turn: what was installed last is this page's.
-  const dom = (globalThis as { [PAGE_DOM]?: PageDom })[PAGE_DOM]?.();
-
-  if (turn === "overdue") throw new Error(OVERDUE);
-  // Awaited here, so the page goes on from its own caller. Started by the page before it, it would run in that
-  // one's async context, and an app that keeps its user in one would show the wrong user.
-  if (turn === "taken") await new Promise<void>((go, refuse) => waiting.push({ go, refuse }));
-  turn = "taken";
-
-  const limit = setTimeout(() => {
-    turn = "overdue";
-    for (const each of waiting.splice(0)) each.refuse(new Error(OVERDUE));
-  }, TURN_LIMIT);
-  dom?.show();
-  try {
-    return await work();
+      const { html: body, failed } = await renderMarkup(vnode, opts, page);
+      return page.enter(() => ({ body, ...collectHead(), portals: collectPortals(), ...(failed && { failed }) }));
+    });
   } finally {
-    clearTimeout(limit);
-    dom?.release();
-    const next = waiting.shift();
-    // Still taken when it is handed on: the next one starts a moment later, and nobody may come in between.
-    turn = next ? "taken" : "free";
-    next?.go();
+    isDone();
   }
 }
 
-/** What `@ramonda/server` offers: the DOM installed last, to be put in place for as long as its page renders. */
-const PAGE_DOM = Symbol.for("@ramonda/server:page-dom");
-type PageDom = () => { show(): void; release(): void };
+/** Each module that keeps a render's state, and how to hand it over. */
+const SWAPS = [
+  swapTasks,
+  swapAnswers,
+  swapCommitWork,
+  swapDirtyHeads,
+  swapPortalTargets,
+  setRequestScope,
+  swapMarker,
+] as readonly ((next?: unknown) => unknown)[];
+
+class RenderingPage implements Page {
+  /** What each of `SWAPS` keeps for this page. Empty at first, and each starts afresh. */
+  private state: unknown[] = [];
+  private failure: { error: unknown } | undefined;
+  work: ServerWork | undefined;
+
+  /** `own` is the document that was in place when the page was asked for. */
+  constructor(
+    private readonly dom: PageDom | undefined,
+    private readonly own: Document,
+  ) {}
+
+  /** False where something has replaced the global `document` since, and no `@ramonda/server` is there to put it back. */
+  hasItsDocument(): boolean {
+    return this.dom !== undefined || globalThis.document === this.own;
+  }
+
+  enter<T>(work: () => T): T {
+    if (!isOutside(this)) return work();
+    // Another request's, and going on would put this page's content in that visitor's, or the other way round.
+    if (!this.hasItsDocument()) throw new Error(REPLACED);
+    const outer = setEnteredPage(this);
+    const leaveDom = this.dom?.enter();
+    const before = SWAPS.map((swap, i) => swap(this.state[i]));
+    // Left with the page it is of: work inside may come back to that page, as a callback handed to this one does,
+    // and has to find its state as it is now and leave its own changes in it.
+    if (outer instanceof RenderingPage) outer.state = before;
+    try {
+      return work();
+    } finally {
+      const back = outer instanceof RenderingPage ? outer.state : before;
+      this.state = SWAPS.map((swap, i) => swap(back[i]));
+      leaveDom?.();
+      setEnteredPage(outer);
+    }
+  }
+
+  private sayFailed: () => void = () => {};
+  readonly hasFailed = new Promise<undefined>((done) => {
+    this.sayFailed = () => done(undefined);
+  });
+
+  fail(error: unknown): void {
+    this.failure ??= { error };
+    this.sayFailed();
+  }
+
+  throwIfFailed(): void {
+    if (this.failure) throw this.failure.error;
+  }
+}
 
 /**
- * How long one page may render before those behind it are refused. The page itself goes on. It may be waiting for
- * one of them, asked for from inside it, and that one's refusal is what lets it end.
+ * Renders one page as its own: its DOM, its head, its queues, side by side with any other.
+ *
+ * **Two renders into ONE document still take turns.** That is a build walking a site on a single jsdom, or a caller
+ * who installed no DOM of their own per page: `Head` writes into the one `document.head` there is, so the second
+ * render would empty what the first has filled. With `installDom` each page has its own, and nobody waits.
+ *
+ * **The head and the portals are reset on both sides**, for that shared document: before, so that a page does not
+ * start with what a bare `renderToString` left, and after, so that a render that redirects leaves nothing.
+ */
+async function asPage<T>(work: (page: RenderingPage) => Promise<T>): Promise<T> {
+  // Taken now, before anything is awaited: what was installed last is this page's.
+  const dom = (globalThis as { [PAGE_DOM]?: () => PageDom | undefined })[PAGE_DOM]?.();
+  if (dom !== undefined && dom.enter === undefined) throw new Error(OLD_SERVER);
+
+  // Also before a turn is taken: with no document at all this throws, and must leave nobody waiting.
+  const own = dom?.document ?? document;
+
+  // With nobody to say which DOM is whose, every render in the process takes its turn.
+  const shared = dom?.document ?? turns;
+  let turn = turns.get(shared);
+  if (turn === undefined) turns.set(shared, (turn = { state: "free", waiting: [] }));
+  const mine = turn;
+
+  if (mine.state === "overdue") throw new Error(OVERDUE);
+  // Awaited here, so the page goes on from its own caller. Started by the page before it, it would run in that
+  // one's async context, and an app that keeps its user in one would show the wrong user.
+  if (mine.state === "taken") await new Promise<void>((go, refuse) => mine.waiting.push({ go, refuse }));
+  mine.state = "taken";
+
+  const limit = setTimeout(() => {
+    mine.state = "overdue";
+    for (const each of mine.waiting.splice(0)) each.refuse(new Error(OVERDUE));
+  }, TURN_LIMIT);
+  const page = new RenderingPage(dom, own);
+  const reset = () => {
+    resetHead();
+    resetPortalTargets();
+  };
+  dom?.begin();
+  try {
+    page.enter(reset);
+    return await work(page);
+  } finally {
+    clearTimeout(limit);
+    try {
+      if (page.hasItsDocument()) page.enter(reset);
+    } finally {
+      // Whatever became of this page, those behind it go on.
+      dom?.end();
+      const next = mine.waiting.shift();
+      // Still taken when it is handed on: the next one starts a moment later, and nobody may come in between.
+      mine.state = next ? "taken" : "free";
+      next?.go();
+    }
+  }
+}
+
+/** What `@ramonda/server` offers: the DOM installed last, to be put in place while a piece of its page's work runs. */
+const PAGE_DOM = Symbol.for("@ramonda/server:page-dom");
+interface PageDom {
+  document: Document;
+  /** The page is being rendered from now on, until `end`. */
+  begin(): void;
+  end(): void;
+  /** Puts this DOM on the global names, and answers with what puts back those that were there. */
+  enter(): () => void;
+}
+const REPLACED =
+  "[ramonda] Another `document` was installed while this page was rendering, so the page was stopped: it would have " +
+  "been mixed with another visitor's. Install each page's DOM with `installDom` of `@ramonda/server`, in the version " +
+  "that came with this `@ramonda/core`.";
+const OLD_SERVER =
+  "[ramonda] This version of `@ramonda/core` needs a newer `@ramonda/server`: pages render side by side now, each on " +
+  "a DOM of its own. Upgrade the two together.";
+
+/**
+ * How long one page may render before those behind it, on the same document, are refused. The page itself goes on. It
+ * may be waiting for one of them, asked for from inside it, and that one's refusal is what lets it end.
  */
 const TURN_LIMIT = 30_000;
 const OVERDUE =
-  `[ramonda] The page before this one has been rendering for ${TURN_LIMIT / 1000} seconds, and pages render one at a ` +
-  "time. Either it waits for a fetch that does not answer, which needs a time limit (`AbortSignal.timeout(5_000)`), " +
-  "or it waits for this page, which then has to be rendered before it and not from inside it.";
+  `[ramonda] The page before this one has been rendering for ${TURN_LIMIT / 1000} seconds, and pages that share one ` +
+  "`document` render one at a time. Give each its own with `installDom(url)` of `@ramonda/server`. If they have to " +
+  "share it, the page before either waits for a fetch that does not answer, which needs a time limit " +
+  "(`AbortSignal.timeout(5_000)`), or it waits for this page, which then has to be rendered before it.";
 
-let turn: "free" | "taken" | "overdue" = "free";
-const waiting: { go(): void; refuse(why: Error): void }[] = [];
+interface Turn {
+  state: "free" | "taken" | "overdue";
+  waiting: { go(): void; refuse(why: Error): void }[];
+}
+const turns = new WeakMap<object, Turn>();
 
 /**
  * Reads back what the `Head`s of the render just finished put in the document.

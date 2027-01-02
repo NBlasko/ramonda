@@ -18,53 +18,234 @@
 import { parseHTML } from "linkedom";
 
 /** What the DOM's global names stand for. */
-type Names = ReadonlyMap<string, unknown>;
+type Names = Map<string, unknown>;
 
 /** The latest install: the DOM of whichever page is asked for next. */
 let latest: Names = new Map();
 
-/** What `globalThis` holds now. */
+/** What `globalThis` answers with now. */
 let shown: Names = latest;
 
-/** Whether a page is being rendered, whose DOM has to stay where it is. */
-let rendering = false;
+/** The installs that a page has been rendered on. */
+const rendered = new WeakSet<Names>();
+
+/** The installs for one page each, as against a DOM that a build walks a whole site on. */
+const forOnePage = new WeakSet<Names>();
+
+/** The installs that pages are being rendered on, and how many on each. */
+const running = new Map<Names, number>();
 
 /**
  * Where core takes the DOM a page is rendered on. `Symbol.for` and not an export, so core does not depend on
  * this package. Core spells the same key, in `hydration/ssr.ts`.
  *
- * Pages render one at a time, and a server installs each request's DOM as the request arrives. So an install
- * made while a page renders is kept for its own page and not shown: measured on a scaffolded server with five
- * requests together, 80 of 100 answers were another address's page when it was.
+ * Pages render side by side, so the global names stand for a page only while a piece of its own work runs, which is
+ * synchronous: a render, a `@created`, a `@mounted` up to its first `await`. Between the pieces they stand for
+ * nobody's page — see {@link nobodys}.
  */
 const PAGE_DOM = Symbol.for("@ramonda/server:page-dom");
 
-function pageDom(): { show(): void; release(): void } {
+function pageDom() {
   const mine = latest;
+  if (mine.get("document") === undefined) return undefined;
+  // It has had its page, and others render on theirs: whoever asks now may be any of them, and would be given the
+  // address of the visitor who came last.
+  const isOthers = running.size > (running.has(mine) ? 1 : 0);
+  if (isOthers && rendered.has(mine) && forOnePage.has(mine)) {
+    throw new Error(
+      "[ramonda] A page was asked for with no DOM of its own while others are being rendered. " +
+        "Call `installDom(url)` right before it, with nothing awaited in between.",
+    );
+  }
   return {
-    show() {
-      rendering = true;
-      show(mine);
+    document: mine.get("document"),
+    begin() {
+      rendered.add(mine);
+      if (running.size === 0) shown = nobodys();
+      running.set(mine, (running.get(mine) ?? 0) + 1);
     },
-    release() {
-      rendering = false;
-      show(latest);
+    end() {
+      const left = (running.get(mine) ?? 1) - 1;
+      if (left > 0) running.set(mine, left);
+      else running.delete(mine);
+      // One for a whole site is the caller's between the pages. One for a page has had it, and what another visitor's
+      // page left running would read its address.
+      if (running.size === 0) shown = rendered.has(latest) && forOnePage.has(latest) ? nobodys() : latest;
+    },
+    enter() {
+      const before = shown;
+      shown = mine;
+      // Something else on this server may have put a `document` of its own there.
+      if (globalThis.document !== mine.get("document")) writeNames(mine);
+      return () => {
+        shown = before;
+      };
     },
   };
 }
 
-function show(names: Names): void {
-  if (names === shown) return;
-  shown = names;
-  for (const [name, value] of names) put(name, value);
+/** A name whose value is made when it is asked for, and which cannot be replaced. */
+class Made {
+  constructor(readonly make: () => unknown) {}
+}
+
+let nobody: Names | undefined;
+
+/**
+ * What the names stand for while pages render and none of them is running: an empty document at the address `/`.
+ *
+ * Whoever asks for the address there usually means their own page, and after an `await` nothing says which page that
+ * is. Before this, they were given another visitor's. So it is logged, once for each name.
+ *
+ * Logged and not refused, because a module may be imported at such a moment, as a lazy part of a page is, and may
+ * read the address or the title as it loads. Node keeps a module that threw, so that part would stay broken until a
+ * restart. And thrown from a timer, or from anything else nobody waits for, an error ends the process. A component that
+ * reads the address is reported before it ships, by `ramonda-check`.
+ *
+ * **Nothing written to these is kept.** One visitor's code would leave it for another's to read: a cookie, an address, a
+ * node in the body. So the document is new each time it is asked for, which costs a fiftieth of a millisecond at a
+ * moment when hardly anybody asks. A name of the app's own, `window.user = …`, is a global variable on a server, here
+ * and in a page: linkedom writes it to `globalThis`.
+ */
+function nobodys(): Names {
+  if (nobody !== undefined) return nobody;
+  const names: Names = new Map();
+  const said = new Set<string>();
+  const say = (name: string, advice: string) => {
+    if (said.has(name)) return;
+    said.add(name);
+    // An `Error`, for the stack that says where.
+    console.error(
+      new Error(
+        `[ramonda] \`${name}\` was used on the server where no page is running. Pages render side by side there, so ` +
+          `after an \`await\` nothing says which page this is. ${advice}`,
+      ),
+    );
+  };
+
+  for (const name of ["location", "history"]) {
+    const note = () =>
+      say(name, "It answers with `/`, and a change is not kept. Read it before the first `await` and keep it.");
+    const make = () =>
+      new Proxy(addressNames("http://localhost/")[name], {
+        get(target, key) {
+          note();
+          return Reflect.get(target, key) as unknown;
+        },
+        // Not even for the one who wrote it: a module that keeps what it read as it loaded has it for every visitor.
+        set() {
+          note();
+          return true;
+        },
+      });
+    names.set(name, new Made(make));
+  }
+
+  const noteTitle = () => say("document.title", "It is empty, and stays so. Set a title with `Head`.");
+  const withNoTitle = (document: unknown) =>
+    Object.defineProperty(document, "title", {
+      get() {
+        noteTitle();
+        return "";
+      },
+      set: noteTitle,
+    });
+  names.set("document", new Made(() => withNoTitle(emptyDocument())));
+  names.set("window", nobodysWindow);
+  nobody = names;
+  return names;
+}
+
+/** The windows made here, as against one the caller brought. */
+const ours = new WeakSet<object>();
+
+function emptyWindow(): Record<string, unknown> {
+  const dom = parseHTML("<!doctype html><html><head></head><body></body></html>");
+  const window = (dom.window ?? dom) as unknown as Record<string, unknown>;
+  ours.add(window);
+  return window;
 }
 
 /**
- * `defineProperty`, not assignment: Node ships `navigator` and `location` as getter-only globals,
- * so `globalThis.location = …` throws outright.
+ * Of the same kind as the page's: a jsdom refuses a node that another DOM made, and its elements are instances of its
+ * own classes. Those stay as the last install left them, see {@link answerFor}.
  */
-function put(name: string, value: unknown): void {
-  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+function emptyDocument(): unknown {
+  // linkedom has no `implementation`, and one linkedom takes the nodes of another.
+  const { implementation } = latest.get("document") as { implementation?: DOMImplementation };
+  return implementation?.createHTMLDocument("") ?? emptyWindow().document;
+}
+
+/** Nothing is dispatched on nobody's window, so nothing is listened to. */
+const noEvents: Record<string | symbol, unknown> = Object.assign(Object.create(null), {
+  addEventListener() {},
+  removeEventListener() {},
+  dispatchEvent: () => true,
+});
+
+/** One for the process: an element is registered by a module as it loads, which happens once. */
+let elements: unknown;
+
+/**
+ * Nobody's window. linkedom's own is a thin layer over `globalThis`, and this one is a layer over that: whatever is
+ * read, written or defined on it goes where it would inside a page. Only the document and the events are not a page's.
+ *
+ * Of a DOM the caller brought only the classes are taken. Its storage and the rest of what it holds are a page's.
+ */
+const nobodysWindow = new Proxy(globalThis as unknown as Record<string | symbol, unknown>, {
+  get(everywhere, key) {
+    if (key === "document" || key === "window") return everywhere[key];
+    if (key in noEvents) return noEvents[key];
+    const theirs = latest.get("window") as Record<string | symbol, unknown> | undefined;
+    if (theirs !== undefined && ours.has(theirs)) {
+      if (key === "customElements") return (elements ??= emptyWindow().customElements);
+      // Of a new one each time: an observer, or an image, holds on to the document it was made by.
+      return emptyWindow()[key as string];
+    }
+    return everywhere[key] ?? (typeof key === "string" && /^[A-Z]/.test(key) ? theirs?.[key] : undefined);
+  },
+  set(everywhere, key, value) {
+    everywhere[key] = value;
+    return true;
+  },
+});
+
+/**
+ * Each name is written to `globalThis` once, and answers from the page that is `shown`. Going from one page to another,
+ * which happens for each piece of their work, is then one assignment. Writing the values themselves was measured: a
+ * page of 30 rows took 12 % longer, because the engine throws away what it has compiled for a global that changes.
+ */
+const answers = new Map<string, { get(): unknown; set(value: unknown): void }>();
+
+function answerFor(name: string) {
+  let answer = answers.get(name);
+  if (answer === undefined) {
+    answer = {
+      get() {
+        // What nobody's page has none of, a class of the DOM's say, is as the last install left it.
+        const value = shown.get(name) ?? (shown === nobody ? latest.get(name) : undefined);
+        return value instanceof Made ? value.make() : value;
+      },
+      // A page's own, as the rest of its DOM is, and kept from nobody's.
+      set(value) {
+        if (shown !== nobody) shown.set(name, value);
+      },
+    };
+    answers.set(name, answer);
+  }
+  return answer;
+}
+
+/**
+ * `defineProperty`, not assignment: Node ships `navigator` and `location` as getter-only globals, so
+ * `globalThis.location = …` throws outright. And by what is there, because a test that cleans up takes the names away.
+ */
+function writeNames(names: Names): void {
+  for (const name of names.keys()) {
+    const { get, set } = answerFor(name);
+    if (Object.getOwnPropertyDescriptor(globalThis, name)?.get === get) continue;
+    Object.defineProperty(globalThis, name, { get, set, configurable: true, enumerable: false });
+  }
 }
 
 /** The names a rendering component may reach for. Copied across only when the DOM supplies them. */
@@ -147,41 +328,54 @@ export function installWindow(
     names.set("location", source.location);
     names.set("history", source.history);
   } else {
-    const parsed = new URL(url);
-    names.set("location", {
-      href: parsed.href,
-      origin: parsed.origin,
-      protocol: parsed.protocol,
-      host: parsed.host,
-      hostname: parsed.hostname,
-      port: parsed.port,
-      pathname: parsed.pathname,
-      search: parsed.search,
-      hash: parsed.hash,
-      toString: () => parsed.href,
-    });
-    // A server has no session history, and an empty one is the honest answer rather than a gap: a
-    // router that pushes mid-render is describing navigation nobody can perform, which is pointless
-    // rather than fatal. The calls are accepted and discarded so the render does not throw.
-    names.set("history", {
-      length: 1,
-      state: null,
-      pushState() {},
-      replaceState() {},
-      back() {},
-      forward() {},
-      go() {},
-    });
+    for (const [name, value] of Object.entries(addressNames(url))) names.set(name, value);
   }
 
   names.set("MouseEvent", source.MouseEvent ?? source.Event ?? Event);
-  names.set("getComputedStyle", source.getComputedStyle ?? (() => ({ getPropertyValue: () => "" })));
-  names.set("requestAnimationFrame", (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 0));
-  names.set("cancelAnimationFrame", (id: number) => clearTimeout(id));
+  names.set("getComputedStyle", source.getComputedStyle ?? noStyle);
+  names.set("requestAnimationFrame", nextFrame);
+  names.set("cancelAnimationFrame", cancelFrame);
 
   latest = names;
   (globalThis as Record<symbol, unknown>)[PAGE_DOM] = pageDom;
-  if (!rendering) show(names);
+  if (navigation === "request") forOnePage.add(names);
+  if (running.size === 0) shown = names;
+  writeNames(names);
+}
+
+// The same for each page, so they are made once.
+const noStyle = () => ({ getPropertyValue: () => "" });
+const nextFrame = (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 0);
+const cancelFrame = (id: number) => clearTimeout(id);
+
+/** `location` and `history` at an address, for a DOM that has none of its own. */
+function addressNames(url: string): Record<string, object> {
+  const parsed = new URL(url);
+  const location = {
+    href: parsed.href,
+    origin: parsed.origin,
+    protocol: parsed.protocol,
+    host: parsed.host,
+    hostname: parsed.hostname,
+    port: parsed.port,
+    pathname: parsed.pathname,
+    search: parsed.search,
+    hash: parsed.hash,
+    toString: () => parsed.href,
+  };
+  // A server has no session history, and an empty one is the honest answer rather than a gap: a
+  // router that pushes mid-render is describing navigation nobody can perform, which is pointless
+  // rather than fatal. The calls are accepted and discarded so the render does not throw.
+  const history = {
+    length: 1,
+    state: null,
+    pushState() {},
+    replaceState() {},
+    back() {},
+    forward() {},
+    go() {},
+  };
+  return { location, history };
 }
 
 /**
@@ -196,7 +390,6 @@ export function installWindow(
  * that a DOM which DOES own one is a change to this file alone.
  */
 export function installDom(url: string): DomHandle {
-  const dom = parseHTML("<!doctype html><html><head></head><body></body></html>");
-  installWindow(url, (dom.window ?? dom) as unknown as Record<string, unknown>);
+  installWindow(url, emptyWindow());
   return { close: () => {} };
 }

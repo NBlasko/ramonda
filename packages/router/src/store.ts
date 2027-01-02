@@ -82,6 +82,10 @@ export interface RouterNavigator {
  * no history to push, and no point re-rendering a tree the response will discard.
  */
 export function createNavigator(store: RouteStateAccess, onServerRedirect?: (url: string) => void): RouterNavigator {
+  // What a relative address starts from. On a server it is read now, while `location` is this page's: a guard that
+  // awaited its check navigates from outside the page's work. In a browser it is read at each navigation.
+  const base = onServerRedirect ? window.location.href : undefined;
+
   function updateState(updater: StateUpdater, options: NavigateOptions = {}): void {
     const prev = store.read(); // freshest, synchronous
     const next = keepUnchanged(prev, updater(prev));
@@ -109,10 +113,10 @@ export function createNavigator(store: RouteStateAccess, onServerRedirect?: (url
     updateState,
     push(href, opts) {
       // A real navigation to another page — scroll to the top unless told not to.
-      updateState(() => parseUrlString(href), { scroll: opts?.scroll !== false });
+      updateState(() => parseUrlString(href, base), { scroll: opts?.scroll !== false });
     },
     replace(href, opts) {
-      updateState(() => parseUrlString(href), {
+      updateState(() => parseUrlString(href, base), {
         replace: true,
         scroll: opts?.scroll !== false,
       });
@@ -141,11 +145,12 @@ export function createNavigator(store: RouteStateAccess, onServerRedirect?: (url
         { replace: opts.replace, scroll: opts.scroll === true },
       );
     },
+    // A server has no session history.
     back() {
-      window.history.back();
+      if (!onServerRedirect) window.history.back();
     },
     forward() {
-      window.history.forward();
+      if (!onServerRedirect) window.history.forward();
     },
   };
 }

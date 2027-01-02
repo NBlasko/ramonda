@@ -205,8 +205,8 @@ export function parseUrl(): RouterState {
 }
 
 /** Parses an ARBITRARY URL string (for <Link href> and programmatic navigation). */
-export function parseUrlString(url: string): RouterState {
-  const parsed = new URL(url, window.location.href); // relative URLs resolve against current
+export function parseUrlString(url: string, base = window.location.href): RouterState {
+  const parsed = new URL(url, base); // relative URLs resolve against current
   return {
     baseUrl: normalizePathname(parsed.pathname),
     queryParams: parseQueryParams(parsed.search),

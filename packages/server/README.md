@@ -60,8 +60,10 @@ A fix that has to be applied by hand to every app reaches one of them.
 
 ## `installDom(url)`
 
-A fresh DOM on `globalThis`, seeded at the request URL — which is also how the router learns the
-page. Returns a handle:
+A fresh DOM for one page, seeded at the request URL — which is also how the router learns the
+page. Call `renderPage` right after it, with nothing awaited in between: the page takes the DOM that was
+installed last. Pages render side by side, so `document` and `location` are the page's own only until its first
+`await` — after one, and after the render, use what `renderPage` returned. Returns a handle:
 
 ```js
 const dom = installDom("http://localhost:5173/users/42");
@@ -102,7 +104,8 @@ window falls through to `globalThis` for anything it does not define, so the win
 The render, put into the shell — `<!--ssr-->` for the app and `<!--head-->` for its head.
 
 ```js
-fillDocument({ template, html, title: document.title, head });
+const { body: html, title, head } = await renderPage(<App />);
+fillDocument({ template, html, title, head });
 ```
 
 **Every substitution is a function replacement.** `String.prototype.replace` reads `$&`, `` $` ``,
@@ -110,7 +113,7 @@ fillDocument({ template, html, title: document.title, head });
 — put the marker back into its own output and still answered 200.
 
 **The title is escaped and the head is not.** `head` is `outerHTML` serialised from real nodes, so
-it is already markup. `title` is raw text read back from `document.title`, so a page that titles
+it is already markup. `title` is raw text, so a page that titles
 itself from a product name or a search term decides what markup lands in the document.
 
 A shell missing a marker is returned as it is: a server that throws answers 500 on every route, and
