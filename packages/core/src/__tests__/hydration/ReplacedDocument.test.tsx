@@ -51,7 +51,7 @@ test("a render asked for before there is a document does not hold up the next on
     Object.defineProperty(globalThis, "document", { value: first, configurable: true, writable: true });
   }
   expect((await renderPage(<p>next</p>)).body).toContain("next");
-}, 2_000);
+});
 
 test("a page whose document is taken away while it waits does not hold up the next one", async () => {
   const first = document;
@@ -73,23 +73,24 @@ test("a page whose document is taken away while it waits does not hold up the ne
     Object.defineProperty(globalThis, "document", { value: first, configurable: true, writable: true });
   }
   expect((await renderPage(<p>next</p>)).body).toContain("next");
-}, 2_000);
+});
 
 test("a write from a timer, on a page whose document was replaced, fails the page and not the process", async () => {
   const first = document;
   let thrown: unknown;
+  let tick: (() => void) | undefined;
   class Ticks extends Component {
     @state ticks = 0;
     @mounted start() {
       return new Promise<void>((done) => {
-        setTimeout(() => {
+        tick = () => {
           try {
             this.ticks++;
           } catch (error) {
             thrown = error;
           }
           done();
-        }, 20);
+        };
       });
     }
     render() {
@@ -97,11 +98,12 @@ test("a write from a timer, on a page whose document was replaced, fails the pag
     }
   }
   const page = renderPage(<Ticks />).catch((error: Error) => error);
-  // By now the render waits for the timer, and only the write finds the other document.
+  // By now the render waits for the tick, and only the write finds the other document.
   await new Promise((done) => setImmediate(done));
   const other = first.implementation.createHTMLDocument("");
   Object.defineProperty(globalThis, "document", { value: other, configurable: true, writable: true });
   try {
+    tick?.();
     expect(String(await page)).toContain("Another `document` was installed");
     expect(thrown).toBeUndefined();
   } finally {

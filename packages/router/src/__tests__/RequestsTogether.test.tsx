@@ -276,7 +276,7 @@ describe("requests that arrive together", () => {
         </div>,
       ),
     ).rejects.toThrow("broken late");
-  }, 2_000);
+  });
 
   test("a `document` put in place by something else is not rendered into", async () => {
     const pages = ["ana", "bob"].map(live);
@@ -651,6 +651,12 @@ describe("pages side by side", () => {
   const session = requestKey<string>("session");
   const dialogs = portalTarget("dialogs");
 
+  // The data comes once every page waits for it. Pages that waited for each other would never get there.
+  const ALL = 30;
+  let waiting = 0;
+  let arrive: ((value?: unknown) => void) | undefined;
+  const data = new Promise((done) => (arrive = done));
+
   /** Everything a page has of its own, read before and after its data. */
   class Everything extends Component {
     @state data = "";
@@ -664,7 +670,8 @@ describe("pages side by side", () => {
       return this.nav.params("/hello/:name").name;
     }
     @mounted async load() {
-      await wait(20);
+      if (++waiting === ALL) arrive?.();
+      await data;
       if (this.name === "p7") throw new ServerRedirect("/login");
       this.data = `data-${this.name}`;
       await wait(1);
@@ -699,10 +706,9 @@ describe("pages side by side", () => {
 
   test("thirty at once wait for their data together, and nothing of one is on another", async () => {
     allowDiagnostics("RMD059");
-    const names = Array.from({ length: 30 }, (_, i) => `p${i}`);
-    const start = performance.now();
+    const names = Array.from({ length: ALL }, (_, i) => `p${i}`);
     const answers = await Promise.allSettled(names.map(ask));
-    expect(performance.now() - start).toBeLessThan(300);
+    expect(waiting).toBe(ALL);
     names.forEach((name, i) => {
       const answer = answers[i];
       if (name === "p5") {
