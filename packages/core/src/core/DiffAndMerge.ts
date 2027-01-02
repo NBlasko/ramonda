@@ -1455,21 +1455,17 @@ function reconcileFromInsideALevel(
   return atTopLevel(() => reconcileEntries(children, previous, undefined, component, parent, unclaimed));
 }
 
-/**
- * A built component's `@mounted` methods, queued for once its nodes are in the document.
- *
- * In a function of its own, called only when there is one: written in `buildComponent`, the arrow each
- * queues made that function keep its variables in a context on every component built — with a
- * `@mounted` or without, and most have none.
- */
+/** A built component's `@mounted` methods, queued for once its nodes are in the document. */
 function queueMounts(component: BaseComponent, runtime: Runtime, skipEnv: "client" | "server"): void {
-  const componentRuntime = component[COMPONENT_RUNTIME];
   for (const mount of runtime.lifecycles.mounts) {
-    if (mount.env !== skipEnv) queuePostCommit(component, () => mount.cb(componentRuntime.env));
+    if (mount.env !== skipEnv) queuePostCommit(component, mount.cb);
   }
 }
 
-/** DEV only: the unpersisted-state lint, queued after the mounts — in a function of its own, like `queueMounts`. */
+/**
+ * DEV only: the unpersisted-state lint, queued after the mounts. In a function of its own: a closure written in
+ * `buildComponent` makes that function keep its variables in a context on every component built.
+ */
 function queueLint(component: BaseComponent, before: NonNullable<ReturnType<typeof snapshotOwnProps>>): void {
   queuePostCommit(component, () => lintUnpersistedState(component, before));
 }

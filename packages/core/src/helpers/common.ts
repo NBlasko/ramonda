@@ -42,7 +42,7 @@ import { ownerRuntime, rendersOnServer } from "../core/renderEnv";
  */
 type Bag = Record<string, unknown>;
 
-/** Stands in for a cache that has not built yet. Shared, and never read — see `PropsCache.bag`. */
+/** Stands in for a cache that has not built yet. Shared, and never read — see `HookUse.bag`. */
 const NO_BAG: Bag = {};
 
 /**
@@ -60,7 +60,7 @@ function buildProps(
   hookName: string,
   hookProps: unknown,
   declared: readonly string[] | undefined,
-  site?: PropsCache,
+  site?: HookUse,
 ): Bag {
   // `undefined` is the whole of the other case: a bag passed as a plain object is refused by
   // `useCommon` before anything is built (RMD055), so nothing else reaches here.
@@ -216,20 +216,208 @@ const STABLE_DEPTH = 5;
  * about. Only the CALL and the prop diff are skipped. Leaving a hook off the walk altogether is a
  * different decision, made once when it is used — see `register` below.
  */
-interface PropsCache {
+class HookUse {
   /**
    * The bag from the last build — meaningful only while `isDirty` is false, which is the same
    * thing that is already true of a stale one, so there is one rule and not two.
    *
-   * Starts as the shared `NO_BAG`, because `isDirty` starts true and the first `readProps` builds
-   * before anything can read this. One object for every hook in the app rather than one per use,
-   * and typing it as a bag rather than as possibly-absent is what keeps the read at the bottom of
-   * `readProps` free of an assertion.
+   * Starts as the shared `NO_BAG`, because `isDirty` starts true and the first `read` builds
+   * before anything can read this.
    */
-  bag: Bag;
-  isDirty: boolean;
-  deps: Set<State<unknown>>;
-  addDep(s: State<unknown>): void;
+  bag: Bag = NO_BAG;
+  isDirty = true;
+  /** What the callback read — and `undefined` for a hook that takes no props: nothing to re-run, so nothing to track. */
+  deps: Set<State<unknown>> | undefined;
+  readonly id = createId();
+  /** The hook this is the use of. Set as soon as it is made: its first bag is built before. */
+  instance: BaseHook<unknown> | undefined = undefined;
+  // `declare` on what the constructor writes: declared as fields they would be in the bundle twice.
+  declare readonly that: object;
+  declare readonly hook: HookClassKind<any, any>;
+  declare readonly hookProps: unknown;
+  declare readonly stable: readonly string[] | undefined;
+
+  constructor(
+    that: object,
+    hook: HookClassKind<any, any>,
+    hookProps: unknown,
+    stable: readonly string[] | undefined,
+    isFactory: boolean,
+  ) {
+    this.deps = isFactory ? new Set() : undefined;
+    this.that = that;
+    this.hook = hook;
+    this.hookProps = hookProps;
+    this.stable = stable;
+  }
+
+  /** What a signal the callback read calls: this object, whose `reBuild` is one method for every hook. */
+  get onChange(): this {
+    return this;
+  }
+
+  addDep(signal: State<unknown>): void {
+    (this.deps as Set<State<unknown>>).add(signal);
+  }
+
+  reBuild(): void {
+    // Synchronous, fired from `State.set` — so by the time the update walk reaches this call
+    // site the flag is already correct. That ordering is what makes the walk safe to keep
+    // top-down: the parent sets the child's prop signals BEFORE recursing, so a child whose
+    // input just moved is marked dirty before it is consulted.
+    this.isDirty = true;
+    // A signal of the owner's renders it already. One of another component, read through a function the owner was
+    // given, `() => ({ n: this.props.count() })`, reaches it here.
+    renderForAnother(ownerRuntime(this.that as Parameters<typeof ownerRuntime>[0]));
+  }
+
+  /**
+   * The bag for this render — the cached one when nothing it reads has moved.
+   *
+   * `prevProps` is threaded through to `resolveStable`, so `@StableProps` still settles a
+   * rebuilt-but-equal value on the renders where the callback DID run. The two do different
+   * jobs: the cache stops the call, the declaration stops the churn inside a call that had to
+   * happen anyway.
+   */
+  read(prevProps: Bag | undefined): Bag {
+    const { that, hook, hookProps, stable: declaredStable } = this;
+    // Each prop is a signal of its own, so markup is settled key by key — see `helpers/settleMarkup.ts`.
+    if (this.deps === undefined)
+      return settleProps(buildProps(that, className(hook), hookProps, declaredStable), prevProps, declaredStable);
+
+    if (this.isDirty) {
+      // Detach first, then re-track: a callback with a branch in it reads a DIFFERENT set of
+      // signals depending on which way it went, so the old set cannot be assumed to be a subset
+      // of the new one.
+      const before = this.deps;
+      for (const dep of before) dep[detach](this.id);
+      const deps = new Set<State<unknown>>();
+      this.deps = deps;
+
+      const prevTracker = trackerContainer.current;
+      trackerContainer.current = this;
+
+      let raw: Bag;
+      let isDone = false;
+      try {
+        raw = buildProps(that, className(hook), hookProps, declaredStable, this);
+        isDone = true;
+      } finally {
+        trackerContainer.current = prevTracker;
+        // One that threw is called again once something it read changes, or something it read before. One that
+        // threw on its first call made no hook, and nothing would ever let go of what it listens to.
+        if (!isDone) {
+          if (prevProps === undefined) deps.clear();
+          else for (const dep of before) deps.add(dep);
+        }
+        for (const dep of deps) dep[attach](this);
+      }
+
+      this.bag = settleProps(raw, prevProps, declaredStable);
+      this.isDirty = false;
+    } else if (__DEV__ && isStrictRender()) {
+      // RMD027: the cache claims nothing moved. Call the callback anyway and compare — a
+      // difference means it read something no signal backs, which is the one way this cache
+      // can serve a stale bag. Untracked deliberately: this call is an observation, and letting
+      // it record dependencies would make the check change the thing it is checking.
+      checkCachedProps(
+        `${displayName(that)} → ${className(hook)}`,
+        this.bag,
+        probeProps(that, className(hook), hookProps),
+      );
+    }
+
+    // Whatever this callback read, an enclosing tracker read too. Without this a `use()` nested
+    // inside another tracked region would have its dependencies swallowed by this cache — the
+    // reads used to reach that tracker directly, and forwarding is what keeps them reaching it.
+    // On the HIT path as much as the miss path: a hit touches no signal at all, so a tracker
+    // above it would record nothing and never invalidate. That is the same trap `@compute` has
+    // to step around, for the same reason.
+    const outerTracker = trackerContainer.current;
+    if (outerTracker) {
+      for (const dep of this.deps) outerTracker.addDep(dep);
+    }
+
+    return this.bag;
+  }
+
+  /** The owner's update reaching this hook: its props first, then the hooks it holds. */
+  update(): void {
+    const instance = this.instance as BaseHook<unknown>;
+    const hookRuntime = instance[HOOK_RUNTIME];
+    const prevProps = hookRuntime.rawProps;
+    const nextProps = this.read(prevProps);
+
+    // The cache handed back the same bag, so every key in it is the same value it already had —
+    // the diff below would visit each one to prove that and wake nothing. Skipped by IDENTITY,
+    // not by a flag: a callback that was re-run and settled by `@StableProps` reaches the same
+    // conclusion by the same test.
+    //
+    // What is NOT skipped is the walk into the children further down. A child hook can depend on
+    // state of its own, which this hook's bag says nothing about, so skipping the recursion here
+    // would freeze whole subtrees on any render where only their own state moved.
+    if (nextProps !== prevProps) {
+      hookRuntime.rawProps = nextProps;
+      const sigs = hookRuntime.propsSignals;
+
+      if (prevProps) {
+        // An update: both the old and the new props exist.
+
+        // 1. Walk the new props and wake the signals whose value moved.
+        for (const key in nextProps) {
+          const newVal = nextProps[key];
+          if (newVal !== prevProps[key]) {
+            sigs[key]?.set(newVal);
+          }
+        }
+
+        // 2. Walk the old props for keys the new one dropped. Without this a
+        //    removed key would keep its last value forever — nothing else ever
+        //    visits it again.
+        for (const key in prevProps) {
+          if (!(key in nextProps)) {
+            sigs[key]?.set(undefined);
+          }
+        }
+      } else {
+        // First render: nothing to compare against, so just seed every signal.
+        for (const key in nextProps) {
+          sigs[key]?.set(nextProps[key]);
+        }
+      }
+    }
+
+    // Indexed loop over the children — the fastest form, and this runs on
+    // every hook update.
+    const children = instance[INTERNAL_HOOKS];
+    if (children !== undefined) {
+      const len = children.length;
+      for (let i = 0; i < len; i++) {
+        children[i].update();
+      }
+    }
+  }
+
+  /**
+   * Lets go of every signal the callback read. They outlive the hook — an owner's `@state` belongs to the owner,
+   * and a context signal belongs to the provider — so without this a destroyed hook stays subscribed and is
+   * marked dirty forever by writes it can no longer do anything about.
+   */
+  release(): void {
+    const { deps } = this;
+    if (deps === undefined) return;
+    for (const dep of deps) dep[detach](this.id);
+    deps.clear();
+  }
+}
+
+/**
+ * Called with the owner, as `buildProps` calls it: `(self: Owner) => …` reads the owner from there.
+ *
+ * In a function of its own: written in `useCommon`, the closure would cost every hook, and few read their own props.
+ */
+function handTheSource(hook: object, read: (owner: unknown) => unknown, owner: object): void {
+  (hook as { [PROPS_SOURCE]: () => unknown })[PROPS_SOURCE] = () => read(owner);
 }
 
 export function useCommon<T extends BaseHook<unknown>, P>(
@@ -309,98 +497,8 @@ export function useCommon<T extends BaseHook<unknown>, P>(
   // re-run, so there is nothing to cache and no signal to track.
   const isFactory = hookProps !== undefined && !ownsItsProps;
 
-  const cacheId = isFactory ? createId() : 0;
-  const cache: PropsCache | undefined = isFactory
-    ? {
-        bag: NO_BAG,
-        isDirty: true,
-        deps: new Set<State<unknown>>(),
-        addDep(s: State<unknown>) {
-          this.deps.add(s);
-        },
-      }
-    : undefined;
-
-  const invalidate = () => {
-    // Synchronous, fired from `State.set` — so by the time the update walk reaches this call
-    // site the flag is already correct. That ordering is what makes the walk safe to keep
-    // top-down: the parent sets the child's prop signals BEFORE recursing, so a child whose
-    // input just moved is marked dirty before it is consulted.
-    if (cache) cache.isDirty = true;
-    // A signal of the owner's renders it already. One of another component, read through a function the owner was
-    // given, `() => ({ n: this.props.count() })`, reaches it here.
-    renderForAnother(ownerRuntime(that));
-  };
-
-  /**
-   * The bag for this render — the cached one when nothing it reads has moved.
-   *
-   * `prevProps` is threaded through to `resolveStable`, so `@StableProps` still settles a
-   * rebuilt-but-equal value on the renders where the callback DID run. The two do different
-   * jobs: the cache stops the call, the declaration stops the churn inside a call that had to
-   * happen anyway.
-   */
-  const readProps = (prevProps: Bag | undefined): Bag => {
-    // Each prop is a signal of its own, so markup is settled key by key — see `helpers/settleMarkup.ts`.
-    if (!cache)
-      return settleProps(buildProps(that, className(hook), hookProps, declaredStable), prevProps, declaredStable);
-
-    if (cache.isDirty) {
-      // Detach first, then re-track: a callback with a branch in it reads a DIFFERENT set of
-      // signals depending on which way it went, so the old set cannot be assumed to be a subset
-      // of the new one.
-      const before = cache.deps;
-      for (const dep of before) dep[detach](cacheId);
-      cache.deps = new Set();
-
-      const prevTracker = trackerContainer.current;
-      trackerContainer.current = cache;
-
-      let raw: Bag;
-      let isDone = false;
-      try {
-        raw = buildProps(that, className(hook), hookProps, declaredStable, cache);
-        isDone = true;
-      } finally {
-        trackerContainer.current = prevTracker;
-        // One that threw is called again once something it read changes, or something it read before. One that
-        // threw on its first call made no hook, and nothing would ever let go of what it listens to.
-        if (!isDone) {
-          if (prevProps === undefined) cache.deps.clear();
-          else for (const dep of before) cache.deps.add(dep);
-        }
-        for (const dep of cache.deps) dep[attach]({ id: cacheId, onChange: invalidate });
-      }
-
-      cache.bag = settleProps(raw, prevProps, declaredStable);
-      cache.isDirty = false;
-    } else if (__DEV__ && isStrictRender()) {
-      // RMD027: the cache claims nothing moved. Call the callback anyway and compare — a
-      // difference means it read something no signal backs, which is the one way this cache
-      // can serve a stale bag. Untracked deliberately: this call is an observation, and letting
-      // it record dependencies would make the check change the thing it is checking.
-      checkCachedProps(
-        `${displayName(that)} → ${className(hook)}`,
-        cache.bag,
-        probeProps(that, className(hook), hookProps),
-      );
-    }
-
-    // Whatever this callback read, an enclosing tracker read too. Without this a `use()` nested
-    // inside another tracked region would have its dependencies swallowed by this cache — the
-    // reads used to reach that tracker directly, and forwarding is what keeps them reaching it.
-    // On the HIT path as much as the miss path: a hit touches no signal at all, so a tracker
-    // above it would record nothing and never invalidate. That is the same trap `@compute` has
-    // to step around, for the same reason.
-    const outerTracker = trackerContainer.current;
-    if (outerTracker) {
-      for (const dep of cache.deps) outerTracker.addDep(dep);
-    }
-
-    return cache.bag;
-  };
-
-  const initialProps = ownsItsProps ? undefined : readProps(undefined);
+  const use = new HookUse(that, hook, hookProps, declaredStable, isFactory);
+  const initialProps = ownsItsProps ? undefined : use.read(undefined);
 
   // A hook a server component makes — while it is constructed, or later — remembers its fields' initial values.
   const wasOnServer = rendersOnServer(runtime.owner as Parameters<typeof rendersOnServer>[0])
@@ -413,9 +511,7 @@ export function useCommon<T extends BaseHook<unknown>, P>(
     if (wasOnServer !== undefined) constructingOnServer(wasOnServer);
   }
   if (ownsItsProps) {
-    // Called with the owner, as `buildProps` calls it: `(self: Owner) => …` reads the owner from there.
-    const read = hookProps as (owner: unknown) => unknown;
-    (hookInstance as unknown as { [PROPS_SOURCE]: () => unknown })[PROPS_SOURCE] = () => read(that);
+    handTheSource(hookInstance, hookProps as (owner: unknown) => unknown, that);
     const component = runtime.owner as { [OWNED_PROPS_WALKS]?: OwnsItsProps[] };
     const owned = component[OWNED_PROPS_WALKS];
     const own = hookInstance as unknown as OwnsItsProps;
@@ -424,7 +520,7 @@ export function useCommon<T extends BaseHook<unknown>, P>(
     } else owned.push(own);
   }
   finishConstruction(hookInstance);
-  const hookRuntime = hookInstance[HOOK_RUNTIME];
+  use.instance = hookInstance;
 
   /**
    * The metadata for THIS `use()`, parked on the instance where anything can find it.
@@ -465,60 +561,6 @@ export function useCommon<T extends BaseHook<unknown>, P>(
   }
   childHooks.push(hookInstance);
 
-  const updateFn = () => {
-    const prevProps = hookRuntime.rawProps;
-    const nextProps = readProps(prevProps);
-
-    // The cache handed back the same bag, so every key in it is the same value it already had —
-    // the diff below would visit each one to prove that and wake nothing. Skipped by IDENTITY,
-    // not by a flag: a callback that was re-run and settled by `@StableProps` reaches the same
-    // conclusion by the same test.
-    //
-    // What is NOT skipped is the walk into the children further down. A child hook can depend on
-    // state of its own, which this hook's bag says nothing about, so skipping the recursion here
-    // would freeze whole subtrees on any render where only their own state moved.
-    if (nextProps !== prevProps) {
-      hookRuntime.rawProps = nextProps;
-      const sigs = hookRuntime.propsSignals;
-
-      if (prevProps) {
-        // An update: both the old and the new props exist.
-
-        // 1. Walk the new props and wake the signals whose value moved.
-        for (const key in nextProps) {
-          const newVal = nextProps[key];
-          if (newVal !== prevProps[key]) {
-            sigs[key]?.set(newVal);
-          }
-        }
-
-        // 2. Walk the old props for keys the new one dropped. Without this a
-        //    removed key would keep its last value forever — nothing else ever
-        //    visits it again.
-        for (const key in prevProps) {
-          if (!(key in nextProps)) {
-            sigs[key]?.set(undefined);
-          }
-        }
-      } else {
-        // First render: nothing to compare against, so just seed every signal.
-        for (const key in nextProps) {
-          sigs[key]?.set(nextProps[key]);
-        }
-      }
-    }
-
-    // Indexed loop over the children — the fastest form, and this runs on
-    // every hook update.
-    const children = hookInstance[INTERNAL_HOOKS];
-    if (children !== undefined) {
-      const len = children.length;
-      for (let i = 0; i < len; i++) {
-        children[i]();
-      }
-    }
-  };
-
   /**
    * A hook whose props can never move, with no hook of its own, is left off the owner's walk.
    *
@@ -542,20 +584,11 @@ export function useCommon<T extends BaseHook<unknown>, P>(
    * In `use()` order, which is the order the walk keeps: a hook's props can read a hook used before
    * it, so the one used first is updated first.
    */
-  const canMove = cache !== undefined && cache.deps.size > 0;
+  const canMove = use.deps !== undefined && use.deps.size > 0;
   const hasChildren = (hookInstance[INTERNAL_HOOKS]?.length ?? 0) > 0;
-  if (!ownsItsProps && (__DEV__ || canMove || hasChildren)) (that[INTERNAL_HOOKS] as (() => void)[]).push(updateFn);
+  if (!ownsItsProps && (__DEV__ || canMove || hasChildren)) (that[INTERNAL_HOOKS] as HookUse[]).push(use);
 
-  // The cache holds a listener on every signal its callback read, and those signals outlive the
-  // hook — an owner's `@state` belongs to the owner, and a context signal belongs to the
-  // provider. Without this the destroyed hook's cache stays subscribed and is invalidated
-  // forever by writes it can no longer do anything about.
-  if (cache) {
-    addTo(runtime, "clearReactives", () => {
-      for (const dep of cache.deps) dep[detach](cacheId);
-      cache.deps.clear();
-    });
-  }
+  if (isFactory) addTo(runtime, "clearReactives", use);
 
   return hookInstance;
 }

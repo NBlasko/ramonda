@@ -1,4 +1,5 @@
 import type { ComponentRuntime } from "../core/runtime";
+import type { BaseComponent, RamondaNode } from "../types/vdom";
 import { createId } from "../helpers/createId";
 import { attach, detach, isHeardBy } from "../helpers/constants";
 import type { State } from "./State";
@@ -41,14 +42,14 @@ export function renderForAnother(runtime: ComponentRuntime): void {
  *
  * On a server too: it renders again what changed while it waited for the app's data.
  */
-export function readingWhatItRenders<T>(runtime: ComponentRuntime, render: () => T): T {
+export function readingWhatItRenders(runtime: ComponentRuntime, component: Required<BaseComponent>): RamondaNode {
   const { by, reads } = rendering;
   runtime.isErrorTold = false;
   rendering.by = runtime;
   rendering.reads = undefined;
   let isDone = false;
   try {
-    const output = render();
+    const output = component.render();
     isDone = true;
     return output;
   } finally {

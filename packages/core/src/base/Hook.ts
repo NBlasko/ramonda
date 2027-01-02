@@ -1,6 +1,7 @@
 import type { BaseHook, HookMeta, HookProps, LiteralProps, PropsFactory } from "../types/HookTypes";
 import { displayName } from "../helpers/utils";
 import type { PROPS_TYPE } from "../types/HookTypes";
+import { PropsTarget } from "./propsTarget";
 import { useCommon } from "../helpers/common";
 import type { HookClassKind } from "../types/commonTypes";
 import { createHookRuntime, HOOK_RUNTIME, type HookRuntime, type Runtime, GLOBAL_RUNTIME } from "../core/runtime";
@@ -9,48 +10,46 @@ import { reportHookPropWrite } from "../debug/renderPhase";
 import { recordDefinition } from "../debug/sourceLocation";
 import { bindInstanceMethods } from "../helpers/bindMethods";
 
-function createPropsProxy(hook: Hook<HookProps>) {
-  return new Proxy(
-    {},
-    {
-      get: (_, key: string) => {
-        const hookRuntime = hook[HOOK_RUNTIME];
-        let sig = hookRuntime?.propsSignals[key];
+/** One handler for the props of every hook, as `Component` has one for every component. */
+const propsHandler: ProxyHandler<object> = {
+  get(target, key: string) {
+    const hook = PropsTarget.holderOf<Hook<HookProps>>(target);
+    const hookRuntime = hook[HOOK_RUNTIME];
+    let sig = hookRuntime?.propsSignals[key];
 
-        if (!sig) {
-          const runtime = hook[GLOBAL_RUNTIME];
-          // No assertion: `rawProps` is typed as always present, because
-          // createHookRuntime normalises a missing bag to `{}`.
-          const value = hookRuntime.rawProps[key];
+    if (!sig) {
+      const runtime = hook[GLOBAL_RUNTIME];
+      // No assertion: `rawProps` is typed as always present, because
+      // createHookRuntime normalises a missing bag to `{}`.
+      const value = hookRuntime.rawProps[key];
 
-          sig = State.heardBy(value, runtime.id, runtime);
-          hookRuntime.propsSignals[key] = sig;
-        }
+      sig = State.heardBy(value, runtime.id, runtime);
+      hookRuntime.propsSignals[key] = sig;
+    }
 
-        return sig.get();
-      },
-      set: (_, key: string | symbol) => {
-        // Props are read-only. Without this trap the write vanished without a
-        // trace: it landed on the empty proxy target, the get trap kept serving
-        // the signal, so reading the value back showed the OLD one and nothing
-        // ever said the assignment had been dropped.
-        //
-        // Throws in every build, exactly like a write to a component's props
-        // (RMD004) — one rule for read-only inputs, not two. The DEV diagnostic
-        // below only explains the throw; it is not what stops the write, so
-        // behaviour does not differ between builds.
-        if (__DEV__) {
-          reportHookPropWrite(hook, String(key));
-        }
-        throw new TypeError(
-          `[RMD015] Cannot assign to \`props.${String(key)}\` in <${displayName(
-            hook,
-          )} /> — a hook's props are read-only and owned by the caller of this.use(). Copy it into @state, or take a callback prop and ask the owner to change it.`,
-        );
-      },
-    },
-  );
-}
+    return sig.get();
+  },
+  set(target, key: string | symbol) {
+    const hook = PropsTarget.holderOf<Hook<HookProps>>(target);
+    // Props are read-only. Without this trap the write vanished without a
+    // trace: it landed on the empty proxy target, the get trap kept serving
+    // the signal, so reading the value back showed the OLD one and nothing
+    // ever said the assignment had been dropped.
+    //
+    // Throws in every build, exactly like a write to a component's props
+    // (RMD004) — one rule for read-only inputs, not two. The DEV diagnostic
+    // below only explains the throw; it is not what stops the write, so
+    // behaviour does not differ between builds.
+    if (__DEV__) {
+      reportHookPropWrite(hook, String(key));
+    }
+    throw new TypeError(
+      `[RMD015] Cannot assign to \`props.${String(key)}\` in <${displayName(
+        hook,
+      )} /> — a hook's props are read-only and owned by the caller of this.use(). Copy it into @state, or take a callback prop and ask the owner to change it.`,
+    );
+  },
+};
 
 export abstract class Hook<R extends HookProps = undefined> implements BaseHook<R> {
   [GLOBAL_RUNTIME]: Runtime;
@@ -70,7 +69,7 @@ export abstract class Hook<R extends HookProps = undefined> implements BaseHook<
     this[GLOBAL_RUNTIME] = runtime;
     this[HOOK_RUNTIME] = createHookRuntime(initialProps);
 
-    this.props = createPropsProxy(this) as R;
+    this.props = new Proxy(new PropsTarget({}, this), propsHandler) as R;
 
     bindInstanceMethods(this, Hook.prototype);
   }

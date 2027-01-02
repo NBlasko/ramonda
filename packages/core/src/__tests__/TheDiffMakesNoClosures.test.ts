@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 /**
- * The functions the diff runs for every component and every level write no function inside them.
+ * The functions run for every component, every level and every write write no function inside them.
  *
  * A function written inside another is a closure, and V8 then keeps the outer function's variables in a
  * context object it makes on EVERY call — whether or not the inner function is ever reached. Measured in
@@ -16,21 +16,40 @@ import ts from "typescript";
  *
  * Nothing at run time can see a context that was not made, so this reads the source: each function
  * named here holds no arrow, `function` or method of its own. A closure that has to exist goes in a
- * function of its own, called only on the path that needs it — `reconcileFromInsideALevel`,
- * `queueMounts`.
+ * function of its own, called only on the path that needs it — `reconcileFromInsideALevel`, `queueLint`.
  */
-const SOURCE = join(dirname(fileURLToPath(import.meta.url)), "..", "core", "DiffAndMerge.ts");
-const HOT = ["reconcileEntries", "reconcileAtTopLevel", "buildComponent"];
+const SOURCES = join(dirname(fileURLToPath(import.meta.url)), "..");
+const HOT = [
+  ["core/DiffAndMerge.ts", "reconcileEntries"],
+  ["core/DiffAndMerge.ts", "reconcileAtTopLevel"],
+  ["core/DiffAndMerge.ts", "buildComponent"],
+  ["core/DiffAndMerge.ts", "queueMounts"],
+  // A server's page needs a closure in the next three, and a browser must not pay for it on every write.
+  ["core/Task.ts", "addTaskToQueue"],
+  ["core/commit.ts", "queuePostCommit"],
+  ["core/page.ts", "later"],
+  ["reactivity/effect.ts", "queueComponentEffects"],
+  ["reactivity/effect.ts", "runComponentEffects"],
+  ["reactivity/renderReads.ts", "readingWhatItRenders"],
+  ["helpers/common.ts", "useCommon"],
+  ["helpers/generateRenderOutput.ts", "buildRenderOutput"],
+  ["helpers/watchProps.ts", "seedWatchProps"],
+  ["helpers/watchProps.ts", "runWatchProps"],
+  ["helpers/lifecycleMenagement.ts", "lifecycleCleanupManagement"],
+] as const;
 
-function functionsWrittenIn(name: string): string[] {
-  const file = ts.createSourceFile(SOURCE, readFileSync(SOURCE, "utf8"), ts.ScriptTarget.Latest, true);
+function functionsWrittenIn(path: string, name: string): string[] {
+  const source = readFileSync(join(SOURCES, path), "utf8");
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   const declaration = file.statements.find(
     (statement): statement is ts.FunctionDeclaration =>
       ts.isFunctionDeclaration(statement) && statement.name?.text === name,
   );
-  if (declaration?.body === undefined) throw new Error(`no function ${name} in DiffAndMerge.ts`);
+  if (declaration?.body === undefined) throw new Error(`no function ${name} in ${path}`);
   const found: string[] = [];
   (function walk(node: ts.Node): void {
+    // A type is no function: `as (owner: unknown) => void` leaves nothing behind.
+    if (ts.isTypeNode(node)) return;
     if (ts.isFunctionLike(node)) {
       const { line } = file.getLineAndCharacterOfPosition(node.getStart());
       found.push(`line ${line + 1}: ${node.getText().slice(0, 60)}`);
@@ -41,8 +60,8 @@ function functionsWrittenIn(name: string): string[] {
   return found;
 }
 
-describe("the diff's per-component functions", () => {
-  test.each(HOT)("%s writes no function inside it", (name) => {
-    expect(functionsWrittenIn(name)).toEqual([]);
+describe("what runs for every component and every write", () => {
+  test.each(HOT)("%s: %s writes no function inside it", (path, name) => {
+    expect(functionsWrittenIn(path, name)).toEqual([]);
   });
 });

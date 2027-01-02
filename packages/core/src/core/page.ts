@@ -38,8 +38,12 @@ export function isOutside(page: Page | undefined): page is Page {
 
 /** `queueMicrotask`, for work that belongs to the page it is asked for on. */
 export function later(work: () => void): void {
-  const page = entered;
-  if (page === undefined) return queueMicrotask(work);
+  if (entered === undefined) return queueMicrotask(work);
+  laterOn(entered, work);
+}
+
+/** In a function of its own: written in `later`, the closure is made ready on every call, in a browser too. */
+function laterOn(page: Page, work: () => void): void {
   queueMicrotask(() => enterOrFail(page, work));
 }
 

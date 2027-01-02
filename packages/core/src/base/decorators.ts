@@ -3,7 +3,8 @@ import { reportNonSerializableState } from "../debug/serializableState";
 import { labelState } from "../debug/stateLabels";
 import { createId } from "../helpers/createId";
 import { className, displayName } from "../helpers/utils";
-import type { Effect } from "../reactivity/effect";
+import { Computed } from "../reactivity/Computed";
+import { Effect } from "../reactivity/effect";
 import { State } from "../reactivity/State";
 import { trackerContainer, trackDependency } from "../reactivity/tracker";
 import type { LifecycleEnv } from "../types/vdom";
@@ -14,10 +15,8 @@ import { reportFault } from "../debug/fault";
 import { claimMember } from "../debug/claimMember";
 import { rememberInitial } from "../hydration/initialState";
 import { namesOfClass } from "./namesOfClass";
-import { computePhase } from "../debug/renderPhase";
 import { memoPhase } from "../debug/purityGuard";
-import { recordCompute } from "../debug/computeChurn";
-import { registerCompute, type ComputeCounters } from "../debug/computeStats";
+import { registerCompute } from "../debug/computeStats";
 import { STABLE_PROPS } from "../helpers/constants";
 import type { BaseHook, PROPS_TYPE } from "../types/HookTypes";
 import {
@@ -87,24 +86,8 @@ function ensureStringContextName(contextName: string | symbol, decoratorName: st
  * the shape rather than trusting a repo-wide pass. So these lifecycles keep their parameters; what
  * was wrong was the annotation, not the API.
  */
-function attachEffect(
-  instance: { [GLOBAL_RUNTIME]: Runtime },
-  value: (...args: never[]) => unknown,
-  alwaysRebuild: boolean,
-) {
-  const effectId = createId();
-
-  const newEffect: Effect = {
-    id: effectId,
-    effect: value.bind(instance),
-    deps: new Set(),
-    shouldRebuild: true,
-    cleanup: null,
-    alwaysRebuild,
-    mutated: new Set<State<unknown>>(),
-  };
-
-  addTo(instance[GLOBAL_RUNTIME], "effects", newEffect);
+function attachEffect(instance: { [GLOBAL_RUNTIME]: Runtime }, value: () => unknown, alwaysRebuild: boolean) {
+  addTo(instance[GLOBAL_RUNTIME], "effects", new Effect(value, alwaysRebuild));
 }
 
 // --- Building your own subscription decorators -----------------------------
@@ -656,14 +639,15 @@ function createLifecycleDecorator(phase: LifecyclePhase, decoratorName: string) 
     }
     const contextName = ensureStringContextName(context.name, decoratorName);
     context.addInitializer(function (this) {
-      const bound = this[contextName].bind(this);
+      // Read now and called on the instance: the method as the class has it.
+      const method = this[contextName];
       const self = this;
       addTo(this[GLOBAL_RUNTIME], phase, {
         id: createId(),
         // Wrapped rather than called raw, so a promise that rejects says so. The wrapper returns
         // whatever the method returned — including the promise itself — so every caller behaves
         // exactly as before.
-        cb: (...args: unknown[]) => reportIfRejected(bound(...args), self, contextName, decoratorName),
+        cb: (env) => reportIfRejected(method.call(self, env), self, contextName, decoratorName),
         env,
       });
     });
@@ -974,23 +958,48 @@ function releaseMemoEntry(entry: MemoEntry): void {
   entry.deps.clear();
 }
 
-function sweepTable<K>(table: Map<K, MemoEntry>): void {
-  for (const [key, entry] of table) {
-    if (entry.used) {
-      entry.used = false;
-    } else {
-      releaseMemoEntry(entry);
-      table.delete(key);
-    }
-  }
+/**
+ * Drops an entry once a signal its builder read moves.
+ *
+ * Dropped, not rebuilt. The next call for this key builds a fresh handler with the value the signal now holds — and
+ * doing it lazily means a signal that moves without anyone asking for the handler again costs one map delete.
+ *
+ * In a function of its own: written in the method `@memoized` installs, the closure would cost every call of it, and
+ * nearly every call finds its entry there.
+ */
+function dropWhenOneMoves(
+  entry: MemoEntry,
+  deps: Set<State<unknown>>,
+  table: Map<unknown, MemoEntry>,
+  key: unknown,
+): void {
+  const listenerId = createId();
+  entry.deps = deps;
+  entry.listenerId = listenerId;
+  const invalidate = (): void => {
+    // Only if this entry is still the one under that key. A later build for the same key
+    // replaced it, and dropping the replacement would throw away a handler this never watched.
+    if (table.get(key) !== entry) return;
+    releaseMemoEntry(entry);
+    table.delete(key);
+  };
+  for (const dep of deps) dep[attach]({ id: listenerId, onChange: invalidate });
 }
 
-const cleanUp = (instanceMap: InstanceCache) => {
-  for (const member of instanceMap.values()) {
-    sweepTable(member.one);
-    sweepTable(member.many);
+/** Runs after every commit, for every component with a `@memoized`: `forEach`, which makes no iterator and no pairs. */
+function sweepEntry(entry: MemoEntry, key: unknown, table: Map<unknown, MemoEntry>): void {
+  if (entry.used) {
+    entry.used = false;
+    return;
   }
-};
+  releaseMemoEntry(entry);
+  table.delete(key);
+}
+
+function sweepMember(member: MemberCache): void {
+  member.one.forEach(sweepEntry);
+  member.many.forEach(sweepEntry);
+}
 
 /**
  * One per DECORATED METHOD, minted where the decorator runs.
@@ -1032,7 +1041,7 @@ export function memoized<T extends (...args: any[]) => any>(
     const instanceMap: InstanceCache = new Map();
     memoMap.set(this, instanceMap);
 
-    attachEffect(this, () => cleanUp(instanceMap), true);
+    attachEffect(this, () => instanceMap.forEach(sweepMember), true);
 
     /**
      * Let go of every entry's subscriptions when the component is destroyed.
@@ -1180,25 +1189,7 @@ export function memoized<T extends (...args: any[]) => any>(
       entry = fresh;
       table.set(key, fresh);
 
-      const collected = reads.deps;
-      if (collected !== undefined) {
-        const listenerId = createId();
-        fresh.deps = collected;
-        fresh.listenerId = listenerId;
-        /**
-         * Dropped, not rebuilt. The next call for this key builds a fresh handler with the value the
-         * signal now holds — and doing it lazily means a signal that moves without anyone asking for
-         * the handler again costs one map delete.
-         */
-        const invalidate = (): void => {
-          // Only if this entry is still the one under that key. A later build for the same key
-          // replaced it, and dropping the replacement would throw away a handler this never watched.
-          if (table.get(key) !== fresh) return;
-          releaseMemoEntry(fresh);
-          table.delete(key);
-        };
-        for (const dep of collected) dep[attach]({ id: listenerId, onChange: invalidate });
-      }
+      if (reads.deps !== undefined) dropWhenOneMoves(fresh, reads.deps, table, key);
     }
 
     /**
@@ -1643,51 +1634,35 @@ export function compute<T, R>(
   assertNoParameters(target, "compute", context.name);
 
   const originalMethod = target;
+  /**
+   * Where an instance keeps this member's cache, so the getter is ONE function for every instance, reading it from
+   * `this`. A symbol for each decorated member: a subclass that overrides the getter has a cache of its own.
+   */
+  const slot = Symbol("compute");
+  const accessor: PropertyDescriptor = {
+    get(this: Record<symbol, Computed<R>>) {
+      return this[slot].read();
+    },
+    configurable: true,
+    enumerable: true,
+  };
 
   context.addInitializer(function (this: any) {
     const instance = this as { [GLOBAL_RUNTIME]: Runtime };
     const runtime = instance[GLOBAL_RUNTIME];
-    const internalId = createId();
 
     if (__DEV__) claimMember(this, String(context.name), "compute", "computed");
     // Allowed on `render`, and this is what it costs: RMD020 compares two renders, and a cache makes
     // them one object. Marked here, where the decision was made — see `debug/cachedRender.ts`.
     if (__DEV__ && context.name === "render") markCachedRender(this);
 
-    const cache = {
-      value: null as R | null,
-      isDirty: true,
-      deps: new Set<State<unknown>>(),
-      // Called directly by State.get() while this compute is the tracker.
-      addDep(s: State<unknown>) {
-        this.deps.add(s);
-      },
-    };
-
-    /**
-     * Development only, and read by the devtools panel: how many reads this cache answered, and how
-     * many ran the body.
-     *
-     * A closure variable rather than two fields on `cache`, and rather than a WeakMap keyed by
-     * instance. On `cache` they cost 16 bytes of production bundle and two hidden-class slots per
-     * compute per instance, measured, for something no production build can read; in a WeakMap they
-     * would put a lookup on the hot path of every compute read, which is the path being measured.
-     * **Every use is guarded by `__DEV__` FIRST, and that ordering is load-bearing.** Written as
-     * `const counters = __DEV__ ? {…} : undefined` with a later `if (counters)`, esbuild folded the
-     * ternary but did NOT propagate the constant into the branch — measured, the counters and both
-     * increments shipped to production. With the literal leading each guard, the minifier sees
-     * `if (false)` and deletes the block.
-     */
-    let counters: ComputeCounters | undefined;
+    const cache = new Computed(this as object, originalMethod as (this: object) => R);
     if (__DEV__) {
       // `peek` reads the cache and never runs the body — see `computeValuesOf`.
-      counters = { hits: 0, misses: 0, peek: () => ({ fresh: !cache.isDirty, value: cache.value }) };
-      registerCompute(this, String(context.name), counters);
+      cache.member = String(context.name);
+      cache.counters = { hits: 0, misses: 0, peek: () => ({ fresh: !cache.isDirty, value: cache.value }) };
+      registerCompute(this, cache.member, cache.counters);
     }
-
-    const invalidate = () => {
-      cache.isDirty = true;
-    };
 
     /**
      * One reader, installed two ways.
@@ -1701,96 +1676,19 @@ export function compute<T, R>(
      * Both forms share this one cache, these dependencies and this invalidation. The choice is how you
      * read it, not what it does — which is why `get` is not ceremony.
      */
-    const read = (): R | null => {
-      if (__DEV__ && counters) {
-        // Counted at the top, before the branch clears the flag. A compute whose reads are all
-        // misses is paying for a cache it never uses — not necessarily wrong, which is why this
-        // is a number in the panel rather than a diagnostic. See `debug/computeStats.ts`.
-        if (cache.isDirty) counters.misses++;
-        else counters.hits++;
-      }
-      if (cache.isDirty) {
-        // Synchronously detach from the old State dependencies.
-        for (const dep of cache.deps) {
-          dep[detach](internalId);
-        }
-        cache.deps.clear();
-
-        // Make this cache object the active tracker.
-        const prevTracker = trackerContainer.current;
-        trackerContainer.current = cache;
-
-        // Name this compute as the active one, so a state write inside its
-        // body can be reported against it (RMD018). Saved and restored like
-        // the tracker, so a nested read unwinds back to the outer compute.
-        const prevComputePhase = __DEV__ ? computePhase.label : undefined;
-        if (__DEV__) {
-          computePhase.label = `${displayName(this)}.${String(context.name)}`;
-        }
-
-        let threw = true;
-        try {
-          // Run the original getter — this is where cache.deps gets filled.
-          cache.value = originalMethod.call(this);
-          cache.isDirty = false;
-          threw = false;
-
-          // RMD024: recomputing to the same answer, over and over, means the cache is doing
-          // nothing — see computeChurn.ts for why neither RMD020 nor RMD022 can see it.
-          if (__DEV__) recordCompute(this as object, String(context.name), cache.value);
-        } finally {
-          // Restore the previous tracker — it matters for nested @compute
-          // reads, where an inner one would otherwise steal the outer's deps.
-          trackerContainer.current = prevTracker;
-          if (__DEV__) computePhase.label = prevComputePhase;
-          // A getter that threw read what it read before it threw, and whoever read it depends on that too: it
-          // runs again once one of those moves — a row whose callback threw waits for exactly that. The cache
-          // stays dirty, so the next read computes again.
-          if (threw) for (const dep of cache.deps) trackDependency(dep);
-        }
-
-        // Subscribe to the new dependencies synchronously, so a later write
-        // can invalidate this cache.
-        for (const dep of cache.deps) {
-          dep[attach]({
-            id: internalId,
-            onChange: invalidate,
-          });
-        }
-      }
-
-      // Whatever this compute depends on, whoever is reading it depends on
-      // too. Without this, a cache HIT touches no State at all, so the reader
-      // records nothing and never invalidates: a @compute reading another
-      // @compute returned a stale value forever. Runs on the hit path as well
-      // as the miss path — the hit is exactly the broken case.
-      //
-      // Through `trackDependency` rather than the tracker directly, because a
-      // reader can also be an EFFECT, and an effect reading a fresh compute
-      // used to subscribe to nothing at all — the deps went to the tracker
-      // scope, which an effect is not in.
-      for (const dep of cache.deps) trackDependency(dep);
-
-      return cache.value;
-    };
-
+    if (context.kind === "getter") this[slot] = cache;
     Object.defineProperty(
       this,
       context.name,
       context.kind === "getter"
-        ? { get: read, configurable: true, enumerable: true }
+        ? accessor
         : // Not writable, so the two forms answer an assignment the same way. A getter with no setter
           // throws on `this.total = 1`; measured, `writable: true` accepted it and replaced the compute
           // with the number. A derived value is not a place to put one.
-          { value: () => read(), configurable: true, enumerable: true, writable: false },
+          { value: () => cache.read(), configurable: true, enumerable: true, writable: false },
     );
 
     // Cleanup when the component is destroyed.
-    addTo(runtime, "clearReactives", () => {
-      for (const dep of cache.deps) {
-        dep[detach](internalId);
-      }
-      cache.deps.clear();
-    });
+    addTo(runtime, "clearReactives", cache);
   });
 }

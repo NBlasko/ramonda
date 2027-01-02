@@ -493,7 +493,7 @@ function hydrateComponentRegion(
     // publish the SERVER's route and hold it until the next render. Hooks have to
     // see the final state — after the blob, and after any @created that corrects it.
     if (component[INTERNAL_HOOKS]) {
-      for (const update of component[INTERNAL_HOOKS]) update();
+      for (const use of component[INTERNAL_HOOKS]) use.update();
     }
 
     seedWatchProps(component);
@@ -590,7 +590,7 @@ function hydrateComponentRegion(
     // prerendered page. `AsyncLoad` is the proof: its `@mounted` is what calls
     // `load()`, so with that filter a prerendered page never fetched its module.
     for (const mount of runtime.lifecycles.mounts) {
-      if (mount.env !== "server") queuePostCommit(component, () => mount.cb(componentRuntime.env));
+      if (mount.env !== "server") queuePostCommit(component, mount.cb);
     }
 
     // Queued, not called inline — hydration walks top-down, so an inline call ran a parent's effects
@@ -1039,7 +1039,7 @@ function resumeHydration(component: BaseComponent): void {
    * the chunk it awaited: `5 usd` where the component's own state already said `sr`.
    */
   if (component[INTERNAL_HOOKS]) {
-    for (const update of component[INTERNAL_HOOKS]) update();
+    for (const use of component[INTERNAL_HOOKS]) use.update();
   }
 
   /**
@@ -1076,7 +1076,7 @@ function resumeHydration(component: BaseComponent): void {
   }
 
   for (const mount of runtime.lifecycles.mounts) {
-    if (mount.env !== "server") queuePostCommit(component, () => mount.cb(componentRuntime.env));
+    if (mount.env !== "server") queuePostCommit(component, mount.cb);
   }
   queueComponentEffects(component);
 
