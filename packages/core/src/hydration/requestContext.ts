@@ -1,3 +1,4 @@
+import { getEnteredPage } from "../core/page";
 import { diagnose } from "../debug/diagnostics";
 
 /**
@@ -147,7 +148,8 @@ export function rendersForVisitors(does = true): void {
  * and baked again later.
  */
 function noteStrayRead(field: string): void {
-  if (baking.size === 0 || current?.mode === "server") return;
+  // With a page entered it is known whose the read is, and one that is being baked has recorded it already.
+  if (baking.size === 0 || current?.mode === "server" || getEnteredPage() !== undefined) return;
   const isSure = !hasVisitors && baking.size === 1;
   for (const scope of baking) {
     if (isSure) scope.read ??= field;

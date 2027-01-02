@@ -17,7 +17,9 @@ import {
   state,
 } from "@ramonda/core";
 import { allowDiagnostics } from "@ramonda/testing-library";
-import { installDom } from "@ramonda/server";
+import { installDom, installWindow } from "@ramonda/server";
+// @ts-expect-error -- it has no types of its own, and the tests use one constructor.
+import { JSDOM } from "jsdom";
 import { Navigator, Router, RouteOutlet } from "../Router";
 import { createRoutes } from "../match";
 
@@ -515,6 +517,39 @@ describe("requests that arrive together", () => {
     expect(text((await renderPage(<Asks />)).body)).toBe("told twice, card");
   });
 
+  test("a page being baked is kept when it is known that another one read the request", async () => {
+    class Late extends Component {
+      @state who = "nobody";
+      @created read() {
+        try {
+          this.who = String(requestContext().cookies.get("who"));
+        } catch {
+          this.who = "refused";
+        }
+      }
+      render() {
+        return <b>{this.who}</b>;
+      }
+    }
+    class Shows extends Component {
+      @state ready = false;
+      @mounted async load() {
+        await wait(1);
+        this.ready = true;
+      }
+      render() {
+        return <p>{this.ready ? <Late /> : null}</p>;
+      }
+    }
+    allowDiagnostics("RMD053");
+    let end: ((value?: unknown) => void) | undefined;
+    const innocent = bakedUntil(new Promise((done) => (end = done)));
+    installDom(url("ana").href);
+    expect(text((await renderPage(<Shows />)).body)).toBe("refused");
+    end?.();
+    expect((await innocent).failed).toBeUndefined();
+  });
+
   test("a DOM installed by a helper that waited first is the one the render gets", async () => {
     installDom(url("ana").href);
     const prepare = async () => {
@@ -646,5 +681,30 @@ describe("what code after an `await` finds on a server", () => {
         document.title = "ana";
       }).toThrow("Set a title with `Head`");
     });
+  });
+
+  test("a DOM the caller brought is matched by what stands there between the pages", async () => {
+    const seen: unknown[] = [];
+    class Measures extends Component {
+      @mounted async load() {
+        const own = document.createElement("div");
+        await wait(1);
+        own.append(document.createElement("p"), window.document.createElement("i"));
+        seen.push(
+          own.innerHTML,
+          own instanceof HTMLElement,
+          document.body.childNodes.length,
+          typeof window.addEventListener,
+        );
+      }
+      render() {
+        return <p>page</p>;
+      }
+    }
+    const dom = new JSDOM("<!doctype html><body><p>of the site</p></body>", { url: url("ana").href });
+    installWindow(url("ana").href, dom.window as unknown as Record<string, unknown>, { navigation: "dom" });
+    const page = await renderPage(<Measures />);
+    expect(page.failed).toBeUndefined();
+    expect(seen).toEqual(["<p></p><i></i>", true, 0, "function"]);
   });
 });

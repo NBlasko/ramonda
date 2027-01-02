@@ -23,6 +23,10 @@ export function setEnteredPage(page: Page | undefined): Page | undefined {
   return before;
 }
 
+export function getEnteredPage(): Page | undefined {
+  return entered;
+}
+
 /** Whether `page` has to be entered before its component is touched. Never in a browser, which has no pages. */
 export function isOutside(page: Page | undefined): page is Page {
   return page !== undefined && page !== entered;

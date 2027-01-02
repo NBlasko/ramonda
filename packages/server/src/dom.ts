@@ -85,10 +85,7 @@ let nobody: Names | undefined;
  */
 function nobodys(): Names {
   if (nobody !== undefined) return nobody;
-  const names = new Map(latest);
-  const classes = emptyWindow();
-  for (const name of GLOBALS) if (classes[name] !== undefined) names.set(name, classes[name]);
-
+  const names: Names = new Map();
   const said = new Set<string>();
   const stray = (name: string, advice: string) =>
     new Error(
@@ -120,9 +117,8 @@ function nobodys(): Names {
     names.set(name, new Made(() => unchanging));
   }
 
-  const fresh = () => {
-    const window = emptyWindow();
-    Object.defineProperty(window.document, "title", {
+  const withNoTitle = (document: unknown) =>
+    Object.defineProperty(document, "title", {
       get() {
         say("document.title", "It is empty. Set a title with `Head`.");
         return "";
@@ -131,17 +127,50 @@ function nobodys(): Names {
         throw stray("document.title", "Set a title with `Head`.");
       },
     });
-    return window;
-  };
-  names.set("window", new Made(fresh));
-  names.set("document", new Made(() => fresh().document));
+  names.set("document", new Made(() => withNoTitle(emptyDocument())));
+  names.set("window", new Made(emptyWindowOfTheSameKind));
   nobody = names;
   return names;
 }
 
+/** The windows made here, as against one the caller brought. */
+const ours = new WeakSet<object>();
+
 function emptyWindow(): Record<string, unknown> {
   const dom = parseHTML("<!doctype html><html><head></head><body></body></html>");
-  return (dom.window ?? dom) as unknown as Record<string, unknown>;
+  const window = (dom.window ?? dom) as unknown as Record<string, unknown>;
+  ours.add(window);
+  return window;
+}
+
+/**
+ * Of the same kind as the page's: a jsdom refuses a node that another DOM made, and its elements are instances of its
+ * own classes. Those stay as the last install left them, see {@link answerFor}.
+ */
+function emptyDocument(): unknown {
+  const window = latest.get("window") as object | undefined;
+  const document = latest.get("document") as Document;
+  return window === undefined || ours.has(window)
+    ? emptyWindow().document
+    : document.implementation.createHTMLDocument("");
+}
+
+/** What a window has, with `document` and the address as they stand on `globalThis`, where a write goes too. */
+function emptyWindowOfTheSameKind(): unknown {
+  const like = latest.get("window") as Record<string | symbol, unknown>;
+  const everywhere = globalThis as unknown as Record<string | symbol, unknown>;
+  return new Proxy(like, {
+    get(target, key) {
+      if (key in everywhere) return everywhere[key];
+      const value = target[key];
+      // Its methods ask for the window itself as `this`. A class is not called on it.
+      return typeof value === "function" && /^[a-z]/.test(String(key)) ? value.bind(target) : value;
+    },
+    set(_, key, value) {
+      everywhere[key] = value;
+      return true;
+    },
+  });
 }
 
 /**
@@ -156,7 +185,8 @@ function answerFor(name: string) {
   if (answer === undefined) {
     answer = {
       get() {
-        const value = shown.get(name);
+        // What nobody's page has none of, a class of the DOM's say, is as the last install left it.
+        const value = shown.get(name) ?? (shown === nobody ? latest.get(name) : undefined);
         return value instanceof Made ? value.make() : value;
       },
       // A page's own, as the rest of its DOM is, and kept from nobody's.
