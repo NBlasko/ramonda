@@ -50,7 +50,7 @@ export function trackDependency(signal: State<unknown>): void {
   // Not recorded if the effect WROTE this signal during this run: an effect that
   // depended on what it just set would re-trigger itself forever.
   const currentEffect = reactivityScope.currentEffect;
-  if (currentEffect && !currentEffect.mutated.has(signal)) {
+  if (currentEffect && !currentEffect.mutated?.has(signal)) {
     currentEffect.deps.add(signal);
   }
 

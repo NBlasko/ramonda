@@ -16,16 +16,21 @@ export class Effect {
    * `undefined | (() => void)` it claimed more than the code asks, and the gap was bridged by an
    * `any` in `attachEffect` — a lifecycle method is free to return whatever it likes.
    */
-  readonly effect: () => unknown;
+  declare readonly effect: () => unknown;
   readonly deps = new Set<State<unknown>>();
   shouldRebuild = true;
   cleanup: (() => void) | null = null;
-  readonly alwaysRebuild: boolean;
-  readonly mutated = new Set<State<unknown>>();
+  declare readonly alwaysRebuild: boolean;
+  /** The signals this run wrote. Made by the first write: most effects write none. */
+  mutated: Set<State<unknown>> | undefined = undefined;
 
   constructor(effect: () => unknown, alwaysRebuild: boolean) {
     this.effect = effect;
     this.alwaysRebuild = alwaysRebuild;
+  }
+
+  get onChange(): this {
+    return this;
   }
 
   reBuild(): void {
@@ -87,15 +92,16 @@ export function runComponentEffects(component: BaseComponent<unknown>) {
   if (dirtyEffects === undefined) return;
 
   for (const eff of dirtyEffects) {
-    for (const dep of eff.deps) {
-      dep[detach](eff.id);
+    // Asked first: clearing a set that is empty makes it a new table, and an effect may read nothing.
+    if (eff.deps.size > 0) {
+      for (const dep of eff.deps) dep[detach](eff.id);
+      eff.deps.clear();
     }
 
     // The tracking scope: signals read from here on are recorded as this
     // effect's dependencies.
     reactivityScope.currentEffect = eff;
-    eff.deps.clear();
-    eff.mutated.clear();
+    eff.mutated = undefined;
 
     try {
       const res = eff.effect();
@@ -124,13 +130,17 @@ export function runComponentEffects(component: BaseComponent<unknown>) {
        */
       reactivityScope.currentEffect = null;
 
-      for (const mutatedDep of eff.mutated) {
-        mutatedDep[detach](eff.id);
-        eff.deps.delete(mutatedDep);
+      // Widened: the run above may have written it, which the compiler does not see.
+      const mutated = eff.mutated as Set<State<unknown>> | undefined;
+      if (mutated !== undefined) {
+        for (const mutatedDep of mutated) {
+          mutatedDep[detach](eff.id);
+          eff.deps.delete(mutatedDep);
+        }
       }
 
       for (const dep of eff.deps) {
-        dep[attach]({ id: eff.id, onChange: eff });
+        dep[attach](eff);
       }
 
       eff.shouldRebuild = eff.alwaysRebuild;

@@ -31,6 +31,7 @@ const HOT = [
   ["reactivity/effect.ts", "queueComponentEffects"],
   ["reactivity/effect.ts", "runComponentEffects"],
   ["reactivity/renderReads.ts", "readingWhatItRenders"],
+  ["helpers/common.ts", "useCommon"],
   ["helpers/generateRenderOutput.ts", "buildRenderOutput"],
   ["helpers/watchProps.ts", "seedWatchProps"],
   ["helpers/watchProps.ts", "runWatchProps"],
@@ -47,6 +48,8 @@ function functionsWrittenIn(path: string, name: string): string[] {
   if (declaration?.body === undefined) throw new Error(`no function ${name} in ${path}`);
   const found: string[] = [];
   (function walk(node: ts.Node): void {
+    // A type is no function: `as (owner: unknown) => void` leaves nothing behind.
+    if (ts.isTypeNode(node)) return;
     if (ts.isFunctionLike(node)) {
       const { line } = file.getLineAndCharacterOfPosition(node.getStart());
       found.push(`line ${line + 1}: ${node.getText().slice(0, 60)}`);

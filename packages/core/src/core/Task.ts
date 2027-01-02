@@ -167,8 +167,8 @@ export function walkOwnedProps(component: BaseComponent<unknown>): void {
 /** What runs before a component's render on an update: its hooks' props, and what watches its own. */
 function prepareBuild(component: BaseComponent<unknown>) {
   if (component[INTERNAL_HOOKS]) {
-    for (const update of component[INTERNAL_HOOKS]) {
-      update();
+    for (const use of component[INTERNAL_HOOKS]) {
+      use.update();
     }
   }
   // Before inBuildQueue is cleared: that keeps a state write inside a watchProp

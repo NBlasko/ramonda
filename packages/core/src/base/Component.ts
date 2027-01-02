@@ -1,3 +1,4 @@
+import { PropsTarget } from "./propsTarget";
 import type { Context, HookClassKind, DefaultProps, RenderableProps } from "../types/commonTypes";
 import { displayName } from "../helpers/utils";
 import type { BaseComponent, ComponentProps, RamondaNode } from "../types/vdom";
@@ -31,36 +32,6 @@ const lifecycles = new Set(["render"]);
 // it into a decorator would trade that compile-time guarantee for a runtime
 // check, which is the wrong direction.
 
-/** A constructor that hands back the object it is given, so a subclass's private field lands on that object. */
-class OnTheGiven {
-  constructor(given: object) {
-    // biome-ignore lint/correctness/noConstructorReturn: returning `given` is the point — see `PropsTarget`.
-    return given;
-  }
-}
-
-/**
- * What a props proxy stands in front of: a PLAIN object, carrying the component it belongs to in a
- * private field.
- *
- * Plain, so it answers every reflection as `{}` did — `Object.keys`, `Reflect.ownKeys`, `in`, and its
- * prototype, `Object.prototype` — with no trap to say so. A trap cannot: once the props are frozen,
- * sealed or made non-extensible (a deep freeze, immer's auto-freeze), a proxy must report its target's
- * real prototype, and a class instance as the target with a trap answering `Object.prototype` threw a
- * `TypeError` there — measured. The private field is invisible to all of it, and `new PropsTarget({},
- * component)` puts it on the `{}` through `OnTheGiven`.
- */
-class PropsTarget extends OnTheGiven {
-  readonly #component: Component<ComponentProps>;
-  constructor(given: object, component: Component<ComponentProps>) {
-    super(given);
-    this.#component = component;
-  }
-  static componentOf(target: object): Component<ComponentProps> {
-    return (target as PropsTarget).#component;
-  }
-}
-
 /**
  * One handler for every props proxy: each trap reads the component off the proxy's target.
  *
@@ -70,7 +41,7 @@ class PropsTarget extends OnTheGiven {
  */
 const propsHandler: ProxyHandler<object> = {
   get(target, key: string | symbol) {
-    const component = PropsTarget.componentOf(target);
+    const component = PropsTarget.holderOf<Component<ComponentProps>>(target);
     if (typeof key === "symbol") {
       return component[COMPONENT_RUNTIME].rawProps[key];
     }
@@ -96,7 +67,7 @@ const propsHandler: ProxyHandler<object> = {
     return sig.get();
   },
   set(target, key: string | symbol) {
-    const component = PropsTarget.componentOf(target);
+    const component = PropsTarget.holderOf<Component<ComponentProps>>(target);
     // Props are read-only: the getter always reads rawProps, so a write here
     // has nothing to write to and used to be swallowed silently.
     //
@@ -118,10 +89,7 @@ const propsHandler: ProxyHandler<object> = {
 };
 
 function createPropsProxy<P extends ComponentProps>(component: Component<P>): RenderableProps<P> {
-  return new Proxy(
-    new PropsTarget({}, component as unknown as Component<ComponentProps>),
-    propsHandler,
-  ) as unknown as RenderableProps<P>;
+  return new Proxy(new PropsTarget({}, component), propsHandler) as unknown as RenderableProps<P>;
 }
 
 export abstract class Component<P extends ComponentProps = DefaultProps> implements BaseComponent<P> {

@@ -1,6 +1,6 @@
 import { createId } from "../helpers/createId";
 import { CONTEXT_READS, STABLE_PROPS } from "../helpers/constants";
-import { type Runtime, HOOK_RUNTIME, addTo, contextToWrite } from "../core/runtime";
+import { GLOBAL_RUNTIME, type Runtime, HOOK_RUNTIME, addTo, contextToWrite } from "../core/runtime";
 import { attach, detach } from "../helpers/constants";
 import { Hook } from "./Hook";
 import type { State } from "../reactivity/State";
@@ -8,6 +8,15 @@ import type { BaseHook } from "../types/HookTypes";
 import { diagnose } from "../debug/diagnostics";
 import { assertStablePropKeys } from "../debug/validateDecorator";
 import { hasContextConsumer, recordContextConsumer, reportConsumedAboveProvider } from "../debug/contextPairing";
+
+const CHANNEL = Symbol("channel");
+
+/** One closure for all the keys a consumer reads, made when it reads its first. */
+function letGoOnDestroy(owner: Runtime, subscribed: Map<string, State<unknown>>): void {
+  addTo(owner, "clearReactives", () => {
+    for (const signal of subscribed.values()) signal[detach](owner.id);
+  });
+}
 
 /**
  * Internal payload published on a component's runtime context. It hands out one
@@ -169,6 +178,14 @@ export function createContext<T extends object>(
   const contextId = createId();
   const contextKeys = Object.keys(defaultValue);
 
+  const ownReaders = contextKeys.map((key) => ({
+    get(this: { props: Record<string, unknown> }) {
+      return this.props[key];
+    },
+    enumerable: true,
+    configurable: true,
+  }));
+
   class Provider extends Hook<Record<string, unknown>> {
     constructor(owner: Runtime, options: T) {
       super(owner, options as Record<string, unknown>);
@@ -277,13 +294,7 @@ export function createContext<T extends object>(
       // Reactive reader for the providing component. It reads the options
       // directly — always fresh before render — so the providing component
       // never double-renders when reading its own provided value.
-      for (const key of contextKeys) {
-        Object.defineProperty(this, key, {
-          get: () => this.props[key],
-          enumerable: true,
-          configurable: true,
-        });
-      }
+      for (let i = 0; i < contextKeys.length; i++) Object.defineProperty(this, contextKeys[i], ownReaders[i]);
     }
   }
 
@@ -331,9 +342,56 @@ export function createContext<T extends object>(
     });
   }
 
+  /** One getter for each key, for every consumer: own and enumerable on each, so a consumer can be spread. */
+  const readers = contextKeys.map((key) => ({
+    get(this: Consumer) {
+      // No provider up the tree → fall back to the static default. Silent: the missing
+      // provider was already reported above, at mount.
+      const channel = this[CHANNEL];
+      if (!channel) return (defaultValue as Record<string, unknown>)[key];
+
+      // What is fine-grained here, precisely: the SUBSCRIPTION, not the
+      // depth. Attaching a listener on read is the same mechanism signals
+      // always used. What changed is that a context is no longer one State
+      // over the whole value — `getSignal` hands out one signal PER KEY,
+      // so a consumer that read `theme.color` is not woken by a change to
+      // `theme.width`. Previously any key woke every consumer.
+      //
+      // It is NOT deep. `State` holds no proxy: if a key's value is an
+      // object, mutating inside it notifies nobody. Replace the value, or
+      // put the nested part behind its own key or @compute.
+      const signal = channel.getSignal(key);
+      if (!signal) {
+        return (defaultValue as Record<string, unknown>)[key];
+      }
+
+      // Subscribe once per key. Because signals are per-key, this
+      // consumer re-renders only when THIS key actually changes.
+      if (this._subscribed?.has(key) !== true) {
+        const owner = this[GLOBAL_RUNTIME];
+        // Detached when the consumer's component unmounts: registered with the first, for all of them.
+        if (this._subscribed === undefined) {
+          this._subscribed = new Map();
+          letGoOnDestroy(owner, this._subscribed);
+        }
+        this._subscribed.set(key, signal);
+
+        // Under the component's own id, as its own signals: its render, which asks whether it is told
+        // already, does not listen to this one again.
+        signal[attach]({ id: owner.id, onChange: owner });
+      }
+
+      return signal.get();
+    },
+    enumerable: true,
+    configurable: true,
+  }));
+
   class Consumer extends Hook {
     /** @internal */
-    _subscribedKeys = new Set<string>();
+    _subscribed: Map<string, State<unknown>> | undefined = undefined;
+    /** The provider's signals, or nothing with no provider above: every key is then the default. */
+    declare [CHANNEL]?: ContextChannel;
 
     constructor(owner: Runtime) {
       super(owner, undefined);
@@ -377,47 +435,8 @@ export function createContext<T extends object>(
         recordContextConsumer(owner, contextId);
       }
 
-      for (const key of contextKeys) {
-        Object.defineProperty(this, key, {
-          get: () => {
-            // No provider up the tree → fall back to the static default. Silent: the missing
-            // provider was already reported above, at mount.
-            if (!channel) return (defaultValue as Record<string, unknown>)[key];
-
-            // What is fine-grained here, precisely: the SUBSCRIPTION, not the
-            // depth. Attaching a listener on read is the same mechanism signals
-            // always used. What changed is that a context is no longer one State
-            // over the whole value — `getSignal` hands out one signal PER KEY,
-            // so a consumer that read `theme.color` is not woken by a change to
-            // `theme.width`. Previously any key woke every consumer.
-            //
-            // It is NOT deep. `State` holds no proxy: if a key's value is an
-            // object, mutating inside it notifies nobody. Replace the value, or
-            // put the nested part behind its own key or @compute.
-            const signal = channel.getSignal(key);
-            if (!signal) {
-              return (defaultValue as Record<string, unknown>)[key];
-            }
-
-            // Subscribe once per key. Because signals are per-key, this
-            // consumer re-renders only when THIS key actually changes.
-            if (!this._subscribedKeys.has(key)) {
-              this._subscribedKeys.add(key);
-
-              // Under the component's own id, as its own signals: its render, which asks whether it is told
-              // already, does not listen to this one again.
-              signal[attach]({ id: owner.id, onChange: owner });
-
-              // Detach when the consumer's component unmounts.
-              addTo(owner, "clearReactives", () => signal[detach](owner.id));
-            }
-
-            return signal.get();
-          },
-          enumerable: true,
-          configurable: true,
-        });
-      }
+      if (channel !== undefined) this[CHANNEL] = channel;
+      for (let i = 0; i < contextKeys.length; i++) Object.defineProperty(this, contextKeys[i], readers[i]);
     }
   }
 
@@ -462,7 +481,7 @@ export function createContext<T extends object>(
       value(this: InstanceType<typeof Consumer>): Record<string, unknown> {
         const reads: Record<string, unknown> = {};
         for (const key of contextKeys) {
-          reads[key] = this._subscribedKeys.has(key) ? (this as unknown as Record<string, unknown>)[key] : NOT_READ;
+          reads[key] = this._subscribed?.has(key) ? (this as unknown as Record<string, unknown>)[key] : NOT_READ;
         }
         return reads;
       },

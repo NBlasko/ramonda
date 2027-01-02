@@ -189,7 +189,7 @@ export class State<T> {
 
     // If we're inside an effect run, mark that THIS effect mutated THIS signal.
     if (reactivityScope.currentEffect) {
-      reactivityScope.currentEffect.mutated.add(this);
+      (reactivityScope.currentEffect.mutated ??= new Set()).add(this);
     }
 
     // Note: state changes are intentionally NOT logged. They're high-frequency

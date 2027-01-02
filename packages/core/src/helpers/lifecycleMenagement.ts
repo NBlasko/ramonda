@@ -1,4 +1,4 @@
-import { COMPONENT_RUNTIME, GLOBAL_RUNTIME } from "../core/runtime";
+import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, type Reactive } from "../core/runtime";
 import { stopListening } from "../reactivity/renderReads";
 import { displayName } from "./utils";
 import type { BaseComponent } from "../types/vdom";
@@ -6,6 +6,8 @@ import type { RenderEnv } from "../core/renderEnv";
 import { detach } from "./constants";
 import { reportLeakedTimers } from "../debug/timerGuard";
 import { discardPendingUpdates, discardPendingWork } from "../core/commit";
+
+type Cleanup = ((env: RenderEnv) => void) | Exclude<Reactive, () => void>;
 
 /**
  * Runs one piece of user cleanup, and does not let it take the rest down.
@@ -19,10 +21,11 @@ import { discardPendingUpdates, discardPendingWork } from "../core/commit";
  * Reported rather than swallowed. A cleanup that throws is a defect worth
  * seeing, but not one worth leaking a subtree over.
  */
-function runCleanup(what: string, component: BaseComponent<unknown>, cb: (env: RenderEnv) => void, env?: RenderEnv) {
+function runCleanup(what: string, component: BaseComponent<unknown>, cb: Cleanup, env?: RenderEnv) {
   try {
     // An app's own cleanup is called with nothing, as it always was: it may take an argument of its own.
-    if (env === undefined) (cb as () => void)();
+    if (typeof cb !== "function") cb.release();
+    else if (env === undefined) (cb as () => void)();
     else cb(env);
   } catch (error) {
     /**

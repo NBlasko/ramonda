@@ -10,6 +10,9 @@ import type { HookProps } from "../types/HookTypes";
 import type { RenderEnv } from "./renderEnv";
 import type { ServerWork } from "./serverWork";
 
+/** What lets go of its signals when its component goes: a function, or an object asked to `release`, as `State` hears one. */
+export type Reactive = (() => void) | { release(): void };
+
 export interface Runtime {
   id: number;
   /**
@@ -71,7 +74,7 @@ export interface Lifecycles {
    * nothing to attach or detach, and no cleanup to run. See `runComponentUpdates`.
    */
   updates: readonly (() => void)[];
-  clearReactives: readonly (() => void)[];
+  clearReactives: readonly Reactive[];
 }
 
 /** A component's own fields, on the same object as its `Runtime` — see `createComponentRuntime`. */
@@ -229,7 +232,7 @@ export function newPropSignals(): PropSignals {
 }
 
 /** The hooks an owner walks on each update, in `use()` order: each one's update. */
-export type HookWalk = (() => void)[];
+export type HookWalk = { update(): void }[];
 
 /**
  * Marks a component or hook as constructed: from here on, `use()` on it throws (RMD063).
