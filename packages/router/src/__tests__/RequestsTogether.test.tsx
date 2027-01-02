@@ -769,6 +769,9 @@ describe("what code after an `await` finds on a server", () => {
       expect(typeof window.document.querySelector).toBe("function");
       window.customElements.define("x-chart", class extends HTMLElement {});
       expect(window.customElements.get("x-chart")).toBeDefined();
+      const image = () => new window.Image().ownerDocument.body;
+      image().append("ana");
+      expect(image().textContent).toBe("");
       // A module keeps what it read as it loaded, and it is every visitor's then.
       const kept = location;
       kept.href = "/orders/42";

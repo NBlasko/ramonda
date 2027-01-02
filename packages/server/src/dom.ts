@@ -183,8 +183,8 @@ const noEvents: Record<string | symbol, unknown> = Object.assign(Object.create(n
   dispatchEvent: () => true,
 });
 
-/** What its window has beside the globals. One for the process: an element registered there is a module's. */
-let spare: Record<string, unknown> | undefined;
+/** One for the process: an element is registered by a module as it loads, which happens once. */
+let elements: unknown;
 
 /**
  * Nobody's window. linkedom's own is a thin layer over `globalThis`, and this one is a layer over that: whatever is
@@ -197,7 +197,11 @@ const nobodysWindow = new Proxy(globalThis as unknown as Record<string | symbol,
     if (key === "document" || key === "window") return everywhere[key];
     if (key in noEvents) return noEvents[key];
     const theirs = latest.get("window") as Record<string | symbol, unknown> | undefined;
-    if (theirs !== undefined && ours.has(theirs)) return (spare ??= emptyWindow())[key as string];
+    if (theirs !== undefined && ours.has(theirs)) {
+      if (key === "customElements") return (elements ??= emptyWindow().customElements);
+      // Of a new one each time: an observer, or an image, holds on to the document it was made by.
+      return emptyWindow()[key as string];
+    }
     return everywhere[key] ?? (typeof key === "string" && /^[A-Z]/.test(key) ? theirs?.[key] : undefined);
   },
   set(everywhere, key, value) {
