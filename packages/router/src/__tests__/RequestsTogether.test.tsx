@@ -86,6 +86,21 @@ afterEach(() => {
   }
 });
 
+/** A page that is baked until `ends` comes, so that what happens beside it does happen beside it. */
+function bakedUntil(ends: Promise<unknown>) {
+  class Waits extends Component {
+    head = this.use(Head, () => ({ title: "innocent" }));
+    @mounted load() {
+      return ends;
+    }
+    render() {
+      return <p>innocent</p>;
+    }
+  }
+  installDom(url("bob").href);
+  return renderStatic(<Waits />, url("bob"));
+}
+
 describe("requests that arrive together", () => {
   test("each gets its own page and its own head", async () => {
     const pages = await Promise.all(NAMES.map(live));
@@ -424,17 +439,19 @@ describe("requests that arrive together", () => {
     expect(page).toEqual({ blockedBy: 'cookies.get("who")' });
 
     // Beside a live page nothing says who asked, so the baked ones are sent and not kept.
-    const { title, failed } = await (async () => {
-      const innocent = baked("bob");
-      installDom(url("ana").href);
-      await renderPage(<Peeks />);
-      return innocent;
-    })();
-    expect(title).toBe("to bob");
+    let end: ((value?: unknown) => void) | undefined;
+    const innocent = bakedUntil(new Promise((done) => (end = done)));
+    installDom(url("ana").href);
+    await renderPage(<Peeks />);
+    end?.();
+    const { title, failed } = await innocent;
+    expect(title).toBe("innocent");
     expect(failed?.message).toContain("nothing says by which of them");
   });
 
   test("a read by a request that was already answered blocks no page being baked", async () => {
+    let read: ((value?: unknown) => void) | undefined;
+    const wasRead = new Promise((done) => (read = done));
     class Leaves extends Component {
       private redirect = captureServerRedirect();
       @mounted guard() {
@@ -442,7 +459,11 @@ describe("requests that arrive together", () => {
       }
       @mounted async load() {
         await wait(2);
-        requestContext().cookies.get("who");
+        try {
+          requestContext().cookies.get("who");
+        } finally {
+          read?.();
+        }
       }
       render() {
         return <p>account</p>;
@@ -451,9 +472,9 @@ describe("requests that arrive together", () => {
     allowDiagnostics("RMD053", "RMD059");
     installDom(url("ana").href);
     await expect(renderPage(<Leaves />)).rejects.toMatchObject({ name: "ServerRedirect" });
-    const page = await baked("bob");
+    const page = await bakedUntil(wasRead);
     expect(page.blockedBy).toBeUndefined();
-    expect(page.title).toBe("to bob");
+    expect(page.title).toBe("innocent");
   });
 
   test("a page written to from inside the render of another one it asked for keeps the write", async () => {

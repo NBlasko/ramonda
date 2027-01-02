@@ -443,7 +443,7 @@ test("a `@mounted` that returns a lazy query runs it once", async () => {
   let runs = 0;
   // As a query builder does: it is sent when something asks for its result, each time.
   const query = {
-    // biome-ignore lint/suspicious/noThenProperty: a query builder is a thenable, and that is what is tested
+    // oxlint-disable-next-line unicorn/no-thenable -- a query builder is one, and that is what is tested
     then(done: (rows: number) => void) {
       runs++;
       done(1);
