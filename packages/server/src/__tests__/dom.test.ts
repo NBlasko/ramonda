@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { parseHTML } from "linkedom";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { installDom, installWindow } from "../dom";
 
 /**
@@ -113,4 +114,20 @@ test("an install puts back every name, whatever has become of it since the last 
   expect(HTMLElement).toBe(before);
   expect(typeof Node).toBe("function");
   expect(location.pathname).toBe("/b");
+});
+
+test("a linkedom window the caller brought for one page: between the pages and after them nobody's stands", () => {
+  const shell = parseHTML("<!doctype html><html><head></head><body><p>ana</p></body></html>").window;
+  installWindow("http://localhost/ana", shell as unknown as Record<string, unknown>);
+  // As core does for a page that waits for its data.
+  const page = (globalThis as unknown as Record<symbol, () => { begin(): void; end(): void }>)[
+    Symbol.for("@ramonda/server:page-dom")
+  ]();
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  page.begin();
+  expect(document.createElement("i").nodeName).toBe("I");
+  expect(document.body.childNodes.length).toBe(0);
+  page.end();
+  expect(location.pathname).toBe("/");
+  logged.mockRestore();
 });

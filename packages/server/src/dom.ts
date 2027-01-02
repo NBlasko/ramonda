@@ -29,8 +29,11 @@ let shown: Names = latest;
 /** The installs that a page has been rendered on. */
 const rendered = new WeakSet<Names>();
 
-/** How many pages are being rendered. */
-let inFlight = 0;
+/** The installs for one page each, as against a DOM that a build walks a whole site on. */
+const forOnePage = new WeakSet<Names>();
+
+/** The installs that pages are being rendered on, and how many on each. */
+const running = new Map<Names, number>();
 
 /**
  * Where core takes the DOM a page is rendered on. `Symbol.for` and not an export, so core does not depend on
@@ -45,16 +48,29 @@ const PAGE_DOM = Symbol.for("@ramonda/server:page-dom");
 function pageDom() {
   const mine = latest;
   if (mine.get("document") === undefined) return undefined;
+  // It has had its page, and others render on theirs: whoever asks now may be any of them, and would be given the
+  // address of the visitor who came last.
+  const isOthers = running.size > (running.has(mine) ? 1 : 0);
+  if (isOthers && rendered.has(mine) && forOnePage.has(mine)) {
+    throw new Error(
+      "[ramonda] A page was asked for with no DOM of its own while others are being rendered. " +
+        "Call `installDom(url)` right before it, with nothing awaited in between.",
+    );
+  }
   return {
     document: mine.get("document"),
     begin() {
       rendered.add(mine);
-      if (inFlight++ === 0) shown = nobodys();
+      if (running.size === 0) shown = nobodys();
+      running.set(mine, (running.get(mine) ?? 0) + 1);
     },
     end() {
-      // A DOM the caller brought is used for more than one page, and between them by the caller. One made here was for
-      // the page it has had, and what another visitor's page left running would read its address.
-      if (--inFlight === 0) shown = rendered.has(latest) && isOurs(latest) ? nobodys() : latest;
+      const left = (running.get(mine) ?? 1) - 1;
+      if (left > 0) running.set(mine, left);
+      else running.delete(mine);
+      // One for a whole site is the caller's between the pages. One for a page has had it, and what another visitor's
+      // page left running would read its address.
+      if (running.size === 0) shown = rendered.has(latest) && forOnePage.has(latest) ? nobodys() : latest;
     },
     enter() {
       const before = shown;
@@ -160,8 +176,9 @@ function emptyWindow(): Record<string, unknown> {
  * own classes. Those stay as the last install left them, see {@link answerFor}.
  */
 function emptyDocument(): unknown {
-  if (isOurs(latest)) return emptyWindow().document;
-  return (latest.get("document") as Document).implementation.createHTMLDocument("");
+  // linkedom has no `implementation`, and one linkedom takes the nodes of another.
+  const { implementation } = latest.get("document") as { implementation?: DOMImplementation };
+  return implementation?.createHTMLDocument("") ?? emptyWindow().document;
 }
 
 /** Nothing is dispatched on nobody's window, so nothing is listened to. */
@@ -191,6 +208,7 @@ function emptyWindowOfTheSameKind(): unknown {
       everywhere[key] = value;
       return true;
     },
+    deleteProperty: (_, key) => Reflect.deleteProperty(everywhere, key),
     defineProperty: (_, key, how) => Reflect.defineProperty(everywhere, key, { ...how, configurable: true }),
   });
 }
@@ -323,7 +341,8 @@ export function installWindow(
 
   latest = names;
   (globalThis as Record<symbol, unknown>)[PAGE_DOM] = pageDom;
-  if (inFlight === 0) shown = names;
+  if (navigation === "request") forOnePage.add(names);
+  if (running.size === 0) shown = names;
   writeNames(names);
 }
 

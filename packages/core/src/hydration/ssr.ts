@@ -81,7 +81,10 @@ async function drainServerWork(work: ServerWork, page: RenderingPage | undefined
     const pending = takeServerWork(work);
     if (pending.length === 0) return;
 
-    const settled = await Promise.allSettled(pending.map(({ result }) => result));
+    const all = Promise.allSettled(pending.map(({ result }) => result));
+    // A page that has failed has nothing to wait for, and one of these may never answer.
+    const settled = page ? await Promise.race([all, page.hasFailed]) : await all;
+    if (settled === undefined) continue;
     settled.forEach((outcome, at) => {
       if (outcome.status === "fulfilled") return;
       const failure = outcome.reason ?? new Error("An async lifecycle rejected without a reason");
@@ -550,14 +553,18 @@ export interface RenderedPage {
  * claimed the before-reset was what covered that case. It is not.
  */
 export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions): Promise<RenderedPage> {
-  rendersForVisitors();
-  return asPage(async (page) => {
-    // Forwarded, so a per-request render can use this instead of `renderToString` —
-    // it could not before, and a server that needed `request` had to give up the head
-    // to get it.
-    const { html: body, failed } = await renderMarkup(vnode, opts, page);
-    return page.enter(() => ({ body, ...collectHead(), portals: collectPortals(), ...(failed && { failed }) }));
-  });
+  const isDone = rendersForVisitors();
+  try {
+    return await asPage(async (page) => {
+      // Forwarded, so a per-request render can use this instead of `renderToString` —
+      // it could not before, and a server that needed `request` had to give up the head
+      // to get it.
+      const { html: body, failed } = await renderMarkup(vnode, opts, page);
+      return page.enter(() => ({ body, ...collectHead(), portals: collectPortals(), ...(failed && { failed }) }));
+    });
+  } finally {
+    isDone();
+  }
 }
 
 /** Each module that keeps a render's state, and how to hand it over. */
@@ -608,8 +615,14 @@ class RenderingPage implements Page {
     }
   }
 
+  private sayFailed: () => void = () => {};
+  readonly hasFailed = new Promise<undefined>((done) => {
+    this.sayFailed = () => done(undefined);
+  });
+
   fail(error: unknown): void {
     this.failure ??= { error };
+    this.sayFailed();
   }
 
   throwIfFailed(): void {

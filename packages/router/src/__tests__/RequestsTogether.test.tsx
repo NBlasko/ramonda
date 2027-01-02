@@ -238,6 +238,46 @@ describe("requests that arrive together", () => {
     vi.mocked(console.error).mockRestore();
   });
 
+  test("a page asked for with no DOM of its own, while others render, is refused and not given another's", async () => {
+    let end: ((value?: unknown) => void) | undefined;
+    const held = bakedUntil(new Promise((done) => (end = done)));
+    const other = live("ana");
+    await expect(renderPage(<App />)).rejects.toThrow("Call `installDom(url)` right before it");
+    end?.();
+    await Promise.all([held, other]);
+  });
+
+  test("a page that has failed does not wait for an answer that never comes", async () => {
+    class Hangs extends Component {
+      @mounted load() {
+        return new Promise(() => {});
+      }
+      render() {
+        return <i>hangs</i>;
+      }
+    }
+    class Breaks extends Component {
+      @state ready = false;
+      @mounted async load() {
+        await wait(1);
+        this.ready = true;
+      }
+      render() {
+        if (this.ready) throw new Error("broken late");
+        return <p>waits</p>;
+      }
+    }
+    installDom(url("ana").href);
+    await expect(
+      renderPage(
+        <div>
+          <Hangs />
+          <Breaks />
+        </div>,
+      ),
+    ).rejects.toThrow("broken late");
+  }, 2_000);
+
   test("a `document` put in place by something else is not rendered into", async () => {
     const pages = ["ana", "bob"].map(live);
     installDom(url("cat").href);
@@ -482,7 +522,10 @@ describe("requests that arrive together", () => {
       }
     }
     installDom(url("ana").href);
-    expect(text((await renderStatic(<Peeks />, url("ana"))).html)).toBe("caught");
+    // Alone, it may well be the one that asked: it is sent and not kept.
+    const alone = await renderStatic(<Peeks />, url("ana"));
+    expect(text(alone.html)).toBe("caught");
+    expect(alone.failed?.message).toContain("nothing says by which page");
 
     let end: ((value?: unknown) => void) | undefined;
     const innocent = bakedUntil(new Promise((done) => (end = done)));
@@ -727,6 +770,14 @@ describe("what code after an `await` finds on a server", () => {
       // Ignored and not refused: from a timer, a throw would end the process.
       document.title = "ana";
       expect(document.title).toBe("");
+    });
+  });
+
+  test("a name of the app's own is taken away as it was given", async () => {
+    await between(() => {
+      (window as unknown as Record<string, unknown>).user = "ana";
+      delete (window as unknown as Record<string, unknown>).user;
+      expect("user" in globalThis).toBe(false);
     });
   });
 

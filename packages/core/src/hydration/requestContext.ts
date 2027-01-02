@@ -125,8 +125,9 @@ export function setRequestScope(scope: RequestScope | undefined): RequestScope |
   return before;
 }
 
-/** The pages being baked now, and whether this process has rendered anything but baked pages. */
+/** The pages being baked now, those being rendered for a visitor, and whether there has been any of the second. */
 const baking = new Set<RequestScope>();
+let visitors = 0;
 let hasVisitors = false;
 
 export function startBaking(scope: RequestScope): () => void {
@@ -135,22 +136,26 @@ export function startBaking(scope: RequestScope): () => void {
 }
 
 /** `false` only from a test: files of one run share the process, and each stands for a build or a server of its own. */
-export function rendersForVisitors(does = true): void {
+export function rendersForVisitors(does = true): () => void {
   hasVisitors = does;
+  if (!does) return () => {};
+  visitors++;
+  return () => void visitors--;
 }
 
 /**
  * A visitor's data was asked for below an `await`, where no page's scope is in place. It is refused, so none of it can
  * get into a page, and this is about a build telling which page asked.
  *
- * Alone it is the one being baked. Of several baked together each may be it, so none of them is kept. On a server
- * that renders for visitors none is blamed: the read is most likely one of theirs, and a page that asked and did not
- * catch the refusal has failed by it already.
+ * Alone in a build it is the one being baked. Of several baked together each may be it, and on a server it may be a
+ * visitor's page that was answered long ago and left something running: then those being baked are sent and not kept.
+ * While a visitor's page renders none is blamed: the read is most likely that one's, and a busy server would keep
+ * nothing. A page that asked and did not catch the refusal has failed by it already.
  */
 function noteStrayRead(field: string): void {
   // With a page entered it is known whose the read is, and one that is being baked has recorded it already.
-  if (baking.size === 0 || hasVisitors || getEnteredPage() !== undefined) return;
-  const isSure = baking.size === 1;
+  if (baking.size === 0 || visitors > 0 || getEnteredPage() !== undefined) return;
+  const isSure = baking.size === 1 && !hasVisitors;
   for (const scope of baking) {
     if (isSure) scope.read ??= field;
     else scope.unclearRead ??= field;
@@ -162,8 +167,8 @@ function noteStrayRead(field: string): void {
 export function getUnclearRead(scope: RequestScope): Error | undefined {
   if (scope.unclearRead === undefined) return undefined;
   return new Error(
-    `[Ramonda] The request (${scope.unclearRead}) was read below an \`await\` by one of the pages that are baked ` +
-      "together, and nothing says by which. None of them is kept. Bake them one after another to see which it is.",
+    `[Ramonda] The request (${scope.unclearRead}) was read below an \`await\` while this page was baked, and ` +
+      "nothing says by which page. It is not kept, in case it was this one.",
   );
 }
 
