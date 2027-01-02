@@ -17,6 +17,15 @@ let answers = new WeakMap<object, { times: number; build: number }>();
 let queued = 0;
 let build = 0;
 
+/** Puts a page's counts in place, and answers with those that were — see `Page`. */
+export function swapAnswers(
+  next: { answers: typeof answers; queued: number; build: number } = { answers: new WeakMap(), queued: 0, build: 0 },
+): { answers: typeof answers; queued: number; build: number } {
+  const before = { answers, queued, build };
+  ({ answers, queued, build } = next);
+  return before;
+}
+
 /** A component is to render again, whether or not it waited for that already. */
 export function noteQueued(): void {
   queued++;

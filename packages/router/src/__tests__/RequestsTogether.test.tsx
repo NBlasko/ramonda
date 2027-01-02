@@ -1,6 +1,19 @@
 // @vitest-environment node
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { Component, Head, mounted, renderPage, renderStatic, state } from "@ramonda/core";
+import {
+  Component,
+  Head,
+  mounted,
+  Portal,
+  portalTarget,
+  renderPage,
+  renderStatic,
+  requestContext,
+  requestKey,
+  ServerRedirect,
+  state,
+} from "@ramonda/core";
+import { allowDiagnostics } from "@ramonda/testing-library";
 import { installDom } from "@ramonda/server";
 import { Navigator, Router, RouteOutlet } from "../Router";
 import { createRoutes } from "../match";
@@ -8,9 +21,9 @@ import { createRoutes } from "../match";
 /**
  * Requests that arrive together, on the DOM a real server renders into.
  *
- * Renders take turns, and a server installs each request's DOM before it asks for the render. So a render that
- * waited was made from the last request's address: measured on a scaffolded server with five requests at once,
- * 80 of 100 answers were another visitor's page. One request after another never showed it.
+ * Each page has a DOM of its own, in place while a piece of its work runs, and waits for nobody else's data. Before
+ * that, renders took turns: thirty visitors and an API that answers in 100 ms meant three seconds for the last one.
+ * And before they took turns with their DOM, 80 of 100 answers were another visitor's page.
  */
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -182,79 +195,117 @@ describe("requests that arrive together", () => {
     expect(pages.map((page) => text(page.body))).toEqual(NAMES);
   });
 
-  test("the DOM in place is the rendering page's until it ends, and then the latest", async () => {
+  test("between the pieces of its work no page's address is in place, and after the last page the latest is", async () => {
     installDom(url("ana").href);
     const first = renderPage(<App />);
     installDom(url("bob").href);
-    expect(location.pathname).toBe("/hello/ana");
+    expect(() => location.pathname).toThrow("`location` was used on the server where no page is running");
+    expect(() => window.location.href).toThrow("Read it before the first `await`");
+    expect(() => document.title).toThrow("set a title with `Head`");
+    // What a lazy part of a page may do as its module loads.
+    expect(document.createElement("div").nodeName).toBe("DIV");
     await first;
     expect(location.pathname).toBe("/hello/bob");
   });
 
-  test.each([
-    ["on the DOM of the page around it", () => {}],
-    ["on a DOM it installs", () => void installDom(url("card").href)],
-  ])("a page asked for from inside another one's render, %s, is refused in the end", async (_which, before) => {
-    vi.useFakeTimers();
-    try {
-      let said = "";
-      class Preview extends Component {
-        @mounted async load() {
-          before();
-          await renderStatic(<p>card</p>, url("card")).catch((error) => {
-            said = String(error);
-          });
-        }
-        render() {
-          return <p>outer</p>;
-        }
+  test("an address read after an `await` is refused, and the page says so", async () => {
+    allowDiagnostics("RMD059");
+    class Late extends Component {
+      @mounted async load() {
+        await wait(1);
+        return location.pathname;
       }
-      installDom(url("ana").href);
-      const outer = renderPage(<Preview />);
-      await vi.advanceTimersByTimeAsync(30_000);
-      expect(text((await outer).body)).toBe("outer");
-      expect(said).toMatch(/has to be rendered before it and not from inside it/);
-    } finally {
-      vi.useRealTimers();
+      render() {
+        return <p>late</p>;
+      }
     }
-    expect((await live("bob")).title).toBe("to bob");
+    installDom(url("ana").href);
+    expect((await renderPage(<Late />)).failed?.message).toContain("`location` was used on the server");
   });
 
-  test("a page that never ends refuses the ones behind it, and a slow one only holds them up", async () => {
+  test("a page asked for from inside another one's render, on a DOM of its own, is rendered there", async () => {
+    class Preview extends Component {
+      @state card = "";
+      @mounted async load() {
+        installDom(url("card").href);
+        const { html } = await renderStatic(<App />, url("card"));
+        this.card = text(html) ?? "";
+      }
+      render() {
+        return (
+          <p>
+            {location.pathname} has {this.card}
+          </p>
+        );
+      }
+    }
+    installDom(url("ana").href);
+    const outer = await renderPage(<Preview />);
+    expect(text(outer.body)).toBe("/hello/ana has card: data of card/hello/card");
+  });
+
+  test("a page that never ends holds up nobody on another DOM, and those on its own are refused", async () => {
     vi.useFakeTimers();
     try {
       let finish = () => {};
-      class Slow extends Component<{ ms: number }> {
+      class Stuck extends Component {
         @mounted load() {
           return new Promise<void>((done) => {
             finish = done;
-            setTimeout(done, this.props.ms);
           });
         }
         render() {
-          return <p>slow</p>;
+          return <p>stuck</p>;
         }
       }
       installDom(url("ana").href);
-      const slow = [20_000, 20_000].map((ms) => renderPage(<Slow ms={ms} />));
-      const behind = live("bob");
-      await vi.advanceTimersByTimeAsync(41_000);
-      await Promise.all(slow);
-      expect((await behind).title).toBe("to bob");
-
-      const stuck = renderPage(<Slow ms={1e9} />);
-      const waited = expect(live("cat")).rejects.toThrow("rendering for 30 seconds");
+      const stuck = renderPage(<Stuck />);
+      const behind = expect(renderPage(<p>same document</p>)).rejects.toThrow("pages that share one `document`");
+      const beside = live("bob");
+      await vi.advanceTimersByTimeAsync(10);
+      expect((await beside).title).toBe("to bob");
       await vi.advanceTimersByTimeAsync(31_000);
-      await waited;
-      await expect(live("dan")).rejects.toThrow("rendering for 30 seconds");
+      await behind;
       finish();
       await stuck;
-      const next = live("eva");
-      await vi.advanceTimersByTimeAsync(10);
-      expect((await next).title).toBe("to eva");
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("pages on one document take turns, and each has its own head", async () => {
+    installDom(url("ana").href);
+    class Titled extends Component<{ title: string }> {
+      head = this.use(Head, (self: Titled) => ({ title: self.props.title }));
+      @mounted load() {
+        return wait(2);
+      }
+      render() {
+        return <p>{this.props.title}</p>;
+      }
+    }
+    const answers = await Promise.all(NAMES.map((name) => renderPage(<Titled title={name} />)));
+    expect(answers.map((page) => page.title)).toEqual(NAMES);
+  });
+
+  test("a visitor's data read after an `await` keeps a page from being baked, caught or not", async () => {
+    class Peeks extends Component {
+      @state shown = "nothing";
+      @mounted async load() {
+        await wait(1);
+        try {
+          this.shown = String(requestContext().cookies.get("who"));
+        } catch {
+          this.shown = "caught";
+        }
+      }
+      render() {
+        return <p>{this.shown}</p>;
+      }
+    }
+    installDom(url("ana").href);
+    const page = await renderStatic(<Peeks />, url("ana"));
+    expect(page).toEqual({ blockedBy: 'cookies.get("who")' });
   });
 
   test("a DOM installed by a helper that waited first is the one the render gets", async () => {
@@ -265,5 +316,79 @@ describe("requests that arrive together", () => {
     };
     await prepare();
     expect((await renderPage(<App />)).title).toBe("to bob");
+  });
+});
+
+describe("pages side by side", () => {
+  const session = requestKey<string>("session");
+  const dialogs = portalTarget("dialogs");
+
+  /** Everything a page has of its own, read before and after its data. */
+  class Everything extends Component {
+    @state data = "";
+    private nav = this.use(Navigator);
+    private head = this.use(Head, (self: Everything) => ({ title: self.data || "loading", lang: `l-${self.name}` }));
+    private dialog = this.use(Portal, (self: Everything) => ({ target: dialogs, children: <i>{self.name}</i> }));
+    private cookie = requestContext().cookies.get("who");
+    private seeded = requestContext().get(session);
+    private href = location.pathname;
+    get name() {
+      return this.nav.params("/hello/:name").name;
+    }
+    @mounted async load() {
+      await wait(20);
+      if (this.name === "p7") throw new ServerRedirect("/login");
+      this.data = `data-${this.name}`;
+      await wait(1);
+      this.data += "!";
+    }
+    render() {
+      if (this.name === "p5" && this.data) throw new Error(`broken ${this.name}`);
+      return (
+        <p>
+          {[this.name, this.cookie, this.seeded, this.href, this.data].join(" ")}
+          {this.data ? <b>{location.pathname}</b> : null}
+        </p>
+      );
+    }
+  }
+  const pages = createRoutes({ "/hello/:name": <Everything />, "*": <p>none</p> });
+  class Site extends Component {
+    router = this.use(Router);
+    render() {
+      return <RouteOutlet routes={pages} />;
+    }
+  }
+  const ask = (name: string) => {
+    installDom(url(name).href);
+    const request = {
+      url: url(name),
+      cookies: new Map([["who", `c-${name}`]]),
+      values: [[session, `s-${name}`]] as const,
+    };
+    return renderPage(<Site />, { request });
+  };
+
+  test("thirty at once wait for their data together, and nothing of one is on another", async () => {
+    allowDiagnostics("RMD059");
+    const names = Array.from({ length: 30 }, (_, i) => `p${i}`);
+    const start = performance.now();
+    const answers = await Promise.allSettled(names.map(ask));
+    expect(performance.now() - start).toBeLessThan(300);
+    names.forEach((name, i) => {
+      const answer = answers[i];
+      if (name === "p5") {
+        // Thrown by a render after the wait. It used to leave the page looking fine, and end the process.
+        expect(String((answer as PromiseRejectedResult).reason)).toContain("broken p5");
+        return;
+      }
+      if (answer.status === "rejected") throw answer.reason;
+      const page = answer.value;
+      const data = name === "p7" ? "" : `data-${name}!`;
+      expect(text(page.body)).toBe(`${name} c-${name} s-${name} /hello/${name} ${data}${data && `/hello/${name}`}`);
+      expect(page.title).toBe(data || "loading");
+      expect(page.lang).toBe(`l-${name}`);
+      expect(page.portals.dialogs.replace(/<!--.*?-->/gs, "")).toContain(`<i>${name}</i>`);
+    });
   });
 });

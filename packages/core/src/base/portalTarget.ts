@@ -52,7 +52,14 @@ export function isPortalTarget(value: unknown): value is PortalTarget {
  * document, and a container left behind would serve one request's modal to the
  * next one.
  */
-const collecting = new Map<string, Element>();
+let collecting = new Map<string, Element>();
+
+/** Puts a page's containers in place, and answers with those that were — see `Page`. */
+export function swapPortalTargets(next: typeof collecting = new Map()): typeof collecting {
+  const before = collecting;
+  collecting = next;
+  return before;
+}
 
 /**
  * The element a portal should render into for this target.

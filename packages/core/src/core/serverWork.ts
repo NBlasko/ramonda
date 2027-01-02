@@ -1,4 +1,5 @@
 import type { BaseComponent } from "../types/vdom";
+import type { Page } from "./page";
 import { COMPONENT_RUNTIME } from "./runtime";
 
 /**
@@ -30,6 +31,8 @@ import { COMPONENT_RUNTIME } from "./runtime";
  * from a parent that already has the collector, long after the flag is clear.
  */
 export interface ServerWork {
+  /** The page this render is, when it has one of its own — see {@link Page}. */
+  page?: Page;
   pending: { of: BaseComponent; result: Promise<unknown> }[];
   /**
    * Set once the render that owns this collector has finished — serialized, or

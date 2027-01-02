@@ -33,7 +33,7 @@ interface PendingMount {
  *
  * Only the timing moved. Nothing changed order relative to anything else.
  */
-const pending: PendingMount[] = [];
+let pending: PendingMount[] = [];
 
 /**
  * The next entry of `pending` to run. The flush walks the queue with this cursor and drops what it has
@@ -73,7 +73,7 @@ const MAX_WORK_PER_FLUSH = 100_000;
  * default took, see `keepThePick` in `Attribute.ts`. Run before each mount, since a mount may flush a
  * build of its own.
  */
-const beforeTheMounts: (() => void)[] = [];
+let beforeTheMounts: (() => void)[] = [];
 
 export function queueBeforeTheMounts(work: () => void): void {
   beforeTheMounts.push(work);
@@ -105,7 +105,7 @@ export function queuePostCommit(component: BaseComponent, cb: () => unknown): vo
  * the last build, and running it per build would be reporting a state nobody can
  * see.
  */
-const pendingUpdates = new Set<BaseComponent>();
+let pendingUpdates = new Set<BaseComponent>();
 
 /** A flush already running; same reasoning as `flushing` above. */
 let flushingUpdates = false;
@@ -249,7 +249,7 @@ export function hasPendingPostCommit(): boolean {
  *
  * A `Set` of the work itself, so ten publications in one commit are one recompute.
  */
-const pendingCommitWork = new Set<() => void>();
+let pendingCommitWork = new Set<() => void>();
 
 export function queueAfterCommit(work: () => void): void {
   pendingCommitWork.add(work);
@@ -418,4 +418,21 @@ export function discardPendingWork(component: BaseComponent): void {
   for (let i = pending.length - 1; i >= head; i--) {
     if (pending[i].component === component) pending.splice(i, 1);
   }
+}
+
+const newCommitWork = () => ({
+  pending: [] as PendingMount[],
+  head: 0,
+  flushing: false,
+  beforeTheMounts: [] as (() => void)[],
+  pendingUpdates: new Set<BaseComponent>(),
+  flushingUpdates: false,
+  pendingCommitWork: new Set<() => void>(),
+});
+
+/** Puts a page's post-commit work in place, and answers with what was — see `Page`. */
+export function swapCommitWork(next = newCommitWork()): ReturnType<typeof newCommitWork> {
+  const before = { pending, head, flushing, beforeTheMounts, pendingUpdates, flushingUpdates, pendingCommitWork };
+  ({ pending, head, flushing, beforeTheMounts, pendingUpdates, flushingUpdates, pendingCommitWork } = next);
+  return before;
 }

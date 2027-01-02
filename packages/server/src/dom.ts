@@ -26,37 +26,74 @@ let latest: Names = new Map();
 /** What `globalThis` holds now. */
 let shown: Names = latest;
 
-/** Whether a page is being rendered, whose DOM has to stay where it is. */
-let rendering = false;
+/** How many pages are being rendered. */
+let inFlight = 0;
 
 /**
  * Where core takes the DOM a page is rendered on. `Symbol.for` and not an export, so core does not depend on
  * this package. Core spells the same key, in `hydration/ssr.ts`.
  *
- * Pages render one at a time, and a server installs each request's DOM as the request arrives. So an install
- * made while a page renders is kept for its own page and not shown: measured on a scaffolded server with five
- * requests together, 80 of 100 answers were another address's page when it was.
+ * Pages render side by side, so the global names stand for a page only while a piece of its own work runs, which is
+ * synchronous: a render, a `@created`, a `@mounted` up to its first `await`. Between the pieces they stand for
+ * nobody's page — see {@link nobodys}.
  */
 const PAGE_DOM = Symbol.for("@ramonda/server:page-dom");
 
-function pageDom(): { show(): void; release(): void } {
+function pageDom() {
   const mine = latest;
+  if (mine.get("document") === undefined) return undefined;
   return {
-    show() {
-      rendering = true;
-      show(mine);
+    document: mine.get("document"),
+    begin() {
+      if (inFlight++ === 0) show(nobodys());
     },
-    release() {
-      rendering = false;
-      show(latest);
+    end() {
+      if (--inFlight === 0) show(latest);
+    },
+    enter() {
+      const before = shown;
+      show(mine);
+      return () => show(before);
     },
   };
 }
 
 function show(names: Names): void {
   if (names === shown) return;
+  const before = shown;
   shown = names;
-  for (const [name, value] of names) put(name, value);
+  for (const [name, value] of names) if (before.get(name) !== value) put(name, value);
+}
+
+let nobody: Names | undefined;
+
+/**
+ * What the names stand for while pages render and none of them is running.
+ *
+ * An empty document, and not nothing: a module imported then, as a lazy part of a page is, may build an element or
+ * name a class as it loads. But there is no address and no title, because whoever asks for one means their own page,
+ * and after an `await` nothing says which page that is. Measured before this: it answered with another visitor's.
+ */
+function nobodys(): Names {
+  if (nobody !== undefined) return nobody;
+  const names = new Map(latest);
+  const dom = parseHTML("<!doctype html><html><head></head><body></body></html>") as unknown as Record<string, unknown>;
+  const window = (dom.window ?? dom) as Record<string, unknown>;
+  for (const name of GLOBALS) if (window[name] !== undefined) names.set(name, window[name]);
+  const refuse = (name: string) => (): never => {
+    throw new Error(
+      `[ramonda] \`${name}\` was used on the server where no page is running. Pages render side by side there, so after ` +
+        "an `await` nothing says which page this is. Read it before the first `await` and keep it" +
+        (name === "document.title" ? ", and set a title with `Head`." : "."),
+    );
+  };
+  for (const name of ["location", "history"]) {
+    names.set(name, new Proxy({}, { get: refuse(name), set: refuse(name) }));
+  }
+  const title = refuse("document.title");
+  Object.defineProperty(window.document, "title", { get: title, set: title });
+  nobody = names;
+  return names;
 }
 
 /**
@@ -181,7 +218,7 @@ export function installWindow(
 
   latest = names;
   (globalThis as Record<symbol, unknown>)[PAGE_DOM] = pageDom;
-  if (!rendering) show(names);
+  if (inFlight === 0) show(names);
 }
 
 /**

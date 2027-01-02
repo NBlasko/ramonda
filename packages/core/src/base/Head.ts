@@ -764,7 +764,14 @@ function restore(element: Element, original: Record<string, string>): void {
  * rather than as a flag on the registry, so a commit that never comes cannot leave
  * a registry marked and permanently skipped.
  */
-const dirty = new Set<HeadRegistry>();
+let dirty = new Set<HeadRegistry>();
+
+/** Puts a page's waiting heads in place, and answers with those that were — see `Page`. */
+export function swapDirtyHeads(next: typeof dirty = new Set()): typeof dirty {
+  const before = dirty;
+  dirty = next;
+  return before;
+}
 
 function scheduleApply(registry: HeadRegistry): void {
   dirty.add(registry);

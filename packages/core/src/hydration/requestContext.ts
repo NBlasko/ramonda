@@ -115,8 +115,23 @@ export function getRequestScope(): RequestScope | undefined {
   return current;
 }
 
-export function setRequestScope(scope: RequestScope | undefined): void {
+/** Answers with the scope that was in place. */
+export function setRequestScope(scope: RequestScope | undefined): RequestScope | undefined {
+  const before = current;
   current = scope;
+  return before;
+}
+
+/**
+ * The pages being baked now. A read below an `await` has no scope to record it on, and pages render side by side,
+ * so nothing says whose it is: it is recorded on each of them. One page is baked at a time in a build, and in a
+ * server the others are baked again a moment later.
+ */
+const baking = new Set<RequestScope>();
+
+export function startBaking(scope: RequestScope): () => void {
+  baking.add(scope);
+  return () => void baking.delete(scope);
 }
 
 export interface RequestScopeInit {
@@ -256,6 +271,11 @@ function reportClientRead(field: string): void {
 function guardBuild(field: string): void {
   if (current?.mode === "build") {
     if (current.read === undefined) current.read = field;
+    throw new RequestReadDuringBuild(field);
+  }
+  // Below an `await`, where no page's scope is in place — see `baking`.
+  if (current?.mode !== "server" && baking.size > 0) {
+    for (const scope of baking) scope.read ??= field;
     throw new RequestReadDuringBuild(field);
   }
 }

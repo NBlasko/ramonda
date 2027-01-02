@@ -2,6 +2,7 @@ import type { BaseComponent } from "../types/vdom";
 import { displayName } from "../helpers/utils";
 import { refreshComponentRegion } from "./DiffAndMerge";
 import { errorHandler, forgetTheAnswers, noteBuild, noteQueued } from "./errorHandler";
+import { isOutside, later, type Page } from "./page";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME, INTERNAL_HOOKS } from "./runtime";
 import { queueComponentEffects } from "../reactivity/effect";
 import { runWatchProps } from "../helpers/watchProps";
@@ -18,9 +19,9 @@ import {
 import { reportWriteAfterUnmount, reportOrphanedUpdate, isRunawayUpdate, startDrain } from "../debug/updateRules";
 import { beginCommit, endCommit, isRecording, recordBuild } from "../debug/profiler";
 
-const taskQueue: BaseComponent<unknown>[] = [];
+let taskQueue: BaseComponent<unknown>[] = [];
 
-export function addTaskToQueue(component: BaseComponent<unknown>) {
+export function addTaskToQueue(component: BaseComponent<unknown>): void {
   const componentRuntime = component[COMPONENT_RUNTIME];
   if (!componentRuntime.isInitialized) return;
 
@@ -38,7 +39,11 @@ export function addTaskToQueue(component: BaseComponent<unknown>) {
   // as `isDestroyed` above, and the drop likewise ships in production — a server
   // that keeps rendering abandoned trees leaks a request's worth of work each
   // time. See `serverWork.ts`.
-  if (componentRuntime.serverWork?.done) return;
+  const serverWork = componentRuntime.serverWork;
+  if (serverWork?.done) return;
+  // Written from outside the page, as after an `await`: it waits in the page's own queue.
+  const page = serverWork?.page;
+  if (isOutside(page)) return page.enter(() => addTaskToQueue(component));
 
   // Hydration of this subtree has not happened yet: its children are server
   // nodes the diff knows nothing about, so rendering now would destroy them.
@@ -53,7 +58,7 @@ export function addTaskToQueue(component: BaseComponent<unknown>) {
 
   if (oldLength) return;
 
-  queueMicrotask(processTask);
+  later(processTask);
 }
 
 /**
@@ -62,10 +67,11 @@ export function addTaskToQueue(component: BaseComponent<unknown>) {
  * serializing. Does not await external async (data fetches) — the app must
  * orchestrate those itself.
  */
-export async function flushTaskQueue(maxTicks = 50): Promise<void> {
+export async function flushTaskQueue(page?: Page, maxTicks = 50): Promise<void> {
+  const isEmpty = () => taskQueue.length === 0;
   for (let ticks = 0; ticks < maxTicks; ticks++) {
     await Promise.resolve();
-    if (taskQueue.length === 0) return;
+    if (page ? page.enter(isEmpty) : isEmpty()) return;
   }
 }
 
@@ -277,7 +283,7 @@ function abandonQueue(): void {
  * throws costs one microtask each and then the queue is empty.
  */
 function resumeIfWorkRemains(): void {
-  if (hasWork()) queueMicrotask(processTask);
+  if (hasWork()) later(processTask);
 }
 
 function hasWork(): boolean {
@@ -288,7 +294,7 @@ function hasWork(): boolean {
 let processing = false;
 
 /** What waits for the drain running now to return — see `afterTheDrain`. */
-const afterDrain: (() => void)[] = [];
+let afterDrain: (() => void)[] = [];
 
 /**
  * Runs `callback` once a synchronous drain — `drainSync`, a `flushSync` — has nothing left to render:
@@ -328,6 +334,21 @@ let isUnfinished = false;
 
 /** The builds of the update that is running. */
 let builds = 0;
+
+const newTasks = () => ({
+  taskQueue: [] as BaseComponent<unknown>[],
+  afterDrain: [] as (() => void)[],
+  processing: false,
+  isUnfinished: false,
+  builds: 0,
+});
+
+/** Puts a page's queue in place, and answers with the one that was — see `Page`. */
+export function swapTasks(next = newTasks()): ReturnType<typeof newTasks> {
+  const before = { taskQueue, afterDrain, processing, isUnfinished, builds };
+  ({ taskQueue, afterDrain, processing, isUnfinished, builds } = next);
+  return before;
+}
 
 function processTask() {
   const outer = !processing;
