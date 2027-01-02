@@ -103,7 +103,7 @@ let nobody: Names | undefined;
  * reads the address is reported before it ships, by `ramonda-check`.
  *
  * **Nothing written to these is kept.** One visitor's code would leave it for another's to read: a cookie, an address, a
- * node in the body. So each of them is new each time it is asked for, which costs a fiftieth of a millisecond at a
+ * node in the body. So the document is new each time it is asked for, which costs a fiftieth of a millisecond at a
  * moment when hardly anybody asks. A name of the app's own, `window.user = …`, is a global variable on a server, here
  * and in a page: linkedom writes it to `globalThis`.
  */
@@ -132,9 +132,10 @@ function nobodys(): Names {
           note();
           return Reflect.get(target, key) as unknown;
         },
-        set(target, key, value) {
+        // Not even for the one who wrote it: a module that keeps what it read as it loaded has it for every visitor.
+        set() {
           note();
-          return Reflect.set(target, key, value);
+          return true;
         },
       });
     names.set(name, new Made(make));
@@ -150,7 +151,7 @@ function nobodys(): Names {
       set: noteTitle,
     });
   names.set("document", new Made(() => withNoTitle(emptyDocument())));
-  names.set("window", new Made(emptyWindowOfTheSameKind));
+  names.set("window", nobodysWindow);
   nobody = names;
   return names;
 }
@@ -182,29 +183,28 @@ const noEvents: Record<string | symbol, unknown> = Object.assign(Object.create(n
   dispatchEvent: () => true,
 });
 
+/** What its window has beside the globals. One for the process: an element registered there is a module's. */
+let spare: Record<string, unknown> | undefined;
+
 /**
- * A window with `document` and the address as they stand on `globalThis`, where a write goes too. What a server has no
- * global for comes from an empty window. Of a DOM the caller brought there is none to be had, so from that one only its
- * classes are taken: its listeners and its storage are a page's.
+ * Nobody's window. linkedom's own is a thin layer over `globalThis`, and this one is a layer over that: whatever is
+ * read, written or defined on it goes where it would inside a page. Only the document and the events are not a page's.
+ *
+ * Of a DOM the caller brought only the classes are taken. Its storage and the rest of what it holds are a page's.
  */
-function emptyWindowOfTheSameKind(): unknown {
-  const isBrought = !ours.has(latest.get("window") as object);
-  const like = (isBrought ? latest.get("window") : emptyWindow()) as Record<string | symbol, unknown>;
-  const has = (key: string | symbol) =>
-    (!isBrought || (typeof key === "string" && /^[A-Z]/.test(key))) && like[key] !== undefined;
-  return new Proxy(globalThis as unknown as Record<string | symbol, unknown>, {
-    has: (everywhere, key) => key in everywhere || key in noEvents || has(key),
-    get(everywhere, key) {
-      if (key in everywhere) return everywhere[key];
-      if (key in noEvents) return noEvents[key];
-      return has(key) ? like[key] : undefined;
-    },
-    set(everywhere, key, value) {
-      everywhere[key] = value;
-      return true;
-    },
-  });
-}
+const nobodysWindow = new Proxy(globalThis as unknown as Record<string | symbol, unknown>, {
+  get(everywhere, key) {
+    if (key === "document" || key === "window") return everywhere[key];
+    if (key in noEvents) return noEvents[key];
+    const theirs = latest.get("window") as Record<string | symbol, unknown> | undefined;
+    if (theirs !== undefined && ours.has(theirs)) return (spare ??= emptyWindow())[key as string];
+    return everywhere[key] ?? (typeof key === "string" && /^[A-Z]/.test(key) ? theirs?.[key] : undefined);
+  },
+  set(everywhere, key, value) {
+    everywhere[key] = value;
+    return true;
+  },
+});
 
 /**
  * Each name is written to `globalThis` once, and answers from the page that is `shown`. Going from one page to another,

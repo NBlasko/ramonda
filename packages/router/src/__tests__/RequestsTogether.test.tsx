@@ -768,15 +768,29 @@ describe("what code after an `await` finds on a server", () => {
       expect(style instanceof HTMLElement).toBe(true);
       expect(typeof window.document.querySelector).toBe("function");
       window.customElements.define("x-chart", class extends HTMLElement {});
-      // As an SDK does to its own name. On `window` it stays on this process, so nothing else here uses it.
-      for (const target of [window, location, history]) {
-        Object.defineProperty(target, "__sdk", { value: 1, configurable: false });
-      }
-      expect("__sdk" in location).toBe(false);
+      expect(window.customElements.get("x-chart")).toBeDefined();
+      // A module keeps what it read as it loaded, and it is every visitor's then.
+      const kept = location;
+      kept.href = "/orders/42";
+      expect(kept.href).toBe("http://localhost/");
       // Ignored and not refused: from a timer, a throw would end the process.
       document.title = "ana";
       expect(document.title).toBe("");
     });
+  });
+
+  test("`window` answers as it does inside a page", async () => {
+    const names = ["customElements", "MutationObserver", "HTMLElement", "fetch", "localStorage", "nothing"];
+    const look = () => [
+      names.map((name) => name in window),
+      names.map((name) => typeof (window as unknown as Record<string, unknown>)[name]),
+      window.window === undefined,
+    ];
+    installDom(url("ana").href);
+    const inside = look();
+    let outside: unknown;
+    await between(() => (outside = look()));
+    expect(outside).toEqual(inside);
   });
 
   test("a name of the app's own is taken away as it was given", async () => {
