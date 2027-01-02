@@ -1462,7 +1462,8 @@ function queueMounts(component: BaseComponent, runtime: Runtime, skipEnv: "clien
   }
 }
 
-/** DEV only: the unpersisted-state lint, queued after the mounts — in a function of its own: a closure written in
+/**
+ * DEV only: the unpersisted-state lint, queued after the mounts. In a function of its own: a closure written in
  * `buildComponent` makes that function keep its variables in a context on every component built.
  */
 function queueLint(component: BaseComponent, before: NonNullable<ReturnType<typeof snapshotOwnProps>>): void {
