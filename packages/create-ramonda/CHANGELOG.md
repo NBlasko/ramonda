@@ -1,5 +1,77 @@
 # create-ramonda
 
+## 0.20.0
+
+### Minor Changes
+
+- 80b0b2c: **Breaking:** a page whose data did not arrive is no longer kept.
+  
+  With the API down, an ISR page that said "could not load" was stored over the good copy and served until the next successful rebake, and a build wrote such a page to the site. Now the good copy stays, a visitor with no copy to get is sent the page and it is not stored, and `npm run build` stops and names the page.
+  
+  - `renderStatic` and `renderPage` return `failed`, an `Error`, beside the page. A `Query` with no data, an `AsyncLoad` and an `ErrorBoundary` that shows its fallback report theirs, and a `@mounted` of your own reports one by rejecting. A component that catches its error and shows it says so with the new `reportServerFailure`.
+  - The `render` of `createIsrCache` may return `{ html, failed }`. `IsrMode` has a fourth value, `isr-failed`.
+  - A page that failed is tried again after ten seconds, or after `revalidate` if that is shorter, and not on the next visit.
+  
+  Upgrade `@ramonda/core` together with `@ramonda/query`: this version of `query` does not start with an older `core`.
+  
+  A new project has this. In one made earlier, change two files.
+  
+  In `server.mjs`, `bakeShared` takes `failed` from `prerender(path)` and returns `{ html: fillDocument({ … }), failed }` in place of the document.
+  
+  In `scripts/prerender.mjs`, take `failed` from `prerender(path)` and add this after the check of `blockedBy`. Do the same for the page written as `404.html`:
+  
+  ```js
+  if (failed !== undefined) {
+    console.error(`  ✗ ${path} — its data did not arrive:`, failed);
+    blocked++;
+    continue;
+  }
+  ```
+  
+  `blocked` is what makes the script exit with 1, so the build stops. Without it, the site is published with the page missing.
+  
+  When a page is fine without some of its data, catch the error in the query's `fetch` and return an answer such as `null`. Do the same for a 404: a `fetch` that throws on a removed item keeps the item's old page in the cache.
+- cdf9183: **Breaking:** `create-ramonda` needs Node 24.15 or newer, and refuses 24.0–24.14 and 25 with a message, as it refuses older majors. jsdom, which the testing add-on installs, declares `^24.15.0 || >=26.0.0`; on those the project installed with a warning and ran its tests on a jsdom that does not support them.
+- dfc69d3: An SSR project with the `testing` add-on starts with `src/every-page.test.tsx`. It renders every page on the server at the address a reader opens, hydrates it, and fails on any diagnostic on the way.
+  
+  It catches two faults nothing else in a new project did: a query or a hash read into the markup of a page that was baked without one, and a page with a `:param` that throws, which no build renders. A route added to the table fails the type check until it has an address there.
+- 64eb5cb: **Breaking:** `parseUrlString`, `buildUrl` and `matchParams` are no longer exported. Each takes or gives a string nothing checks, a second way beside the typed routes and `params` that answer the same questions, and no app used them. The router keeps them inside.
+  
+  Two stay: `matchCompiled`, which a server uses to tell which route a request is (the SSR template sets its 404 status with it), and `sanitizeHref`, the guard for an href built from data. If you used `matchParams(path, "/players/:id")` in the app, the route's own `params` already hold the values. A server that asked it which route a request is asks `matchCompiled(path, routes)` of the table it registered, and compares the `key` it returns: `"*"` is the fallback, whether the table has one or not. A plain script with no route table has no replacement; copy the pattern match it needs.
+
+### Patch Changes
+
+- a180df1: Dependencies moved to their latest minor: `magic-string` 1.5 and `oxc-parser` 0.165 (build, css), the MCP SDK 2.6 (mcp), `linkedom` 0.18.15 (server) and `@clack/prompts` 1.9 (create-ramonda); a new project's dev tools are the current ones, Vite 8.4 among them.
+  
+  `@ramonda/css` reads mdn-data 2.39: `text-autospace-size`, `text-decoration-skip-spaces` and `view-transition-group` are known properties now, a few initial values are corrected, and `margin-trim` and `scroll-marker-group`, whose grammars grew past a keyword list, are typed as any value — their words are still checked, the engines' own included, so `margin-trim: inline` passes as before.
+  
+  It also reads what Chromium 161, Firefox 162 and WebKit 27.2 — the engines Playwright 1.66 ships — report. `all` clears the properties they gained, `line-clamp` among them. `animation: auto` is still reported as read differently across engines although the newest three agree: a reader on an older Firefox or Safari still gets another animation, and a value once contested stays contested.
+- 2d50cfd: **Breaking:** `@ramonda/form/bguard` needs bguard 0.16. An app that uses it runs `npm install bguard@^0.16.0` in the same step, or npm refuses the install:
+  
+  - `htmlConstraints` gives `type="datetime-local"` only to a `date()`. Before, text checked with `isValidDateTime` got it too, and the control's value, `2026-12-23T10:00`, has no seconds and no zone, so the schema refused every value the control could produce. That field gets no `type` now. The two are told apart by the `x-bguard-type` mark bguard 0.16 writes.
+  - A number or a day chosen in a `Select` or a radio is now told the fix that keeps it a number: hold the choice as text and name the coercion's input, with `coerceNumber<string>()` in bguard or `z.string().min(1).pipe(z.coerce.number())` in Zod, whose `min(1)` refuses a placeholder's `""` that a bare coercion submits as `0`. A day, and a choice that may be left empty, stay text and the app converts them: a coercion reads `2026-12-23` as midnight UTC, and an optional coercion refuses an empty option's `""`. Before, the advice was `string()` and a conversion of the app's own, because a bare coercion's input is `unknown`. `RMF005` and `form-value-in-the-wrong-control` both say it.
+  - A new project's forms add-on asks for bguard `^0.16.0`.
+- 033f321: The `AGENTS.md` a new project gets says every `list()` row carries a `key` computed from its item, and that a row without one throws `RMD067`.
+- 01a4b43: `matchCompiled` strips a trailing slash before it matches, as the Router does. A server that set its status with it, as the SSR template does, answered `/players/8/` with a 404 while rendering the player.
+  
+  The ISR cache strips it too, so `/about/` is the cached `/about` and not a live render on every request; and the SSR template's server strips it before it looks a page up among the baked static pages; files and the `/assets/` 404 still take the path as asked.
+- 55f7b36: A new SSR project's production server answers a page that throws with a plain message, and writes the stack to its log. It used to send the stack, with the server's file paths, to the visitor. In a project made earlier, change the last `catch` of `renderProd` in `server.mjs`.
+- 2d1ddf1: Requests that arrive together each get their own page, and none waits for another's data. A server installs each request's DOM as the request arrives, and a page that waited for its turn or for its data went on with the address of the last request to arrive: on a server with pages that wait for data, a visitor could be sent another visitor's page. Every version before this one that renders on a server is affected.
+  
+  Each page now has its own `document`, address, head, portals and queue, in place while a piece of its work runs. With an API that answers in 100 ms, the last of thirty visitors waited three seconds, and now waits a tenth of one. Upgrade `@ramonda/core`, `@ramonda/server` and `@ramonda/router` together. Core and server need each other, and an older router sends a visitor to the wrong page when a guard navigates to a relative address after an `await`. Also, with an older `@ramonda/server` a page that renders beside another is stopped with an error. Call `renderPage` right after `installDom`, with no `await` in between.
+  
+  In a project made earlier, the development server awaits between the two. In `server.mjs`, in `renderDev`, call `installDom` once more on the line before `render()`, and hand `render` the address: ``render({ url: new URL(`http://localhost:${PORT}${url}`) })``. Between `installDom` and `renderPage`, `location` may not be read. In `renderProd`, write the address as ``new URL(`${origin}${url}`)``: `new URL(url, origin)` reads a path such as `//evil.com/x` as another host's.
+  
+  **Breaking:** after an `await` in a component, the global `document` and `location` on the server are nobody's page: an empty document at the address `/`. The first use of `location`, `history` or `document.title` there is logged, and nothing written to them is kept. The same holds once the page is done: take the title and the head from what `renderPage` returns. Read them before the first `await`, as `requestContext()` is read, and set a title with `Head`. `requestContext().url` follows the same rule in a page that is baked, where it could be read later.
+  
+  **Breaking:** two renders on one `document`, as in a build that walks a site on a single DOM, take turns, `renderStatic` among them. Once a page there has rendered for 30 seconds, the ones behind it are refused with an error.
+  
+  A component that throws while it renders again on the server, after its data came, fails its page: `renderPage` rejects with the error. It used to be an uncaught exception, which ends the process.
+- 8e1ef0c: The SSR template bakes `404.html` from the same fields as every other page, `data` included: the `<html data-*>` attributes the `"*"` route's `Head` sets — a theme, say — are on the not-found page too.
+- e8b321d: The SSR template's server renders a baked page it cannot read, instead of answering 500. It checked the file and then read it, so a rebuild clearing `dist/static` under a running server, or a directory where the file goes, threw inside the handler. It reads once now and falls through to the next step, logging anything other than a missing file. The prerender script writes each page beside its place and renames it in, so a request during a rebuild never reads a half-written page.
+- c566df7: `AGENTS.md` names the keys of a `--json` finding (`code`, `severity`, `file`, `line`, `column`, `message`,
+  `data`), and says a row method handed to `list()` returns one element, typed `VNode`.
+
 ## 0.19.0
 
 ### Minor Changes

@@ -1,5 +1,61 @@
 # @ramonda/router
 
+## 0.16.0
+
+### Minor Changes
+
+- 80b0b2c: **Breaking:** a page whose data did not arrive is no longer kept.
+  
+  With the API down, an ISR page that said "could not load" was stored over the good copy and served until the next successful rebake, and a build wrote such a page to the site. Now the good copy stays, a visitor with no copy to get is sent the page and it is not stored, and `npm run build` stops and names the page.
+  
+  - `renderStatic` and `renderPage` return `failed`, an `Error`, beside the page. A `Query` with no data, an `AsyncLoad` and an `ErrorBoundary` that shows its fallback report theirs, and a `@mounted` of your own reports one by rejecting. A component that catches its error and shows it says so with the new `reportServerFailure`.
+  - The `render` of `createIsrCache` may return `{ html, failed }`. `IsrMode` has a fourth value, `isr-failed`.
+  - A page that failed is tried again after ten seconds, or after `revalidate` if that is shorter, and not on the next visit.
+  
+  Upgrade `@ramonda/core` together with `@ramonda/query`: this version of `query` does not start with an older `core`.
+  
+  A new project has this. In one made earlier, change two files.
+  
+  In `server.mjs`, `bakeShared` takes `failed` from `prerender(path)` and returns `{ html: fillDocument({ … }), failed }` in place of the document.
+  
+  In `scripts/prerender.mjs`, take `failed` from `prerender(path)` and add this after the check of `blockedBy`. Do the same for the page written as `404.html`:
+  
+  ```js
+  if (failed !== undefined) {
+    console.error(`  ✗ ${path} — its data did not arrive:`, failed);
+    blocked++;
+    continue;
+  }
+  ```
+  
+  `blocked` is what makes the script exit with 1, so the build stops. Without it, the site is published with the page missing.
+  
+  When a page is fine without some of its data, catch the error in the query's `fetch` and return an answer such as `null`. Do the same for a 404: a `fetch` that throws on a removed item keeps the item's old page in the cache.
+- 64eb5cb: **Breaking:** `parseUrlString`, `buildUrl` and `matchParams` are no longer exported. Each takes or gives a string nothing checks, a second way beside the typed routes and `params` that answer the same questions, and no app used them. The router keeps them inside.
+  
+  Two stay: `matchCompiled`, which a server uses to tell which route a request is (the SSR template sets its 404 status with it), and `sanitizeHref`, the guard for an href built from data. If you used `matchParams(path, "/players/:id")` in the app, the route's own `params` already hold the values. A server that asked it which route a request is asks `matchCompiled(path, routes)` of the table it registered, and compares the `key` it returns: `"*"` is the fallback, whether the table has one or not. A plain script with no route table has no replacement; copy the pattern match it needs.
+
+### Patch Changes
+
+- 01a4b43: `matchCompiled` strips a trailing slash before it matches, as the Router does. A server that set its status with it, as the SSR template does, answered `/players/8/` with a 404 while rendering the player.
+  
+  The ISR cache strips it too, so `/about/` is the cached `/about` and not a live render on every request; and the SSR template's server strips it before it looks a page up among the baked static pages; files and the `/assets/` 404 still take the path as asked.
+- 8c96680: An ISR page rebaked while its own eviction was in flight is kept. The rebake used to write first, and
+  the delete already on its way then removed the new page and left its key counted with nothing behind
+  it, so the next page evicted a live one too. The cache now waits for the delete of that key before
+  writing, so a store receives "delete, then set". `IsrStore` is unchanged.
+- 2d1ddf1: Requests that arrive together each get their own page, and none waits for another's data. A server installs each request's DOM as the request arrives, and a page that waited for its turn or for its data went on with the address of the last request to arrive: on a server with pages that wait for data, a visitor could be sent another visitor's page. Every version before this one that renders on a server is affected.
+  
+  Each page now has its own `document`, address, head, portals and queue, in place while a piece of its work runs. With an API that answers in 100 ms, the last of thirty visitors waited three seconds, and now waits a tenth of one. Upgrade `@ramonda/core`, `@ramonda/server` and `@ramonda/router` together. Core and server need each other, and an older router sends a visitor to the wrong page when a guard navigates to a relative address after an `await`. Also, with an older `@ramonda/server` a page that renders beside another is stopped with an error. Call `renderPage` right after `installDom`, with no `await` in between.
+  
+  In a project made earlier, the development server awaits between the two. In `server.mjs`, in `renderDev`, call `installDom` once more on the line before `render()`, and hand `render` the address: ``render({ url: new URL(`http://localhost:${PORT}${url}`) })``. Between `installDom` and `renderPage`, `location` may not be read. In `renderProd`, write the address as ``new URL(`${origin}${url}`)``: `new URL(url, origin)` reads a path such as `//evil.com/x` as another host's.
+  
+  **Breaking:** after an `await` in a component, the global `document` and `location` on the server are nobody's page: an empty document at the address `/`. The first use of `location`, `history` or `document.title` there is logged, and nothing written to them is kept. The same holds once the page is done: take the title and the head from what `renderPage` returns. Read them before the first `await`, as `requestContext()` is read, and set a title with `Head`. `requestContext().url` follows the same rule in a page that is baked, where it could be read later.
+  
+  **Breaking:** two renders on one `document`, as in a build that walks a site on a single DOM, take turns, `renderStatic` among them. Once a page there has rendered for 30 seconds, the ones behind it are refused with an error.
+  
+  A component that throws while it renders again on the server, after its data came, fails its page: `renderPage` rejects with the error. It used to be an uncaught exception, which ends the process.
+
 ## 0.15.0
 
 ### Minor Changes
