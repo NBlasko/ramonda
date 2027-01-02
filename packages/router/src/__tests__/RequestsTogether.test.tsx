@@ -604,12 +604,14 @@ describe("what code after an `await` finds on a server", () => {
   /** Runs `work` while a page waits for its data, where no page's names are in place. */
   async function between(work: () => void) {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    const page = live("ana");
+    let end: ((value?: unknown) => void) | undefined;
+    const page = bakedUntil(new Promise((done) => (end = done)));
     try {
       await wait(0);
       work();
     } finally {
       logged.mockRestore();
+      end?.();
       await page;
     }
   }
