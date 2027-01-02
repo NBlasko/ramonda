@@ -104,3 +104,13 @@ describe("installDom", () => {
     expect(() => dom.close()).not.toThrow();
   });
 });
+
+test("an install puts back every name, whatever has become of it since the last one", () => {
+  installDom("http://localhost/a");
+  const before = HTMLElement;
+  for (const name of ["document", "HTMLElement", "Node"]) Reflect.deleteProperty(globalThis, name);
+  installDom("http://localhost/b");
+  expect(HTMLElement).toBe(before);
+  expect(typeof Node).toBe("function");
+  expect(location.pathname).toBe("/b");
+});

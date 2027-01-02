@@ -52,3 +52,25 @@ test("a render asked for before there is a document does not hold up the next on
   }
   expect((await renderPage(<p>next</p>)).body).toContain("next");
 }, 2_000);
+
+test("a page whose document is taken away while it waits does not hold up the next one", async () => {
+  const first = document;
+  class Waits extends Component {
+    @state ready = false;
+    @mounted async load() {
+      await new Promise((done) => setTimeout(done, 2));
+      this.ready = true;
+    }
+    render() {
+      return <p>{String(this.ready)}</p>;
+    }
+  }
+  const page = renderPage(<Waits />).catch((error: Error) => error);
+  Reflect.deleteProperty(globalThis, "document");
+  try {
+    expect(String(await page)).toContain("Another `document` was installed");
+  } finally {
+    Object.defineProperty(globalThis, "document", { value: first, configurable: true, writable: true });
+  }
+  expect((await renderPage(<p>next</p>)).body).toContain("next");
+}, 2_000);

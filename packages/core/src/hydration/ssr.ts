@@ -583,7 +583,7 @@ class RenderingPage implements Page {
 
   /** False where something has replaced the global `document` since, and no `@ramonda/server` is there to put it back. */
   hasItsDocument(): boolean {
-    return this.dom !== undefined || document === this.own;
+    return this.dom !== undefined || globalThis.document === this.own;
   }
 
   enter<T>(work: () => T): T {
@@ -660,12 +660,16 @@ async function asPage<T>(work: (page: RenderingPage) => Promise<T>): Promise<T> 
     return await work(page);
   } finally {
     clearTimeout(limit);
-    if (page.hasItsDocument()) page.enter(reset);
-    dom?.end();
-    const next = mine.waiting.shift();
-    // Still taken when it is handed on: the next one starts a moment later, and nobody may come in between.
-    mine.state = next ? "taken" : "free";
-    next?.go();
+    try {
+      if (page.hasItsDocument()) page.enter(reset);
+    } finally {
+      // Whatever became of this page, those behind it go on.
+      dom?.end();
+      const next = mine.waiting.shift();
+      // Still taken when it is handed on: the next one starts a moment later, and nobody may come in between.
+      mine.state = next ? "taken" : "free";
+      next?.go();
+    }
   }
 }
 

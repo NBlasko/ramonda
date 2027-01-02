@@ -58,11 +58,12 @@ function pageDom() {
   };
 }
 
-function show(names: Names): void {
+/** Between the pieces of pages only the names that differ are written. An install writes `all`: one may be gone. */
+function show(names: Names, all = false): void {
   if (names === shown) return;
   const before = shown;
   shown = names;
-  for (const [name, value] of names) if (before.get(name) !== value) put(name, value);
+  for (const [name, value] of names) if (all || before.get(name) !== value) put(name, value);
 }
 
 /** A name whose value is made when it is asked for, and which cannot be replaced. */
@@ -83,9 +84,10 @@ let nobody: Names | undefined;
  * restart. A component that reads it is reported before it ships, by `ramonda-check`. Setting a title is refused: it
  * would be lost without a word.
  *
- * **Nothing written there is kept.** One visitor's code would leave it for another's to read: a cookie, an address, a
+ * **Nothing written to these is kept.** One visitor's code would leave it for another's to read: a cookie, an address, a
  * node in the body. So `document` and `window` are new each time they are asked for, which costs a fiftieth of a
- * millisecond at a moment when hardly anybody asks, and `location` and `history` do not change.
+ * millisecond at a moment when hardly anybody asks, and `location` and `history` do not change. A name of the app's
+ * own, `window.user = …`, is a global variable on a server, here and in a page: linkedom writes it to `globalThis`.
  */
 function nobodys(): Names {
   if (nobody !== undefined) return nobody;
@@ -252,7 +254,7 @@ export function installWindow(
 
   latest = names;
   (globalThis as Record<symbol, unknown>)[PAGE_DOM] = pageDom;
-  if (inFlight === 0) show(names);
+  if (inFlight === 0) show(names, true);
 }
 
 /** `location` and `history` at an address, for a DOM that has none of its own. */
