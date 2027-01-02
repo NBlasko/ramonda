@@ -124,30 +124,30 @@ export function setRequestScope(scope: RequestScope | undefined): RequestScope |
   return before;
 }
 
-/** The pages being baked now, and how many pages are being rendered in all. */
+/** The pages being baked now, and whether this process has rendered anything but baked pages. */
 const baking = new Set<RequestScope>();
-let pages = 0;
+let hasVisitors = false;
 
 export function startBaking(scope: RequestScope): () => void {
   baking.add(scope);
   return () => void baking.delete(scope);
 }
 
-export function pageStarted(): () => void {
-  pages++;
-  return () => void pages--;
+export function rendersForVisitors(): void {
+  hasVisitors = true;
 }
 
 /**
  * A visitor's data was asked for below an `await`, where no page's scope is in place. It is refused either way, and
  * this is about the pages being baked: one of them may be the one that asked.
  *
- * Alone, as in a build, it is that one. On a server others render beside it and nothing says whose the read was, so
- * each is only marked: it is sent to who waits for it, not kept, and baked again later.
+ * Alone in a build, it is that one. On a server nothing says whose the read was: of a page beside it, or of one that
+ * was answered long ago and left something running. So each is only marked: it is sent to who waits for it, not kept,
+ * and baked again later.
  */
 function noteStrayRead(field: string): void {
   if (baking.size === 0 || current?.mode === "server") return;
-  const isSure = pages === 1;
+  const isSure = !hasVisitors && baking.size === 1;
   for (const scope of baking) {
     if (isSure) scope.read ??= field;
     else scope.unclearRead ??= field;
@@ -159,8 +159,8 @@ function noteStrayRead(field: string): void {
 export function getUnclearRead(scope: RequestScope): Error | undefined {
   if (scope.unclearRead === undefined) return undefined;
   return new Error(
-    `[Ramonda] The request (${scope.unclearRead}) was read below an \`await\` while this page was baked beside ` +
-      "others, and nothing says by which of them. The page is not kept, in case it was this one.",
+    `[Ramonda] The request (${scope.unclearRead}) was read below an \`await\` while this page was baked. Other ` +
+      "pages render here too, and nothing says by which of them it was. This one is not kept, in case it was.",
   );
 }
 

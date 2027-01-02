@@ -224,7 +224,6 @@ describe("requests that arrive together", () => {
     expect(logged).toHaveBeenCalledTimes(1);
     expect(String(logged.mock.calls[0][0])).toContain("Read it before the first `await`");
     logged.mockRestore();
-    expect(() => document.title).toThrow("Set a title with `Head`");
     // What a lazy part of a page may do as its module loads.
     expect(document.createElement("div").nodeName).toBe("DIV");
     await first;
@@ -436,9 +435,10 @@ describe("requests that arrive together", () => {
     }
     installDom(url("ana").href);
     const page = await renderStatic(<Peeks />, url("ana"));
-    expect(page).toEqual({ blockedBy: 'cookies.get("who")' });
+    // This server has rendered for visitors, so nothing says who asked: the page is sent and not kept.
+    expect("failed" in page && page.failed?.message).toContain("nothing says by which of them");
 
-    // Beside a live page nothing says who asked, so the baked ones are sent and not kept.
+    // The same for a page that is baked beside the one that asks.
     let end: ((value?: unknown) => void) | undefined;
     const innocent = bakedUntil(new Promise((done) => (end = done)));
     installDom(url("ana").href);
@@ -459,9 +459,14 @@ describe("requests that arrive together", () => {
       }
       @mounted async load() {
         await wait(2);
+        void this.track();
+      }
+      // Nobody is told of it, as with a call to a statistics service.
+      async track() {
+        await wait(2);
         try {
           requestContext().cookies.get("who");
-        } finally {
+        } catch {
           read?.();
         }
       }
@@ -591,6 +596,53 @@ describe("pages side by side", () => {
       expect(page.title).toBe(data || "loading");
       expect(page.lang).toBe(`l-${name}`);
       expect(page.portals.dialogs.replace(/<!--.*?-->/gs, "")).toContain(`<i>${name}</i>`);
+    });
+  });
+});
+
+describe("what code after an `await` finds on a server", () => {
+  /** Runs `work` while a page waits for its data, where no page's names are in place. */
+  async function between(work: () => void) {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const page = live("ana");
+    try {
+      await wait(0);
+      work();
+    } finally {
+      logged.mockRestore();
+      await page;
+    }
+  }
+
+  test("what one visitor's code writes there, another's does not read", async () => {
+    await between(() => {
+      document.cookie = "session=ana";
+      document.body.append(document.createElement("p"));
+      document.documentElement.lang = "sr";
+      location.href = "/orders/42";
+      location.hash = "#ana";
+      Object.defineProperty(history, "state", { value: "ana", configurable: true });
+
+      expect(document.cookie ?? "").toBe("");
+      expect(document.body.childNodes.length).toBe(0);
+      expect(document.documentElement.lang ?? "").toBe("");
+      expect(location.href).toBe("http://localhost/");
+      expect(location.hash).toBe("");
+      expect(history.state).toBe(null);
+    });
+    expect((await live("bob")).title).toBe("to bob");
+  });
+
+  test("a library may still look at the page, and make elements, as it loads", async () => {
+    await between(() => {
+      expect(document.title).toBe("");
+      const style = document.createElement("style");
+      document.head.appendChild(style);
+      expect(style instanceof HTMLElement).toBe(true);
+      expect(typeof window.document.querySelector).toBe("function");
+      expect(() => {
+        document.title = "ana";
+      }).toThrow("Set a title with `Head`");
     });
   });
 });

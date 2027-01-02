@@ -34,7 +34,7 @@ import {
   createRequestScope,
   getBuildRead,
   getUnclearRead,
-  pageStarted,
+  rendersForVisitors,
   RequestReadDuringBuild,
   setRequestScope,
   startBaking,
@@ -332,7 +332,6 @@ async function renderMarkup(
   // must not wait on — or serialize — each other's work. See core/serverWork.ts.
   const work = createServerWork();
   work.page = page;
-  if (page) page.work = work;
 
   // A per-request render (`opts.request`) makes `requestContext()` return real values. Set
   // ONLY for the synchronous section — the same window, and the same concurrency reasoning, as
@@ -550,6 +549,7 @@ export interface RenderedPage {
  * claimed the before-reset was what covered that case. It is not.
  */
 export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions): Promise<RenderedPage> {
+  rendersForVisitors();
   return asPage(async (page) => {
     // Forwarded, so a per-request render can use this instead of `renderToString` —
     // it could not before, and a server that needed `request` had to give up the head
@@ -574,8 +574,6 @@ class RenderingPage implements Page {
   /** What each of `SWAPS` keeps for this page. Empty at first, and each starts afresh. */
   private state: unknown[] = [];
   private failure: { error: unknown } | undefined;
-  /** What its render waits for, and what is left running when the render ends early. */
-  work: ServerWork | undefined;
 
   /** `own` is the document that was in place when the page was asked for. */
   constructor(
@@ -652,7 +650,6 @@ async function asPage<T>(work: (page: RenderingPage) => Promise<T>): Promise<T> 
     for (const each of mine.waiting.splice(0)) each.refuse(new Error(OVERDUE));
   }, TURN_LIMIT);
   const page = new RenderingPage(dom, own);
-  const pageEnded = pageStarted();
   const reset = () => {
     resetHead();
     resetPortalTargets();
@@ -663,11 +660,6 @@ async function asPage<T>(work: (page: RenderingPage) => Promise<T>): Promise<T> 
     return await work(page);
   } finally {
     clearTimeout(limit);
-    // Counted until what it left running has ended too: that may still read the request, and the read must not be
-    // taken for one by the only page being baked.
-    const left = page.work?.pending.map(({ result }) => result) ?? [];
-    if (left.length === 0) pageEnded();
-    else void Promise.allSettled(left).then(pageEnded);
     if (page.hasItsDocument()) page.enter(reset);
     dom?.end();
     const next = mine.waiting.shift();

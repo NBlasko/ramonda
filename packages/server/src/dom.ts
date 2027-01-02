@@ -65,6 +65,11 @@ function show(names: Names): void {
   for (const [name, value] of names) if (before.get(name) !== value) put(name, value);
 }
 
+/** A name whose value is made when it is asked for, and which cannot be replaced. */
+class Made {
+  constructor(readonly make: () => unknown) {}
+}
+
 let nobody: Names | undefined;
 
 /**
@@ -74,16 +79,19 @@ let nobody: Names | undefined;
  * is. Before this, they were given another visitor's. So it is logged, once for each name.
  *
  * Logged and not refused, because a module may be imported at such a moment, as a lazy part of a page is, and may
- * read the address as it loads. Node keeps a module that threw, so that part would stay broken until a restart. A
- * component that reads it is reported before it ships, by `ramonda-check`. A title is refused: written there it
+ * read the address or the title as it loads. Node keeps a module that threw, so that part would stay broken until a
+ * restart. A component that reads it is reported before it ships, by `ramonda-check`. Setting a title is refused: it
  * would be lost without a word.
+ *
+ * **Nothing written there is kept.** One visitor's code would leave it for another's to read: a cookie, an address, a
+ * node in the body. So `document` and `window` are new each time they are asked for, which costs a fiftieth of a
+ * millisecond at a moment when hardly anybody asks, and `location` and `history` do not change.
  */
 function nobodys(): Names {
   if (nobody !== undefined) return nobody;
   const names = new Map(latest);
-  const dom = parseHTML("<!doctype html><html><head></head><body></body></html>") as unknown as Record<string, unknown>;
-  const window = (dom.window ?? dom) as Record<string, unknown>;
-  for (const name of GLOBALS) if (window[name] !== undefined) names.set(name, window[name]);
+  const classes = emptyWindow();
+  for (const name of GLOBALS) if (classes[name] !== undefined) names.set(name, classes[name]);
 
   const said = new Set<string>();
   const stray = (name: string, advice: string) =>
@@ -91,22 +99,53 @@ function nobodys(): Names {
       `[ramonda] \`${name}\` was used on the server where no page is running. Pages render side by side there, so ` +
         `after an \`await\` nothing says which page this is. ${advice}`,
     );
-  for (const [name, value] of addressNames("http://localhost/")) {
-    const get = (target: object, key: string | symbol) => {
-      if (!said.has(name)) {
-        said.add(name);
-        console.error(stray(name, "It answers with `/`. Read it before the first `await` and keep it."));
-      }
-      return Reflect.get(target, key) as unknown;
-    };
-    names.set(name, new Proxy(value, { get }));
-  }
-  const refuse = (): never => {
-    throw stray("document.title", "Set a title with `Head`.");
+  const say = (name: string, advice: string) => {
+    if (said.has(name)) return;
+    said.add(name);
+    console.error(stray(name, advice));
   };
-  Object.defineProperty(window.document, "title", { get: refuse, set: refuse });
+
+  for (const [name, value] of addressNames("http://localhost/")) {
+    const note = () =>
+      say(name, "It answers with `/` and does not change. Read it before the first `await` and keep it.");
+    const ignored = () => {
+      note();
+      return true;
+    };
+    const unchanging = new Proxy(value, {
+      get(target, key) {
+        note();
+        return Reflect.get(target, key) as unknown;
+      },
+      set: ignored,
+      defineProperty: ignored,
+      deleteProperty: ignored,
+    });
+    names.set(name, new Made(() => unchanging));
+  }
+
+  const fresh = () => {
+    const window = emptyWindow();
+    Object.defineProperty(window.document, "title", {
+      get() {
+        say("document.title", "It is empty. Set a title with `Head`.");
+        return "";
+      },
+      set() {
+        throw stray("document.title", "Set a title with `Head`.");
+      },
+    });
+    return window;
+  };
+  names.set("window", new Made(fresh));
+  names.set("document", new Made(() => fresh().document));
   nobody = names;
   return names;
+}
+
+function emptyWindow(): Record<string, unknown> {
+  const dom = parseHTML("<!doctype html><html><head></head><body></body></html>");
+  return (dom.window ?? dom) as unknown as Record<string, unknown>;
 }
 
 /**
@@ -114,7 +153,13 @@ function nobodys(): Names {
  * so `globalThis.location = …` throws outright.
  */
 function put(name: string, value: unknown): void {
-  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  Object.defineProperty(
+    globalThis,
+    name,
+    value instanceof Made
+      ? { get: value.make, set() {}, configurable: true }
+      : { value, configurable: true, writable: true },
+  );
 }
 
 /** The names a rendering component may reach for. Copied across only when the DOM supplies them. */
@@ -255,7 +300,6 @@ function addressNames(url: string): [name: string, value: object][] {
  * that a DOM which DOES own one is a change to this file alone.
  */
 export function installDom(url: string): DomHandle {
-  const dom = parseHTML("<!doctype html><html><head></head><body></body></html>");
-  installWindow(url, (dom.window ?? dom) as unknown as Record<string, unknown>);
+  installWindow(url, emptyWindow());
   return { close: () => {} };
 }

@@ -99,7 +99,7 @@ request's address. Do not read `location` between the two either: use the `url` 
 
 They are the page's own in `render`, in `@created`, and in `@mounted` before its first `await`. After an `await`
 another page may be running, and nothing says which one the code belongs to. So on the server they are nobody's
-there: an empty document at the address `/`. Reading `location` or `history` is logged, and `document.title` throws.
+there: an empty document at the address `/`. Reading `location` or `history` is logged, setting `document.title` throws, and nothing written there is kept.
 Read what you need first, as with [`requestContext()`](/ssr/request):
 
 ```tsx
