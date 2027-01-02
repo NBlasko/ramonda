@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   Component,
   captureServerRedirect,
+  created,
   Head,
   list,
   mounted,
@@ -226,9 +227,11 @@ describe("requests that arrive together", () => {
         return <p>secret</p>;
       }
     }
-    for (const [to, lands] of [
-      ["/login?from=a", "/login?from=a"],
-      ["bob", "/hello/bob"],
+    for (const [from, to, lands] of [
+      ["/hello/ana", "/login?from=a", "/login?from=a"],
+      ["/hello/ana", "bob", "/hello/bob"],
+      // As a browser resolves it: the slash at the end makes `/admin/` the folder.
+      ["/admin/", "login", "/admin/login"],
     ]) {
       class Guard extends Component {
         router = this.use(Router);
@@ -236,7 +239,7 @@ describe("requests that arrive together", () => {
           return <Guarded to={to} />;
         }
       }
-      installDom(url("ana").href);
+      installDom(`http://localhost${from}`);
       const guarded = renderPage(<Guard />);
       const beside = live("cat");
       await expect(guarded).rejects.toMatchObject({ name: "ServerRedirect", url: lands });
@@ -429,6 +432,61 @@ describe("requests that arrive together", () => {
     })();
     expect(title).toBe("to bob");
     expect(failed?.message).toContain("nothing says by which of them");
+  });
+
+  test("a read by a request that was already answered blocks no page being baked", async () => {
+    class Leaves extends Component {
+      private redirect = captureServerRedirect();
+      @mounted guard() {
+        this.redirect?.("/login");
+      }
+      @mounted async load() {
+        await wait(2);
+        requestContext().cookies.get("who");
+      }
+      render() {
+        return <p>account</p>;
+      }
+    }
+    allowDiagnostics("RMD053", "RMD059");
+    installDom(url("ana").href);
+    await expect(renderPage(<Leaves />)).rejects.toMatchObject({ name: "ServerRedirect" });
+    const page = await baked("bob");
+    expect(page.blockedBy).toBeUndefined();
+    expect(page.title).toBe("to bob");
+  });
+
+  test("a page written to from inside the render of another one it asked for keeps the write", async () => {
+    class Card extends Component<{ onReady: (text: string) => void }> {
+      @created tell() {
+        this.props.onReady("told");
+      }
+      render() {
+        return <i>card</i>;
+      }
+    }
+    class Asks extends Component {
+      @state note = "nothing";
+      @state card = "";
+      @mounted async load() {
+        installDom(url("bob").href);
+        const { html } = await renderStatic(<Card onReady={this.hear} />, url("bob"));
+        this.card = html ?? "";
+        this.note += " twice";
+      }
+      hear(text: string) {
+        this.note = text;
+      }
+      render() {
+        return (
+          <p>
+            {this.note}, {text(this.card)}
+          </p>
+        );
+      }
+    }
+    installDom(url("ana").href);
+    expect(text((await renderPage(<Asks />)).body)).toBe("told twice, card");
   });
 
   test("a DOM installed by a helper that waited first is the one the render gets", async () => {

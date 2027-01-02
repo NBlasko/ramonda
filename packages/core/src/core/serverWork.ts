@@ -91,11 +91,14 @@ export function finishServerWork(collector: ServerWork | undefined): void {
 /** Records a promise on the collector this component belongs to, if any. */
 export function addServerWork(collector: ServerWork | undefined, of: BaseComponent, result: Promise<unknown>): void {
   if (!collector) return;
+  // Over already, so only a promise that is running is listened to. A query builder's `then` would send the query.
+  if (collector.done && !(result instanceof Promise)) return;
+  // Made a promise ONCE: each `then` of a query builder sends its query again.
+  const heard = Promise.resolve(result);
   // A render that fails or redirects never looks at the rest of its work, and a rejection nobody hears ends the
   // process. What the render does wait for is heard there.
-  Promise.resolve(result).catch(() => {});
-  if (collector.done) return;
-  collector.pending.push({ of, result });
+  heard.catch(() => {});
+  if (!collector.done) collector.pending.push({ of, result: heard });
 }
 
 /**

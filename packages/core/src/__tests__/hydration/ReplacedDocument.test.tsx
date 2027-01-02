@@ -30,10 +30,25 @@ test("a page whose document was replaced under it is stopped, and not mixed with
     install();
     const ana = renderPage(<Page name="ana" />).catch((error: Error) => error);
     install();
-    const bob = renderPage(<Page name="bob" />);
+    // It waits for its turn, and by then the document is the next one's.
+    const bob = renderPage(<Page name="bob" />).catch((error: Error) => error);
+    install();
+    const cat = renderPage(<Page name="cat" />);
     expect(String(await ana)).toContain("Another `document` was installed while this page was rendering");
-    expect((await bob).title).toBe("bob!");
+    expect(String(await bob)).toContain("Another `document` was installed while this page was rendering");
+    expect((await cat).title).toBe("cat!");
   } finally {
     Object.defineProperty(globalThis, "document", { value: first, configurable: true, writable: true });
   }
 });
+
+test("a render asked for before there is a document does not hold up the next one", async () => {
+  const first = document;
+  Reflect.deleteProperty(globalThis, "document");
+  try {
+    await expect(renderPage(<p>early</p>)).rejects.toThrow("document is not defined");
+  } finally {
+    Object.defineProperty(globalThis, "document", { value: first, configurable: true, writable: true });
+  }
+  expect((await renderPage(<p>next</p>)).body).toContain("next");
+}, 2_000);

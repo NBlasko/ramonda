@@ -622,13 +622,14 @@ function isDecoratorContext(value: unknown): value is DecoratorContext {
  * Re-throwing to keep the runtime's own report as well was tried and rejected: it produces two
  * reports of one fault, and the second carries nothing the first does not.
  *
- * The original promise is returned untouched either way, so the server's work drain sees what it
- * always saw.
+ * A promise is returned untouched either way. A thenable that is not one — a query builder, whose every `then`
+ * sends the query again — is made a promise once, here, and the server's work drain is handed that.
  */
 function reportIfRejected(result: unknown, owner: object, member: string, decoratorName: string): unknown {
   if (__DEV__) {
     if (typeof (result as { then?: unknown })?.then === "function") {
-      (result as Promise<unknown>).then(undefined, (error: unknown) => {
+      const heard = Promise.resolve(result);
+      heard.then(undefined, (error: unknown) => {
         const name = displayName(owner);
         diagnose(
           "RMD059",
@@ -641,6 +642,7 @@ function reportIfRejected(result: unknown, owner: object, member: string, decora
           { component: name, member, phase: decoratorName, error },
         );
       });
+      return heard;
     }
   }
 

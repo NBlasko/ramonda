@@ -332,6 +332,7 @@ async function renderMarkup(
   // must not wait on — or serialize — each other's work. See core/serverWork.ts.
   const work = createServerWork();
   work.page = page;
+  if (page) page.work = work;
 
   // A per-request render (`opts.request`) makes `requestContext()` return real values. Set
   // ONLY for the synchronous section — the same window, and the same concurrency reasoning, as
@@ -573,13 +574,14 @@ class RenderingPage implements Page {
   /** What each of `SWAPS` keeps for this page. Empty at first, and each starts afresh. */
   private state: unknown[] = [];
   private failure: { error: unknown } | undefined;
+  /** What its render waits for, and what is left running when the render ends early. */
+  work: ServerWork | undefined;
 
-  /** The document this page began on. */
-  private readonly own: Document;
-
-  constructor(private readonly dom: PageDom | undefined) {
-    this.own = dom?.document ?? document;
-  }
+  /** `own` is the document that was in place when the page was asked for. */
+  constructor(
+    private readonly dom: PageDom | undefined,
+    private readonly own: Document,
+  ) {}
 
   /** False where something has replaced the global `document` since, and no `@ramonda/server` is there to put it back. */
   hasItsDocument(): boolean {
@@ -593,10 +595,14 @@ class RenderingPage implements Page {
     const outer = setEnteredPage(this);
     const leaveDom = this.dom?.enter();
     const before = SWAPS.map((swap, i) => swap(this.state[i]));
+    // Left with the page it is of: work inside may come back to that page, as a callback handed to this one does,
+    // and has to find its state as it is now and leave its own changes in it.
+    if (outer instanceof RenderingPage) outer.state = before;
     try {
       return work();
     } finally {
-      this.state = SWAPS.map((swap, i) => swap(before[i]));
+      const back = outer instanceof RenderingPage ? outer.state : before;
+      this.state = SWAPS.map((swap, i) => swap(back[i]));
       leaveDom?.();
       setEnteredPage(outer);
     }
@@ -626,6 +632,9 @@ async function asPage<T>(work: (page: RenderingPage) => Promise<T>): Promise<T> 
   const dom = (globalThis as { [PAGE_DOM]?: () => PageDom | undefined })[PAGE_DOM]?.();
   if (dom !== undefined && dom.enter === undefined) throw new Error(OLD_SERVER);
 
+  // Also before a turn is taken: with no document at all this throws, and must leave nobody waiting.
+  const own = dom?.document ?? document;
+
   // With nobody to say which DOM is whose, every render in the process takes its turn.
   const shared = dom?.document ?? turns;
   let turn = turns.get(shared);
@@ -642,7 +651,7 @@ async function asPage<T>(work: (page: RenderingPage) => Promise<T>): Promise<T> 
     mine.state = "overdue";
     for (const each of mine.waiting.splice(0)) each.refuse(new Error(OVERDUE));
   }, TURN_LIMIT);
-  const page = new RenderingPage(dom);
+  const page = new RenderingPage(dom, own);
   const pageEnded = pageStarted();
   const reset = () => {
     resetHead();
@@ -654,7 +663,11 @@ async function asPage<T>(work: (page: RenderingPage) => Promise<T>): Promise<T> 
     return await work(page);
   } finally {
     clearTimeout(limit);
-    pageEnded();
+    // Counted until what it left running has ended too: that may still read the request, and the read must not be
+    // taken for one by the only page being baked.
+    const left = page.work?.pending.map(({ result }) => result) ?? [];
+    if (left.length === 0) pageEnded();
+    else void Promise.allSettled(left).then(pageEnded);
     if (page.hasItsDocument()) page.enter(reset);
     dom?.end();
     const next = mine.waiting.shift();

@@ -82,6 +82,10 @@ export interface RouterNavigator {
  * no history to push, and no point re-rendering a tree the response will discard.
  */
 export function createNavigator(store: RouteStateAccess, onServerRedirect?: (url: string) => void): RouterNavigator {
+  // What a relative address starts from. On a server it is read now, while `location` is this page's: a guard that
+  // awaited its check navigates from outside the page's work. In a browser it is read at each navigation.
+  const base = onServerRedirect ? window.location.href : undefined;
+
   function updateState(updater: StateUpdater, options: NavigateOptions = {}): void {
     const prev = store.read(); // freshest, synchronous
     const next = keepUnchanged(prev, updater(prev));
@@ -105,21 +109,14 @@ export function createNavigator(store: RouteStateAccess, onServerRedirect?: (url
     }
   }
 
-  /**
-   * On a server the address comes from the route state and never from `location`: a guard that awaited its check
-   * asks from outside its page's work, where `location` is no page's.
-   */
-  const parse = (href: string, from: RouterState): RouterState =>
-    onServerRedirect ? parseUrlString(href, new URL(buildUrl(from), "http://localhost").href) : parseUrlString(href);
-
   return {
     updateState,
     push(href, opts) {
       // A real navigation to another page — scroll to the top unless told not to.
-      updateState((prev) => parse(href, prev), { scroll: opts?.scroll !== false });
+      updateState(() => parseUrlString(href, base), { scroll: opts?.scroll !== false });
     },
     replace(href, opts) {
-      updateState((prev) => parse(href, prev), {
+      updateState(() => parseUrlString(href, base), {
         replace: true,
         scroll: opts?.scroll !== false,
       });
