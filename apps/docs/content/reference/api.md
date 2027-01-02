@@ -76,11 +76,12 @@ package not added at the start is installed like any other, later.
 | | |
 |---|---|
 | `renderPage(vnode, opts?)` | An app → `{ body, title, head, lang, dir, data, portals }`, awaiting async lifecycle. `opts.request` makes it a per-request render so `requestContext()` returns real values. [Details](/ssr/render) |
-| `renderStatic(vnode, url)` | A build-time render with the request context poisoned — returns `{ html }` to bake or `{ blockedBy }` if the route read per-request data. |
+| `renderStatic(vnode, url)` | A build-time render with the request context poisoned — returns `{ html }` to bake or `{ blockedBy }` if the route read per-request data. With `failed` beside `html`, the page's data did not arrive. |
 | `renderDocument(page, options?)` | Wraps a rendered page in a complete document. [Static builds](/ssr/static) |
 | `hydrateRoot(vnode, element)` | Adopts the server's DOM instead of rebuilding it. |
 | `ServerRedirect` | Thrown by `renderPage` when a render asks to redirect; catch it and answer with a 302. [Guards](/routing/server) |
 | `captureServerRedirect()` | Low-level hook to record a server redirect for the current render. [Guards](/routing/server) |
+| `reportServerFailure(ask)` | In `@mounted`: says that this component may show a failure in place of its data, so the page is not kept. [Details](/ssr/modes) |
 | `requestContext()` | Per-request data — `url`, `cookies`, `headers`, `get(key)`. Read it **synchronously**: on the server the scope is cleared before the render's first `await` ([RMD053](/reference/diagnostics/rmd053)). Per-request reads throw during a static build (that guards prerendering). |
 | `requestKey<T>(label)` | Declares a typed per-request slot for `requestContext().get`. |
 | `seedRequest(key, value)` | Server-only: fills a slot for the render already under way. Values known beforehand go to `renderPage` as `request.values`, keyed by the key itself. [Details](/ssr/request) |
@@ -214,7 +215,7 @@ Server-only — never imported from client code. See [rendering modes](/ssr/mode
 | `fileStore({ dir })` | Keeps baked pages in a directory: survives a restart, shared by instances that mount it. Writes atomically. |
 
 Types: `ServerRoute` · `ServerConfig` · `ServerOptions` · `ServerRoutes` · `RoutePlan` ·
-`IsrCache` · `IsrCacheOptions` · `IsrStore` · `IsrEntry` · `IsrPage` · `IsrMode` · `FileStoreOptions`
+`IsrCache` · `IsrCacheOptions` · `IsrStore` · `IsrEntry` · `FailedPage` · `IsrPage` · `IsrMode` · `FileStoreOptions`
 
 ---
 

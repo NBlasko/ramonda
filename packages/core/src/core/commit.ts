@@ -1,7 +1,7 @@
 import type { BaseComponent } from "../types/vdom";
 import { COMPONENT_RUNTIME, GLOBAL_RUNTIME } from "./runtime";
 import { errorHandler } from "./errorHandler";
-import { addServerWork, isThenable } from "./serverWork";
+import { addServerWork, isThenable, withServerWork } from "./serverWork";
 import { reportFault } from "../debug/fault";
 
 interface PendingMount {
@@ -354,9 +354,10 @@ export function flushPostCommit(): void {
         //
         // Nothing changes on the client. Effect callbacks return cleanups, not
         // promises, and a client component has no collector to register on.
-        const result = next.cb();
+        const work = next.component[COMPONENT_RUNTIME].serverWork;
+        const result = work ? withServerWork(work, next.component, next.cb) : next.cb();
         if (isThenable(result)) {
-          addServerWork(next.component[COMPONENT_RUNTIME].serverWork, result);
+          addServerWork(work, next.component, result);
         }
       } catch (e) {
         /**

@@ -48,7 +48,8 @@ fetched" means.
 ## Failures don't sink the page
 
 The server awaits all the in-flight work together, so one failed fetch just makes its
-own component render a failure while everything else renders normally. (There is also
+own component render a failure while everything else renders normally. Such a page is sent to the
+visitor and [never kept](/ssr/modes), by a build or by the cache. (There is also
 a limit — ten sequential rounds of fetch-triggers-fetch, then it throws, because that
 many round-trips in a row is a waterfall worth surfacing.)
 

@@ -1,3 +1,6 @@
+import type { BaseComponent } from "../types/vdom";
+import { COMPONENT_RUNTIME } from "./runtime";
+
 /**
  * Async work a server render must wait for before serializing.
  *
@@ -27,7 +30,7 @@
  * from a parent that already has the collector, long after the flag is clear.
  */
 export interface ServerWork {
-  pending: Promise<unknown>[];
+  pending: { of: BaseComponent; result: Promise<unknown> }[];
   /**
    * Set once the render that owns this collector has finished — serialized, or
    * given up.
@@ -51,9 +54,16 @@ export interface ServerWork {
    * `captureServerRedirect`. `undefined` means "render the page normally".
    */
   redirect?: string;
+  /**
+   * What may be missing from the page: one question for each component that can show its own failure, and for each
+   * that rejected. Asked once the page is final, and of the components still on it.
+   */
+  questions: { of: BaseComponent; ask: () => unknown }[];
 }
 
 let current: ServerWork | undefined;
+/** The component whose mount is running, on the server. */
+let mounting: BaseComponent | undefined;
 
 export function getServerWorkCollector(): ServerWork | undefined {
   return current;
@@ -64,7 +74,7 @@ export function setServerWorkCollector(collector: ServerWork | undefined): void 
 }
 
 export function createServerWork(): ServerWork {
-  return { pending: [], done: false };
+  return { pending: [], done: false, questions: [] };
 }
 
 /**
@@ -76,9 +86,9 @@ export function finishServerWork(collector: ServerWork | undefined): void {
 }
 
 /** Records a promise on the collector this component belongs to, if any. */
-export function addServerWork(collector: ServerWork | undefined, work: Promise<unknown>): void {
+export function addServerWork(collector: ServerWork | undefined, of: BaseComponent, result: Promise<unknown>): void {
   if (!collector || collector.done) return;
-  collector.pending.push(work);
+  collector.pending.push({ of, result });
 }
 
 /**
@@ -88,7 +98,7 @@ export function addServerWork(collector: ServerWork | undefined, work: Promise<u
  * again: work started BY that batch has to be a new round, not a re-await of
  * promises that already settled.
  */
-export function takeServerWork(collector: ServerWork | undefined): Promise<unknown>[] {
+export function takeServerWork(collector: ServerWork | undefined): ServerWork["pending"] {
   if (!collector || collector.pending.length === 0) return [];
   return collector.pending.splice(0, collector.pending.length);
 }
@@ -96,4 +106,35 @@ export function takeServerWork(collector: ServerWork | undefined): Promise<unkno
 /** A value that can be awaited — anything with a `then`. */
 export function isThenable(value: unknown): value is Promise<unknown> {
   return typeof value === "object" && value !== null && typeof (value as Promise<unknown>).then === "function";
+}
+
+/** Runs a mount with its render's collector in reach, for what the mount registers. */
+export function withServerWork(collector: ServerWork, of: BaseComponent, mount: () => unknown): unknown {
+  const previous = current;
+  const previousMount = mounting;
+  current = collector;
+  mounting = of;
+  try {
+    return mount();
+  } finally {
+    current = previous;
+    mounting = previousMount;
+  }
+}
+
+/** Registers a question of the component whose mount is running. */
+export function askOfTheMounting(ask: () => unknown): void {
+  if (mounting) current?.questions.push({ of: mounting, ask });
+}
+
+/** What the page lacks, as an `Error`, or `undefined` for a page that has all its data. */
+export function failureOf(collector: ServerWork): Error | undefined {
+  for (const { of, ask } of collector.questions) {
+    if (of[COMPONENT_RUNTIME].isDestroyed) continue;
+    const failure = ask();
+    // `false` is what `this.failed && "…"` answers when all is well.
+    if (failure === undefined || failure === null || failure === false) continue;
+    return failure instanceof Error ? failure : new Error(String(failure), { cause: failure });
+  }
+  return undefined;
 }

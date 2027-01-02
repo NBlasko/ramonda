@@ -14,6 +14,7 @@ import { flushPostCommit } from "../core/commit";
 import { resetHeadRegistry, rootAttributes } from "../base/Head";
 import {
   createServerWork,
+  failureOf,
   finishServerWork,
   setServerWorkCollector,
   takeServerWork,
@@ -68,7 +69,12 @@ async function drainServerWork(work: ServerWork): Promise<void> {
     const pending = takeServerWork(work);
     if (pending.length === 0) return;
 
-    await Promise.allSettled(pending);
+    const settled = await Promise.allSettled(pending.map(({ result }) => result));
+    settled.forEach((outcome, at) => {
+      if (outcome.status === "fulfilled") return;
+      const failure = outcome.reason ?? new Error("An async lifecycle rejected without a reason");
+      work.questions.push({ of: pending[at].of, ask: () => failure });
+    });
     flushPostCommit();
   }
 
@@ -279,6 +285,14 @@ export interface RenderPageOptions {
 }
 
 export async function renderToString(vnode: ComponentChild, opts?: RenderPageOptions): Promise<string> {
+  return (await renderMarkup(vnode, opts)).html;
+}
+
+/** The markup, and the first piece of the page's async work that failed. */
+async function renderMarkup(
+  vnode: ComponentChild,
+  opts?: RenderPageOptions,
+): Promise<{ html: string; failed: Error | undefined }> {
   // One page, one numbering. Every render of a page goes through here, and the head and the portal
   // targets are marked afterwards from the same counter — so a marker's number is where it sits in
   // the page rather than where the process happened to be.
@@ -346,7 +360,7 @@ export async function renderToString(vnode: ComponentChild, opts?: RenderPageOpt
 
   markComponents(container);
   stampExposedRequest(container, requestScope);
-  return container.innerHTML;
+  return { html: container.innerHTML, failed: failureOf(work) };
 }
 
 /**
@@ -391,6 +405,12 @@ export interface StaticRender {
    */
   blockedBy?: string;
   /**
+   * Set when data the page loads did not arrive: a `Query` that failed, a `@mounted` that rejected, an
+   * `ErrorBoundary` that shows its fallback, or a component that said so with `reportServerFailure` — the first of them. `html` is there too and shows what the page shows then. It is right for the visitor who waits for
+   * it and wrong to keep, so a build stops and the ISR cache does not store it.
+   */
+  failed?: Error;
+  /**
    * What each named portal target collected, the same map `renderPage` returns — and absent for
    * the same reason `html` is.
    *
@@ -424,11 +444,12 @@ async function bake(vnode: ComponentChild, url: URL): Promise<StaticRender> {
   // every page into one document, so the page before this one's containers were still standing.
   resetPortalTargets();
   try {
-    const html = await renderToString(vnode);
+    const { html, failed } = await renderMarkup(vnode);
     // A read inside an async @mounted throws into the drain's allSettled and is swallowed, so the
     // recorded field — not the throw — is the authority here.
     const blockedBy = getBuildRead(scope);
-    return blockedBy !== undefined ? { blockedBy } : { html, ...collectHead(), portals: collectPortals() };
+    if (blockedBy !== undefined) return { blockedBy };
+    return { html, ...collectHead(), portals: collectPortals(), ...(failed && { failed }) };
   } catch (e) {
     // A synchronous read (render / @created / sync @mounted) throws straight out.
     if (e instanceof RequestReadDuringBuild) return { blockedBy: e.field };
@@ -466,6 +487,8 @@ export interface RenderedPage {
    * entry; a hand-rolled shell places them itself.
    */
   portals: Record<string, string>;
+  /** Set when data the page loads did not arrive, as in {@link StaticRender}: do not keep such a page. */
+  failed?: Error;
 }
 
 /**
@@ -504,9 +527,9 @@ export async function renderPage(vnode: ComponentChild, opts?: RenderPageOptions
       // Forwarded, so a per-request render can use this instead of `renderToString` —
       // it could not before, and a server that needed `request` had to give up the head
       // to get it.
-      const body = await renderToString(vnode, opts);
+      const { html: body, failed } = await renderMarkup(vnode, opts);
 
-      return { body, ...collectHead(), portals: collectPortals() };
+      return { body, ...collectHead(), portals: collectPortals(), ...(failed && { failed }) };
     } finally {
       // Cleared once the markup is safely captured — and in a `finally` so a render
       // that redirects (a thrown `ServerRedirect`, whose tree was NOT torn down and

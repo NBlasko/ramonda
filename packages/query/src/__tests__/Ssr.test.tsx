@@ -1,4 +1,4 @@
-import { Component, renderPage } from "@ramonda/core";
+import { Component, mounted, renderPage, renderStatic, state } from "@ramonda/core";
 import type { RamondaNode } from "@ramonda/core";
 import { act, allowDiagnostics, render, waitFor } from "@ramonda/testing-library";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -203,6 +203,88 @@ describe("server rendering", () => {
     // failure is serialized by hand and rebuilt on arrival.
     expect(seen).toBeInstanceOf(ServerQueryError);
     expect((seen as Error).name).toBe("TypeError");
+  });
+
+  test("a build is told that a page lacks its data, and not when the fetch gives an answer without it", async () => {
+    class Page extends Component<{ fetch: () => Promise<string | null> }> {
+      private provider = this.use(QueryClientProvider);
+      private thing = this.use(Query, (self: Page) => ({ key: ["thing"], retry: 0, fetch: self.props.fetch }));
+      render(): RamondaNode {
+        return <p>{this.thing.isError ? "sorry" : String(this.thing.data)}</p>;
+      }
+    }
+    const at = new URL("http://localhost/");
+    const failed = await renderStatic(<Page fetch={() => Promise.reject(new TypeError("bad gateway"))} />, at);
+    expect(failed.html).toContain("sorry");
+    expect(failed.failed?.message).toBe("bad gateway");
+    const without = await renderStatic(<Page fetch={() => Promise.resolve(null)} />, at);
+    expect(without.html).toContain("null");
+    expect(without).not.toHaveProperty("failed");
+  });
+
+  test("is asked what the page shows at the end: a refresh over data, a second try, a query turned on later", async () => {
+    const at = new URL("http://localhost/");
+    const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    const no = () => Promise.reject(new Error("down"));
+    class Bundled extends Component {
+      private provider = this.use(QueryClientProvider);
+      private list = this.use(Query, () => ({ key: ["l"], retry: 0, initialData: "bundled", fetch: no }));
+      render(): RamondaNode {
+        return <p>{`${this.list.data}${this.list.isError ? ", not refreshed" : ""}`}</p>;
+      }
+    }
+    const bundled = await renderStatic(<Bundled />, at);
+    expect(bundled.html).toContain("bundled, not refreshed");
+    expect(bundled.failed).toBeUndefined();
+
+    let calls = 0;
+    const second = async () => {
+      if (++calls === 1) throw new Error("down");
+      return "there";
+    };
+    class Reads extends Component {
+      q = this.use(Query, () => ({ key: ["s"], retry: 0, fetch: second }));
+      render(): RamondaNode {
+        return <p>{this.q.data ?? (this.q.isError ? "none" : "waiting")}</p>;
+      }
+    }
+    class Twice extends Component {
+      private provider = this.use(QueryClientProvider);
+      @state more = false;
+      @mounted async later() {
+        await wait(5);
+        this.more = true;
+      }
+      render(): RamondaNode {
+        return (
+          <div>
+            <Reads />
+            {this.more ? <Reads /> : null}
+          </div>
+        );
+      }
+    }
+    const twice = await renderStatic(<Twice />, at);
+    expect(calls).toBe(2);
+    expect(twice.html).not.toContain("none");
+    expect(twice.failed).toBeUndefined();
+
+    class Later extends Component {
+      private provider = this.use(QueryClientProvider);
+      @state on = false;
+      private q = this.use(Query, (self: Later) => ({ key: ["d"], retry: 0, enabled: self.on, fetch: no }));
+      @mounted async turnOn() {
+        await wait(1);
+        this.on = true;
+        await wait(20);
+      }
+      render(): RamondaNode {
+        return <p>{this.q.isError ? "sorry" : "waiting"}</p>;
+      }
+    }
+    const later = await renderStatic(<Later />, at);
+    expect(later.html).toContain("sorry");
+    expect(later.failed?.message).toBe("down");
   });
 
   test("two components sharing a key make one request on the server", async () => {

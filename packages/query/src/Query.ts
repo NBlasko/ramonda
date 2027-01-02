@@ -1,4 +1,15 @@
-import { Hook, created, destroyed, mounted, onDocument, onWindow, StableProps, state, watchProp } from "@ramonda/core";
+import {
+  Hook,
+  created,
+  destroyed,
+  mounted,
+  onDocument,
+  onWindow,
+  reportServerFailure,
+  StableProps,
+  state,
+  watchProp,
+} from "@ramonda/core";
 import type { QueryEntry } from "./cacheEntry";
 import { ClientConsumer, requireClient } from "./context";
 import { serializeError, type SerializedError } from "./errors";
@@ -658,6 +669,7 @@ export class Query<TData, K extends QueryKey = QueryKey> extends Hook<QueryProps
      */
     if (__DEV__) reportIgnoredError(this.read, this.attachedEntry);
 
+    if (this.onServer) reportServerFailure(() => this.missing());
     const work = this.fetchOnMount();
     if (!this.onServer) return work;
 
@@ -667,6 +679,12 @@ export class Query<TData, K extends QueryKey = QueryKey> extends Hook<QueryProps
     // without this the client would get an empty snapshot for a query the server
     // rendered perfectly well.
     return work.then(() => this.captureSnapshot());
+  }
+
+  /** The error shown in place of data, for the render to hand on. A failed refresh still has its data to show. */
+  private missing(): unknown {
+    const entry = this.client.getEntry<TData>(this.props.key);
+    return entry.status === "error" && entry.data === undefined ? entry.error : undefined;
   }
 
   /**

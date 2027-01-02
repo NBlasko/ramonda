@@ -4,6 +4,7 @@ import { createRamonda } from "../vdom/CreateRamonda";
 import { isComponentClass } from "../vdom/guards";
 import { mounted, destroyed, state, created, deferHydration, watchProp } from "./decorators";
 import { addModulePreload } from "./Head";
+import { reportServerFailure } from "../hydration/serverFailure";
 import { diagnose } from "../debug/diagnostics";
 
 export type Lazy = () => Promise<Record<string, unknown>>;
@@ -315,6 +316,9 @@ export class AsyncLoad extends Component<AsyncLoadProps> {
    */
   private failure: unknown;
   /** The promise outlives the component; without this it writes to a dead one. */
+  /** The last render drew `errorFallback`. */
+  private showsFailure = false;
+
   private disposed = false;
   /** Guards a retry pressed while a load is already running. */
   private loading = false;
@@ -354,6 +358,9 @@ export class AsyncLoad extends Component<AsyncLoadProps> {
 
   @mounted afterCreate() {
     this.props.onCreate?.();
+    // What was DRAWN, and not `hasError`: another instance may have loaded the module since, and whether this one
+    // shows it depends on whether it rendered again.
+    reportServerFailure(() => this.showsFailure && (this.failure ?? new Error("a component could not be loaded")));
     // Returned so a server render can await it.
     return this.load();
   }
@@ -525,6 +532,7 @@ export class AsyncLoad extends Component<AsyncLoadProps> {
     // used to reach `cachedFiles.get(key)!` and call `undefined(props)` —
     // "loadedComponent is not a function", and the page did not hydrate at all.
     const loadedComponent = cachedFiles.get(this.cacheKey);
+    this.showsFailure = !loadedComponent && this.hasError;
     if (loadedComponent) return loadedComponent(p.loadedProps);
 
     if (this.hasError) {

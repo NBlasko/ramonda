@@ -163,6 +163,57 @@ and what it read:
 So a page that reads the request simply can't be marked `prerender` — the guard enforces it.
 Mark it dynamic (the default) and it renders per request instead.
 
+### A page whose data did not arrive is not baked either
+
+A query that fails does not fail the render: the page shows its own message, and the rest of it is
+fine. That is right for one visitor and wrong to keep, so the build stops and names the page:
+
+```
+✗ /players — its data did not arrive: Error: api down
+```
+
+`renderStatic` says it with `failed`, beside the `html`, and `renderPage` beside the `body`. It is set
+when the page ends with a `Query` that has an error and no data, with an `AsyncLoad` that could not
+load its component, with an `ErrorBoundary` that shows its fallback, or when a `@mounted` of your own
+rejected. A component that left the page during the render does not count.
+
+### `reportServerFailure(ask)` — when your own component shows the failure
+
+A component that catches its error has nothing left to reject with, so it says it itself. Call this
+in `@mounted`, before the first `await`. Your function is called once, when the page is final, and
+answers with the error, or with `undefined` or `false` when all is well:
+
+```tsx
+class Players extends Component {
+  @state players: string[] = [];
+  @state failed = false;
+
+  @mounted async load() {
+    reportServerFailure(() => this.failed && "the players did not load");
+    try {
+      this.players = await api.players();
+    } catch {
+      this.failed = true;
+    }
+  }
+
+  render() {
+    return this.failed ? <p>Could not load the players.</p> : <p>{this.players.length} players</p>;
+  }
+}
+```
+
+In the browser the call does nothing.
+
+### An answer without data is still an answer
+
+When a page is fine without some of its data, catch the error and return an answer: a query's
+`fetch` that returns `null` has not failed, and the page is baked.
+
+Do the same when the API says that the thing does not exist. A removed product answers 404, and a
+`fetch` that throws on it looks like an API that is down, so the cache would go on serving the
+product's old page. Return `null` for a 404 and let the page say "not found".
+
 **`renderStatic(vnode, url)` is what the build calls, and `StaticRender` is what it answers.** One
 of two shapes: `html` with the baked markup plus the `title` and `head` this route's `Head` set, or
 `blockedBy` naming the per-request field that was read. A static page is the one that needs the head
@@ -267,7 +318,8 @@ if (page) return sendHtml(res, page.html, page.mode);
 ```
 
 `page.mode` is `isr-hit` (fresh), `isr-stale` (the old copy, with a rebake already running behind
-it), or `isr-cold` (nothing cached, so this request waited for the render).
+it), `isr-cold` (nothing cached, so this request waited for the render), or `isr-failed` (nothing
+cached and the data did not arrive, so this page was sent and not kept).
 
 ### Choosing a store — `IsrStore`
 
@@ -308,8 +360,9 @@ error: a missing entry is a cold render, which is always correct and only slower
 | `IsrCacheOptions` | what `createIsrCache` takes: the `plan` from `routePlan(server)`, a `store`, and your `render` |
 | `IsrCache` | what it returns — one method, `serve(path)` |
 | `IsrPage` | what `serve` resolves to: the `html`, and the `mode` it came from |
-| `IsrMode` | `"isr-hit"`, `"isr-stale"` or `"isr-cold"` — sent as `X-Ramonda-Mode`, and worth logging |
+| `IsrMode` | `"isr-hit"`, `"isr-stale"`, `"isr-cold"` or `"isr-failed"` — sent as `X-Ramonda-Mode`, and worth logging |
 | `IsrEntry` | one baked page as a store holds it: the `html`, and `at`, when it was baked |
+| `FailedPage` | what `render` may return in place of a string: the `html`, and `failed` when its data did not arrive |
 | `FileStoreOptions` | `fileStore`'s argument. One field, `dir`, created on first write |
 
 **`serve` answers `undefined` for a path that is not an ISR route**, which is what lets a server
@@ -323,7 +376,12 @@ started behind it; nothing cached renders inline and waits, because there is not
   start one render, not ten. Across instances each rebakes at most once per window, so two can
   still bake the same page at the same moment — wasted work, never a wrong answer.
 - **A failed background rebake keeps serving the stale page.** An old page is a smaller problem
-  than no page. A failed *cold* render throws, because there is nothing else to send.
+  than no page. The next try waits ten seconds, or the route's own `revalidate` if that is shorter.
+- **A page whose data did not arrive is not kept.** Over a stale copy it counts as a failed rebake.
+  With no copy, the visitor gets the page with its own message, and so do the visits in those ten
+  seconds; after them the page is rendered again.
+  This needs `render` to hand on the `failed` that `renderStatic` returns, as `{ html, failed }`.
+- **A cold render that throws, throws**, because there is nothing else to send.
 - **An eviction cannot be called off.** A store is three unconditional methods, so a `delete` already
   travelling still removes whatever is under that key when it arrives — including a page a rebake
   wrote in the meantime. It takes a page going stale in the same moment it is being evicted, and it
