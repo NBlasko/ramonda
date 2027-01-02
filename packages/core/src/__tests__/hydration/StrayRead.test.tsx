@@ -8,7 +8,7 @@ import { requestContext } from "../../hydration/requestContext";
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** One file, and one test: what is known depends on whether this process has rendered for a visitor. */
-test("a build names the page that read the request below an `await`, and a server that cannot tell only does not keep it", async () => {
+test("a build names the page that read the request below an `await`, and a server that cannot tell blames none", async () => {
   class Peeks extends Component {
     @mounted async load() {
       await wait(1);
@@ -34,5 +34,5 @@ test("a build names the page that read the request below an `await`, and a serve
   await renderPage(<Plain />);
   const page = await renderStatic(<Peeks />, at);
   expect(page).not.toHaveProperty("blockedBy");
-  expect("failed" in page && page.failed?.message).toContain('The request (cookies.get("who")) was read');
+  expect(page).not.toHaveProperty("failed");
 });

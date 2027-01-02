@@ -26,6 +26,9 @@ let latest: Names = new Map();
 /** What `globalThis` answers with now. */
 let shown: Names = latest;
 
+/** The installs that a page has been rendered on. */
+const rendered = new WeakSet<Names>();
+
 /** How many pages are being rendered. */
 let inFlight = 0;
 
@@ -45,14 +48,19 @@ function pageDom() {
   return {
     document: mine.get("document"),
     begin() {
+      rendered.add(mine);
       if (inFlight++ === 0) shown = nobodys();
     },
     end() {
-      if (--inFlight === 0) shown = latest;
+      // A DOM the caller brought is used for more than one page, and between them by the caller. One made here was for
+      // the page it has had, and what another visitor's page left running would read its address.
+      if (--inFlight === 0) shown = rendered.has(latest) && isOurs(latest) ? nobodys() : latest;
     },
     enter() {
       const before = shown;
       shown = mine;
+      // Something else on this server may have put a `document` of its own there.
+      if (globalThis.document !== mine.get("document")) writeNames(mine);
       return () => {
         shown = before;
       };
@@ -136,6 +144,10 @@ function nobodys(): Names {
 /** The windows made here, as against one the caller brought. */
 const ours = new WeakSet<object>();
 
+function isOurs(names: Names): boolean {
+  return ours.has(names.get("window") as object);
+}
+
 function emptyWindow(): Record<string, unknown> {
   const dom = parseHTML("<!doctype html><html><head></head><body></body></html>");
   const window = (dom.window ?? dom) as unknown as Record<string, unknown>;
@@ -148,28 +160,38 @@ function emptyWindow(): Record<string, unknown> {
  * own classes. Those stay as the last install left them, see {@link answerFor}.
  */
 function emptyDocument(): unknown {
-  const window = latest.get("window") as object | undefined;
-  const document = latest.get("document") as Document;
-  return window === undefined || ours.has(window)
-    ? emptyWindow().document
-    : document.implementation.createHTMLDocument("");
+  if (isOurs(latest)) return emptyWindow().document;
+  return (latest.get("document") as Document).implementation.createHTMLDocument("");
 }
 
-/** What a window has, with `document` and the address as they stand on `globalThis`, where a write goes too. */
+/** Nothing is dispatched on nobody's window, so nothing is listened to. */
+const noEvents: Record<string | symbol, unknown> = Object.assign(Object.create(null), {
+  addEventListener() {},
+  removeEventListener() {},
+  dispatchEvent: () => true,
+});
+
+/**
+ * A window with `document` and the address as they stand on `globalThis`, where a write goes too. What a server has no
+ * global for comes from an empty window. Of a DOM the caller brought there is none to be had, so from that one only its
+ * classes are taken: its listeners and its storage are a page's.
+ */
 function emptyWindowOfTheSameKind(): unknown {
-  const like = latest.get("window") as Record<string | symbol, unknown>;
+  const like = (isOurs(latest) ? emptyWindow() : latest.get("window")) as Record<string | symbol, unknown>;
   const everywhere = globalThis as unknown as Record<string | symbol, unknown>;
-  return new Proxy(like, {
-    get(target, key) {
+  const isClass = (key: string | symbol) => typeof key === "string" && /^[A-Z]/.test(key);
+  return new Proxy({} as Record<string | symbol, unknown>, {
+    has: (_, key) => key in everywhere || key in noEvents || (isClass(key) && key in like),
+    get(_, key) {
       if (key in everywhere) return everywhere[key];
-      const value = target[key];
-      // Its methods ask for the window itself as `this`. A class is not called on it.
-      return typeof value === "function" && /^[a-z]/.test(String(key)) ? value.bind(target) : value;
+      if (key in noEvents) return noEvents[key];
+      return isClass(key) ? like[key] : undefined;
     },
     set(_, key, value) {
       everywhere[key] = value;
       return true;
     },
+    defineProperty: (_, key, how) => Reflect.defineProperty(everywhere, key, { ...how, configurable: true }),
   });
 }
 

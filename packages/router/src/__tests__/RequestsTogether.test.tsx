@@ -230,6 +230,21 @@ describe("requests that arrive together", () => {
     expect(document.createElement("div").nodeName).toBe("DIV");
     await first;
     expect(location.pathname).toBe("/hello/bob");
+    // Once it is rendered too, what somebody left running does not find it.
+    expect((await renderPage(<App />)).title).toBe("to bob");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(location.pathname).toBe("/");
+    expect(document.cookie ?? "").toBe("");
+    vi.mocked(console.error).mockRestore();
+  });
+
+  test("a `document` put in place by something else is not rendered into", async () => {
+    const pages = ["ana", "bob"].map(live);
+    installDom(url("cat").href);
+    const other = document;
+    Object.defineProperty(globalThis, "document", { value: other, configurable: true, writable: true });
+    expect((await Promise.all(pages)).map((page) => page.title)).toEqual(["to ana", "to bob"]);
+    expect(other.title).toBe("");
   });
 
   test("a guard that waited for its check still redirects, to an address beside its own page too", async () => {
@@ -451,7 +466,7 @@ describe("requests that arrive together", () => {
     expect(answers.map((page) => page.title)).toEqual(NAMES);
   });
 
-  test("a visitor's data read after an `await` keeps a page from being baked, caught or not", async () => {
+  test("a visitor's data is refused after an `await`, and no page beside is blamed for asking", async () => {
     class Peeks extends Component {
       @state shown = "nothing";
       @mounted async load() {
@@ -467,11 +482,8 @@ describe("requests that arrive together", () => {
       }
     }
     installDom(url("ana").href);
-    const page = await renderStatic(<Peeks />, url("ana"));
-    // This server has rendered for visitors, so nothing says who asked: the page is sent and not kept.
-    expect("failed" in page && page.failed?.message).toContain("nothing says by which of them");
+    expect(text((await renderStatic(<Peeks />, url("ana"))).html)).toBe("caught");
 
-    // The same for a page that is baked beside the one that asks.
     let end: ((value?: unknown) => void) | undefined;
     const innocent = bakedUntil(new Promise((done) => (end = done)));
     installDom(url("ana").href);
@@ -479,7 +491,7 @@ describe("requests that arrive together", () => {
     end?.();
     const { title, failed } = await innocent;
     expect(title).toBe("innocent");
-    expect(failed?.message).toContain("nothing says by which of them");
+    expect(failed).toBeUndefined();
   });
 
   test("a read by a request that was already answered blocks no page being baked", async () => {
@@ -689,6 +701,10 @@ describe("what code after an `await` finds on a server", () => {
       document.documentElement.lang = "sr";
       location.href = "/orders/42";
       location.hash = "#ana";
+      const heard = vi.fn();
+      window.addEventListener("cart", heard);
+      window.dispatchEvent(new Event("cart"));
+      expect(heard).not.toHaveBeenCalled();
       Object.defineProperty(history, "state", { value: "ana", configurable: true });
 
       expect(document.cookie ?? "").toBe("");

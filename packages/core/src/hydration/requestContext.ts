@@ -140,17 +140,17 @@ export function rendersForVisitors(does = true): void {
 }
 
 /**
- * A visitor's data was asked for below an `await`, where no page's scope is in place. It is refused either way, and
- * this is about the pages being baked: one of them may be the one that asked.
+ * A visitor's data was asked for below an `await`, where no page's scope is in place. It is refused, so none of it can
+ * get into a page, and this is about a build telling which page asked.
  *
- * Alone in a build, it is that one. On a server nothing says whose the read was: of a page beside it, or of one that
- * was answered long ago and left something running. So each is only marked: it is sent to who waits for it, not kept,
- * and baked again later.
+ * Alone it is the one being baked. Of several baked together each may be it, so none of them is kept. On a server
+ * that renders for visitors none is blamed: the read is most likely one of theirs, and a page that asked and did not
+ * catch the refusal has failed by it already.
  */
 function noteStrayRead(field: string): void {
   // With a page entered it is known whose the read is, and one that is being baked has recorded it already.
-  if (baking.size === 0 || current?.mode === "server" || getEnteredPage() !== undefined) return;
-  const isSure = !hasVisitors && baking.size === 1;
+  if (baking.size === 0 || hasVisitors || getEnteredPage() !== undefined) return;
+  const isSure = baking.size === 1;
   for (const scope of baking) {
     if (isSure) scope.read ??= field;
     else scope.unclearRead ??= field;
@@ -162,8 +162,8 @@ function noteStrayRead(field: string): void {
 export function getUnclearRead(scope: RequestScope): Error | undefined {
   if (scope.unclearRead === undefined) return undefined;
   return new Error(
-    `[Ramonda] The request (${scope.unclearRead}) was read below an \`await\` while this page was baked. Other ` +
-      "pages render here too, and nothing says by which of them it was. This one is not kept, in case it was.",
+    `[Ramonda] The request (${scope.unclearRead}) was read below an \`await\` by one of the pages that are baked ` +
+      "together, and nothing says by which. None of them is kept. Bake them one after another to see which it is.",
   );
 }
 
